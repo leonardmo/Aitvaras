@@ -59,7 +59,11 @@ final class ChatModel {
     var hasConfiguredProvider: Bool { allChoices.contains(choice) }
 
     func effectiveChoice(_ provider: AgentProvider) -> AgentProviderChoice {
-        let profile = switch provider { case .claude: claudeProfile; case .codex: codexProfile; case .local: "default" }
+        let profile = switch provider {
+        case .claude: claudeProfile
+        case .codex: codexProfile
+        case .copilot, .local: "default"
+        }
         return .init(provider: provider, profile: profile)
     }
 
@@ -67,7 +71,7 @@ final class ChatModel {
         switch value.provider {
         case .claude: claudeProfile = value.profile
         case .codex: codexProfile = value.profile
-        case .local: break
+        case .copilot, .local: break
         }
         selectComposer(chatID, provider: value.provider)
         snapshotInlineChoices()
@@ -75,7 +79,7 @@ final class ChatModel {
     }
 
     func title(_ choice: AgentProviderChoice) -> String {
-        providerProfiles.first { $0.choice == choice }?.name ?? choice.provider.rawValue.capitalized
+        providerProfiles.first { $0.choice == choice }?.name ?? choice.provider.displayName
     }
     func statusLabel(_ choice: AgentProviderChoice) -> String {
         guard let status = profileStatuses[choice] else { return "Unknown" }
@@ -84,7 +88,7 @@ final class ChatModel {
         case .subscription: return "Signed in"
         case .local: return "Ready"
         case .signedOut: return "Signed out"
-        case .unsupported: return "Unsupported login"
+        case .unsupported: return choice.provider == .copilot ? "Incompatible CLI" : "Unsupported login"
         case .unavailable: return "Unavailable"
         }
     }
@@ -103,7 +107,7 @@ final class ChatModel {
         } catch { profileError = "Provider profiles could not be loaded." }
     }
     private func syncSelectedStatus() {
-        for provider in [AgentProvider.claude, .codex, .local] {
+        for provider in AgentProvider.allCases {
             let selected = effectiveChoice(provider)
             statuses[provider] = profileStatuses[selected]
             providerLimits[provider] = profileLimits[selected]
@@ -350,10 +354,11 @@ final class ChatModel {
         if provider == .local, let selfDriveLocalModel { return selfDriveLocalModel }
         if provider == .claude, let selfDriveClaudeModel { return selfDriveClaudeModel }
         #endif
+        if provider == .copilot { return "auto" }
         return selectedProviderProfile?.defaultModel ?? (provider == .local ? "local" : "default")
     }
     private var selectedProviderProfile: AgentProviderProfile? { providerProfiles.first { $0.choice == choice } }
-    private var newSessionEffort: String? { provider == .local ? nil : selectedProviderProfile?.defaultEffort }
+    private var newSessionEffort: String? { provider.usesSingleProfile ? nil : selectedProviderProfile?.defaultEffort }
 
     private var settings: [String: AgentChatSession] = [:]
     private let autoContinue: AgentAutoContinueLifecycle?
@@ -402,7 +407,7 @@ final class ChatModel {
         guard !terminating, !discoveringNativeSessions else { return }
         discoveringNativeSessions = true; nativeDiscoveryError = nil
         defer { discoveringNativeSessions = false }
-        for choice in allChoices where choice.provider != .local && backend(for: choice) != nil {
+        for choice in allChoices where choice.provider.supportsNativeHistory && backend(for: choice) != nil {
             do { _ = try await manager.discoverNativeSessions(provider: choice.provider, profile: choice.profile) }
             catch is CancellationError { return }
             catch AgentFailure.notInstalled { continue }
@@ -606,7 +611,7 @@ final class ChatModel {
         attachmentFailed(AgentAttachmentError.missingFile, chatID: chatID, provider: provider)
     }
     private func addAttachment(_ file: AgentAttachment, chatID: UUID, provider: AgentProvider) throws {
-        guard provider != .local else { throw AgentFailure.unsupported }
+        guard provider.supportsAttachments else { throw AgentFailure.unsupported }
         if provider == .codex, file.kind == .pdf { throw AgentAttachmentError.unsupportedType }
         var value = composerSelections[chatID, provider]
         try value.add(file)
@@ -660,6 +665,7 @@ final class ChatModel {
     var isBusy: Bool { state?.isRunning == true || chatID.map { sending[$0] != nil } == true }
     var canSubmit: Bool {
         guard hasConfiguredProvider, selectedSignInProvider == nil else { return false }
+        if provider == .copilot, let status = profileStatuses[choice], status.authentication != .subscription { return false }
         guard let id = chatID else { return !terminating && !creatingChat && newProjectID != nil && signingIn == nil }
         return !terminating && !gitBusy && !stopping.contains(id) && sending[id] == nil && !submittedText.contains(id) && signingIn == nil
             && !queueChanges.contains(id)
@@ -677,6 +683,7 @@ final class ChatModel {
     var models: [AgentModel] { catalogs[choice] ?? [] }
     var selectedModel: AgentModel? { models.first { $0.id == model } }
     var modelTitle: String {
+        if provider == .copilot { return "Auto" }
         if let selectedModel { return modelTitle(selectedModel) }
         return model == "default" ? "Default" : model == "local" ? localModelTitle : model
     }
@@ -786,7 +793,7 @@ final class ChatModel {
             if let id, state == nil { state = ChatState(chatID: id, entries: try stores.agentEntries(chatID: id)) }
             if let pending = try stores.pendingSend(), pending.session.chatID == id {
                 if pending.expiresAt > .now, pending.session.choice == choice {
-                    authProvider = provider; error = "Sign in to \(provider.rawValue.capitalized)"
+                    authProvider = provider; error = "Sign in to \(provider.displayName)"
                     armPendingExpiry(pending)
                 } else { try clearPendingSend() }
             }
@@ -1072,13 +1079,7 @@ final class ChatModel {
         let choices = selectedOnly ? allChoices.filter { $0 == choice } : allChoices
         for entry in choices {
             guard !Task.isCancelled else { return }
-            let backend = backend(for: entry)
-            if let status = try? await backend?.status() {
-                applyProfileStatus(status, for: entry)
-            } else {
-                profileStatuses[entry] = nil
-                if entry == effectiveChoice(entry.provider) { statuses[entry.provider] = nil }
-            }
+            await refreshProfileStatus(entry)
         }
         guard choices.contains(.init(provider: .local)) else { return }
         if backends[.local] is LocalBackend {
@@ -1092,6 +1093,18 @@ final class ChatModel {
             }
         } else {
             localAvailable = (try? await backends[.local]?.models().isEmpty) == false
+        }
+    }
+
+    func refreshProfileStatus(_ choice: AgentProviderChoice) async {
+        let backend = backend(for: choice)
+        let status = try? await backend?.status()
+        guard !Task.isCancelled, allChoices.contains(choice) else { return }
+        if let status {
+            applyProfileStatus(status, for: choice)
+        } else {
+            profileStatuses[choice] = nil
+            if choice == effectiveChoice(choice.provider) { statuses[choice.provider] = nil }
         }
     }
 
@@ -1559,7 +1572,7 @@ final class ChatModel {
             hasPendingSend = true
             armPendingExpiry(pending)
         } catch {
-            self.error = showsComposerFailure(inputID: inputID) ? "Sign in to \(provider.rawValue.capitalized)" : nil
+            self.error = showsComposerFailure(inputID: inputID) ? "Sign in to \(provider.displayName)" : nil
         }
     }
 
@@ -1807,7 +1820,7 @@ final class ChatModel {
     func resumeAfterCancelledTermination() { terminating = false }
     func approvalContext(_ suggestion: AgentApprovalSuggestion) -> String {
         let title = (try? stores.workspaceChat(id: suggestion.chatID))?.title ?? "Chat"
-        return "\(title) · \(suggestion.request.scope.session?.provider.rawValue.capitalized ?? "Agent")"
+        return "\(title) · \(suggestion.request.scope.session?.provider.displayName ?? "Agent")"
     }
     func respond(chatID: UUID, to request: AgentRequest, with response: AgentResponse) async -> Bool {
         guard respondingRequests.insert(request.identity).inserted else { return false }

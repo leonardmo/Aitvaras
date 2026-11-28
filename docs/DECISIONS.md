@@ -1326,3 +1326,26 @@ For Local, Stop and send interrupts the active turn and sends the selected
 message as a separate turn. Queue entries retain their original session
 identity and are reconciled with the delivery journal after restart to
 prevent duplicate delivery.
+
+## D46 — GitHub Copilot in Unified Chat (2026-11-28)
+
+GitHub Copilot is an optional text provider. On macOS, Unified Chat launches
+the installed GitHub Copilot CLI over ACP v1 on stdio. The user signs in with
+the CLI's browser flow in an Aitvaras-specific CLI profile, which keeps native
+session data separate from terminal sessions. GitHub owns authentication and
+billing. Use the automatic model selection available to Copilot Student.
+The provider keeps a native session ID for resume and Aitvaras keeps its own
+chat transcript.
+
+Copilot runs in a private working directory. The tool allowlist is empty and
+ACP tool permission requests are declined. Built-in MCP, custom instruction
+loading and session sync are disabled, and the child environment omits
+ambient credentials and provider overrides. Aitvaras sends the entered chat
+text and the same approved chat and project context used by Unified Chat.
+The settings row links to the official CLI installer and can run discovery
+again after installation.
+
+Run `swift test --filter 'CopilotBackendTests|CopilotProviderProfileTests'`
+for deterministic protocol and persistence coverage. Set
+`AITVARAS_TEST_COPILOT_BIN` to an absolute path to the CLI to also exercise
+signed-out detection against the official binary with networking disabled.

@@ -335,7 +335,7 @@ public actor AgentSessionManager {
                           input: .restoring(id: turn.id, text: entry.text, payload: entry.payloadJSON), retry: true)
     }
     private func providerForTurn(_ turn: AgentJournalTurn) throws -> AgentProvider {
-        for provider in [AgentProvider.claude, .codex, .local] {
+        for provider in AgentProvider.allCases {
             if try persistence.agentSession(chatID: turn.chatID, provider: provider)?.id == turn.sessionID { return provider }
         }
         throw AgentSessionManagerError.missingSession
@@ -1113,7 +1113,9 @@ extension AgentSessionManager {
     /// committing mappings, so a failed CLI never leaves half a discovery.
     public func discoverNativeSessions(provider: AgentProvider, profile: String = "default") async throws -> [UUID] {
         guard !closing else { throw AgentSessionManagerError.shuttingDown }
-        guard provider != .local, let store = persistence as? any AgentNativeSessionPersistence else { throw AgentFailure.unsupported }
+        guard provider.supportsNativeHistory, let store = persistence as? any AgentNativeSessionPersistence else {
+            throw AgentFailure.unsupported
+        }
         let reader = try scopedBackend(.init(provider: provider, profile: profile))
         var sessions: [AgentSessionSummary] = [], cursor: String?, cursors = Set<String>()
         repeat {
@@ -1172,7 +1174,7 @@ extension AgentSessionManager {
     private func refreshNativeHistory(chatID: UUID, store: any AgentHistoryPersistence, token: UUID) async throws {
         let previous = try persistence.agentEntries(chatID: chatID)
         var observations: [(AgentChatSession, [AgentTranscriptEntry])] = []
-        for session in try persistence.agentSessions(chatID: chatID) where session.provider != .local && session.sessionID != nil {
+        for session in try persistence.agentSessions(chatID: chatID) where session.provider.supportsNativeHistory && session.sessionID != nil {
             let reader = try scopedBackend(session)
             // A complete second observation detects changes after the final
             // page, including single-page reads. This is no native-client lock.
@@ -1205,7 +1207,7 @@ extension AgentSessionManager {
     /// Kept for callers that need a read-only preview rather than publication.
     public func nativeHistoryPreview(chatID: UUID, provider: AgentProvider) async throws -> [AgentTranscriptEntry] {
         guard !closing else { throw AgentSessionManagerError.shuttingDown }
-        guard provider != .local else { throw AgentFailure.unsupported }
+        guard provider.supportsNativeHistory else { throw AgentFailure.unsupported }
         guard let session = try persistence.agentSession(chatID: chatID, provider: provider), session.sessionID != nil else { return [] }
         return try await readNativeHistory(session: session, reader: scopedBackend(session))
     }

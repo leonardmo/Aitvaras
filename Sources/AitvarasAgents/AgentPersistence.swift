@@ -206,7 +206,7 @@ extension AgentSessionPersistence {
     public func bindAutomaticInput(id: UUID, messageID: String?, turnID: String?) throws { throw AgentFailure.unsupported }
 
     public func agentSessions(chatID: UUID) throws -> [AgentChatSession] {
-        try [AgentProvider.claude, .codex, .local].compactMap { try agentSession(chatID: chatID, provider: $0) }
+        try AgentProvider.allCases.compactMap { try agentSession(chatID: chatID, provider: $0) }
     }
     public func orderAgentEntries(chatID: UUID, ids: [UUID]) throws { throw AgentFailure.unsupported }
     public func agentChatPermissions(chatID: UUID) throws -> AgentChatPermissions? { nil }

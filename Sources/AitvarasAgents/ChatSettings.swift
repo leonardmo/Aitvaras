@@ -22,7 +22,7 @@ public enum ChatSettings {
                                    statuses: [AgentProvider: AgentStatus]) -> AgentProvider {
         if let lastUsed { return lastUsed }
         if localAvailable { return .local }
-        return [AgentProvider.claude, .codex].first {
+        return [AgentProvider.claude, .codex, .copilot].first {
             statuses[$0]?.installed == true && statuses[$0]?.authentication == .subscription
         } ?? .local
     }
@@ -31,7 +31,7 @@ public enum ChatSettings {
         var result = session
         result.model = model.id
         if !model.efforts.contains(result.effort ?? "") { result.effort = nil }
-        if session.provider == .local { result.effort = nil }
+        if session.provider.usesSingleProfile { result.effort = nil }
         return result
     }
 

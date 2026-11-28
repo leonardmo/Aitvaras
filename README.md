@@ -14,6 +14,11 @@ the Mac before it is enabled. Mail stays in Mail.app, notes stay on disk,
 facts stay in a local SQLite file, and prompts/responses are not copied into
 the local cloud-usage ledger.
 
+Unified Chat can also use GitHub Copilot through its official CLI. Add GitHub
+Copilot in Chat provider settings, then install the CLI and sign in with your
+GitHub account. The integration supports streaming text chat and automatic
+model selection. [Install GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli)
+
 [Architecture](docs/ARCHITECTURE.md) ·
 [Roadmap](docs/ROADMAP.md) · [Docs](docs/README.md) ·
 [Contributing](CONTRIBUTING.md)

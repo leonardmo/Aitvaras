@@ -22,7 +22,7 @@ struct AgentSetupSection: View {
             let chat = model.chatModel
             let preferred = chat.map { [$0.choice, $0.effectiveChoice(.claude), $0.effectiveChoice(.codex)] } ?? []
             let value = AgentSetupModel(coordinator: coordinator, projectID: projectID, directory: directory,
-                accountChoices: chat?.allChoices ?? [], preferred: preferred)
+                accountChoices: chat?.allChoices.filter { $0.provider != .copilot } ?? [], preferred: preferred)
             value.didChange = { [weak model] in model?.chatModel?.invalidateCommandCatalog() }
             setup = value
             await value.load()

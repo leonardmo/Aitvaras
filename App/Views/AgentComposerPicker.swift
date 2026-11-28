@@ -99,7 +99,7 @@ struct AgentComposerPicker: View {
     private var modelChoices: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Model", systemImage: "cube").font(.subheadline.weight(.semibold))
-            if chat.models.isEmpty {
+            if chat.provider == .copilot || chat.models.isEmpty {
                 Text(chat.modelTitle).font(.caption).foregroundStyle(.secondary)
             } else {
                 ScrollView {
@@ -150,6 +150,7 @@ struct AgentComposerPicker: View {
         switch provider {
         case .claude: "sparkle"
         case .codex: "chevron.left.forwardslash.chevron.right"
+        case .copilot: "chevron.left.forwardslash.chevron.right"
         case .local: "desktopcomputer"
         }
     }

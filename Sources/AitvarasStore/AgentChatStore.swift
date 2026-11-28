@@ -35,7 +35,7 @@ public struct AgentChatStore: Sendable {
     }
 
     public func saveSession(_ value: AgentChatSession) throws {
-        guard (value.provider != .local || value.providerProfile == "default"),
+        guard (!value.provider.usesSingleProfile || value.providerProfile == "default"),
               value.providerProfile == "default" || UUID(uuidString: value.providerProfile) != nil,
               value.providerProfile == "default" || value.sessionID == nil || value.sessionID?.profile == value.providerProfile,
               value.cwd.hasPrefix("/"), !value.cwd.contains("\0"), !value.model.isEmpty,

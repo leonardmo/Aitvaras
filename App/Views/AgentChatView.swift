@@ -252,6 +252,8 @@ struct AgentChatView: View {
                                 ProgressView().controlSize(.mini)
                                 Button("Cancel") { chat.cancelSignIn() }
                                     .accessibilityIdentifier("chat.signin.cancel")
+                            } else if copilotSetupMessage != nil {
+                                Button("Provider Settings") { SettingsNavigation.open(.page(.providers)) }
                             } else if let provider = chat.composerAuthProvider {
                                 Button { chat.signIn(provider) } label: {
                                     Text("Sign in")
@@ -331,8 +333,17 @@ struct AgentChatView: View {
     private var composerMessage: String? {
         let stop = chat.state?.currentStoppedTurn
         let deliveredStop = stop?.choice == chat.choice && stop?.delivery != .prepared
-        if let provider = chat.selectedSignInProvider, !deliveredStop { return "Sign in to \(provider.rawValue.capitalized)" }
-        return chat.error ?? workspaceError ?? outcomeError ?? chat.state?.mcpSetup?.notice
+        if let provider = chat.selectedSignInProvider, !deliveredStop { return "Sign in to \(provider.displayName)" }
+        return copilotSetupMessage ?? chat.error ?? workspaceError ?? outcomeError ?? chat.state?.mcpSetup?.notice
+    }
+    private var copilotSetupMessage: String? {
+        guard chat.provider == .copilot, let status = chat.profileStatuses[chat.choice] else { return nil }
+        if !status.installed { return "Install the GitHub Copilot CLI to use this provider." }
+        switch status.authentication {
+        case .unsupported: return "Update the GitHub Copilot CLI to use this provider."
+        case .unavailable: return "GitHub Copilot is unavailable. Check again in Provider Settings."
+        default: return nil
+        }
     }
     private var outcomeError: String? {
         if chat.state?.showsComposerFailure == true, case .failed(let failure) = chat.state?.outcome {
@@ -533,6 +544,7 @@ struct AgentProviderSettingsView: View {
     @State private var addingProvider = false
     @State private var editingProfile: AgentProviderProfile?
     @State private var removingProfile: AgentProviderProfile?
+    @State private var checkingCopilot = false
 
     var body: some View {
         Form {
@@ -564,13 +576,14 @@ struct AgentProviderSettingsView: View {
 
     private func providerRow(_ profile: AgentProviderProfile) -> some View {
         let choice = profile.choice
+        let status = chat.profileStatuses[choice]
         return HStack(spacing: 10) {
             Image(systemName: profile.kind.configurationIcon)
-                .foregroundStyle(profile.kind == .claude ? Color.orange : profile.kind == .codex ? Color.blue : Color.green)
+                .foregroundStyle(profile.kind.configurationTint)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 3) {
                 Text(profile.name)
-                Text("\(profile.kind.configurationTitle) · \(chat.statusLabel(choice))")
+                Text("\(profile.kind.displayName) · \(chat.statusLabel(choice))")
                     .font(.caption).foregroundStyle(.secondary)
                 if profile.kind == .local {
                     Text(chat.localProviderDetail).font(.caption).foregroundStyle(.secondary)
@@ -583,8 +596,23 @@ struct AgentProviderSettingsView: View {
             if chat.signingInChoice == choice {
                 ProgressView().controlSize(.small)
                 Button("Cancel") { chat.cancelSignIn() }
-            } else if profile.kind != .local, chat.profileStatuses[choice]?.authentication != .subscription,
-                      chat.profileStatuses[choice]?.installed == true {
+            } else if profile.kind == .copilot,
+                      status?.installed != true || status?.authentication == .unsupported || status?.authentication == .unavailable {
+                if status?.authentication != .unavailable {
+                    Link(status?.authentication == .unsupported ? "Update CLI" : "Install CLI", destination: copilotCLISetupURL)
+                        .accessibilityIdentifier("chat.settings.installCopilot")
+                }
+                Button("Check again") {
+                    checkingCopilot = true
+                    Task {
+                        defer { checkingCopilot = false }
+                        await chat.refreshProfileStatus(choice)
+                    }
+                }
+                .disabled(checkingCopilot)
+                .accessibilityIdentifier("chat.settings.checkCopilot")
+            } else if profile.kind != .local, status?.installed == true,
+                      profile.kind == .copilot ? status?.authentication == .signedOut : status?.authentication != .subscription {
                 Button("Sign in") { chat.signIn(choice) }
                     .disabled(chat.signingIn != nil)
                     .accessibilityIdentifier("chat.settings.signIn.\(choice.id)")
@@ -609,20 +637,28 @@ struct AgentProviderSettingsView: View {
 }
 
 private extension AgentProvider {
-    var configurationTitle: String {
-        switch self { case .claude: "Claude"; case .codex: "Codex"; case .local: "Local" }
-    }
     var configurationIcon: String {
         switch self {
         case .claude: "sparkle"
         case .codex: "chevron.left.forwardslash.chevron.right"
+        case .copilot: "chevron.left.forwardslash.chevron.right"
         case .local: "desktopcomputer"
+        }
+    }
+    var configurationTint: Color {
+        switch self {
+        case .claude: .orange
+        case .codex: .blue
+        case .copilot: .purple
+        case .local: .green
         }
     }
     var configurationEfforts: [String] {
         self == .codex ? ["minimal", "low", "medium", "high", "xhigh"] : ["low", "medium", "high", "max"]
     }
 }
+
+private let copilotCLISetupURL = URL(string: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli")!
 
 private struct AddProviderSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -634,11 +670,14 @@ private struct AddProviderSheet: View {
     @State private var usesCLIHome = false
 
     private var canUseCLIHome: Bool {
-        kind != .local && !chat.allChoices.contains(.init(provider: kind))
+        !kind.usesSingleProfile && !chat.allChoices.contains(.init(provider: kind))
+    }
+    private func alreadyConfigured(_ provider: AgentProvider) -> Bool {
+        provider.usesSingleProfile && chat.allChoices.contains(.init(provider: provider))
     }
     private var suggestedName: String {
         let used = Set(chat.providerProfiles.filter { $0.kind == kind }.map(\.name))
-        let title = kind.configurationTitle
+        let title = kind.displayName
         if !used.contains(title) { return title }
         var number = 2
         while used.contains("\(title) \(number)") { number += 1 }
@@ -652,16 +691,21 @@ private struct AddProviderSheet: View {
     var body: some View {
         Form {
             Picker("Provider", selection: $kind) {
-                ForEach([AgentProvider.claude, .codex, .local], id: \.self) { value in
-                    Label(value.configurationTitle, systemImage: value.configurationIcon).tag(value)
-                        .disabled(value == .local && chat.allChoices.contains(.init(provider: .local)))
+                ForEach(AgentProvider.allCases, id: \.self) { value in
+                    Label(value.displayName, systemImage: value.configurationIcon).tag(value)
+                        .disabled(alreadyConfigured(value))
                 }
             }
             .accessibilityIdentifier("chat.settings.providerKind")
             TextField("Name", text: $name, prompt: Text(suggestedName))
                 .accessibilityIdentifier("chat.settings.providerName")
-            TextField("Default model", text: $model, prompt: Text("Provider default"))
-            if kind != .local {
+            if kind == .copilot {
+                LabeledContent("Model", value: "Auto")
+                Link("GitHub Copilot CLI setup", destination: copilotCLISetupURL)
+            } else {
+                TextField("Default model", text: $model, prompt: Text("Provider default"))
+            }
+            if !kind.usesSingleProfile {
                 Picker("Default effort", selection: $effort) {
                     ForEach(kind.configurationEfforts, id: \.self) { Text($0.capitalized).tag($0) }
                 }
@@ -670,7 +714,7 @@ private struct AddProviderSheet: View {
                         .accessibilityIdentifier("chat.settings.useDefaultCLI")
                         .help("Share the sign-in and history of the default CLI home. Leave this off for a separate account.")
                 }
-            } else {
+            } else if kind == .local {
                 Text("Uses the local models available on this Mac, including Ollama.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -682,11 +726,11 @@ private struct AddProviderSheet: View {
                     let modelID = model.trimmingCharacters(in: .whitespacesAndNewlines)
                     if chat.addProvider(kind, name: chosenName, useExistingCLI: canUseCLIHome && usesCLIHome,
                                         defaultModel: modelID.isEmpty ? nil : modelID,
-                                        defaultEffort: kind == .local ? nil : effort) { dismiss() }
+                                        defaultEffort: kind.usesSingleProfile ? nil : effort) { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("chat.settings.confirmAddProvider")
-                .disabled(chosenName.count > 80 || (kind == .local && chat.allChoices.contains(.init(provider: .local))))
+                .disabled(chosenName.count > 80 || alreadyConfigured(kind))
             }
         }
         .padding().frame(width: 420)
@@ -841,7 +885,7 @@ private struct AgentChatComposer: View {
             change: { chat.editDraft($0) }, measure: { contentHeight = $0 },
             onReturn: handleReturn, onPaste: pasteAttachments)
             .onChange(of: chat.draft) {
-                completion = chat.provider == .local ? nil : AgentComposerTrigger.detect(chat.draft)
+                completion = chat.provider.supportsAttachments ? AgentComposerTrigger.detect(chat.draft) : nil
                 showingCompletion = completion != nil
             }
             .popover(isPresented: $showingCompletion, arrowEdge: .top) {
@@ -872,7 +916,7 @@ private struct AgentChatComposer: View {
     }
 
     private func pasteAttachments(_ pasteboard: NSPasteboard) -> Bool {
-        guard canSend, chat.provider != .local else { return false }
+        guard canSend, chat.provider.supportsAttachments else { return false }
         let images = ComposerClipboardImage.read(from: pasteboard)
         if !images.isEmpty {
             prepareImages(images)
@@ -892,7 +936,9 @@ private struct AgentChatComposer: View {
                 attachButton
                 if chat.chatID == nil { projectControl(iconOnly: iconOnly) }
                 AgentComposerPicker(chat: chat, iconOnly: iconOnly).disabled(chat.editingQueuedMessage)
-                AgentComposerPermissionsControl(chat: chat, iconOnly: iconOnly)
+                if chat.provider != .copilot {
+                    AgentComposerPermissionsControl(chat: chat, iconOnly: iconOnly)
+                }
             }
             .offset(y: 4)
             Spacer(minLength: 4)
@@ -1047,7 +1093,7 @@ private struct AgentChatComposer: View {
                 .background(composerMessageColor.opacity(0.08), in: Circle())
         }
         .buttonStyle(.plain)
-        .disabled(!canSend || chat.provider == .local)
+        .disabled(!canSend || !chat.provider.supportsAttachments)
         .help("Attach files").accessibilityLabel("Attach files")
         .accessibilityIdentifier("chat.composer.attach")
     }
@@ -1055,7 +1101,7 @@ private struct AgentChatComposer: View {
         model.workspaceProjects.first { $0.id == chat.newProjectID }?.title ?? "Choose project"
     }
     private func receiveAttachments(_ providers: [NSItemProvider]) -> Bool {
-        guard canSend, chat.provider != .local else { return false }
+        guard canSend, chat.provider.supportsAttachments else { return false }
         let owner = chat.composerOwnerID
         let provider = chat.provider
         for item in providers {
@@ -1341,7 +1387,9 @@ private struct ProviderProfileEditor: View {
     var body: some View {
         Form {
             TextField("Name", text: $profile.name)
-            if models.isEmpty {
+            if profile.kind == .copilot {
+                LabeledContent("Model", value: "Auto")
+            } else if models.isEmpty {
                 TextField("Default model", text: $profile.defaultModel)
             } else {
                 Picker("Default model", selection: $profile.defaultModel) {
@@ -1353,7 +1401,7 @@ private struct ProviderProfileEditor: View {
                     ForEach(models, id: \.id) { Text($0.name).tag($0.id) }
                 }
             }
-            if profile.kind != .local {
+            if !profile.kind.usesSingleProfile {
                 Picker("Default effort", selection: $profile.defaultEffort) {
                     ForEach(profile.kind.configurationEfforts, id: \.self) { Text($0.capitalized).tag($0) }
                 }
@@ -1369,7 +1417,9 @@ private struct ProviderProfileEditor: View {
             }
         }
         .padding().frame(width: 420)
-        .task(id: profile.choice) { models = await chat.availableModels(for: profile.choice) }
+        .task(id: profile.choice) {
+            if profile.kind != .copilot { models = await chat.availableModels(for: profile.choice) }
+        }
     }
 }
 

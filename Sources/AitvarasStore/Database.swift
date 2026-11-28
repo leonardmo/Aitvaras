@@ -1434,6 +1434,20 @@ public final class AitvarasDatabase: Sendable {
                 }
             }
         }
+        m.registerMigration("v56-copilot-provider-profile") { db in
+            try db.execute(sql: """
+                ALTER TABLE agentProviderProfile RENAME TO agentProviderProfile_legacy;
+                CREATE TABLE agentProviderProfile (
+                    id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK(kind IN ('claude', 'codex', 'copilot', 'local')),
+                    badge TEXT NOT NULL, colour TEXT NOT NULL, defaultModel TEXT NOT NULL,
+                    defaultEffort TEXT NOT NULL, configDirectory TEXT, sortOrder INTEGER NOT NULL,
+                    createdAt DATETIME NOT NULL, isDeleted BOOLEAN NOT NULL DEFAULT 0
+                );
+                INSERT INTO agentProviderProfile SELECT * FROM agentProviderProfile_legacy;
+                DROP TABLE agentProviderProfile_legacy;
+                """)
+        }
         return m
     }
 

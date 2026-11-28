@@ -97,16 +97,16 @@ import AitvarasStore
             if let appearance { window.appearance = appearance }
             window.setContentSize(size)
             if let chat = AppModel.shared.chatModel, let stores = AppModel.shared.stores {
-                let modelKeys: [(AgentProvider, String)] = [
+                let modelKeys: [(AgentProvider, String?)] = [
                     (.codex, "AITVARAS_SELF_DRIVE_CODEX_MODEL"), (.claude, "AITVARAS_SELF_DRIVE_CLAUDE_MODEL"),
-                    (.local, "AITVARAS_SELF_DRIVE_LOCAL_MODEL")
+                    (.local, "AITVARAS_SELF_DRIVE_LOCAL_MODEL"), (.copilot, nil)
                 ]
-                for (provider, key) in modelKeys where env[key]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                for (provider, key) in modelKeys where key.flatMap({ env[$0] })?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                     || env["AITVARAS_SELF_DRIVE_PROVIDER"] == provider.rawValue {
                     let choice = AgentProviderChoice(provider: provider)
                     if try stores.providerProfile(choice) == nil {
                         let root = AitvarasPaths.stateDirectory
-                        try stores.createProviderProfile(kind: provider, name: provider.rawValue.capitalized,
+                        try stores.createProviderProfile(kind: provider, name: provider.displayName,
                             stateDirectory: root, claudeDefaultDirectory: root, useExistingCLI: true)
                     }
                 }

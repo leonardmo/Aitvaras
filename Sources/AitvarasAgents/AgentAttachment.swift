@@ -59,7 +59,7 @@ extension AgentInput {
         try Task.checkCancellation()
         guard attachments.count <= AgentAttachment.maximumCount else { throw AgentAttachmentError.tooMany }
         guard attachments.reduce(0, { $0 + $1.data.count }) <= AgentAttachment.maximumBytes else { throw AgentAttachmentError.tooLarge }
-        if provider == .local, !attachments.isEmpty || command != nil { throw AgentFailure.unsupported }
+        if !provider.supportsAttachments, !attachments.isEmpty || command != nil { throw AgentFailure.unsupported }
         if provider == .codex, attachments.contains(where: { $0.kind == .pdf }) { throw AgentAttachmentError.unsupportedType }
         for attachment in attachments {
             let checked = try AgentAttachment(name: attachment.name, data: attachment.data)

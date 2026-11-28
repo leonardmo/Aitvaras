@@ -1,6 +1,13 @@
 import Foundation
 
-public enum AgentProvider: String, Codable, Sendable { case claude, codex, local }
+public enum AgentProvider: String, Codable, CaseIterable, Sendable {
+    case claude, codex, copilot, local
+
+    public var displayName: String { self == .copilot ? "GitHub Copilot" : rawValue.capitalized }
+    public var usesSingleProfile: Bool { self == .copilot || self == .local }
+    public var supportsAttachments: Bool { self == .claude || self == .codex }
+    public var supportsNativeHistory: Bool { self == .claude || self == .codex }
+}
 public enum AgentMode: String, Codable, Sendable { case ask, acceptEdits, plan, auto }
 public enum AgentCapability: String, Codable, Sendable {
     case thinking, tools, approvals, plans, questions, followups, history
@@ -125,6 +132,8 @@ public struct AgentPage<Element: Sendable>: Sendable {
 }
 
 public protocol AgentBackend: Actor {
+    /// The official CLI may open and own its browser sign-in directly.
+    nonisolated var opensSignInBrowser: Bool { get }
     /// Local authentication hint only; no prompt, browser or token refresh.
     func status() async throws -> AgentStatus
     /// Browser URLs are transient, never transcript or Activity content.
@@ -148,6 +157,7 @@ public protocol AgentBackend: Actor {
 }
 
 extension AgentBackend {
+    public nonisolated var opensSignInBrowser: Bool { false }
     public func rateLimits() async throws -> [AgentRateLimitWindow] { throw AgentFailure.unsupported }
     public func rateLimitUpdates() async throws -> AsyncStream<[AgentRateLimitWindow]> { throw AgentFailure.unsupported }
     public func nativeSessions(folder: URL?, cursor: String?, archived: Bool) async throws -> AgentPage<AgentSessionSummary> {

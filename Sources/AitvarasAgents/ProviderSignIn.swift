@@ -50,7 +50,7 @@ public actor ProviderSignIn {
                 try await backend.signIn { url in
                     if await urls.accept(url) { await onBrowserURL(url) }
                 }
-                guard await urls.hasValidURL else { throw ProviderSignInError.invalidURL }
+                if !backend.opensSignInBrowser, !(await urls.hasValidURL) { throw ProviderSignInError.invalidURL }
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
