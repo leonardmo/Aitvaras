@@ -271,6 +271,16 @@ extension Stores {
         try AgentTurnStore(db: db).prepare(turn, context: context)
     }
     public func agentTurn(id: UUID) throws -> AgentJournalTurn? { try AgentTurnStore(db: db).turn(id: id) }
+    /// Start and end of every root turn in the chat, keyed by its input ID,
+    /// for the "Worked for" label under each answer.
+    public func agentTurnTimes(chatID: UUID) throws -> [UUID: AgentTurnTime] {
+        try db.queue.read { db in
+            let turns = try AgentJournalTurn.filter(Column("chatID") == chatID).fetchAll(db)
+            return Dictionary(turns.filter { $0.parentInputID == nil }.map {
+                ($0.id, AgentTurnTime(startedAt: $0.startedAt, endedAt: $0.endedAt))
+            }, uniquingKeysWith: { first, _ in first })
+        }
+    }
     public func advanceAgentDelivery(id: UUID, to state: AgentDeliveryState) throws { try AgentTurnStore(db: db).advanceDelivery(id: id, to: state) }
     public func saveAgentPartial(id: UUID, text: String) throws { try AgentTurnStore(db: db).savePartial(id: id, text: text) }
     public func finishAgentTurn(id: UUID, state: AgentJournalState) throws { _ = try AgentTurnStore(db: db).finish(id: id, state: state) }

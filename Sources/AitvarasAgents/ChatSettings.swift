@@ -59,6 +59,20 @@ public enum ChatSettings {
     }
 }
 
+public struct AgentTurnTime: Sendable, Equatable {
+    public let startedAt: Date
+    public let endedAt: Date?
+    public init(startedAt: Date, endedAt: Date?) { self.startedAt = startedAt; self.endedAt = endedAt }
+
+    /// "4s", "1m 12s", "1h 3m".
+    public static func text(_ interval: TimeInterval) -> String {
+        let seconds = max(0, Int(interval.rounded(.down)))
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3_600 { return "\(seconds / 60)m \(seconds % 60)s" }
+        return "\(seconds / 3_600)h \((seconds % 3_600) / 60)m"
+    }
+}
+
 extension ChatSettings {
     static func compactTokenCount(_ value: Int) -> String {
         value >= 1_000 ? "\(value / 1_000)k" : "\(value)"

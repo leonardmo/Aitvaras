@@ -25,6 +25,7 @@ struct AgentChatView: View {
     @State private var transcriptHeight: CGFloat = 0
     @State private var sendScrollRequest: UUID?
     @State private var composerHeight: CGFloat = 0
+    @State private var turnTimes: [UUID: AgentTurnTime] = [:]
     @State private var findVisible = false
     @State private var findQuery = ""
     @State private var findIndex = 0
@@ -150,6 +151,21 @@ struct AgentChatView: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
+    /// The last row of each turn, mapped to the turn's root input ID.
+    static func turnEnds(_ rows: [AgentTranscriptRow], roots: Set<UUID>) -> [AgentTranscriptRow.ID: UUID] {
+        var ends: [AgentTranscriptRow.ID: UUID] = [:]
+        var root: UUID?, last: AgentTranscriptRow.ID?
+        for row in rows {
+            if case .entry(let entry) = row, roots.contains(entry.id) {
+                if let root, let last { ends[last] = root }
+                root = entry.id
+            }
+            last = row.id
+        }
+        if let root, let last { ends[last] = root }
+        return ends
+    }
+
     /// Earlier versions left by editing a sent message (#76), read-only.
     @ViewBuilder private var versionSwitcher: some View {
         let versions = (try? model.stores?.chatVersions(of: chatID)) ?? [chatID]
@@ -252,8 +268,10 @@ struct AgentChatView: View {
         let matches = findVisible ? ChatFind.matches(in: rows, query: findQuery, options: findOptions) : []
         let current = matches.isEmpty ? nil : matches[min(findIndex, matches.count - 1)]
         return ChatTranscriptScroll(sendRequest: sendScrollRequest, overlayBottom: composerHeight, scrollTarget: findTarget) {
+            let turnEnds = Self.turnEnds(rows, roots: Set(turnTimes.keys))
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 6) {
                     Group {
                     switch row {
                     case .entry(let entry):
@@ -269,6 +287,10 @@ struct AgentChatView: View {
                     .environment(\.chatFindHighlight, matches.isEmpty ? nil
                         : ChatFindHighlight(query: findQuery.trimmingCharacters(in: .whitespacesAndNewlines),
                                             current: current?.rowID == row.id, matchCase: findOptions.matchCase))
+                    if let root = turnEnds[row.id], let time = turnTimes[root] {
+                        TurnDurationLabel(time: time, running: isRunning && chat.state?.inputID == root)
+                    }
+                    }
                 }
                 if isRunning, case .entry(let last)? = rows.last,
                    ["user", "wakeup", "continued", "automaticContinuation"].contains(last.kind),
@@ -309,6 +331,9 @@ struct AgentChatView: View {
             .padding(.horizontal, 16).padding(.vertical, 20).frame(maxWidth: .infinity)
         }
         .id(chatID)
+        .task(id: "\(chatID).\(chat.state?.inputID?.uuidString ?? "").\(isRunning)") {
+            turnTimes = (try? model.stores?.agentTurnTimes(chatID: chatID)) ?? [:]
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if findVisible { findBar(matches: matches) }
@@ -589,6 +614,27 @@ struct AgentActivityDisclosure<Label: View>: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+    }
+}
+
+/// How long a turn took; ticks while it runs.
+private struct TurnDurationLabel: View {
+    let time: AgentTurnTime
+    let running: Bool
+    var body: some View {
+        Group {
+            if running {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Label("Working for \(AgentTurnTime.text(context.date.timeIntervalSince(time.startedAt)))", systemImage: "timer")
+                }
+            } else if let end = time.endedAt {
+                Label("Worked for \(AgentTurnTime.text(end.timeIntervalSince(time.startedAt)))", systemImage: "timer")
+                    .help("Started \(time.startedAt.formatted(date: .omitted, time: .standard)), finished \(end.formatted(date: .omitted, time: .standard))")
+            }
+        }
+        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        .labelStyle(.titleAndIcon)
+        .accessibilityIdentifier("chat.turn.duration")
     }
 }
 

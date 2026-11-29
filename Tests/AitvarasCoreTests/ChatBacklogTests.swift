@@ -120,3 +120,12 @@ import AitvarasStore
         #expect(try ClaudeProfileDirectory.syncSharedLinks(directory: account, defaultDirectory: main) == ["settings.json"])
     }
 }
+
+@Suite struct TurnDurationTests {
+    @Test func durationText() {
+        #expect(AgentTurnTime.text(4.9) == "4s")
+        #expect(AgentTurnTime.text(72) == "1m 12s")
+        #expect(AgentTurnTime.text(3_780) == "1h 3m")
+        #expect(AgentTurnTime.text(-3) == "0s")
+    }
+}
