@@ -51,6 +51,8 @@ struct AgentChatView: View {
                     if let project = currentProject, model.selectedWorkspaceChatID == chatID {
                         projectHeader(project)
                     }
+                    if findVisible { findBar(matches: currentFindMatches()) }
+                    versionSwitcher
                     GatewaySuggestionBar()
                 }
             }
@@ -190,7 +192,7 @@ struct AgentChatView: View {
         }
     }
 
-    /// ⌘F / ⌘G / ⇧⌘G, also in the companion panel where there's no toolbar.
+    /// ⌘F / ⌘G / ⇧⌘G in the companion panel; the main window uses Edit > Find in Chat.
     private func findShortcuts(matches: [ChatFind.Match]) -> some View {
         Group {
             Button("Find in chat") { findVisible = true; findFocused = true }
@@ -199,6 +201,11 @@ struct AgentChatView: View {
             Button("Find previous") { stepFind(-1, matches) }.keyboardShortcut("g", modifiers: [.command, .shift])
         }
         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    private func currentFindMatches() -> [ChatFind.Match] {
+        ChatFind.matches(in: AgentTranscriptRow.rows(chat.displayEntries.filter { !planCardShows($0) },
+            activeInputID: chat.state?.isRunning == true ? chat.state?.inputID : nil), query: findQuery, options: findOptions)
     }
 
     private func stepFind(_ step: Int, _ matches: [ChatFind.Match]) {
@@ -335,12 +342,18 @@ struct AgentChatView: View {
             turnTimes = (try? model.stores?.agentTurnTimes(chatID: chatID)) ?? [:]
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if findVisible { findBar(matches: matches) }
-                versionSwitcher
+            // The main window shows these in its header (body); the companion has none.
+            if compact {
+                VStack(spacing: 0) {
+                    if findVisible { findBar(matches: matches) }
+                    versionSwitcher
+                }
             }
         }
-        .background { findShortcuts(matches: matches) }
+        .background { if compact { findShortcuts(matches: matches) } }
+        .focusedSceneValue(\.chatFind, compact ? nil : ChatFindActions(
+            open: { findVisible = true; findFocused = true },
+            next: { stepFind(1, matches) }, previous: { stepFind(-1, matches) }))
         .onChange(of: chatID) { findVisible = false; findQuery = "" }
         .overlay(alignment: .bottom) {
             VStack(spacing: 6) {

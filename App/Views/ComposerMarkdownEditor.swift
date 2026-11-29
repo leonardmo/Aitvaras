@@ -139,6 +139,17 @@ final class ComposerSourceTextView: NSTextView, @preconcurrency NSLayoutManagerD
         return undo
     }()
     override var undoManager: UndoManager? { ownUndo }
+    // NSWindow's undo: uses the window's own manager, not the first
+    // responder's, so Edit > Undo has to land here to reach `ownUndo`.
+    @objc func undo(_ sender: Any?) { if ownUndo.canUndo { ownUndo.undo() } }
+    @objc func redo(_ sender: Any?) { if ownUndo.canRedo { ownUndo.redo() } }
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case Selector(("undo:")): return ownUndo.canUndo
+        case Selector(("redo:")): return ownUndo.canRedo
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
     var placeholder = "Message" { didSet { if oldValue != placeholder { needsDisplay = true } } }
 
     func configure() {
