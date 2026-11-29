@@ -72,10 +72,57 @@ public struct ClaudeNativeHistory: Sendable {
         }
         return files.sorted { $0.path < $1.path }
     }
+    /// Parsed files and their projection, keyed by path and checked against
+    /// size and modification time. A refresh pages through a session many
+    /// times; before this every page re-read and re-parsed the whole JSONL (#88).
+    private final class ParseCache: @unchecked Sendable {
+        struct Entry { let stamp: String; let session: Session; var projection: (events: [AgentEvent], completed: Set<String>)? }
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+        private var order: [String] = []
+        func get(_ path: String, stamp: String) -> Entry? {
+            lock.withLock { entries[path].flatMap { $0.stamp == stamp ? $0 : nil } }
+        }
+        func put(_ path: String, _ entry: Entry) {
+            lock.withLock {
+                if entries.updateValue(entry, forKey: path) == nil { order.append(path) }
+                while order.count > 8 { entries.removeValue(forKey: order.removeFirst()) }
+            }
+        }
+    }
+    private static let cache = ParseCache()
+
+    private static func stamp(_ file: URL) throws -> String {
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let inode = (attributes[.systemFileNumber] as? NSNumber)?.int64Value ?? 0
+        return "\(inode):\(size):\(modified)"
+    }
+
+    /// Size, modification time and inode of the session file, or nil if it's gone.
+    public func fingerprint(session: AgentSessionID) throws -> String? {
+        guard session.provider == .claude, session.profile == profile, session.host == "local",
+              UUID(uuidString: session.nativeID) != nil else { return nil }
+        let matches = try files().filter { $0.deletingPathExtension().lastPathComponent == session.nativeID }
+        guard matches.count == 1, let file = matches.first else { return nil }
+        return try "\(profile):\(file.path):" + Self.stamp(file)
+    }
+
     private func read(_ file: URL) throws -> Session {
         let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true else { throw AgentNativeHistoryError.malformedHistory }
         guard (info.fileSize ?? 0) <= 32 * 1024 * 1024 else { throw AgentNativeHistoryError.tooLarge }
+        let key = profile + "\u{0}" + file.path
+        let stamp = try Self.stamp(file)
+        if let hit = Self.cache.get(key, stamp: stamp) { return hit.session }
+        let session = try parse(file)
+        // A file that changed while being read isn't cached.
+        if try Self.stamp(file) == stamp { Self.cache.put(key, .init(stamp: stamp, session: session)) }
+        return session
+    }
+
+    private func parse(_ file: URL) throws -> Session {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: 32 * 1024 * 1024 + 1) ?? Data()
@@ -151,6 +198,24 @@ public struct ClaudeNativeHistory: Sendable {
             throw matches.isEmpty ? AgentNativeHistoryError.notFound : AgentNativeHistoryError.identityConflict
         }
         let value = try read(file)
+        let cacheKey = profile + "\u{0}" + file.path
+        let projected: (events: [AgentEvent], completed: Set<String>)
+        if let hit = Self.cache.get(cacheKey, stamp: try Self.stamp(file)), hit.session.snapshot == value.snapshot,
+           let projection = hit.projection {
+            projected = projection
+        } else {
+            projected = try project(value, session: session)
+            if var entry = Self.cache.get(cacheKey, stamp: try Self.stamp(file)), entry.session.snapshot == value.snapshot {
+                entry.projection = projected
+                Self.cache.put(cacheKey, entry)
+            }
+        }
+        let (events, completed) = projected
+        let page = try NativeHistoryPagination.page(events, cursor: cursor, key: "claude-read:\(profile):\(session.nativeID)", snapshot: value.snapshot)
+        return .init(items: page.items, nextCursor: page.nextCursor, completedItemIDs: completed)
+    }
+
+    private func project(_ value: Session, session: AgentSessionID) throws -> (events: [AgentEvent], completed: Set<String>) {
         let runID = UUID()
         // JSONL retains abandoned branches. Follow the last conversational leaf
         // through parentUuid, including tool-only records, before projecting text.
@@ -229,7 +294,6 @@ public struct ClaudeNativeHistory: Sendable {
             }
             events.append(.init(scope: .init(runID: runID, session: session, itemID: id), kind: .message(id: id, role: role, text: role == "user" ? ClaudeCommandText.display(text) : text)))
         }
-        let page = try NativeHistoryPagination.page(events, cursor: cursor, key: "claude-read:\(profile):\(session.nativeID)", snapshot: value.snapshot)
-        return .init(items: page.items, nextCursor: page.nextCursor, completedItemIDs: completed)
+        return (events, completed)
     }
 }

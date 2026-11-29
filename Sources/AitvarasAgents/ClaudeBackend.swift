@@ -252,4 +252,7 @@ public actor ClaudeBackend: AgentBackend {
     public func readHistory(session: AgentSessionID, cursor: String?) throws -> AgentPage<AgentEvent> {
         try historyReader.history(session: session, cursor: cursor)
     }
+    public func historyFingerprint(session: AgentSessionID) throws -> String? {
+        try historyReader.fingerprint(session: session)
+    }
 }

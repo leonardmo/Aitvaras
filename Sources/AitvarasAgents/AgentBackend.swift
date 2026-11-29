@@ -98,6 +98,17 @@ public struct AgentInput: Sendable, Equatable {
         self.id = id; self.text = text; self.attachments = attachments
         self.mentions = mentions; self.command = command; self.automaticIntentID = automaticIntentID
     }
+
+    /// A CLI only runs a slash command when the input *starts* with it, so a
+    /// command must never get a handover prefix (#86). Paths like `/tmp/x`
+    /// and `//` aren't commands.
+    public var isSlashCommand: Bool {
+        if command != nil { return true }
+        let trimmed = text.drop { $0.isWhitespace }
+        guard trimmed.first == "/" else { return false }
+        let name = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        return !name.isEmpty && name.allSatisfy { $0.isLetter || $0.isNumber || ":-_".contains($0) }
+    }
 }
 
 public struct AgentSessionSummary: Sendable, Equatable {
@@ -145,9 +156,14 @@ public protocol AgentBackend: Actor {
     /// nil folder lists the native store; Claude has no archive flag.
     func nativeSessions(folder: URL?, cursor: String?, archived: Bool) async throws -> AgentPage<AgentSessionSummary>
     func readHistory(session: AgentSessionID, cursor: String?) async throws -> AgentPage<AgentEvent>
+    /// A cheap identity of the native history (size, modification time), or nil
+    /// when the provider can't tell. Equal values mean an unchanged history, so
+    /// Send can skip re-reading it (#88).
+    func historyFingerprint(session: AgentSessionID) async throws -> String?
 }
 
 extension AgentBackend {
+    public func historyFingerprint(session: AgentSessionID) async throws -> String? { nil }
     public func rateLimits() async throws -> [AgentRateLimitWindow] { throw AgentFailure.unsupported }
     public func rateLimitUpdates() async throws -> AsyncStream<[AgentRateLimitWindow]> { throw AgentFailure.unsupported }
     public func nativeSessions(folder: URL?, cursor: String?, archived: Bool) async throws -> AgentPage<AgentSessionSummary> {

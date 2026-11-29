@@ -25,6 +25,7 @@ import UniformTypeIdentifiers
     /// Heights measured off-screen for widths other than the live one, so
     /// SwiftUI's repeated proposals are answered without relayout.
     private var measuredHeights: [CGFloat: CGFloat] = [:]
+    private var resizedDuringLiveResize = false
 
     /// `NSTextView(frame:textContainer: nil)` creates no text system at all,
     /// so build a TextKit 1 stack here. The view must own the storage: layout
@@ -127,6 +128,17 @@ import UniformTypeIdentifiers
             return NSSize(width: width, height: max(20, ceil(layout.usedRect(for: container).maxY)))
         }
         if let height = measuredHeights[width] { return NSSize(width: width, height: height) }
+        // During a live resize every step is a new width. A scratch layout per
+        // message per step made resizing long chats sluggish (#88): estimate
+        // from the current layout and measure exactly once the resize ends.
+        if inLiveResize || window?.inLiveResize == true {
+            layout.ensureLayout(for: container)
+            let current = max(20, ceil(layout.usedRect(for: container).maxY))
+            let estimate = viewportWidth > 0 ? ceil(current * max(0.5, min(2, viewportWidth / width))) : current
+            resizedDuringLiveResize = true
+            return NSSize(width: width, height: estimate)
+        }
+        if measuredHeights.count > 24 { measuredHeights.removeAll() }
         let scratchStorage = NSTextStorage(attributedString: storage)
         let scratchLayout = NSLayoutManager()
         scratchStorage.addLayoutManager(scratchLayout)
@@ -140,6 +152,14 @@ import UniformTypeIdentifiers
         for (table, value, type) in tables { table.setValue(value, type: type, for: .width) }
         measuredHeights[width] = height
         return NSSize(width: width, height: height)
+    }
+
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        guard resizedDuringLiveResize else { return }
+        resizedDuringLiveResize = false
+        invalidateIntrinsicContentSize()
+        superview?.needsLayout = true
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
