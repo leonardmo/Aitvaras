@@ -90,7 +90,7 @@ struct WorkspaceRailView: View {
     private func projectGroup(_ project: WorkspaceProject) -> some View {
         let all = model.workspaceSidebarChats.filter { $0.projectID == project.id }
         let statuses = Dictionary(uniqueKeysWithValues: all.map { ($0.id, model.chatModel?.sidebarStatus($0.id) ?? .idle) })
-        let selectedID = model.selectedWorkspaceChatID
+        let selectedID = model.sidebarSelectedChatID
         let visible = ProjectChatVisibility.visible(all, statuses: statuses, selectedID: selectedID,
                                                      expanded: expandedProjects.contains(project.id))
         let active = ProjectChatVisibility.active(all, selectedID: selectedID)
@@ -214,7 +214,7 @@ struct WorkspaceRailView: View {
     }
 
     private func chatRow(_ chat: WorkspaceChat) -> some View {
-        SidebarChatRow(chat: chat, selected: model.selectedWorkspaceChatID == chat.id,
+        SidebarChatRow(chat: chat, selected: model.sidebarSelectedChatID == chat.id,
                        status: model.chatModel?.sidebarStatus(chat.id) ?? .idle,
                        unseen: model.chatModel?.unseenChats.contains(chat.id) == true, open: { model.openWorkspaceChat(chat.id) })
         .contextMenu {

@@ -71,7 +71,10 @@ extension AppModel {
             let replaced = try stores.replacedChatIDs()
             workspaceSidebarChats = try projects.filter(\.isVisible).flatMap {
                 try stores.workspaceChats(projectID: $0.id, includeArchived: true)
-            }.filter { !replaced.contains($0.id) || $0.id == selectedWorkspaceChatID }
+            }.filter { !replaced.contains($0.id) }
+            sidebarSelectedChatID = try selectedWorkspaceChatID.map {
+                replaced.contains($0) ? try stores.chatVersions(of: $0).last ?? $0 : $0
+            }
             defaultChatProjectID = try stores.defaultChatProjectID()
             if let chatModel, chatModel.chatID == nil, let chosen = chatModel.newProjectID,
                !projects.contains(where: { $0.id == chosen && $0.isVisible }) {

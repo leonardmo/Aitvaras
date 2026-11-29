@@ -307,6 +307,8 @@ struct ChatFindActions {
     let open: () -> Void
     let next: () -> Void
     let previous: () -> Void
+    /// Edit > Edit Last Message (#76): nil while no sent message can be edited.
+    var editLast: (() -> Void)?
 }
 
 extension FocusedValues {
@@ -324,6 +326,8 @@ struct ChatFindCommands: Commands {
                 .keyboardShortcut("g", modifiers: .command).disabled(find == nil)
             Button("Find Previous") { find?.previous() }
                 .keyboardShortcut("g", modifiers: [.command, .shift]).disabled(find == nil)
+            Button("Edit Last Message") { find?.editLast?() }
+                .keyboardShortcut("e", modifiers: [.command, .shift]).disabled(find?.editLast == nil)
         }
     }
 }

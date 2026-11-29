@@ -359,7 +359,8 @@ struct AgentChatView: View {
         .background { if compact { findShortcuts(matches: matches) } }
         .focusedSceneValue(\.chatFind, compact ? nil : ChatFindActions(
             open: { findVisible = true; findFocused = true },
-            next: { stepFind(1, matches) }, previous: { stepFind(-1, matches) }))
+            next: { stepFind(1, matches) }, previous: { stepFind(-1, matches) },
+            editLast: lastEditableMessage.map { entry in { chat.beginMessageEdit(entry); composerFocusRequest = UUID() } }))
         .onChange(of: chatID) { findVisible = false; findQuery = "" }
         .overlay(alignment: .bottom) {
             VStack(spacing: 6) {
@@ -445,18 +446,21 @@ struct AgentChatView: View {
         }
         .task(id: "\(chatID).\(chat.choice.id).\(chat.signingIn == nil)") { await chat.loadModels() }
     }
+    /// Edit in place (#76): Claude forks natively, Codex starts a fresh thread
+    /// caught up from the kept messages. Local has no native session to cut.
+    private func canEditSent(_ entry: AgentTranscriptEntry) -> Bool {
+        entry.provider != .local && entry.kind == "user" && entry.sessionID != nil && chat.chatID != nil
+            && !chat.isBusy && !chat.gitBusy && !chat.conversationBusy && !chat.editingQueuedMessage && !chat.editingSentMessage
+    }
+    private var lastEditableMessage: AgentTranscriptEntry? {
+        chat.displayEntries.last { $0.kind == "user" && !$0.displayText.hasPrefix("/") }.flatMap { canEditSent($0) ? $0 : nil }
+    }
     private func transcriptRow(_ entry: AgentTranscriptEntry, streaming: Bool,
                                commandFeatured: Bool = false, commandAwaitingApproval: Bool = false) -> some View {
         let fork: (() -> Void)?
         if entry.provider == .claude, entry.kind == "assistant" { fork = { _ = Task { await chat.fork(entry) } } }
         else { fork = nil }
-        let edit: (() -> Void)?
-        // Edit in place (#76): Claude forks natively, Codex starts a fresh thread
-        // caught up from the kept messages. Local has no native session to cut.
-        if entry.provider != .local, entry.kind == "user", entry.sessionID != nil, chat.chatID != nil,
-           !chat.isBusy, !chat.gitBusy, !chat.conversationBusy, !chat.editingQueuedMessage, !chat.editingSentMessage {
-            edit = { chat.beginMessageEdit(entry); composerFocusRequest = UUID() }
-        } else { edit = nil }
+        let edit: (() -> Void)? = canEditSent(entry) ? { chat.beginMessageEdit(entry); composerFocusRequest = UUID() } : nil
         return AgentTranscriptView(entry: entry, streaming: streaming, commandFeatured: commandFeatured,
             commandAwaitingApproval: commandAwaitingApproval, quote: { chat.replyWithQuote(entry, selection: $0); composerFocusRequest = UUID() },
             fork: fork, forkEnabled: !chat.isBusy && !chat.gitBusy && !chat.conversationBusy && entry.sessionID != nil && entry.nativeMessageID.flatMap(UUID.init(uuidString:)) != nil,

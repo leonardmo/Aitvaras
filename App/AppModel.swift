@@ -145,6 +145,8 @@ final class AppModel {
     var workspaceProjects: [WorkspaceProject] = []
     var workspaceChats: [WorkspaceChat] = []
     var workspaceSidebarChats: [WorkspaceChat] = []
+    /// The sidebar row to highlight: the current version while an earlier one is open (#76).
+    var sidebarSelectedChatID: UUID?
     var unassignedChatConversations: [Conversation] = []
     var showingEarlierChat = false
     var defaultChatProjectID: UUID?
