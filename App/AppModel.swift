@@ -494,11 +494,14 @@ final class AppModel {
             overrides: claudeOverrides, mcpPolicy: mcpPolicy, gateway: gatewayChatLaunch)
         let codex = CodexBackend(executable: AgentProviderLaunchPolicy.executable(.codex,
             environment: inherited, isolated: isolated), environment: environment, gateway: gatewayChatLaunch)
+        let copilot = CopilotBackend(executable: AgentProviderLaunchPolicy.executable(.copilot,
+            environment: inherited, isolated: isolated), environment: environment,
+            configurationDirectory: AitvarasPaths.stateDirectory.appendingPathComponent("Providers/copilot", isDirectory: true))
         let local = LocalChatBackendFactory.make(environment: environment, mcpPolicy: mcpPolicy) { [weak self] configuration, input in
             guard let self else { throw AgentFailure.offline }
             return try await self.localAgentReply(agentLoop: agentLoop, configuration: configuration, input: input)
         }
-        let backends: [AgentProvider: any AgentBackend] = [.claude: claude, .codex: codex, .local: local]
+        let backends: [AgentProvider: any AgentBackend] = [.claude: claude, .codex: codex, .copilot: copilot, .local: local]
         let demo = CommandLine.arguments.contains("--seed-demo-state")
         let available = backends.filter {
             if demo { return $0.key == .local }
@@ -518,7 +521,7 @@ final class AppModel {
                 return CodexBackend(executable: AgentProviderLaunchPolicy.executable(.codex,
                     environment: inherited, isolated: isolated), environment: environment, profile: choice.profile,
                     overrides: ["CODEX_HOME": directory], gateway: gateway)
-            case .local:
+            case .copilot, .local:
                 return fallback
             }
         }

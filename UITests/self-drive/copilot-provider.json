@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {"action": "press", "identifier": "gearshape"},
+    {"action": "press", "identifier": "settings.providers", "delay": 0.3},
+    {"action": "waitFor", "text": "GitHub Copilot · Not installed", "within": "chat.settings.copilot"},
+    {"action": "waitFor", "identifier": "chat.settings.installCopilot"},
+    {"action": "press", "identifier": "chat.settings.checkCopilot"},
+    {"action": "waitFor", "identifier": "chat.settings.signIn.copilot", "absent": true}
+  ]
+}

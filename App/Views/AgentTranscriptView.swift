@@ -241,7 +241,7 @@ struct AgentTranscriptView: View {
     }
     private var payload: JSONValue? { entry.payloadJSON.flatMap(JSONValue.parse) }
     private var title: String {
-        if entry.kind == "handover" { return "Context sent to \(entry.provider.rawValue.capitalized)" }
+        if entry.kind == "handover" { return "Context sent to \(entry.provider.displayName)" }
         if entry.kind == "tool", entry.text.isEmpty, let hook = payload?["hooks"]?.arrayValue?.first {
             return hook["name"]?.stringValue ?? "Hook"
         }

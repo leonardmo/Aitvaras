@@ -3,7 +3,7 @@ import Foundation
 /// Correlates only client requests. Server requests remain owned by a run and
 /// must be answered explicitly. No raw provider error text escapes this layer.
 actor AgentWire {
-    enum Format: Sendable { case claude, codex }
+    enum Format: Sendable { case claude, codex, acp }
     typealias CancelApprovals = @Sendable () async -> Void
     typealias RegisterProcess = @Sendable (pid_t) async throws -> CancelApprovals
     private let process: StreamingProcess
@@ -40,10 +40,13 @@ actor AgentWire {
             }
         }
         self.receive = receive; self.disconnected = disconnected
-        reader = Task { [weak self, process] in
+        reader = Task { [weak self, process, format] in
             do {
                 for try await line in process.lines {
                     guard let value = JSONValue.parse(line), case .object = value else {
+                        throw AgentFailure.invalidRequest
+                    }
+                    if format == .acp, value["jsonrpc"]?.stringValue != "2.0" {
                         throw AgentFailure.invalidRequest
                     }
                     // Decode IDs separately: JSONValue deliberately uses Double,
@@ -85,7 +88,9 @@ actor AgentWire {
             var request = parameters.objectValue ?? [:]; request["subtype"] = .string(method)
             frame = .object(["type": .string("control_request"), "request_id": id.json, "request": .object(request)])
         } else {
-            frame = .object(["id": id.json, "method": .string(method), "params": parameters])
+            var envelope: [String: JSONValue] = ["id": id.json, "method": .string(method), "params": parameters]
+            if format == .acp { envelope["jsonrpc"] = .string("2.0") }
+            frame = .object(envelope)
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -115,6 +120,9 @@ actor AgentWire {
             if response["error"] != nil || response["subtype"]?.stringValue == "error" {
                 let quota = format == .codex ? AgentUsageLimit.codex(response["error"] ?? .null) : nil
                 if let quota { continuation.resume(throwing: AgentUsageLimitRejection(evidence: quota)) }
+                else if format == .acp, response["error"]?["code"]?.int == -32000 {
+                    continuation.resume(throwing: AgentFailure.authRequired)
+                }
                 else { continuation.resume(throwing: AgentFailure.unknown) }
             } else {
                 continuation.resume(returning: response[format == .claude ? "response" : "result"] ?? .null)
@@ -196,7 +204,8 @@ extension AgentWire {
         if let failure { throw failure.failure }
         let body = error ? "\"error\":{\"code\":-32601,\"message\":\"Unsupported request\"}"
             : "\"result\":\((result ?? .null).jsonString)"
-        do { try await process.write(line: "{\"id\":\(id.encoded),\(body)}") }
+        let version = format == .acp ? "\"jsonrpc\":\"2.0\"," : ""
+        do { try await process.write(line: "{\(version)\"id\":\(id.encoded),\(body)}") }
         catch {
             let report = AgentFailureDiagnostics.capture(error, mappedTo: .crashed(exitCode: nil))
             await fail(report); throw report.failure
