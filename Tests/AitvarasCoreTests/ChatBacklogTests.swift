@@ -101,6 +101,19 @@ import AitvarasStore
         #expect(try await backend.providerServerDefinition(name: "local-only", directory: nil) == nil)
     }
 
+    @Test func claudeLocalScopeIsFoundThroughASymlinkedProjectPath() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("claude-json-\(UUID())")
+        let real = root.appendingPathComponent("real"), linked = root.appendingPathComponent("linked")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: real)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = try #require(realpath(real.path, nil).map { p in defer { free(p) }; return String(cString: p) })
+        try #"{"projects":{"\#(key)":{"mcpServers":{"local-only":{"command":"local-cmd"}}}}}"#
+            .write(to: root.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+        let backend = ClaudeBackend(environment: ["HOME": root.path, "PATH": ""], overrides: ["CLAUDE_CONFIG_DIR": root.path])
+        #expect(try await backend.providerServerDefinition(name: "local-only", directory: linked)?.command == "local-cmd")
+    }
+
     @Test func sharedLinksAppearingLaterAreLinkedAndRealFilesFlagged() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("claude-links-\(UUID())").resolvingSymlinksInPath()
         let main = root.appendingPathComponent("main"), account = root.appendingPathComponent("account")

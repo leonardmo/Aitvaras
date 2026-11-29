@@ -68,8 +68,14 @@ extension ClaudeNativeHistory {
     static func providerServer(name: String, directory: URL?, claudeJSON: URL) -> AgentProviderMCPDefinition? {
         guard let data = try? Data(contentsOf: claudeJSON), data.count <= 64 * 1024 * 1024,
               let root = JSONValue.parse(String(decoding: data, as: UTF8.self)) else { return nil }
-        if let directory, let local = root["projects"]?[directory.standardizedFileURL.path]?["mcpServers"]?[name] {
-            return AgentProviderMCPDefinition(name: name, json: local)
+        // Claude keys projects by the real path (`/private/tmp/…`), which can
+        // differ from the path the project was opened with (`/tmp/…`).
+        if let directory {
+            let written = directory.standardizedFileURL.path
+            let real = realpath(written, nil).map { pointer in defer { free(pointer) }; return String(cString: pointer) }
+            for key in [written, real].compactMap({ $0 }) {
+                if let local = root["projects"]?[key]?["mcpServers"]?[name] { return AgentProviderMCPDefinition(name: name, json: local) }
+            }
         }
         return root["mcpServers"]?[name].flatMap { AgentProviderMCPDefinition(name: name, json: $0) }
     }
