@@ -35,7 +35,8 @@ extension Stores {
               ["orange", "blue", "green", "purple", "red"].contains(profile.colour),
               !profile.defaultModel.isEmpty, profile.defaultModel.count <= 256, !profile.defaultModel.contains("\0"),
               efforts.contains(profile.defaultEffort),
-              (profile.kind != .local || isDefault),
+              (!profile.kind.usesSingleProfile || isDefault),
+              (profile.kind != .copilot || profile.defaultModel == "auto"),
               (isDefault ? profile.configDirectory == nil
                 : profile.configDirectory?.hasPrefix("/") == true && profile.configDirectory?.contains("\0") == false) else {
             throw AgentStoreError.invalidValue
@@ -77,10 +78,11 @@ extension Stores {
         let name = try Self.validProfileName(name)
         let efforts = kind == .codex ? ["minimal", "low", "medium", "high", "xhigh"] : ["low", "medium", "high", "max"]
         if let defaultModel {
-            guard !defaultModel.isEmpty, defaultModel.count <= 256, !defaultModel.contains("\0") else { throw AgentStoreError.invalidValue }
+            guard !defaultModel.isEmpty, defaultModel.count <= 256, !defaultModel.contains("\0"),
+                  kind != .copilot || defaultModel == "auto" else { throw AgentStoreError.invalidValue }
         }
         if let defaultEffort, !efforts.contains(defaultEffort) { throw AgentStoreError.invalidValue }
-        let usesDefault = kind == .local || useExistingCLI
+        let usesDefault = kind.usesSingleProfile || useExistingCLI
         let id = usesDefault ? AgentProviderProfile.defaultID(for: kind) : UUID()
         return try profileAction("Add provider profile", profileID: id) {
             let directory: String?
@@ -94,7 +96,7 @@ extension Stores {
                 let old = try AgentProviderProfile.fetchOne(db, key: id)
                 guard old == nil || old?.isDeleted == true else { throw AgentStoreError.identityConflict }
                 let profiles = try AgentProviderProfile.filter(Column("isDeleted") == false).fetchAll(db)
-                let colour = switch kind { case .claude: "orange"; case .codex: "blue"; case .local: "green" }
+                let colour = switch kind { case .claude: "orange"; case .codex: "blue"; case .copilot: "purple"; case .local: "green" }
                 var value = old ?? AgentProviderProfile(id: id, name: name, kind: kind, badge: String(name.prefix(2)),
                     colour: colour, configDirectory: directory)
                 value.name = name
@@ -207,7 +209,7 @@ extension Stores {
     }
 
     public func selectedProviderProfile(chatID: UUID, provider: AgentProvider) throws -> String {
-        guard provider != .local else { return "default" }
+        guard !provider.usesSingleProfile else { return "default" }
         let selected = try value(forKey: Self.providerProfileKey(provider, chatID: chatID)) ?? "default"
         return try providerProfile(.init(provider: provider, profile: selected), includeDeleted: true) == nil ? "default" : selected
     }

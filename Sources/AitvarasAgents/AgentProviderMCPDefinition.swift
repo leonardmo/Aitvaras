@@ -58,7 +58,7 @@ public struct AgentProviderMCPDefinition: Sendable, Equatable {
         switch provider {
         case .claude: "claude mcp remove \(name)"
         case .codex: "codex mcp remove \(name)"
-        case .local: ""
+        case .copilot, .local: ""
         }
     }
 }
