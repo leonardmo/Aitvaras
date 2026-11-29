@@ -39,6 +39,15 @@ extension Stores {
         return chat
     }
 
+    /// Lean Claude sessions for this project's chats (#87). Off by default.
+    public func agentLeanSession(projectID: UUID) throws -> Bool {
+        try value(forKey: "project.leanSession.\(projectID.uuidString)") == "1"
+    }
+
+    public func setAgentLeanSession(_ lean: Bool, projectID: UUID) throws {
+        try setValues(["project.leanSession.\(projectID.uuidString)": lean ? "1" : ""])
+    }
+
     public func chatHasUnseenCompletion(_ id: UUID) throws -> Bool {
         try db.queue.read { dbc in
             let previous = try Self.savedChatReceipt(id, in: dbc)

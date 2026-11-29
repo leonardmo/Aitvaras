@@ -53,6 +53,24 @@ extension Stores {
         }
     }
 
+    /// Re-links shared Claude items (CLAUDE.md, settings, skills, plugins) for
+    /// every separate account (#89). Returns a notice per blocked item.
+    public func syncClaudeProfileLinks(claudeDefaultDirectory: URL) throws -> [String] {
+        let profiles = try db.queue.read { db in
+            try AgentProviderProfile.filter(Column("isDeleted") == false).fetchAll(db)
+        }.filter { $0.kind == .claude && $0.configDirectory != nil }
+        var notices: [String] = []
+        for profile in profiles {
+            guard let path = profile.configDirectory else { continue }
+            let blocked = (try? ClaudeProfileDirectory.syncSharedLinks(directory: URL(fileURLWithPath: path),
+                                                                      defaultDirectory: claudeDefaultDirectory)) ?? []
+            for name in blocked {
+                notices.append("\(profile.name) has its own \(name), so the one in your main Claude setup isn't shared with it.")
+            }
+        }
+        return notices
+    }
+
     @discardableResult public func createProviderProfile(kind: AgentProvider, name: String, stateDirectory: URL,
                                                          claudeDefaultDirectory: URL, useExistingCLI: Bool = false,
                                                          defaultModel: String? = nil, defaultEffort: String? = nil) throws -> AgentProviderProfile {

@@ -57,6 +57,26 @@ import UniformTypeIdentifiers
     public required init?(coder: NSCoder) { fatalError("Use init(frame:textContainer:)") }
     public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
 
+    /// Find-in-chat highlight (#84): every occurrence, stronger in the current row.
+    public var findHighlight: (query: String, current: Bool, options: String.CompareOptions)? {
+        didSet {
+            if oldValue?.query != findHighlight?.query || oldValue?.current != findHighlight?.current
+                || oldValue?.options != findHighlight?.options { applyFindHighlight() }
+        }
+    }
+
+    private func applyFindHighlight() {
+        guard let layout = layoutManager, let storage = textStorage else { return }
+        let whole = NSRange(location: 0, length: storage.length)
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+        guard let find = findHighlight, !find.query.isEmpty else { return }
+        let text = storage.string
+        let color = find.current ? NSColor.systemOrange.withAlphaComponent(0.55) : NSColor.systemYellow.withAlphaComponent(0.35)
+        for range in ChatFind.ranges(of: find.query, in: text, options: find.options) {
+            layout.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: NSRange(range, in: text))
+        }
+    }
+
     public func update(_ source: String, resourceScope: ChatResourceScope = .init(),
                        images: [String: CGImage] = [:], figuresEnabled: Bool = true) {
         scope = resourceScope
@@ -83,6 +103,7 @@ import UniformTypeIdentifiers
                 }.max() ?? 0
             }
             measuredHeights.removeAll()
+            if findHighlight != nil { applyFindHighlight() }
             constrainParagraphs(in: NSRange(location: replacement.location, length: storage.length - replacement.location))
         }
     }

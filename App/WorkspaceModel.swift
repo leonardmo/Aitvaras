@@ -67,9 +67,11 @@ extension AppModel {
             let chats = try selectedWorkspaceProjectID.map {
                 try stores.workspaceChats(projectID: $0, includeArchived: true)
             } ?? []
+            // Earlier versions of an edited chat (#76) are reached from the chat itself.
+            let replaced = try stores.replacedChatIDs()
             workspaceSidebarChats = try projects.filter(\.isVisible).flatMap {
                 try stores.workspaceChats(projectID: $0.id, includeArchived: true)
-            }
+            }.filter { !replaced.contains($0.id) || $0.id == selectedWorkspaceChatID }
             defaultChatProjectID = try stores.defaultChatProjectID()
             if let chatModel, chatModel.chatID == nil, let chosen = chatModel.newProjectID,
                !projects.contains(where: { $0.id == chosen && $0.isVisible }) {

@@ -553,6 +553,7 @@ final class AppModel {
                 ? AitvarasPaths.stateDirectory.appendingPathComponent("FakeProviders/claude")
                 : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")), agentSetup: setup, forgeEnvironment: environment, autoContinue: agentAutoContinueLifecycle)
         chatModel?.didCreateChat = { [weak self] id in self?.openWorkspaceChat(id) }
+        chatModel?.syncSharedClaudeLinks()
         chatModel?.activityChanged = { [weak self] in self?.refreshWorkspaces() }
         chatModel?.observeSidebar(workspaceSidebarChats)
         if let selectedWorkspaceChatID { chatModel?.select(selectedWorkspaceChatID) }

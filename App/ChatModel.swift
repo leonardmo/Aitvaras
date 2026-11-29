@@ -210,6 +210,9 @@ final class ChatModel {
         let editingProvider: AgentProvider
     }
     private var queueEdits: [UUID: QueueDraftEdit] = [:]
+    /// Editing a sent message in place (#76): chat → message and the draft it replaced.
+    private struct MessageEdit { let entry: AgentTranscriptEntry; let originalDraft: String }
+    private var messageEdits: [UUID: MessageEdit] = [:]
     private var queueChanges = Set<UUID>()
     private var selectedProjectID: UUID?
     @ObservationIgnored private var hasPendingSend = false
@@ -534,12 +537,12 @@ final class ChatModel {
         guard chatID == owner else { return }
         draft = AgentConversationText.appending(context, to: draft)
     }
-    @discardableResult func fork(_ entry: AgentTranscriptEntry, editedText: String? = nil) async -> Bool {
+    @discardableResult func fork(_ entry: AgentTranscriptEntry, editedText: String? = nil, inPlace: Bool = false) async -> Bool {
         guard chatID == entry.chatID, !isBusy, !gitBusy, !conversationBusy else { return false }
         let owner = entry.chatID
         conversationBusy = true
         do {
-            let result = try await conversationActions.fork(chatID: owner, messageID: entry.id, editedText: editedText)
+            let result = try await conversationActions.fork(chatID: owner, messageID: entry.id, editedText: editedText, inPlace: inPlace)
             guard chatID == owner, !terminating, !Task.isCancelled else { conversationBusy = false; activityChanged?(); return false }
             select(result.chatID); didCreateChat?(result.chatID)
             conversationBusy = false
@@ -560,7 +563,11 @@ final class ChatModel {
                 return true
             } else if error as? AgentConversationError == .dirtyWorktree {
                 self.error = AgentConversationError.dirtyWorktreeReason; return false
-            } else { self.error = "This message could not be forked. Choose a completed Claude assistant message."; return false }
+            } else {
+                self.error = editedText != nil ? "This message can't be edited right now. Wait until the chat is idle and try again."
+                    : "This message could not be forked. Choose a completed Claude assistant message."
+                return false
+            }
         }
     }
     var commandCatalogContext: AgentCommandCatalogContext {
@@ -1326,7 +1333,46 @@ final class ChatModel {
         catch { if chatID == id { self.error = AgentFailure.sendMessage(for: error, provider: message.provider) } }
     }
 
+    /// Shared Claude items (skills, plugins, settings) that appeared after a
+    /// separate account was created get linked into it (#89).
+    @discardableResult func syncSharedClaudeLinks() -> [String] {
+        (try? stores.syncClaudeProfileLinks(claudeDefaultDirectory: claudeDefaultDirectory)) ?? []
+    }
+
+    var editingSentMessage: Bool { chatID.flatMap { messageEdits[$0] } != nil }
+
+    /// Puts a sent message back into the composer. Nothing changes until Send.
+    func beginMessageEdit(_ entry: AgentTranscriptEntry) {
+        guard chatID == entry.chatID, let id = chatID, !isBusy, !editingQueuedMessage, messageEdits[id] == nil else { return }
+        messageEdits[id] = .init(entry: entry, originalDraft: draft)
+        draft = entry.displayText
+        composerInsertionRevision = UUID()
+    }
+
+    func cancelMessageEdit() {
+        guard let id = chatID, let edit = messageEdits.removeValue(forKey: id) else { return }
+        draft = edit.originalDraft
+        composerInsertionRevision = UUID()
+    }
+
+    /// Send continues from before the message in this chat; `inPlace: false`
+    /// keeps the older behavior and opens the edit as a new chat (D34).
+    func finishMessageEdit(inPlace: Bool) async {
+        guard let id = chatID, let edit = messageEdits[id], hasInput else { return }
+        let text = draft
+        messageEdits[id] = nil
+        draft = edit.originalDraft
+        if !(await fork(edit.entry, editedText: text, inPlace: inPlace)), chatID == id {
+            messageEdits[id] = edit
+            draft = text
+        }
+    }
+
     func send(immediately: Bool = false) async {
+        if editingSentMessage {
+            await finishMessageEdit(inPlace: true)
+            return
+        }
         if editingQueuedMessage {
             if hasInput { await finishQueuedEdit(save: true) }
             return

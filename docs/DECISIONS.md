@@ -1326,3 +1326,56 @@ For Local, Stop and send interrupts the active turn and sends the selected
 message as a separate turn. Queue entries retain their original session
 identity and are reconciled with the delivery journal after restart to
 prevent duplicate delivery.
+
+## D46 — Chat states, archive, find, compaction, edit in place (2026-11-29)
+
+**Sidebar states (#56).** One color and one shape per state: running is a
+pulsing blue dot, needs you an orange bubble, finished-and-new a green
+check, failed a red octagon, stopped a grey pause, seen nothing. Needs you,
+finished-and-new and failed get a bold title; seen and stopped are grey.
+The separate unread dot is gone. A project header shows the most urgent
+state hidden behind Show more (needs you > failed > running > finished).
+
+**Archive (#66).** Archived chats leave their project's main list and the
+recent five at once, into a collapsed "Archived (n)" row at the end of the
+project. The open chat stays in place until you leave it.
+
+**Find in the open chat (#84).** ⌘F opens a find bar over the transcript;
+⌘G / ⇧⌘G and ↩ / ⇧↩ step through matches. Matches come from the stored
+entries, not the views, so unbuilt rows are found too. Messages by default,
+tool calls and output as an option; case- and diacritic-insensitive unless
+Match case is on. Search across all chats is a follow-up.
+
+**Compaction and context (#87).** `/compact` and other slash commands are
+sent bare; a pending handover rides with the next normal message (#86).
+Codex `/compact` uses `thread/compact/start`. Claude's `compact_boundary`
+and Codex's compaction item put a "Context compacted" marker in the
+transcript and reset the meter. The context popover offers Compact now and,
+from 70 % fill, suggests compacting between tasks; Aitvaras never compacts
+automatically. The default handover cap drops from 16 000 to 8 000 bytes.
+Lean Claude sessions are opt-in per project (`--setting-sources
+project,local --strict-mcp-config`); the full personal setup stays default.
+
+**Edit a sent message in place (#76, updates D30 and D34).** Edit puts the
+message back into the composer; nothing changes until Send. Send forks the
+chat before that message into a new version that takes the old chat's place
+and title; the old chat is archived and stays readable through a "1 / 2"
+version switch. Claude forks natively at its last completed answer before
+the edit; Codex (and Claude without such an anchor) starts a fresh native
+session caught up from the kept messages, so no provider keeps context from
+removed turns. Files stay as they are; side effects aren't undone. "New
+chat instead" keeps the D34 behavior. The chat must be idle.
+
+## D47 — MCP servers for every provider and account (2026-11-29)
+
+Aitvaras-owned servers (app servers and gateway upstreams) are the way to
+give every provider and account the same tools. Provider-only servers
+(Claude user and local scope, Codex `config.toml`) keep working, and each
+gets "Use for all providers" in Settings: stdio servers become app servers,
+HTTPS servers gateway upstreams, every env value and header moves to the
+Keychain, scope all projects or this project. The provider copy is left in
+place; Aitvaras shows the CLI command that removes it. SSE, plugin and
+claude.ai servers stay with their provider. Separate Claude accounts
+re-link the shared items (CLAUDE.md, settings.json, skills, plugins) at
+launch and on Check now; a real file where a link belongs is flagged, never
+replaced. Provider MCP servers are not disabled.

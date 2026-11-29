@@ -11,6 +11,7 @@ struct ChatMarkdown: View {
     var streaming = false
 
     @Environment(\.chatResourceScope) private var scope
+    @Environment(\.chatFindHighlight) private var findHighlight
     @State private var loadedImages: LoadedImages?
 
     private struct ImageRequest: Equatable, Sendable {
@@ -28,7 +29,7 @@ struct ChatMarkdown: View {
             ? ImageRequest(text: text, scope: scope) : nil
         let images = request == loadedImages?.request ? loadedImages?.images ?? [:] : [:]
         NativeChatMarkdown(text: text, scope: scope, images: images, figuresEnabled: !streaming,
-                           quote: quote, fork: fork, forkEnabled: forkEnabled, edit: edit)
+                           quote: quote, fork: fork, forkEnabled: forkEnabled, edit: edit, findHighlight: findHighlight)
             .task(id: request) {
                 loadedImages = nil
                 guard let request else { return }
@@ -42,6 +43,13 @@ struct ChatMarkdown: View {
 
 extension EnvironmentValues {
     @Entry var chatResourceScope = ChatResourceScope()
+    @Entry var chatFindHighlight: ChatFindHighlight? = nil
+}
+
+struct ChatFindHighlight: Equatable {
+    var query: String
+    var current: Bool
+    var matchCase: Bool
 }
 
 private struct NativeChatMarkdown: NSViewRepresentable {
@@ -53,6 +61,7 @@ private struct NativeChatMarkdown: NSViewRepresentable {
     let fork: (() -> Void)?
     let forkEnabled: Bool
     let edit: (() -> Void)?
+    var findHighlight: ChatFindHighlight? = nil
 
     func makeNSView(context: Context) -> ChatMessageTextView {
         ChatMessageTextView(frame: .zero, textContainer: nil)
@@ -61,6 +70,9 @@ private struct NativeChatMarkdown: NSViewRepresentable {
     func updateNSView(_ view: ChatMessageTextView, context: Context) {
         view.update(text, resourceScope: scope, images: images, figuresEnabled: figuresEnabled)
         view.quote = quote; view.fork = fork; view.forkEnabled = forkEnabled; view.edit = edit
+        view.findHighlight = findHighlight.map {
+            ($0.query, $0.current, $0.matchCase ? [] : [.caseInsensitive, .diacriticInsensitive])
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ChatMessageTextView, context: Context) -> CGSize? {

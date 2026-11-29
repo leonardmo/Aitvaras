@@ -59,6 +59,12 @@ public enum ChatSettings {
     }
 }
 
+extension ChatSettings {
+    static func compactTokenCount(_ value: Int) -> String {
+        value >= 1_000 ? "\(value / 1_000)k" : "\(value)"
+    }
+}
+
 public enum ChatSidebarStatus: String, Sendable {
     case idle, running, needsYou, finishedUnseen, interrupted, failed
     public init(_ state: ChatState?, unseen: Bool = false) {

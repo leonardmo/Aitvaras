@@ -152,6 +152,7 @@ public struct AgentJournalTurn: Codable, Sendable, Equatable {
 /// The application injects its single store into its single manager.
 public protocol AgentSessionPersistence: Sendable {
     func agentChatPermissions(chatID: UUID) throws -> AgentChatPermissions?
+    func agentLeanSession(projectID: UUID) throws -> Bool
     func agentProjectID(chatID: UUID) throws -> UUID?
     func agentAlwaysAllowedTools(chatID: UUID) throws -> Set<String>
     func allowAgentTool(chatID: UUID, request: AgentRequest) throws
@@ -210,6 +211,7 @@ extension AgentSessionPersistence {
     }
     public func orderAgentEntries(chatID: UUID, ids: [UUID]) throws { throw AgentFailure.unsupported }
     public func agentChatPermissions(chatID: UUID) throws -> AgentChatPermissions? { nil }
+    public func agentLeanSession(projectID: UUID) throws -> Bool { false }
     public func agentProjectID(chatID: UUID) throws -> UUID? { nil }
     public func agentAlwaysAllowedTools(chatID: UUID) throws -> Set<String> { [] }
     public func allowAgentTool(chatID: UUID, request: AgentRequest) throws { throw AgentFailure.unsupported }

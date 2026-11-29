@@ -63,6 +63,9 @@ public struct AgentSessionConfiguration: Sendable {
     public var mcpConfigPath: URL?
     public var includeHookEvents: Bool
     public var strictMCPConfig: Bool
+    /// Lean session (#87, opt-in per project): only project and local settings
+    /// and only the Aitvaras MCP set, so the personal setup doesn't load.
+    public var leanSession = false
     public var knownMessageIDs: Set<String> = []
     public var forkSession = false
     public var resumeSessionAt: String?
@@ -160,10 +163,13 @@ public protocol AgentBackend: Actor {
     /// when the provider can't tell. Equal values mean an unchanged history, so
     /// Send can skip re-reading it (#88).
     func historyFingerprint(session: AgentSessionID) async throws -> String?
+    /// The definition of a provider-only MCP server, for "Use for all providers" (#89).
+    func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition?
 }
 
 extension AgentBackend {
     public func historyFingerprint(session: AgentSessionID) async throws -> String? { nil }
+    public func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition? { nil }
     public func rateLimits() async throws -> [AgentRateLimitWindow] { throw AgentFailure.unsupported }
     public func rateLimitUpdates() async throws -> AsyncStream<[AgentRateLimitWindow]> { throw AgentFailure.unsupported }
     public func nativeSessions(folder: URL?, cursor: String?, archived: Bool) async throws -> AgentPage<AgentSessionSummary> {

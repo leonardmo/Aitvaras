@@ -18,7 +18,6 @@ struct AgentChatView: View {
     var compact = false
 
     @State private var showingChanges = false
-    @State private var editingMessage: AgentTranscriptEntry?
     @State private var displayedWorktree: AgentWorktree?
     @State private var visibilityID = UUID()
     @State private var gitProject = false
@@ -26,6 +25,12 @@ struct AgentChatView: View {
     @State private var transcriptHeight: CGFloat = 0
     @State private var sendScrollRequest: UUID?
     @State private var composerHeight: CGFloat = 0
+    @State private var findVisible = false
+    @State private var findQuery = ""
+    @State private var findIndex = 0
+    @State private var findOptions = ChatFind.Options()
+    @State private var findTarget: ChatScrollTarget?
+    @FocusState private var findFocused: Bool
 
     private var gatewayApprovals: [GatewayApprovalRequest] {
         model.gatewayInlineApprovals.filter { $0.invocation.presentation == .inline(chatID: chatID) }
@@ -104,13 +109,6 @@ struct AgentChatView: View {
                 Task { await chat.refreshNativePreview() }
             }
         }
-        .sheet(item: $editingMessage) { entry in
-            AgentEditMessageSheet(text: entry.displayText) { text in
-                let completed = await chat.fork(entry, editedText: text)
-                if completed { editingMessage = nil }
-                return completed
-            }
-        }
     }
 
     private var currentProject: WorkspaceProject? {
@@ -152,6 +150,95 @@ struct AgentChatView: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
+    /// Earlier versions left by editing a sent message (#76), read-only.
+    @ViewBuilder private var versionSwitcher: some View {
+        let versions = (try? model.stores?.chatVersions(of: chatID)) ?? [chatID]
+        if versions.count > 1, let index = versions.firstIndex(of: chatID) {
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                if index < versions.count - 1 {
+                    Text("Earlier version · read-only").font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Previous version", systemImage: "chevron.left") { model.openWorkspaceChat(versions[index - 1]) }
+                    .disabled(index == 0)
+                Text("\(index + 1) / \(versions.count)").font(.caption).monospacedDigit()
+                    .accessibilityIdentifier("chat.version.position")
+                Button("Next version", systemImage: "chevron.right") { model.openWorkspaceChat(versions[index + 1]) }
+                    .disabled(index == versions.count - 1)
+            }
+            .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .help("This chat was edited. Earlier versions stay readable.")
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chat.versions")
+        }
+    }
+
+    /// ⌘F / ⌘G / ⇧⌘G, also in the companion panel where there's no toolbar.
+    private func findShortcuts(matches: [ChatFind.Match]) -> some View {
+        Group {
+            Button("Find in chat") { findVisible = true; findFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("Find next") { stepFind(1, matches) }.keyboardShortcut("g", modifiers: .command)
+            Button("Find previous") { stepFind(-1, matches) }.keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    private func stepFind(_ step: Int, _ matches: [ChatFind.Match]) {
+        guard !matches.isEmpty else { return }
+        findIndex = ((min(findIndex, matches.count - 1) + step) % matches.count + matches.count) % matches.count
+        jumpToMatch(matches[findIndex])
+    }
+
+    private func jumpToMatch(_ match: ChatFind.Match) {
+        switch match.rowID {
+        case .entry(let id): findTarget = .init(destination: .entry(id))
+        case .activity: findTarget = .init(destination: .row(match.rowID))
+        }
+    }
+
+    private func findBar(matches: [ChatFind.Match]) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Find in chat", text: $findQuery)
+                .textFieldStyle(.plain)
+                .focused($findFocused)
+                .onSubmit { stepFind(NSEvent.modifierFlags.contains(.shift) ? -1 : 1, matches) }
+                .onChange(of: findQuery) {
+                    findIndex = 0
+                    let fresh = ChatFind.matches(in: AgentTranscriptRow.rows(chat.displayEntries.filter { !planCardShows($0) },
+                        activeInputID: chat.state?.isRunning == true ? chat.state?.inputID : nil), query: findQuery, options: findOptions)
+                    if let first = fresh.first { jumpToMatch(first) }
+                }
+                .onExitCommand { closeFind() }
+                .accessibilityIdentifier("chat.find.field")
+            Text(findQuery.isEmpty ? "" : matches.isEmpty ? "No results" : "\(min(findIndex, matches.count - 1) + 1) of \(matches.count)")
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .accessibilityIdentifier("chat.find.count")
+            Menu {
+                Toggle("Include tool calls and output", isOn: $findOptions.includeTools)
+                Toggle("Match case", isOn: $findOptions.matchCase)
+            } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                .menuStyle(.borderlessButton).fixedSize().help("Find options")
+            ControlGroup {
+                Button("Previous", systemImage: "chevron.up") { stepFind(-1, matches) }
+                Button("Next", systemImage: "chevron.down") { stepFind(1, matches) }
+            }
+            .labelStyle(.iconOnly).fixedSize().disabled(matches.isEmpty)
+            Button("Done") { closeFind() }.controlSize(.small)
+                .accessibilityIdentifier("chat.find.done")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityIdentifier("chat.find")
+    }
+
+    private func closeFind() {
+        findVisible = false; findQuery = ""; findTarget = nil; findIndex = 0
+    }
+
     private var transcript: some View {
         let entries = chat.displayEntries
         let isRunning = chat.state?.isRunning == true
@@ -162,9 +249,12 @@ struct AgentChatView: View {
             return false
         }?.id
         let pendingItemIDs = Set((chat.state?.pendingCards ?? []).compactMap(\.scope.itemID))
-        return ChatTranscriptScroll(sendRequest: sendScrollRequest, overlayBottom: composerHeight) {
+        let matches = findVisible ? ChatFind.matches(in: rows, query: findQuery, options: findOptions) : []
+        let current = matches.isEmpty ? nil : matches[min(findIndex, matches.count - 1)]
+        return ChatTranscriptScroll(sendRequest: sendScrollRequest, overlayBottom: composerHeight, scrollTarget: findTarget) {
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(rows) { row in
+                    Group {
                     switch row {
                     case .entry(let entry):
                         transcriptRow(entry, streaming: chat.state?.isStreaming(entryID: entry.id) == true).id(entry.id)
@@ -175,6 +265,10 @@ struct AgentChatView: View {
                                           commandAwaitingApproval: isLive && entry.toolItemID.map(pendingItemIDs.contains) == true)
                         }
                     }
+                    }
+                    .environment(\.chatFindHighlight, matches.isEmpty ? nil
+                        : ChatFindHighlight(query: findQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            current: current?.rowID == row.id, matchCase: findOptions.matchCase))
                 }
                 if isRunning, case .entry(let last)? = rows.last,
                    ["user", "wakeup", "continued", "automaticContinuation"].contains(last.kind),
@@ -215,6 +309,14 @@ struct AgentChatView: View {
             .padding(.horizontal, 16).padding(.vertical, 20).frame(maxWidth: .infinity)
         }
         .id(chatID)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if findVisible { findBar(matches: matches) }
+                versionSwitcher
+            }
+        }
+        .background { findShortcuts(matches: matches) }
+        .onChange(of: chatID) { findVisible = false; findQuery = "" }
         .overlay(alignment: .bottom) {
             VStack(spacing: 6) {
                 if chat.chatID == nil, model.workspaceProjects.allSatisfy({ !$0.isVisible }) {
@@ -305,14 +407,11 @@ struct AgentChatView: View {
         if entry.provider == .claude, entry.kind == "assistant" { fork = { _ = Task { await chat.fork(entry) } } }
         else { fork = nil }
         let edit: (() -> Void)?
-        if entry.provider == .claude, entry.kind == "user", entry.sessionID != nil,
-           !chat.isBusy, !chat.gitBusy, !chat.conversationBusy {
-            let previous = chat.displayEntries.prefix { $0.id != entry.id }.last { $0.kind == "assistant" }
-            let editable = previous.map {
-                $0.provider == .claude && $0.sessionID == entry.sessionID
-                    && $0.nativeMessageID.flatMap(UUID.init(uuidString:)) != nil
-            } ?? true
-            edit = editable ? { editingMessage = entry } : nil
+        // Edit in place (#76): Claude forks natively, Codex starts a fresh thread
+        // caught up from the kept messages. Local has no native session to cut.
+        if entry.provider != .local, entry.kind == "user", entry.sessionID != nil, chat.chatID != nil,
+           !chat.isBusy, !chat.gitBusy, !chat.conversationBusy, !chat.editingQueuedMessage, !chat.editingSentMessage {
+            edit = { chat.beginMessageEdit(entry); composerFocusRequest = UUID() }
         } else { edit = nil }
         return AgentTranscriptView(entry: entry, streaming: streaming, commandFeatured: commandFeatured,
             commandAwaitingApproval: commandAwaitingApproval, quote: { chat.replyWithQuote(entry, selection: $0); composerFocusRequest = UUID() },
@@ -732,6 +831,25 @@ private struct AgentChatComposer: View {
     var body: some View {
         VStack(spacing: 5) {
             AgentMessageQueueView(chat: chat)
+            if chat.editingSentMessage {
+                HStack {
+                    Label("Editing an earlier message", systemImage: "pencil").font(.caption)
+                        .foregroundStyle(composerMessageColor)
+                        .help("Send continues the chat from before this message. Later messages stay readable as an earlier version. Files stay as they are.")
+                    Spacer(minLength: 0)
+                    Button("New chat instead") { Task { await chat.finishMessageEdit(inPlace: false) } }
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(composerMessageColor.opacity(0.78))
+                        .disabled(!chat.hasInput)
+                        .accessibilityIdentifier("chat.edit.newChat")
+                    Button("Cancel") { chat.cancelMessageEdit() }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(composerMessageColor.opacity(0.78))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(composerMessageColor.opacity(0.07), in: Capsule())
+                        .accessibilityIdentifier("chat.edit.cancel")
+                }
+            }
             if chat.editingQueuedMessage {
                 HStack {
                     Label("Editing queued message", systemImage: "pencil").font(.caption)
@@ -931,8 +1049,8 @@ private struct AgentChatComposer: View {
 
     private func submitButton(diameter: CGFloat) -> some View {
         let editing = chat.editingQueuedMessage
-        let queueing = chat.hasInput && sendEnabled && chat.willQueueMessage
-        let label = editing ? "Save queued edit" : queueing ? "Queue message" : "Send"
+        let queueing = chat.hasInput && sendEnabled && chat.willQueueMessage && !chat.editingSentMessage
+        let label = editing ? "Save queued edit" : chat.editingSentMessage ? "Send edited message" : queueing ? "Queue message" : "Send"
         return Button { submit() } label: {
             Image(systemName: editing ? "checkmark" : queueing ? "tray.and.arrow.down" : "arrow.up")
                 .font(.system(size: diameter == actionDiameter ? 18 : 13, weight: .semibold))
@@ -950,7 +1068,10 @@ private struct AgentChatComposer: View {
     @ViewBuilder private func composerMeters(narrow: Bool) -> some View {
         let windows = chat.composerUsageWindows
         let showsUsage = chat.hasConfiguredProvider && (!windows.isEmpty || chat.provider != .local)
-        let context = ComposerContextMeter(usage: chat.currentContextUsage, compact: narrow)
+        let canCompact = chat.chatID != nil && (chat.provider == .claude || chat.provider == .codex)
+            && chat.state?.isRunning != true && chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let context = ComposerContextMeter(usage: chat.currentContextUsage, compact: narrow,
+            compactNow: canCompact ? { if let id = chat.chatID { _ = chat.submitText("/compact", chatID: id) } } : nil)
         if narrow {
             VStack(spacing: 0) {
                 if showsUsage {

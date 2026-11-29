@@ -18,7 +18,7 @@ public struct ChatContextProjection: Codable, Sendable, Equatable {
     }
 
     public static func make(entries: [AgentTranscriptEntry], provider: AgentProvider,
-                            after position: Int = -1, maximumBytes: Int = 16_000,
+                            after position: Int = -1, maximumBytes: Int = 8_000,
                             sessionID: UUID? = nil, replacingHistory: Bool = false, includeOwnSession: Bool? = nil) -> Self? {
         let eligible = entries.filter { entry in
             entry.position > position && ((includeOwnSession ?? (provider == .local)) || (sessionID.map { entry.sessionID != $0 } ?? (entry.provider != provider)))

@@ -6,6 +6,10 @@ struct ComposerContextMeter: View {
     @State private var showsDetails = false
     let usage: AgentUsage?
     let compact: Bool
+    /// Sends `/compact` to the provider (#87); nil when it can't compact now.
+    var compactNow: (() -> Void)? = nil
+    /// Suggest compacting between tasks once the window is this full.
+    static let suggestionThreshold = 0.7
 
     private var fraction: Double? { ChatSettings.contextFraction(usage) }
     private var detail: String {
@@ -40,7 +44,19 @@ struct ComposerContextMeter: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Context window").font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
+                if let compactNow {
+                    if (fraction ?? 0) >= Self.suggestionThreshold {
+                        Text("Over \(Int(Self.suggestionThreshold * 100)) % used. Compacting between tasks keeps the next answers focused.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button("Compact now", systemImage: "rectangle.compress.vertical") {
+                        showsDetails = false
+                        compactNow()
+                    }
+                    .accessibilityIdentifier("chat.context.compact")
+                }
             }
+            .frame(maxWidth: 280, alignment: .leading)
             .padding(16)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat.context.popover")

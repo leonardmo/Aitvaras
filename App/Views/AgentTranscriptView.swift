@@ -26,6 +26,15 @@ struct AgentTranscriptView: View {
             if entry.kind == "wakeup" {
                 Label(entry.text, systemImage: "clock.arrow.circlepath")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if entry.kind == "compaction" {
+                HStack(spacing: 8) {
+                    VStack { Divider() }
+                    Label(entry.text, systemImage: "rectangle.compress.vertical")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                    VStack { Divider() }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chat.compaction.\(entry.id)")
             } else if let stop = entry.stoppedTurn {
                 let showsAutomaticReset = autoContinue?.enabled == true && autoContinue?.status != nil
                 let label = showsAutomaticReset ? "Usage limit reached" : stop.label()

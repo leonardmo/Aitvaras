@@ -20,6 +20,9 @@ actor CodexRun: AgentRun {
     private var acknowledged = false
     private var limitWindows: [AgentRateLimitWindow] = []
     private var turnFailure: AgentFailure?
+    /// Set while a `/compact` sent through `thread/compact/start` runs (#87).
+    private var compactRequested = false
+    private var compactionReported = false
     private var closed = false
     private var requests: [AgentRequestID: AgentRequest] = [:]
     private struct HookRequest {
@@ -74,7 +77,15 @@ actor CodexRun: AgentRun {
         guard !closed, input == value.id else { throw AgentFailure.invalidTransition }
         emit(.delivery(.deliveryUnknown))
         do {
-            try await startTurn(content: content, mode: mode)
+            compactionReported = false
+            if session.provider != .local, value.text.trimmingCharacters(in: .whitespacesAndNewlines) == "/compact" {
+                // The app server compacts as a turn of its own and streams the
+                // usual turn/* and item/* notifications.
+                compactRequested = true
+                _ = try await wire.request("thread/compact/start", .object(["threadId": .string(session.nativeID)]))
+            } else {
+                try await startTurn(content: content, mode: mode)
+            }
         } catch {
             var thrown = error
             if input == value.id {
@@ -309,6 +320,8 @@ actor CodexRun: AgentRun {
                 completingOutcome = outcome
                 Task { await self.reconcileTools(unfinished, turn: turn, owner: owner, outcome: outcome) }
             } else { endTurn(outcome) }
+        case "thread/compacted":
+            reportCompaction(item: itemID)
         default: emit(.unknown(name: method, payload: p), item: itemID)
         }
     }
@@ -386,10 +399,20 @@ actor CodexRun: AgentRun {
         }
         emit(.turnEnded(outcome)); input = nil; clearRequests()
     }
+    /// Newer servers send a contextCompaction item, older ones thread/compacted.
+    private func reportCompaction(item: String?) {
+        guard !compactionReported else { return }
+        compactionReported = true
+        emit(.compacted(trigger: compactRequested ? "manual" : "auto", tokensBefore: nil), item: item)
+        compactRequested = false
+    }
+
     private func complete(_ item: JSONValue) {
         guard let nativeID = item["id"]?.stringValue, completedItems.insert(nativeID).inserted else { return }
         items.removeValue(forKey: nativeID)
         switch item["type"]?.stringValue {
+        case "contextCompaction":
+            reportCompaction(item: nativeID)
         case "plan":
             proposedPlan = (nativeID, item["text"]?.stringValue ?? "")
             emit(.message(id: nativeID, role: "assistant", text: item["text"]?.stringValue ?? ""), item: nativeID)

@@ -176,6 +176,8 @@ public struct AgentEvent: Sendable, Equatable {
         /// Informational plan updates do not imply a request for execution.
         case planUpdated(JSONValue)
         case usage(AgentUsage)
+        /// The provider compacted its native context (#87): "manual" or "auto".
+        case compacted(trigger: String, tokensBefore: Int?)
         case rateLimits([AgentRateLimitWindow])
         case usageLimit(AgentUsageLimit)
         case turnEnded(AgentTurnOutcome)

@@ -455,6 +455,7 @@ public actor AgentSessionManager {
         configuration.projectID = try persistence.agentProjectID(chatID: chatID)
         configuration.gatewayChatID = chatID
         configuration.permissions = try persistence.agentChatPermissions(chatID: chatID)
+        configuration.leanSession = try configuration.projectID.map(persistence.agentLeanSession) ?? false
         let revision = try (provider == .claude || provider == .local)
             ? mcpPolicy.snapshot(directory: configuration.directory, projectID: configuration.projectID).status.revision : nil
         let setupMatches = old?.coordinator?.mcpSetup.map { $0.revision == revision } ?? true

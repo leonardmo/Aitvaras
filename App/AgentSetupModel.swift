@@ -31,6 +31,10 @@ final class AgentSetupModel {
     private var token = UUID()
     private var loadToken = UUID()
     var didChange: (() -> Void)?
+    /// Installs an Aitvaras server (app server or gateway upstream) with Keychain secrets.
+    var install: ((SettingsMCPDraft, [String: String]) async throws -> Void)?
+    /// Re-links shared Claude items for separate accounts; returns notices (#89).
+    var syncSharedLinks: (() -> [String])?
 
     init(coordinator: AgentSetupCoordinator, projectID: UUID?, directory: URL?, claudeProfile: String = "default",
          accountChoices: [AgentProviderChoice]? = nil, preferred: [AgentProviderChoice] = []) {
@@ -54,8 +58,30 @@ final class AgentSetupModel {
     }
     func checkNow() {
         guard let projectID, accountChoices.contains(account) else { return }
+        let notices = syncSharedLinks?() ?? []
         perform {
             self.state = try await self.coordinator.refresh(projectID: projectID, directory: self.directory, provider: self.provider, profile: self.account.profile)
+            if !notices.isEmpty { self.message = notices.joined(separator: "\n") }
+        }
+    }
+
+    /// "Use for all providers" (#89): moves a provider-only server into Aitvaras,
+    /// so every provider and account gets it. Secrets go to the Keychain.
+    func useForAllProviders(_ row: AgentSetupServerRow, global: Bool) {
+        guard let install else { return }
+        let provider = self.provider, profile = account.profile
+        perform {
+            guard let definition = try await self.coordinator.providerServerDefinition(
+                name: row.name, directory: self.directory, provider: provider, profile: profile) else {
+                self.message = "\(row.name)'s definition can't be read here (SSE servers and plugin servers stay with their provider)."
+                return
+            }
+            let value = definition.settingsDraft(global: global || self.projectID == nil, signIn: row.canSignIn || row.indicator == .needsSignIn)
+            try await install(value.draft, value.secrets)
+            self.didChange?()
+            let hint = AgentProviderMCPDefinition.removalHint(provider: provider, name: row.name)
+            self.message = "\(row.name) now reaches every provider and account."
+                + (hint.isEmpty ? "" : " To stop it loading twice on this account, remove the provider copy with `\(hint)`.")
         }
     }
     func edit(_ edit: AgentSetupEdit) {
