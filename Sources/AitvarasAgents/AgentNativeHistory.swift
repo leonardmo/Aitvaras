@@ -233,7 +233,9 @@ public struct ClaudeNativeHistory: Sendable {
             while let id = next {
                 guard visited.insert(id).inserted, let record = byID[id] else { throw AgentNativeHistoryError.incompleteHistory }
                 records.append(record)
-                next = record["parentUuid"]?.stringValue
+                // A compact_boundary starts a new chain; its logical parent
+                // continues the conversation from before compaction.
+                next = record["parentUuid"]?.stringValue ?? record["logicalParentUuid"]?.stringValue
             }
             records.reverse()
         }
@@ -280,6 +282,7 @@ public struct ClaudeNativeHistory: Sendable {
             }
             guard let role = record["type"]?.stringValue, ["user", "assistant"].contains(role),
                   record["isMeta"]?.boolValue != true, !Self.isInjectedPrompt(record),
+                  record["isCompactSummary"]?.boolValue != true,
                   let text = ClaudeCommandText.messageText(record["message"]?["content"]), !text.isEmpty else { continue }
             guard let id = record["uuid"]?.stringValue, !id.isEmpty, seen.insert(id).inserted else {
                 throw AgentNativeHistoryError.malformedHistory

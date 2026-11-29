@@ -129,3 +129,33 @@ import AitvarasStore
         #expect(AgentTurnTime.text(-3) == "0s")
     }
 }
+
+@Suite struct ClaudeCompactionHistoryTests {
+    @Test func compactionKeepsEarlierTurnsAndHidesTheSummary() async throws {
+        let fixture = try NativeHistoryFixture()
+        defer { fixture.remove() }
+        func record(_ type: String, _ id: String, parent: String?, text: String?, extra: [String: JSONValue] = [:]) -> JSONValue {
+            var value: [String: JSONValue] = ["type": .string(type), "uuid": .string(id), "sessionId": .string(fixture.id),
+                                              "cwd": .string(fixture.root.path), "version": .string("2.1.300")]
+            if let parent { value["parentUuid"] = .string(parent) }
+            if let text { value["message"] = .object(["role": .string(type), "content": .string(text)]) }
+            return .object(value.merging(extra) { _, new in new })
+        }
+        try fixture.write(records: [
+            record("user", "q1", parent: nil, text: "First question"),
+            record("assistant", "a1", parent: "q1", text: "First answer"),
+            record("system", "boundary", parent: nil, text: nil,
+                   extra: ["subtype": .string("compact_boundary"), "logicalParentUuid": .string("a1")]),
+            record("user", "summary", parent: "boundary", text: "This session is being continued…",
+                   extra: ["isCompactSummary": .bool(true), "isVisibleInTranscriptOnly": .bool(true)]),
+            record("user", "q2", parent: "summary", text: "Second question"),
+            record("assistant", "a2", parent: "q2", text: "Second answer"),
+        ])
+        let page = try fixture.reader.history(session: fixture.session, cursor: nil)
+        let texts = page.items.compactMap { event -> String? in
+            if case .message(_, _, let text) = event.kind { return text }
+            return nil
+        }
+        #expect(texts == ["First question", "First answer", "Second question", "Second answer"])
+    }
+}

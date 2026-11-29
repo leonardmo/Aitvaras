@@ -38,25 +38,26 @@ struct AgentChatView: View {
     }
 
     var body: some View {
-        HSplitView {
-            transcript.frame(minWidth: 300)
-            if !compact, showingChanges, let changes = chat.changes {
-                AgentChangesView(chat: chat, owner: chatID, changes: changes).id(chatID)
-            }
-        }
-        .environment(\.chatResourceScope, chat.resourceScope)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The header stacks above the split view. As a safe-area inset it was
+        // drawn over the transcript: NSSplitView doesn't pass the inset on, so
+        // the first rows hid under the header and others peeked out below it.
+        VStack(spacing: 0) {
             if !compact {
-                VStack(spacing: 0) {
-                    if let project = currentProject, model.selectedWorkspaceChatID == chatID {
-                        projectHeader(project)
-                    }
-                    if findVisible { findBar(matches: currentFindMatches()) }
-                    versionSwitcher
-                    GatewaySuggestionBar()
+                if let project = currentProject, model.selectedWorkspaceChatID == chatID {
+                    projectHeader(project)
+                }
+                if findVisible { findBar(matches: currentFindMatches()) }
+                versionSwitcher
+                GatewaySuggestionBar()
+            }
+            HSplitView {
+                transcript.frame(minWidth: 300)
+                if !compact, showingChanges, let changes = chat.changes {
+                    AgentChangesView(chat: chat, owner: chatID, changes: changes).id(chatID)
                 }
             }
         }
+        .environment(\.chatResourceScope, chat.resourceScope)
         .toolbar {
             AgentWakeBadge(manager: model.agentSessionManager, chatID: chatID)
             if !compact, chat.pullRequest != nil || chat.pullRequestBinding != nil {
@@ -276,6 +277,11 @@ struct AgentChatView: View {
         let current = matches.isEmpty ? nil : matches[min(findIndex, matches.count - 1)]
         return ChatTranscriptScroll(sendRequest: sendScrollRequest, overlayBottom: composerHeight, scrollTarget: findTarget) {
             let turnEnds = Self.turnEnds(rows, roots: Set(turnTimes.keys))
+            let showsWorkingLabel: Bool = {
+                guard isRunning, case .entry(let last)? = rows.last else { return false }
+                return ["user", "wakeup", "continued", "automaticContinuation"].contains(last.kind)
+                    && (chat.state?.pendingCards ?? []).isEmpty && gatewayApprovals.isEmpty
+            }()
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 6) {
@@ -294,15 +300,15 @@ struct AgentChatView: View {
                     .environment(\.chatFindHighlight, matches.isEmpty ? nil
                         : ChatFindHighlight(query: findQuery.trimmingCharacters(in: .whitespacesAndNewlines),
                                             current: current?.rowID == row.id, matchCase: findOptions.matchCase))
-                    if let root = turnEnds[row.id], let time = turnTimes[root] {
+                    // While only "Working…" shows, it carries the timer itself.
+                    if let root = turnEnds[row.id], let time = turnTimes[root],
+                       !(showsWorkingLabel && chat.state?.inputID == root) {
                         TurnDurationLabel(time: time, running: isRunning && chat.state?.inputID == root)
                     }
                     }
                 }
-                if isRunning, case .entry(let last)? = rows.last,
-                   ["user", "wakeup", "continued", "automaticContinuation"].contains(last.kind),
-                   (chat.state?.pendingCards ?? []).isEmpty, gatewayApprovals.isEmpty {
-                    AgentWorkingLabel()
+                if showsWorkingLabel {
+                    AgentWorkingLabel(startedAt: chat.state?.inputID.flatMap { turnTimes[$0]?.startedAt })
                 }
                 ForEach(Array((chat.state?.pendingCards ?? []).enumerated()), id: \.element.identity) { index, request in
                     requestCard(request, index: index)
@@ -652,10 +658,15 @@ private struct TurnDurationLabel: View {
 }
 
 private struct AgentWorkingLabel: View {
+    var startedAt: Date? = nil
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini).accessibilityHidden(true)
-            Text("Working…")
+            if let startedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("Working… \(AgentTurnTime.text(context.date.timeIntervalSince(startedAt)))").monospacedDigit()
+                }
+            } else { Text("Working…") }
         }
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
