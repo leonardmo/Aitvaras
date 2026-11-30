@@ -74,49 +74,14 @@ enum WorkspaceCheck {
         model.refreshWorkspaces()
         model.workspaceMessage = nil
 
-        // Native import: reviewed read-only text, kept out of the local chat.
         let other = try stores.createWorkspaceProject(title: "Test")
         // A short project name next to a long one, so snapshots show both chip
         // widths and a title cannot be squeezed out by the chip again.
         _ = try stores.createWorkspaceChat(projectID: other.id, title: "Short scope chat", kind: .temporary)
-        let source = NativeSessionSummary(provider: .codex, externalID: "synthetic-native-session",
-            title: "Synthetic native chat", directory: "/tmp/aitvaras-example-course",
-            updatedAt: .now, activity: "Synthetic fixture, never a live provider")
-        let page = NativeTranscriptPage(session: source,
-            messages: (0..<120).map {
-                NativeTextMessage(externalID: "synthetic-\($0)",
-                    role: $0.isMultiple(of: 2) ? .user : .assistant,
-                    text: "Synthetic native transcript line \($0).")
-            },
-            nextCursor: "synthetic-cursor-2", coverage: "Synthetic fixture page 1", direction: .newer)
-        model.nativeWorkspace.stageSyntheticPreview([page])
-        try require(!model.importPreviewedNativeSession(projectID: hidden.id, kind: .primary, reviewedRevision: model.nativeWorkspace.previewRevision),
-            "hidden project import refused")
-        try require(!model.nativeWorkspace.previewPages.isEmpty, "refused import keeps the reviewed preview")
-        try require(model.importPreviewedNativeSession(projectID: projectID, kind: .primary, reviewedRevision: model.nativeWorkspace.previewRevision), "native import")
-        guard let nativeChatID = model.selectedWorkspaceChatID else { throw CheckError.failed("native chat selection") }
-        guard let link = model.nativeSessionLinks(for: nativeChatID).first else { throw CheckError.failed("native link") }
-        try require(model.nativeSessionLinks(for: nativeChatID).count == 1 && link.provider == .codex
-            && link.externalID == source.externalID, "native identity")
-        try require(model.messages.isEmpty && (try stores.messageCount(in: model.selectedChatConversationID ?? localID)) == 0,
-            "imported source stays out of the local chat")
-        try require(model.nativeSnapshot(linkID: link.id)?.nextCursor == "synthetic-cursor-2", "saved continuation cursor")
-        try require(model.nativeMessages(linkID: link.id).count == NativeWorkspaceModel.savedPageSize
-            && model.nativeHasMoreSavedMessages(linkID: link.id), "saved text pages locally")
-        model.loadMoreSavedNativeMessages(linkID: link.id)
-        try require(model.nativeMessages(linkID: link.id).count == 120
-            && !model.nativeHasMoreSavedMessages(linkID: link.id), "saved text fully shown")
-        try require(!model.importPreviewedNativeSession(projectID: projectID, kind: .primary, reviewedRevision: model.nativeWorkspace.previewRevision),
-            "import needs a fresh reviewed preview")
-        model.nativeWorkspace.stageSyntheticPreview([page])
-        try require(!model.importPreviewedNativeSession(projectID: other.id, kind: .primary, reviewedRevision: model.nativeWorkspace.previewRevision),
-            "same native session is not re-homed into another project")
         try require(WorkspaceRailView.chipLabel("Test") == "Test"
             && WorkspaceRailView.chipLabel(String(repeating: "x", count: 40)).count == 14,
             "project chips keep one predictable width")
-        model.nativeWorkspace.clearPreview()
         model.openWorkspaceChat(primaryID)
-        try require(model.nativeSessionLinks(for: primaryID).isEmpty, "local chats have no native source")
         let policyReview = try stores.workspacePolicyReview(projectID: projectID)
         let policy = try stores.reviewWorkspacePolicy(projectID: projectID,
             allowedProviders: [.local, .claude, .codex], expectedRevision: policyReview.revision)

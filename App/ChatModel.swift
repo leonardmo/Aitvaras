@@ -387,9 +387,6 @@ final class ChatModel {
     private var previewTask: Task<Void, Never>?
     private var refreshingHistory = Set<UUID>()
     private var refreshedInputs: [UUID: UUID] = [:]
-    private(set) var discoveringNativeSessions = false
-    private(set) var nativeDiscoveryError: String?
-    var nativeDiscoveryFailed: Bool { nativeDiscoveryError != nil }
     var displayEntries: [AgentTranscriptEntry] { state?.entries ?? [] }
     func refreshNativePreview() async {
         guard let id = chatID, state?.isRunning != true, sending[id] == nil else { return }
@@ -404,20 +401,6 @@ final class ChatModel {
             // Native refresh is supplemental. Keep the canonical transcript
             // and leave normal chatting quiet when the native store lags.
             return
-        }
-    }
-    func discoverNativeSessions() async {
-        guard !terminating, !discoveringNativeSessions else { return }
-        discoveringNativeSessions = true; nativeDiscoveryError = nil
-        defer { discoveringNativeSessions = false }
-        for choice in allChoices where choice.provider.supportsNativeHistory && backend(for: choice) != nil {
-            do { _ = try await manager.discoverNativeSessions(provider: choice.provider, profile: choice.profile) }
-            catch is CancellationError { return }
-            catch AgentFailure.notInstalled { continue }
-            catch AgentNativeHistoryError.identityConflict {
-                nativeDiscoveryError = "Native chat ownership conflicts with project folders or worktrees. Check project folders, then refresh."
-            }
-            catch { nativeDiscoveryError = "Native history could not be refreshed. Retry." }
         }
     }
     private var terminating = false

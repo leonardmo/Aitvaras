@@ -39,10 +39,6 @@ import AitvarasStore
         #expect(policy.allowsFileAccess)
         #expect(!policy.allowsTools && !policy.allowsCloudExecution && !policy.allowsGlobalRAG)
         #expect(try stores.workspaceCodexReadRoots(chatID: chat.id, expectedPolicyRevision: policy.revision) == ["/synthetic/approved"])
-        let packet = try stores.workspaceContextPacket(chatID: chat.id)
-        let session = try stores.createWorkspaceFrontierSession(chatID: chat.id, model: "synthetic-model", effort: nil,
-            expectedPolicyRevision: policy.revision, reviewedContext: packet.promptText)
-        _ = try stores.beginWorkspaceFrontierTurn(sessionID: session.id, prompt: "Read the project")
         let current = try stores.workspacePolicyReview(projectID: project.id)
         let renewed = try stores.reviewWorkspacePolicy(projectID: project.id, allowedProviders: [.codex], expectedRevision: current.revision)
         #expect(!renewed.allowsFileAccess)
@@ -252,7 +248,7 @@ import AitvarasStore
             try stores.saveCaptureRecord(capture)
             try stores.setValue("preserve", forKey: "synthetic.setting")
             try stores.db.queue.write { db in
-                try removeWorkspaceFrontierMigrationForTest(db)
+                try removeLegacyChatMigrationsForTest(db)
                 for trigger in ["workspacePolicyProjectInsert", "workspacePolicyInstructionsUpdate", "workspacePolicyFolderInsert", "workspacePolicyFolderDelete", "workspacePolicyFolderUpdate", "workspaceCaptureTargetImmutable"] {
                     try db.execute(sql: "DROP TRIGGER \(trigger)")
                 }

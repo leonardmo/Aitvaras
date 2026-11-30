@@ -1448,6 +1448,27 @@ public final class AitvarasDatabase: Sendable {
                 DROP TABLE agentProviderProfile_legacy;
                 """)
         }
+        m.registerMigration("v57-drop-legacy-chat-layer") { db in
+            // D49: Aitvaras keeps only its own chats. Imported sessions and rows
+            // from the retired Claude/Codex chat layer are dropped, not converted.
+            for trigger in ["workspaceFrontierChatInsert", "workspaceFrontierChatContextUpdate",
+                            "workspaceFrontierProjectContextUpdate", "workspaceCodexProjectHidden",
+                            "workspaceCodexChatArchived"] {
+                try db.execute(sql: "DROP TRIGGER IF EXISTS \(trigger)")
+            }
+            // Children before parents, so foreign keys never see an orphan.
+            for table in ["workspaceClaudeHistoryObservation", "workspaceClaudeMessageIdentity",
+                          "workspaceClaudeTurn", "workspaceClaudeSession",
+                          "workspaceCodexNativeItem", "workspaceCodexNativeProjection",
+                          "workspaceCodexNativeAuthorization", "workspaceCodexNativeOperationEvent",
+                          "workspaceCodexNativeOperation", "workspaceCodexNativeObservation",
+                          "workspaceCodexChatLink", "workspaceCodexProjectLink",
+                          "workspaceFrontierTurn", "workspaceFrontierSession", "workspaceFrontierContextState",
+                          "workspaceNativeRevision", "workspaceNativeMessage", "workspaceNativeSnapshot",
+                          "workspaceSessionLink", "workspaceProjectLink", "workspaceHandover"] {
+                try db.execute(sql: "DROP TABLE IF EXISTS \(table)")
+            }
+        }
         return m
     }
 

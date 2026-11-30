@@ -597,7 +597,7 @@ public actor AgentSessionManager {
     private func persistEntries(_ chat: UUID, previous: [AgentTranscriptEntry] = []) throws {
         guard var value = states[chat] else { return }
         let old = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        value.entries = try value.entries.map { $0.isLegacyProjection || old[$0.id] == $0 ? $0 : try persistence.saveAgentEntry($0) }
+        value.entries = try value.entries.map { old[$0.id] == $0 ? $0 : try persistence.saveAgentEntry($0) }
         states[chat] = value
     }
     private func receive(_ incoming: AgentEvent, chatID: UUID, token: UUID) async {
@@ -758,7 +758,7 @@ public actor AgentSessionManager {
                 live[chatID]?.followups.removeAll { ids.contains($0.id) }
                 live[chatID]?.inputID = nil
                 try persistEntries(chatID)
-                try persistence.orderAgentEntries(chatID: chatID, ids: (states[chatID]?.entries ?? []).filter { !$0.isLegacyProjection }.map(\.id))
+                try persistence.orderAgentEntries(chatID: chatID, ids: (states[chatID]?.entries ?? []).map(\.id))
                 states[chatID]?.entries = try persistence.agentEntries(chatID: chatID)
                 states[chatID]?.pendingCards = []
                 continuationChanged()
@@ -1114,32 +1114,6 @@ public actor AgentSessionManager {
         let timer = Task { try? await Task.sleep(for: timeout); continuation.yield(()); continuation.finish() }
         for await _ in stream { break }
         cleanup.cancel(); timer.cancel()
-    }
-}
-
-extension AgentSessionManager {
-    /// Discovery starts no run and sends no prompt. Read every page before
-    /// committing mappings, so a failed CLI never leaves half a discovery.
-    public func discoverNativeSessions(provider: AgentProvider, profile: String = "default") async throws -> [UUID] {
-        guard !closing else { throw AgentSessionManagerError.shuttingDown }
-        guard provider.supportsNativeHistory, let store = persistence as? any AgentNativeSessionPersistence else {
-            throw AgentFailure.unsupported
-        }
-        let reader = try scopedBackend(.init(provider: provider, profile: profile))
-        var sessions: [AgentSessionSummary] = [], cursor: String?, cursors = Set<String>()
-        repeat {
-            try Task.checkCancellation()
-            let page = try await reader.nativeSessions(folder: nil, cursor: cursor, archived: false)
-            guard page.items.allSatisfy({ $0.id.provider == provider }) else { throw AgentNativeHistoryError.identityConflict }
-            sessions += page.items
-            guard sessions.count <= 100_000 else { throw AgentNativeHistoryError.tooLarge }
-            cursor = page.nextCursor
-            if let cursor, !cursors.insert(cursor).inserted { throw AgentNativeHistoryError.invalidCursor }
-            guard cursors.count <= 2_000 else { throw AgentNativeHistoryError.tooLarge }
-        } while cursor != nil
-        try Task.checkCancellation()
-        guard !closing else { throw AgentSessionManagerError.shuttingDown }
-        return try store.discoverAgentNativeSessions(sessions)
     }
 }
 

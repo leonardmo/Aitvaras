@@ -121,7 +121,7 @@ Rules for this environment:
   denied, do not look for a way around it; report what you need.
 - Build and test only through `scripts/codex-swift.sh build --build-tests` and
   `scripts/codex-swift.sh test --skip-build`, because plain `swift` fails here.
-  `make privacy` works normally. `make app` and `make node-test` do not work in
+  `make privacy` works normally. `make app` does not work in
   this sandbox, and a handful of Swift tests are skipped. The supervisor runs
   those on the host and sends you any failures, so for App/ changes say what you
   could not compile.

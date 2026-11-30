@@ -1071,7 +1071,6 @@ extension AgentSessionManagerTests {
         await #expect(throws: AgentFailure.invalidRequest) { try await manager.send(chatID: chat.id, provider: .claude, input: input) }
         #expect(await backend.runs.isEmpty)
         #expect(try stores.agentTurn(id: input.id)?.delivery == .prepared)
-        await #expect(throws: AgentFailure.invalidRequest) { try await manager.discoverNativeSessions(provider: .claude, profile: profile.nativeProfile) }
         try await manager.shutdown()
     }
 }

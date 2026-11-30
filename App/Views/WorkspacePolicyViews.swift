@@ -153,11 +153,6 @@ struct WorkspaceBoundaryReviewView: View {
                         sectionCard(.agent, icon: "terminal") {
                             AgentSetupSection(projectID: projectID, directory: directory, showsServerDefinitions: false)
                         }.settingsAnchor("project.agentSetup").id(ProjectSettingsSection.agent)
-                        sectionCard(.codex, icon: "link") {
-                            CodexProjectLinkView(projectID: projectID, showsConnection: false)
-                                .id(savedDraft?.folders.map(\.path))
-                            Button("Provider settings", systemImage: "arrow.up.right") { SettingsNavigation.open(.page(.providers)) }
-                        }.settingsAnchor("project.codexLink").id(ProjectSettingsSection.codex)
                         sectionCard(.gateway, icon: "wrench.and.screwdriver") {
                             WorkspaceGatewayToolScopesView(projectID: projectID)
                         }.settingsAnchor("project.gatewayTools").id(ProjectSettingsSection.gateway)

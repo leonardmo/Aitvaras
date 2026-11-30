@@ -90,7 +90,6 @@ extension AppModel {
         modelDownloads.reporter = activityReporter
         captureRefinement.reporter = activityReporter
         neuralVoiceInstaller.reporter = activityReporter
-        nativeWorkspace.reporter = activityReporter
         guard monitoringObserver == nil else { return }
         monitoringObserver = NotificationCenter.default.addObserver(
             forName: .aitvarasMonitoringChanged, object: nil, queue: .main
@@ -371,7 +370,6 @@ extension AppModel {
 
     func canStopActivityRun(_ run: ActivityRun) -> Bool {
         guard !run.state.isTerminal, run.state != .cancellationRequested else { return false }
-        if run.id == nativeWorkspace.activeRunID { return true }
         if run.category == .capture, captureRefinement.isProcessing,
            run.referenceID == captureRefinement.activeArchiveID?.uuidString { return true }
         if run.category == .chat {
@@ -392,10 +390,6 @@ extension AppModel {
 
     func cancelActivityRun(_ id: UUID) {
         guard let run = currentActivityRuns.first(where: { $0.id == id }), canStopActivityRun(run) else { return }
-        if id == nativeWorkspace.activeRunID {
-            nativeWorkspace.operations.cancelActive()
-            return
-        }
         activityReporter?.update(id: id, stage: "Stop requested; waiting for acknowledgement", state: .cancellationRequested)
         switch run.category {
         case .chat:

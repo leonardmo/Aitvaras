@@ -286,10 +286,11 @@ run.
 
 ## D30 — One chat transcript; backends catch up on Send ✅ (2026-10-26)
 
-The original adapter contract below remains relevant to legacy readers. D31
-amends consent and the context limit for the current unified Chat: provider
-selection plus Send authorizes catch-up, bounded to 16,000 UTF-8 bytes. New
-chats use normalized sessions and entries; legacy evidence stays readable.
+D31 amends consent and the context limit for the current unified Chat:
+provider selection plus Send authorizes catch-up, bounded to 16,000 UTF-8
+bytes. Chats use normalized sessions and entries only. D49 removed the legacy
+evidence and native imports this section still describes; they were dropped,
+not migrated.
 
 A workspace chat is one conversation, whichever engine answers. Aitvaras owns
 its canonical transcript: local messages, Aitvaras-only Codex turns and linked
@@ -335,13 +336,13 @@ whenever the latest message was local: the thread is now kept and caught up.
 See [D34](#d34--project-agent-setup--2026-11-17) for project setup, MCP gating, approvals and conversation forks.
 
 **Implementation and acceptance:** the unified UI is connected to the direct
-backends, durable journal, native discovery/reconciliation and action coordinator.
+backends, durable journal, native reconciliation and action coordinator.
 Codex has run through the in-process UI driver. The Claude path through this UI
 has never run live because its CLI login expired; the visible signed-out row and
 offline recordings do not prove a Claude reply, catch-up or browser completion.
 The real Ollama Local gate has not run, so AgentLoop remains the default.
-Old chat adapters, models, helpers and diagnostics are not yet removed: M6.3
-waits for the owner's review. Native menus, file panels, drag and drop and real
+The old chat adapters, models, helpers and diagnostics, and automatic native
+discovery, were removed in D49. Native menus, file panels, drag and drop and real
 focus are covered only by the XCUITest, which needs the owner's password and
 has not passed that gate. Light/dark and the 800 × 500-point minimum content
 layout also require real-app screenshot review; adding a scenario is not proof.
@@ -457,8 +458,7 @@ Composer failures remain only for provably undelivered input. Stopped diagnostic
 stay outside provider context, and Continued markers delimit their own journal
 when selecting completed assistant context.
 
-Catch-up scans normalized entries and the chat's legacy local, owned and linked
-timeline without the UI page limit. Completed messages from other sessions are
+Catch-up scans the chat's normalized entries without the UI page limit. Completed messages from other sessions are
 eligible, including earlier sessions of the same provider. Acknowledged handovers
 record source identities and text digests as well as their exact wire envelope.
 Corrections or deletions invalidate that receipt and send an explicitly labelled
@@ -1288,10 +1288,9 @@ Issue #59. Related to #53 and #16.
 ## D44 — One Settings home and reviewed agent setup
 
 Settings uses a visible sidebar and a single native window. Project routes
-open one form with General, Folders, Agent setup, MCP servers, Codex link and
-Aitvaras tool scopes. Small context controls link to the same window, and
-choices for a single chat stay in Chat. Changing registered folders marks the
-linked Codex project for review and invalidates stale native authorization.
+open one form with General, Folders, Agent setup, MCP servers and Aitvaras
+tool scopes (the Codex link section was removed in D49). Small context
+controls link to the same window, and choices for a single chat stay in Chat.
 
 The settings registry defines stable IDs, types, scope, one route, and the
 Normal, Sensitive and User only classes. Agents can draft a value change or
@@ -1402,3 +1401,18 @@ claude.ai servers stay with their provider. Separate Claude accounts
 re-link the shared items (CLAUDE.md, settings.json, skills, plugins) at
 launch and on Check now; a real file where a link belongs is flagged, never
 replaced. Provider MCP servers are not disabled.
+
+## D49 — Aitvaras keeps only its own chats (2026-11-30)
+
+Aitvaras doesn't import or sync chats from other apps (#93, amends D30 and
+D31). The import flow, the "Imported History" menu, the automatic scan that
+turned CLI sessions in project folders into chats, the project "Codex link"
+setting and the old Claude/Codex chat layer are removed. Migration v57 drops
+their tables (imported sessions, owned Codex and Claude turns, linked native
+Codex items, legacy handovers, project and session links). Their rows are
+dropped, not converted: a chat started before the unified chat loses the
+messages that only those tables held. Chats stored in `agentChatSession` and
+`agentTranscriptEntry` are unchanged. Local-model messages that a project
+chat kept in its conversation before the unified chat are no longer shown
+there. "Earlier chats" (conversations without
+a project) stay.

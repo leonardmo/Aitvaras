@@ -20,16 +20,14 @@ extension Stores {
     /// send cannot consume context, even across a crash/restart.
     public func agentContext(session: AgentChatSession) throws -> ChatContextProjection? {
         try db.queue.read { dbc in
-            let normalized = try AgentTranscriptEntry.filter(Column("chatID") == session.chatID)
+            let entries = try AgentTranscriptEntry.filter(Column("chatID") == session.chatID)
                 .filter(Column("isActive") == true).order(Column("position")).fetchAll(dbc)
-            let entries = try Self.agentTimeline(chatID: session.chatID, entries: normalized, in: dbc)
             let turns = try AgentJournalTurn.filter(Column("chatID") == session.chatID).order(Column("startedAt")).fetchAll(dbc)
             let byID = Dictionary(uniqueKeysWithValues: turns.map { ($0.id, $0) })
             var current: AgentJournalTurn?
             let completed = entries.filter { entry in
-                if ["user", "continued"].contains(entry.kind), !entry.isLegacyProjection { current = byID[entry.id] }
+                if ["user", "continued"].contains(entry.kind) { current = byID[entry.id] }
                 if let payload = entry.payloadJSON.flatMap(JSONValue.parse) {
-                    if entry.isLegacyProjection { return payload["completed"]?.boolValue == true }
                     if payload["nativeHistory"] != nil {
                         if let id = payload["journalInputID"]?.stringValue.flatMap(UUID.init(uuidString:)),
                            byID[id]?.state != .completed { return false }

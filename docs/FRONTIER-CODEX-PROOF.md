@@ -1,5 +1,7 @@
 # Codex interactive text-only proof
 
+**Historical.** The code, scripts and checks this describes were removed in D49.
+
 This is a checkpoint-specific feasibility and isolation record, not a claim
 that the complete interactive integration or authenticated provider path has
 passed verification. The intended first scope is **no filesystem, shell,

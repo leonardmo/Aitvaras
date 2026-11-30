@@ -156,10 +156,6 @@ final class AppModel {
     // Recent chats across every visible project, for the rail's shared view.
     var recentWorkspaceChats: [RecentWorkspaceChat] = []
     // Read-only native history discovery and saved snapshots.
-    let nativeWorkspace = NativeWorkspaceModel()
-    let codexWorkspace = CodexWorkspaceModel()
-    let claudeWorkspace = ClaudeWorkspaceModel()
-    let codexNativeWorkspace = CodexNativeWorkspaceModel()
     var microphoneInUseByVoice: Bool { voiceEnabled || voiceTransitioning }
     var companionPresentation = CompanionPresentation.load() {
         didSet {
@@ -237,7 +233,6 @@ final class AppModel {
         self.stores = stores
         let reporter = ActivityReporter(stores: stores)
         activityReporter = reporter
-        nativeWorkspace.reporter = reporter
         let policy = BackgroundWorkPolicy(reviewed: scenario != "review", paused: scenario == "paused",
                                           allowed: scenario == "review" ? [] : [.indexing, .memory])
         try stores.saveBackgroundWorkPolicy(policy)
@@ -304,10 +299,6 @@ final class AppModel {
             activityReporter = reporter
             monitoringFailureHandled = false
             reporter.recoverInterruptedRuns()
-            // Recover saved legacy evidence without initializing retired owners.
-            _ = try stores.reconcileUnfinishedWorkspaceFrontierTurns()
-            _ = try stores.reconcileUnfinishedWorkspaceClaudeTurns()
-            _ = try stores.reconcileUnfinishedWorkspaceCodexNativeOperations()
             backgroundPolicy = try stores.backgroundWorkPolicy()
             startupID = reporter.begin(ActivityRun(
                 category: .startup, trigger: .startup, title: "Starting Aitvaras",
@@ -548,9 +539,6 @@ final class AppModel {
         let keepAwake = AgentAutoContinueKeepAwake(persistence: continuationStore, audit: { _ = try stores.record($0) })
         agentAutoContinueLifecycle = AgentAutoContinueLifecycle(manager: manager, scheduler: scheduler, keepAwake: keepAwake)
         agentAutoContinuePowerObserver = AgentAutoContinuePowerObserver()
-        nativeWorkspace.readerFactory = { provider in
-            NativeBackendSessionReader(provider: provider, backend: available[provider == .claude ? .claude : .codex])
-        }
         agentSessionManager = manager
         startChatWakeScheduler()
         chatModel = ChatModel(manager: manager, stores: stores, backends: available, profileBackends: profileBackends,
@@ -915,20 +903,7 @@ final class AppModel {
             workspaceMessage = "Chat permissions could not be checked. Nothing was sent."
             return false
         }
-        let history: [ChatMessage]
-        do {
-            if let chatID = selectedWorkspaceChatID {
-                history = try stores.workspaceChatTimeline(chatID: chatID, limit: 40)
-                    .filter { $0.state == nil || $0.state == .completed }
-                    .suffix(20).compactMap { entry in
-                        guard !entry.text.isEmpty, let role = ChatMessage.Role(rawValue: entry.role) else { return nil }
-                        return ChatMessage(role: role, content: entry.text)
-                    }
-            } else { history = chatHistory() }
-        } catch {
-            workspaceMessage = "Chat history could not be loaded. Your message was not sent."
-            return false
-        }
+        let history = chatHistory()
         let user = StoredMessage(conversationID: conversationID, role: "user", content: trimmed)
         do {
             try stores.appendMessage(user)

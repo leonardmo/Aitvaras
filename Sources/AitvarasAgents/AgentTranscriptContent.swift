@@ -377,7 +377,6 @@ extension AgentTranscriptEntry {
             if payload["completionUnconfirmed"]?.boolValue == true { return "chat.tool.unconfirmed" }
             if payload["isError"]?.boolValue != true { return "chat.tool.completed" }
         }
-        if kind == "importedHistory" { return "chat.importedHistory.\(id)" }
         if kind == "handover" { return "chat.handover.\(id)" }
         return "chat.entry.\(id)"
     }

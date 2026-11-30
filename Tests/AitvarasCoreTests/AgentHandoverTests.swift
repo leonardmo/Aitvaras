@@ -6,18 +6,22 @@ import AitvarasAgents
 @testable import AitvarasStore
 
 @Suite(.timeLimit(.minutes(2))) struct AgentHandoverTests {
-    @Test func allLegacySourcesAndLongGapsShareOneBoundedReceipt() throws {
+    @Test func longHistoryAndLongGapsShareOneBoundedReceipt() throws {
         let stores = try inMemoryStores()
-        let (chat, claude) = try agentStoreChat(stores)
+        var (chat, source) = try agentStoreChat(stores)
+        source.sessionID = .init(provider: .claude, profile: "default", nativeID: "long-history")
+        try stores.saveAgentSession(source)
+        let copilot = AgentChatSession(chatID: chat.id, provider: .copilot, cwd: "/tmp", model: "fixture")
+        try stores.saveAgentSession(copilot)
         let target = AgentChatSession(chatID: chat.id, provider: .codex, cwd: "/tmp", model: "fixture")
         try stores.saveAgentSession(target)
         // More than the UI's old 200-row page: every eligible row is counted.
-        for index in 0..<240 {
-            try stores.db.queue.write { try StoredMessage(conversationID: chat.localConversationID, role: "user", content: "legacy \(index) " + String(repeating: "ä🦊", count: 100)).insert($0) }
-        }
-        try completedTurn(stores, session: claude, prompt: "normalized question", reply: "normalized answer")
+        try stores.reconcileAgentHistory(session: source, entries: (0..<240).map {
+            historyEntry(source, "m\($0)", "user", "earlier \($0) " + String(repeating: "ä🦊", count: 100))
+        })
+        try completedTurn(stores, session: copilot, prompt: "normalized question", reply: "normalized answer")
         let other = try agentStoreChat(stores, provider: .local)
-        try stores.db.queue.write { try StoredMessage(conversationID: other.0.localConversationID, role: "user", content: "other chat excluded").insert($0) }
+        try completedTurn(stores, session: other.1, prompt: "other chat excluded", reply: "other reply")
         let context = try #require(try stores.agentContext(session: target))
         #expect(context.entryCount + context.omittedCount == 242)
         #expect(context.omittedCount > 0)
@@ -25,59 +29,12 @@ import AitvarasAgents
         #expect(context.text.contains("normalized answer"))
         #expect(!context.text.contains("other chat excluded"))
         #expect(context.sources?.count == 242)
-        let visible = try stores.agentEntries(chatID: chat.id)
-        #expect(visible.filter(\.isLegacyProjection).count == 240)
-        #expect(try stores.agentEntries(chatID: chat.id).map(\.id) == visible.map(\.id))
         try acknowledge(stores, session: target, context: context)
         #expect(try stores.agentContext(session: target) == nil)
-        // Local is stateless and includes completed Local history every time.
+        // Local is stateless and includes completed history every time.
         let local = AgentChatSession(chatID: chat.id, provider: .local, cwd: "/tmp", model: "fixture")
         try stores.saveAgentSession(local)
         #expect(try stores.agentContext(session: local)?.sources?.count == 242)
-    }
-
-    @Test func legacyOwnedClaudeCodexAndLinkedNativeMessagesEnterCatchUp() throws {
-        let stores = try inMemoryStores()
-        let (chat, target) = try agentStoreChat(stores, provider: .codex)
-        let nativeProject = NativeProjectSnapshot(identity: .init(provider: .codex, hostID: "fixture-host",
-            profileNamespace: "fixture", externalID: "native-project"), name: "Example", roots: [.init(path: "/synthetic/native")])
-        let projectLink = try stores.linkWorkspaceCodexProject(projectID: chat.projectID, snapshot: nativeProject,
-            reviewedRoots: [.init(path: "/synthetic/native", canonicalPath: "/synthetic/native", filesystemIdentity: "fixture-device:1", availability: .available)], reviewed: true)
-        let link = try stores.linkWorkspaceCodexChat(chatID: chat.id, projectLinkID: projectLink.id,
-            nativeProjectIdentity: nativeProject.identity, nativeThreadID: "legacy-thread", workingDirectory: "/synthetic/native",
-            expectedProjectRevision: projectLink.revision, reviewed: true)
-        let snapshot = CodexNativeThreadSnapshot(id: "legacy-thread", name: "Example", projectID: "native-project", cwd: "/synthetic/native",
-            status: "idle", raw: [:], turns: [.init(id: "native-turn", status: "completed", order: 0, raw: [:])], items: [
-                .init(id: "reply", turnID: "native-turn", kind: "agentMessage", order: 0,
-                      raw: ["item": ["id": "reply", "type": "agentMessage", "text": "linked native answer"]])], complete: true)
-        _ = try stores.replaceWorkspaceCodexNativeProjection(chatLinkID: link.id, snapshot: snapshot,
-            expectedProjectRevision: projectLink.revision, expectedChatRevision: link.revision, expectedProjectionRevision: nil)
-        let review = try stores.workspacePolicyReview(projectID: chat.projectID)
-        let policy = try stores.reviewWorkspacePolicy(projectID: chat.projectID, allowedProviders: [.claude, .codex], expectedRevision: review.revision)
-        let packet = try stores.workspaceContextPacket(chatID: chat.id)
-        let codex = try stores.createWorkspaceFrontierSession(chatID: chat.id, model: "fixture", effort: nil,
-            expectedPolicyRevision: policy.revision, reviewedContext: packet.promptText)
-        var frontier = try stores.beginWorkspaceFrontierTurn(sessionID: codex.id, prompt: "legacy codex question")
-        frontier.state = .running; frontier.providerTurnID = "legacy-turn"
-        try stores.saveWorkspaceFrontierTurn(frontier)
-        frontier.state = .completed; frontier.outputText = "legacy codex answer"; frontier.endedAt = .now
-        try stores.saveWorkspaceFrontierTurn(frontier)
-        let claude = try stores.createWorkspaceClaudeSession(chatID: chat.id, profileNamespace: "fixture", model: "fixture", effort: nil,
-            expectedPolicyRevision: policy.revision, reviewedContext: packet.promptText)
-        var turn = try stores.beginWorkspaceClaudeTurn(sessionID: claude.id, prompt: "legacy claude question")
-        turn.state = .running; turn.providerTurnID = "legacy-claude-turn"
-        try stores.saveWorkspaceClaudeTurn(turn)
-        turn.state = .completed; turn.outputText = "legacy claude answer"; turn.endedAt = .now
-        try stores.saveWorkspaceClaudeTurn(turn)
-        let context = try #require(try stores.agentContext(session: target))
-        #expect(context.entryCount == 5)
-        #expect(context.text.contains("linked native answer"))
-        #expect(context.text.contains("legacy codex answer")) // same provider, another native session
-        #expect(context.text.contains("legacy claude answer"))
-        #expect(try stores.agentEntries(chatID: chat.id).filter(\.isLegacyProjection).count == 5)
-        #expect(try stores.workspaceFrontierTurn(id: frontier.id)?.outputText == "legacy codex answer")
-        #expect(try stores.workspaceClaudeTurn(id: turn.id)?.outputText == "legacy claude answer")
-        #expect(try stores.workspaceCodexNativeItems(chatID: chat.id).map(\.nativeItemID) == ["reply"])
     }
 
     @Test func correctedAndDeletedNativeHistoryInvalidatesAcknowledgedContext() throws {
@@ -176,20 +133,6 @@ import AitvarasAgents
         let spoof = historyEntry(session, "someone-else", "user", input.text, turnID: "turn")
         try stores.reconcileAgentHistory(session: session, entries: [spoof])
         #expect(try stores.agentEntries(chatID: chat.id).first?.text == input.text)
-    }
-
-    @Test func legacyCorrectionsAndSameProviderDifferentThreadAreCaughtUp() throws {
-        let stores = try inMemoryStores()
-        let (chat, session) = try agentStoreChat(stores, provider: .local)
-        let target = AgentChatSession(chatID: chat.id, provider: .codex, cwd: "/tmp", model: "fixture")
-        try stores.saveAgentSession(target)
-        let message = StoredMessage(conversationID: chat.localConversationID, role: "assistant", content: "legacy answer")
-        try stores.db.queue.write { try message.insert($0) }
-        try acknowledge(stores, session: target, context: try #require(try stores.agentContext(session: target)))
-        var edited = message; edited.content = "corrected legacy"
-        try stores.db.queue.write { try edited.update($0) }
-        #expect(try stores.agentContext(session: target)?.text.contains("corrected legacy") == true)
-        #expect(try stores.agentContext(session: session)?.text.contains("corrected legacy") == true)
     }
 }
 

@@ -1,5 +1,7 @@
 # Claude connection: shared or separate subscription profile
 
+**Historical.** The code, scripts and checks this describes were removed in D49.
+
 **Superseded for interactive Chat by [UNIFIED-CHAT-PLAN.md](UNIFIED-CHAT-PLAN.md)
 and D31/D32.** The current UI drives the official CLI directly with its default
 login/store; the account-mode and consent flows below document the retained

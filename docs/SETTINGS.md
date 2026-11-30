@@ -14,7 +14,6 @@ Under **Companion → Appearance**, turn on **Always animate in Aitvaras** to pl
 | Edit project, Manage projects and the project settings sheet | Settings → Projects → selected project |
 | Project name, instructions, default and visibility | Project → General |
 | Folder registration, provider file-read switches and boundary review | Project → Folders |
-| Codex registration and re-review | Project → Codex link |
 | Hooks, permissions source and provider setup | Project → Agent setup |
 | Project-native MCP definitions, managed accounts, routing, trust and approval rules | Project → MCP servers |
 | Shared MCP definitions and credentials | Settings → Connections |

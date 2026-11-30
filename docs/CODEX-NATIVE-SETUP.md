@@ -1,5 +1,7 @@
 # Shared native Codex setup
 
+**Historical.** The code, scripts and checks this describes were removed in D49.
+
 **Legacy setup, superseded for current Chat by
 [UNIFIED-CHAT-PLAN.md](UNIFIED-CHAT-PLAN.md) and D31/D32.** The unified UI drives
 the official app-server with its default login/store and discovers native chats

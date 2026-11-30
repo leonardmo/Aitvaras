@@ -64,28 +64,6 @@ enum UIShot {
             print("[sidebar-check] PASS: window-level toggle mounted; sidebar \(state); populated rail positions checked across 84 size/dock/section combinations when shown")
             exit(0)
         }
-        if CommandLine.arguments.contains("--codex-ui-fixture") {
-            do { try await CodexWorkspaceCheck.prepareUI(AppModel.shared) }
-            catch { print("[codex-ui-check] FAIL: synthetic fixture failed"); exit(1) }
-            await renderMonitoring(path: path)
-        }
-        if CommandLine.arguments.contains("--claude-ui-fixture") {
-            do { try await ClaudeWorkspaceCheck.prepareUI(AppModel.shared) }
-            catch { print("[claude-ui-check] FAIL: synthetic fixture failed"); exit(1) }
-            await renderMonitoring(path: path)
-        }
-        if CommandLine.arguments.contains("--claude-workspace-check") {
-            do { try await ClaudeWorkspaceCheck.run(); exit(0) }
-            catch { print("[claude-workspace-check] FAIL: \(error)"); exit(1) }
-        }
-        if CommandLine.arguments.contains("--codex-workspace-check") {
-            do { try await CodexWorkspaceCheck.run(); exit(0) }
-            catch { print("[codex-workspace-check] FAIL: synthetic integration check failed (\(error))"); exit(1) }
-        }
-        if CommandLine.arguments.contains("--codex-native-workspace-check") {
-            do { try await CodexNativeWorkspaceCheck.run(); exit(0) }
-            catch { print("[codex-native-workspace-check] FAIL: \(error)"); exit(1) }
-        }
         if CommandLine.arguments.contains("--capture-sleep-native-check") {
             do {
                 let driver = NativeCaptureSleepAssertionDriver()
@@ -118,10 +96,6 @@ enum UIShot {
             }
             print("[appearance-check] PASS: light/dark window inheritance, preference persistence and System reset")
             exit(0)
-        }
-        if CommandLine.arguments.contains("--native-history-fixes-check") {
-            do { try await NativeHistoryFixCheck.run(AppModel.shared); exit(0) }
-            catch { print("[native-history-fixes] FAIL: synthetic integration check failed"); exit(1) }
         }
         if let index = CommandLine.arguments.firstIndex(of: "--workspace-fixture") {
             let scenario = CommandLine.arguments.dropFirst(index + 1).first ?? "primary"
@@ -282,13 +256,7 @@ enum UIShot {
         let dark = !CommandLine.arguments.contains("--light-fixture")
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let surface: AnyView
-        if CommandLine.arguments.contains("--codex-ui-fixture"), let id = AppModel.shared.selectedWorkspaceChatID {
-            surface = AnyView(CodexInteractiveView(chatID: id))
-        } else if CommandLine.arguments.contains("--claude-ui-fixture") {
-            if CommandLine.arguments.contains("--inspect-ai-settings"), let id = AppModel.shared.selectedWorkspaceChatID {
-                surface = AnyView(ChatBackendSettingsView(chatID: id, initialBackend: .claude))
-            } else { surface = AnyView(ProjectChatWorkspaceView()) }
-        } else if CommandLine.arguments.contains("--workspace-fixture") {
+        if CommandLine.arguments.contains("--workspace-fixture") {
             // NavigationSplitView's AppKit-backed columns do not reliably
             // appear in cacheDisplay. Render the actual new workspace surface
             // directly, not an empty full-window snapshot.

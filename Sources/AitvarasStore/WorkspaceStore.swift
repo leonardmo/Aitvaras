@@ -5,7 +5,6 @@ import AitvarasCore
 
 public enum WorkspaceFolderAccess: String, Codable, Sendable, CaseIterable { case readOnly, readWrite }
 public enum WorkspaceChatKind: String, Codable, Sendable, CaseIterable { case primary, temporary }
-public enum WorkspaceProjectProvider: String, Codable, Sendable, CaseIterable { case claude, codex }
 public enum WorkspaceSessionProvider: String, Codable, Sendable, CaseIterable { case claude, codex, local }
 
 public enum WorkspaceStoreError: Error, LocalizedError, Sendable, Equatable {
@@ -399,38 +398,6 @@ public struct WorkspaceChat: Codable, Sendable, Equatable, Identifiable, Fetchab
     }
 }
 
-public struct WorkspaceProjectLink: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = "workspaceProjectLink"
-    public var id: UUID
-    public var projectID: UUID
-    public var provider: WorkspaceProjectProvider
-    public var externalID: String
-    public var hostID: String
-    public var displayName: String
-    public var sourceRoot: String?
-    public init(id: UUID = UUID(), projectID: UUID, provider: WorkspaceProjectProvider, externalID: String,
-                hostID: String = "local", displayName: String, sourceRoot: String? = nil) {
-        self.id = id; self.projectID = projectID; self.provider = provider
-        self.externalID = externalID; self.hostID = hostID; self.displayName = displayName; self.sourceRoot = sourceRoot
-    }
-}
-
-public struct WorkspaceSessionLink: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = "workspaceSessionLink"
-    public var id: UUID
-    public var chatID: UUID
-    public var provider: WorkspaceSessionProvider
-    public var externalID: String
-    public var hostID: String
-    public var displayName: String
-    public var lastSyncedAt: Date?
-    public init(id: UUID = UUID(), chatID: UUID, provider: WorkspaceSessionProvider, externalID: String,
-                hostID: String = "local", displayName: String, lastSyncedAt: Date? = nil) {
-        self.id = id; self.chatID = chatID; self.provider = provider
-        self.externalID = externalID; self.hostID = hostID; self.displayName = displayName; self.lastSyncedAt = lastSyncedAt
-    }
-}
-
 /// One recent chat together with the project that owns it.
 public struct RecentWorkspaceChat: Sendable, Equatable, Identifiable {
     public var chat: WorkspaceChat
@@ -515,7 +482,6 @@ extension Stores {
             if values.sorted(by: { $0.path < $1.path }) != before.folders.sorted(by: { $0.path < $1.path }) {
                 try WorkspaceFolder.filter(Column("projectID") == projectID).deleteAll(dbc)
                 for value in values { try value.insert(dbc) }
-                try Self.invalidateCodexReviewForFolderChange(projectID: projectID, in: dbc)
             }
             let updated = try Self.policyReview(projectID: projectID, in: dbc)
             let policy = try Self.saveWorkspacePolicy(projectID: projectID, allowedProviders: allowedProviders,
@@ -552,9 +518,6 @@ extension Stores {
             }
             try WorkspaceFolder.filter(Column("projectID") == projectID).deleteAll(dbc)
             for value in values { try value.insert(dbc) }
-            if values.sorted(by: { $0.path < $1.path }) != existing.sorted(by: { $0.path < $1.path }) {
-                try Self.invalidateCodexReviewForFolderChange(projectID: projectID, in: dbc)
-            }
         }
     }
 
@@ -707,84 +670,11 @@ extension Stores {
                          OR (state IN ('failed', 'interrupted', 'outcomeUnknown') AND acknowledgedAt IS NULL)))
                     """, arguments: [chat.id.uuidString, chat.localConversationID.uuidString]) ?? false
                 guard !pending else { continue }
-                let frontierPending = try Bool.fetchOne(dbc, sql: """
-                    SELECT EXISTS(SELECT 1 FROM workspaceFrontierTurn AS turn
-                    JOIN workspaceFrontierSession AS session ON session.id = turn.sessionID
-                    WHERE session.chatID = ? AND turn.state NOT IN ('completed', 'failed', 'cancelled'))
-                    """, arguments: [chat.id]) ?? true
-                guard !frontierPending else { continue }
-                let claudePending = try Bool.fetchOne(dbc, sql: """
-                    SELECT EXISTS(SELECT 1 FROM workspaceClaudeTurn AS turn
-                    JOIN workspaceClaudeSession AS session ON session.id = turn.sessionID
-                    WHERE session.chatID = ? AND turn.state NOT IN ('completed', 'failed', 'cancelled'))
-                    """, arguments: [chat.id]) ?? true
-                guard !claudePending else { continue }
                 chat.archivedAt = now
                 try chat.update(dbc)
                 count += 1
             }
             return count
-        }
-    }
-
-    @discardableResult
-    public func saveWorkspaceProjectLink(_ link: WorkspaceProjectLink) throws -> WorkspaceProjectLink {
-        var value = link
-        value.displayName = try Self.workspaceName(value.displayName)
-        try Self.validateWorkspaceIdentity(value.externalID)
-        try Self.validateWorkspaceIdentity(value.hostID)
-        if let root = value.sourceRoot { value.sourceRoot = try Self.workspacePath(root) }
-        return try db.queue.write { dbc in
-            try Self.requireWorkspaceProject(value.projectID, in: dbc)
-            if let byID = try WorkspaceProjectLink.fetchOne(dbc, key: value.id) {
-                guard byID.projectID == value.projectID, byID.provider == value.provider,
-                      byID.hostID == value.hostID, byID.externalID == value.externalID else { throw WorkspaceStoreError.immutableIdentity }
-            }
-            if let existing = try WorkspaceProjectLink.filter(Column("provider") == value.provider.rawValue)
-                .filter(Column("hostID") == value.hostID).filter(Column("externalID") == value.externalID).fetchOne(dbc) {
-                guard existing.projectID == value.projectID else { throw WorkspaceStoreError.linkAlreadyAssigned }
-                value.id = existing.id
-            }
-            try value.save(dbc)
-            return value
-        }
-    }
-
-    public func workspaceProjectLinks(projectID: UUID) throws -> [WorkspaceProjectLink] {
-        try db.queue.read { dbc in
-            try Self.requireWorkspaceProject(projectID, in: dbc)
-            return try WorkspaceProjectLink.filter(Column("projectID") == projectID)
-                .order(Column("provider"), Column("hostID"), Column("externalID")).fetchAll(dbc)
-        }
-    }
-
-    @discardableResult
-    public func saveWorkspaceSessionLink(_ link: WorkspaceSessionLink) throws -> WorkspaceSessionLink {
-        var value = link
-        value.displayName = try Self.workspaceName(value.displayName)
-        try Self.validateWorkspaceIdentity(value.externalID)
-        try Self.validateWorkspaceIdentity(value.hostID)
-        return try db.queue.write { dbc in
-            guard try WorkspaceChat.fetchOne(dbc, key: value.chatID) != nil else { throw WorkspaceStoreError.chatNotFound }
-            if let byID = try WorkspaceSessionLink.fetchOne(dbc, key: value.id) {
-                guard byID.chatID == value.chatID, byID.provider == value.provider,
-                      byID.hostID == value.hostID, byID.externalID == value.externalID else { throw WorkspaceStoreError.immutableIdentity }
-            }
-            if let existing = try WorkspaceSessionLink.filter(Column("provider") == value.provider.rawValue)
-                .filter(Column("hostID") == value.hostID).filter(Column("externalID") == value.externalID).fetchOne(dbc) {
-                guard existing.chatID == value.chatID else { throw WorkspaceStoreError.linkAlreadyAssigned }
-                value.id = existing.id
-            }
-            try value.save(dbc)
-            return value
-        }
-    }
-
-    public func workspaceSessionLinks(chatID: UUID) throws -> [WorkspaceSessionLink] {
-        try db.queue.read { dbc in
-            guard try WorkspaceChat.fetchOne(dbc, key: chatID) != nil else { throw WorkspaceStoreError.chatNotFound }
-            return try WorkspaceSessionLink.filter(Column("chatID") == chatID)
-                .order(Column("provider"), Column("hostID"), Column("externalID")).fetchAll(dbc)
         }
     }
 

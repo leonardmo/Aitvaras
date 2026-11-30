@@ -85,7 +85,6 @@ extension AppModel {
             workspaceChats = chats
             unassignedChatConversations = unassigned
             recentWorkspaceChats = recent
-            refreshNativeLinks()
         } catch {
             workspaceMessage = "Project history could not be refreshed. Saved conversations have not been removed."
         }

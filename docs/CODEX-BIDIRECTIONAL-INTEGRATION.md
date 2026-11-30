@@ -1,5 +1,7 @@
 # Native Codex project and chat integration
 
+**Historical.** The code, scripts and checks this describes were removed in D49.
+
 **Superseded for interactive Chat by [UNIFIED-CHAT-PLAN.md](UNIFIED-CHAT-PLAN.md)
 and D31/D32.** Direct app-server sessions, automatic native discovery and
 canonical reconciliation replace the explicit link/profile/consent flow below.

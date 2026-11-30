@@ -36,14 +36,13 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 enum ProjectSettingsSection: String, Hashable {
-    case general, folders, agent, codex, gateway, servers
+    case general, folders, agent, gateway, servers
 
     var title: String {
         switch self {
         case .general: "General"
         case .folders: "Folders"
         case .agent: "Agent setup"
-        case .codex: "Codex link"
         case .gateway: "Aitvaras tools"
         case .servers: "MCP servers"
         }
