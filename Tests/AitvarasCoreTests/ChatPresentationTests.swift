@@ -90,12 +90,33 @@ import AitvarasAgents
             WorkspaceChat(projectID: project, localConversationID: UUID(), title: "Chat \(index)",
                           lastActivityAt: Date(timeIntervalSince1970: Double(index)))
         }
-        chats[0].archivedAt = .now
         let statuses: [UUID: ChatSidebarStatus] = [chats[0].id: .running, chats[1].id: .needsYou, chats[2].id: .failed]
         let visible = ProjectChatVisibility.visible(chats.reversed(), statuses: statuses, selectedID: nil, expanded: false)
         #expect(visible.map(\.id) == [9, 8, 7, 6, 5, 1, 0].map { chats[$0].id })
         #expect(ProjectChatVisibility.visible(chats, statuses: statuses, selectedID: chats[3].id, expanded: false).contains { $0.id == chats[3].id })
         #expect(ProjectChatVisibility.visible(chats, statuses: statuses, selectedID: nil, expanded: true).count == 10)
+    }
+
+    @Test func archivedChatsLeaveTheMainListAndTheRecentFive() {
+        let project = UUID()
+        var chats = (0..<8).map { index in
+            WorkspaceChat(projectID: project, localConversationID: UUID(), title: "Chat \(index)",
+                          lastActivityAt: Date(timeIntervalSince1970: Double(index)))
+        }
+        chats[7].archivedAt = Date(timeIntervalSince1970: 100)
+        chats[6].archivedAt = Date(timeIntervalSince1970: 200)
+        let visible = ProjectChatVisibility.visible(chats, statuses: [:], selectedID: nil, expanded: false)
+        #expect(visible.map(\.id) == [5, 4, 3, 2, 1].map { chats[$0].id })
+        #expect(ProjectChatVisibility.visible(chats, statuses: [:], selectedID: nil, expanded: true).count == 6)
+        #expect(ProjectChatVisibility.archived(chats, selectedID: nil).map(\.id) == [chats[6].id, chats[7].id])
+        // The open chat stays in place until you leave it.
+        #expect(ProjectChatVisibility.visible(chats, statuses: [:], selectedID: chats[7].id, expanded: false).first?.id == chats[7].id)
+        #expect(ProjectChatVisibility.archived(chats, selectedID: chats[7].id).map(\.id) == [chats[6].id])
+        // Restore puts it back by activity.
+        chats[7].archivedAt = nil
+        #expect(ProjectChatVisibility.visible(chats, statuses: [:], selectedID: nil, expanded: false).first?.id == chats[7].id)
+        #expect(ProjectChatVisibility.rollUp([.finishedUnseen, .running, .needsYou]) == .needsYou)
+        #expect(ProjectChatVisibility.rollUp([.idle, .interrupted]) == nil)
     }
 
     @Test func persistedSeenReceiptOnlyClearsCompletedTurnAndSurvivesReopen() throws {

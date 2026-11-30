@@ -7,6 +7,7 @@ import AitvarasAgents
 struct WorkspaceRailView: View {
     var initialRecent = false
     @Environment(AppModel.self) private var model
+    @State private var expandedArchives: Set<UUID> = []
     @State private var expandedProjects: Set<UUID> = []
     @State private var earlierExpanded = false
     @State private var showingHiddenProjects = false
@@ -89,11 +90,21 @@ struct WorkspaceRailView: View {
     private func projectGroup(_ project: WorkspaceProject) -> some View {
         let all = model.workspaceSidebarChats.filter { $0.projectID == project.id }
         let statuses = Dictionary(uniqueKeysWithValues: all.map { ($0.id, model.chatModel?.sidebarStatus($0.id) ?? .idle) })
-        let visible = ProjectChatVisibility.visible(all, statuses: statuses, selectedID: model.selectedWorkspaceChatID,
+        let selectedID = model.sidebarSelectedChatID
+        let visible = ProjectChatVisibility.visible(all, statuses: statuses, selectedID: selectedID,
                                                      expanded: expandedProjects.contains(project.id))
+        let active = ProjectChatVisibility.active(all, selectedID: selectedID)
+        let archived = ProjectChatVisibility.archived(all, selectedID: selectedID)
+        let hiddenIDs = Set(active.map(\.id)).subtracting(visible.map(\.id))
+        let rollUp = ProjectChatVisibility.rollUp(hiddenIDs.compactMap { statuses[$0] })
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Label(project.title, systemImage: "folder").font(.caption.weight(.semibold)).lineLimit(1)
+                if let rollUp {
+                    SidebarStatusIcon(status: rollUp).font(.caption2)
+                        .help("A chat behind Show more: \(rollUp.label)")
+                        .accessibilityIdentifier("chat.project.\(project.id).status.\(rollUp.rawValue)")
+                }
                 if model.defaultChatProjectID == project.id {
                     Image(systemName: "star.fill").font(.caption2)
                         .accessibilityLabel("Default project")
@@ -118,12 +129,24 @@ struct WorkspaceRailView: View {
                 }
             }
             ForEach(visible) { chat in chatRow(chat) }
-            if all.count > visible.count || expandedProjects.contains(project.id) {
+            if active.count > visible.count || expandedProjects.contains(project.id) {
                 Button(expandedProjects.contains(project.id) ? "Show less" : "Show more") {
                     if !expandedProjects.insert(project.id).inserted { expandedProjects.remove(project.id) }
                 }
                 .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("chat.project.\(project.id).more")
+            }
+            if !archived.isEmpty {
+                let open = expandedArchives.contains(project.id)
+                Button {
+                    if !expandedArchives.insert(project.id).inserted { expandedArchives.remove(project.id) }
+                } label: {
+                    Label("Archived (\(archived.count))", systemImage: open ? "chevron.down" : "chevron.right")
+                }
+                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("chat.project.\(project.id).archived")
+                if open { ForEach(archived) { chat in chatRow(chat) } }
             }
         }
     }
@@ -191,7 +214,7 @@ struct WorkspaceRailView: View {
     }
 
     private func chatRow(_ chat: WorkspaceChat) -> some View {
-        SidebarChatRow(chat: chat, selected: model.selectedWorkspaceChatID == chat.id,
+        SidebarChatRow(chat: chat, selected: model.sidebarSelectedChatID == chat.id,
                        status: model.chatModel?.sidebarStatus(chat.id) ?? .idle,
                        unseen: model.chatModel?.unseenChats.contains(chat.id) == true, open: { model.openWorkspaceChat(chat.id) })
         .contextMenu {
@@ -222,14 +245,15 @@ private struct SidebarChatRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 7) {
-                statusIcon
+                SidebarStatusIcon(status: status)
+                    .frame(width: 14)
+                    .help(status.label)
+                    .accessibilityIdentifier("chat.sidebar.\(chat.id).status.\(status.rawValue)")
                 Text(chat.title).lineLimit(1)
+                    .fontWeight(status.isProminent ? .semibold : .regular)
+                    .foregroundStyle(status.isQuiet && !selected ? .secondary : .primary)
                 Spacer(minLength: 0)
-                if unseen && status != .finishedUnseen {
-                    Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(Color.accentColor)
-                        .accessibilityLabel("Unread")
-                        .accessibilityIdentifier("chat.sidebar.\(chat.id).unread")
-                }
+                if chat.archivedAt != nil { Image(systemName: "archivebox").font(.caption2).foregroundStyle(.secondary) }
                 if chat.kind == .primary { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary) }
             }
             .font(.callout).padding(.horizontal, 7).padding(.vertical, 6)
@@ -237,37 +261,46 @@ private struct SidebarChatRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat.sidebar.\(chat.id)")
         .accessibilityLabel(chat.title)
+        .accessibilityValue(status.label)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
-    @ViewBuilder private var statusIcon: some View {
-        if status != .idle {
-            Group {
-                switch status {
-                case .running: ProgressView().controlSize(.mini).scaleEffect(0.65).frame(width: 12, height: 12)
-                case .needsYou: Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(Color.accentColor)
-                case .finishedUnseen: Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(Color.accentColor)
-                case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
-                case .interrupted: Image(systemName: "pause.circle").foregroundStyle(.secondary)
-                case .idle: EmptyView()
-                }
-            }
-            .accessibilityLabel(statusLabel)
-            .accessibilityIdentifier("chat.sidebar.\(chat.id).status.\(status.rawValue)")
+}
+
+/// One color and one shape per state, never color alone (#56):
+/// running = pulsing blue dot, needs you = orange bubble, finished = green check,
+/// failed = red octagon, stopped = grey pause, seen = nothing.
+struct SidebarStatusIcon: View {
+    let status: ChatSidebarStatus
+    var body: some View {
+        switch status {
+        case .running:
+            Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(.blue)
+                .symbolEffect(.pulse, options: .repeating)
+        case .needsYou: Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(.orange)
+        case .finishedUnseen: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        case .interrupted: Image(systemName: "pause.circle").foregroundStyle(.secondary)
+        case .idle: Color.clear.frame(width: 1, height: 1)
         }
     }
-    private var statusLabel: String {
-        switch status {
+}
+
+extension ChatSidebarStatus {
+    var label: String {
+        switch self {
         case .idle: "Seen"
         case .running: "Running"
         case .needsYou: "Needs you"
-        case .finishedUnseen: "Finished, not yet seen"
+        case .finishedUnseen: "Finished, new"
         case .failed: "Failed"
-        case .interrupted: "Interrupted"
+        case .interrupted: "Stopped"
         }
     }
+    var isProminent: Bool { self == .needsYou || self == .finishedUnseen || self == .failed }
+    var isQuiet: Bool { self == .idle || self == .interrupted }
 }
 
 /// Project chats use the unified screen; unassigned and voice history keep

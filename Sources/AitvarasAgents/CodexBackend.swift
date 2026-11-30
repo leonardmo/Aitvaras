@@ -322,6 +322,14 @@ public actor CodexBackend: AgentBackend {
         return try AgentFileMention.codex(await rpc("fuzzyFileSearch", .object([
             "query": .string(query), "roots": .array([.string(directory.path)])])), directory: directory)
     }
+    public func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition? {
+        let connection = try await connection()
+        var parameters: [String: JSONValue] = [:]
+        if let directory { parameters["cwd"] = .string(directory.path) }
+        let result = try await connection.request("config/read", .object(parameters))
+        return result["config"]?["mcp_servers"]?[name].flatMap { AgentProviderMCPDefinition(name: name, json: $0) }
+    }
+
     public func setup(directory: URL, projectID: UUID?) async throws -> AgentSetupSnapshot {
         let connection = try await connection()
         let generation = self.generation, epoch = mcpEpoch

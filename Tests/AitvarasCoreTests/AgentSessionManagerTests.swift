@@ -932,6 +932,14 @@ extension AgentSessionManagerTests {
         try await waitManager { try await manager.state(chatID: chat.id).outcome == .completed }
 
         try await manager.configure(.init(chatID: chat.id, provider: .claude, cwd: "/tmp/project", model: "test"))
+        // #86: a slash command goes out bare and leaves the handover pending.
+        let command = AgentInput(text: "/compact")
+        try await manager.send(chatID: chat.id, provider: .claude, input: command)
+        let commandRun = try #require(await subscription.runs.last)
+        #expect(await commandRun.inputs.last?.text == "/compact")
+        await commandRun.emit(.delivery(.acknowledged), input: command.id)
+        await commandRun.emit(.turnEnded(.completed), input: command.id)
+        try await waitManager { try await manager.state(chatID: chat.id).outcome == .completed }
         let fourth = AgentInput(text: "Continue with the earlier word")
         try await manager.send(chatID: chat.id, provider: .claude, input: fourth)
         let claude = try #require(await subscription.runs.last)
@@ -947,6 +955,14 @@ extension AgentSessionManagerTests {
 }
 
 extension AgentSessionManagerTests {
+    @Test func slashCommandDetection() {
+        #expect(AgentInput(text: "/compact").isSlashCommand)
+        #expect(AgentInput(text: "  /plugin:skill focus on tests").isSlashCommand)
+        #expect(!AgentInput(text: "/tmp/file.swift is broken").isSlashCommand)
+        #expect(!AgentInput(text: "// comment").isSlashCommand)
+        #expect(!AgentInput(text: "use /compact").isSlashCommand)
+    }
+
     @Test func missingOpencodeFallbackKeepsEarlierLocalRepliesInContext() async throws {
         let stores = try inMemoryStores()
         let (chat, original) = try agentStoreChat(stores, provider: .local, cwd: "/tmp/project")

@@ -41,6 +41,7 @@ struct AitvarasApp: App {
         .defaultLaunchBehavior(.presented)
         #endif
         .commands {
+            ChatFindCommands()
             CommandGroup(after: .appVisibility) {
                 Button("Toggle Companion") {
                     appDelegate.toggleCompanion()
@@ -298,5 +299,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.neuralVoiceInstaller.cancelActive()
         // Don't leave a sidecar zombie serving future app versions.
         AppModel.shared.neuralTTS?.shutdownServer()
+    }
+}
+
+/// Edit > Find in Chat (#84): on only while a chat is the focused scene.
+struct ChatFindActions {
+    let open: () -> Void
+    let next: () -> Void
+    let previous: () -> Void
+    /// Edit > Edit Last Message (#76): nil while no sent message can be edited.
+    var editLast: (() -> Void)?
+}
+
+extension FocusedValues {
+    @Entry var chatFind: ChatFindActions?
+}
+
+struct ChatFindCommands: Commands {
+    @FocusedValue(\.chatFind) private var find
+    var body: some Commands {
+        CommandGroup(after: .textEditing) {
+            Divider()
+            Button("Find in Chat…") { find?.open() }
+                .keyboardShortcut("f", modifiers: .command).disabled(find == nil)
+            Button("Find Next") { find?.next() }
+                .keyboardShortcut("g", modifiers: .command).disabled(find == nil)
+            Button("Find Previous") { find?.previous() }
+                .keyboardShortcut("g", modifiers: [.command, .shift]).disabled(find == nil)
+            Button("Edit Last Message") { find?.editLast?() }
+                .keyboardShortcut("e", modifiers: [.command, .shift]).disabled(find?.editLast == nil)
+        }
     }
 }

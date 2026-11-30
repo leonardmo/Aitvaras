@@ -70,6 +70,9 @@ public struct AgentSessionConfiguration: Sendable {
     public var mcpConfigPath: URL?
     public var includeHookEvents: Bool
     public var strictMCPConfig: Bool
+    /// Lean session (#87, opt-in per project): only project and local settings
+    /// and only the Aitvaras MCP set, so the personal setup doesn't load.
+    public var leanSession = false
     public var knownMessageIDs: Set<String> = []
     public var forkSession = false
     public var resumeSessionAt: String?
@@ -104,6 +107,17 @@ public struct AgentInput: Sendable, Equatable {
                 mentions: [AgentFileMention] = [], command: AgentCommand? = nil, automaticIntentID: UUID? = nil) {
         self.id = id; self.text = text; self.attachments = attachments
         self.mentions = mentions; self.command = command; self.automaticIntentID = automaticIntentID
+    }
+
+    /// A CLI only runs a slash command when the input *starts* with it, so a
+    /// command must never get a handover prefix (#86). Paths like `/tmp/x`
+    /// and `//` aren't commands.
+    public var isSlashCommand: Bool {
+        if command != nil { return true }
+        let trimmed = text.drop { $0.isWhitespace }
+        guard trimmed.first == "/" else { return false }
+        let name = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        return !name.isEmpty && name.allSatisfy { $0.isLetter || $0.isNumber || ":-_".contains($0) }
     }
 }
 
@@ -154,9 +168,17 @@ public protocol AgentBackend: Actor {
     /// nil folder lists the native store; Claude has no archive flag.
     func nativeSessions(folder: URL?, cursor: String?, archived: Bool) async throws -> AgentPage<AgentSessionSummary>
     func readHistory(session: AgentSessionID, cursor: String?) async throws -> AgentPage<AgentEvent>
+    /// A cheap identity of the native history (size, modification time), or nil
+    /// when the provider can't tell. Equal values mean an unchanged history, so
+    /// Send can skip re-reading it (#88).
+    func historyFingerprint(session: AgentSessionID) async throws -> String?
+    /// The definition of a provider-only MCP server, for "Use for all providers" (#89).
+    func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition?
 }
 
 extension AgentBackend {
+    public func historyFingerprint(session: AgentSessionID) async throws -> String? { nil }
+    public func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition? { nil }
     public nonisolated var opensSignInBrowser: Bool { false }
     public func rateLimits() async throws -> [AgentRateLimitWindow] { throw AgentFailure.unsupported }
     public func rateLimitUpdates() async throws -> AsyncStream<[AgentRateLimitWindow]> { throw AgentFailure.unsupported }

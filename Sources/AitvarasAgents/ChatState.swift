@@ -263,6 +263,12 @@ public struct ChatState: Sendable, Equatable {
                 tools[index].isError = error || tools[index].isDenied
                 putTool(index, newEntryID: newEntryID)
             case .turnEnded(let value): end(value)
+            case .compacted(let trigger, let before):
+                let tokens = before.map { " from \(ChatSettings.compactTokenCount($0)) tokens" } ?? ""
+                put(id: newEntryID, kind: "compaction",
+                    text: (trigger == "manual" ? "Context compacted" : "Context compacted automatically") + tokens)
+                // The meter shows the last reading; it's stale after compaction.
+                lastContextUsage = nil; usage = nil
             default: break
             }
         }

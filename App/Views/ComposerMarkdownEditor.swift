@@ -44,6 +44,12 @@ struct ComposerMarkdownEditor: NSViewRepresentable {
 
         scroll.applyExternalText(text, focusRequest: enabled ? focusRequest : nil)
     }
+
+    static func dismantleNSView(_ scroll: ComposerEditorScrollView, coordinator: ()) {
+        scroll.editor.ownUndo.removeAllActions()
+        scroll.editor.onChange = nil
+        scroll.editor.onLayoutChange = nil
+    }
 }
 
 final class ComposerEditorScrollView: NSScrollView {
@@ -73,7 +79,8 @@ final class ComposerEditorScrollView: NSScrollView {
 
     func applyExternalText(_ value: String, focusRequest: UUID?) {
         if !editor.string.utf8.elementsEqual(value.utf8), !editor.hasMarkedText() {
-            editor.undoManager?.removeAllActions(withTarget: editor)
+            // A draft replaced from outside (send, chat switch) starts a fresh history.
+            editor.ownUndo.removeAllActions()
             editor.string = value
             editor.setSelectedRange(AgentComposerCaret.afterInsertion(value))
             editor.refreshMarkdown()
@@ -123,6 +130,26 @@ final class ComposerSourceTextView: NSTextView, @preconcurrency NSLayoutManagerD
     var onLayoutChange: (() -> Void)?
     var onReturn: ((NSEvent.ModifierFlags, Bool) -> Bool)?
     var onPaste: ((NSPasteboard) -> Bool)?
+    /// The editor owns its undo history (#83). Using the window's shared stack left
+    /// actions whose targets (this view, its storage) were gone once SwiftUI rebuilt
+    /// the editor, and ⌘Z then crashed in `-[_NSUndoStack popAndInvoke]`.
+    let ownUndo: UndoManager = {
+        let undo = UndoManager()
+        undo.groupsByEvent = true
+        return undo
+    }()
+    override var undoManager: UndoManager? { ownUndo }
+    // NSWindow's undo: uses the window's own manager, not the first
+    // responder's, so Edit > Undo has to land here to reach `ownUndo`.
+    @objc func undo(_ sender: Any?) { if ownUndo.canUndo { ownUndo.undo() } }
+    @objc func redo(_ sender: Any?) { if ownUndo.canRedo { ownUndo.redo() } }
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case Selector(("undo:")): return ownUndo.canUndo
+        case Selector(("redo:")): return ownUndo.canRedo
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
     var placeholder = "Message" { didSet { if oldValue != placeholder { needsDisplay = true } } }
 
     func configure() {

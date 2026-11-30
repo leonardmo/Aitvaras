@@ -216,7 +216,7 @@ public actor ClaudeBackend: AgentBackend {
         }
         launch.settingsJSON = ClaudeRunPermissions.settings(snapshot.resolution.settingsJSON, permissions: configuration.permissions)
         launch.mcpConfigPath = file?.url
-        launch.strictMCPConfig = fullAccess || snapshot.resolution.repositoryUnreadable
+        launch.strictMCPConfig = fullAccess || snapshot.resolution.repositoryUnreadable || configuration.leanSession
         launch.includeHookEvents = true
         let run = ClaudeRun(executable: executable, environment: environment, profile: profile, configuration: launch,
                             id: runID, accountID: status.accountID, runtimeFile: file, mcpSetup: snapshot.status, permissionSource: snapshot.permissionSource,
@@ -251,5 +251,15 @@ public actor ClaudeBackend: AgentBackend {
     }
     public func readHistory(session: AgentSessionID, cursor: String?) throws -> AgentPage<AgentEvent> {
         try historyReader.history(session: session, cursor: cursor)
+    }
+    public func providerServerDefinition(name: String, directory: URL?) async throws -> AgentProviderMCPDefinition? {
+        // A separate account keeps `.claude.json` in its config directory; the
+        // default account keeps it next to `~/.claude`.
+        let file = environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent(".claude.json") }
+            ?? URL(fileURLWithPath: environment["HOME"] ?? NSHomeDirectory()).appendingPathComponent(".claude.json")
+        return ClaudeNativeHistory.providerServer(name: name, directory: directory, claudeJSON: file)
+    }
+    public func historyFingerprint(session: AgentSessionID) async throws -> String? {
+        try historyReader.fingerprint(session: session)
     }
 }

@@ -74,6 +74,7 @@ actor ClaudeRun: AgentRun {
         if let file = configuration.mcpConfigPath { arguments += ["--mcp-config", file.path] }
         if configuration.includeHookEvents { arguments += ["--include-hook-events"] }
         if configuration.strictMCPConfig { arguments += ["--strict-mcp-config"] }
+        if configuration.leanSession { arguments += ["--setting-sources", "project,local"] }
         wire = AgentWire(process: StreamingProcess(executable: executable, arguments: arguments,
             currentDirectory: configuration.directory, environment: environment), format: .claude)
         (events, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(4096))
@@ -285,6 +286,10 @@ actor ClaudeRun: AgentRun {
                 lastAutonomousReason = .backgroundTask
                 emit(.unknown(name: "backgroundTaskFinished", payload: .string(taskID)))
             }
+        case "system" where value["subtype"]?.stringValue == "compact_boundary":
+            let metadata = value["compact_metadata"]
+            emit(.compacted(trigger: metadata?["trigger"]?.stringValue ?? "auto",
+                            tokensBefore: metadata?["pre_tokens"]?.int))
         case "system": break
         case "control_request":
             guard let requestID, case .string = requestID, let raw = value["request"] else { await disconnected(.invalidRequest); return }

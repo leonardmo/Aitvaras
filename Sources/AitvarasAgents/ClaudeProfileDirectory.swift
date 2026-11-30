@@ -31,6 +31,32 @@ public enum ClaudeProfileDirectory {
         return location.url
     }
 
+    /// Links shared items that appeared in the default home after this account
+    /// was created (#89). Returns names where a real file sits in the link's
+    /// place; those are flagged, never overwritten.
+    @discardableResult
+    public static func syncSharedLinks(directory: URL, defaultDirectory: URL) throws -> [String] {
+        let destination = try openDirectory(directory)
+        defer { close(destination) }
+        let source: Int32
+        do { source = try openDirectory(defaultDirectory) }
+        catch { if errno == ENOENT { return [] }; throw error }
+        defer { close(source) }
+        var blocked: [String] = []
+        for entry in sharedNames {
+            var info = stat()
+            guard fstatat(source, entry, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            var existing = stat()
+            if fstatat(destination, entry, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+                if existing.st_mode & S_IFMT != S_IFLNK { blocked.append(entry) }
+                continue
+            }
+            guard errno == ENOENT else { throw Failure.unsafeDirectory }
+            guard symlinkat(defaultDirectory.appendingPathComponent(entry).path, destination, entry) == 0 else { throw Failure.creationFailed }
+        }
+        return blocked
+    }
+
     public static func createCodexHome(stateDirectory: URL, id: UUID) throws -> URL {
         let directory = try createHome(stateDirectory: stateDirectory, provider: "codex", id: id)
         close(directory.descriptor)

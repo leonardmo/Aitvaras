@@ -142,6 +142,11 @@ public actor AgentSetupCoordinator {
         self.metadataUserDirectory = metadataUserDirectory
     }
 
+    public func providerServerDefinition(name: String, directory: URL?, provider: AgentProvider,
+                                         profile: String) async throws -> AgentProviderMCPDefinition? {
+        try await scopedBackend(provider: provider, profile: profile).providerServerDefinition(name: name, directory: directory)
+    }
+
     private func scopedBackend(provider: AgentProvider, profile: String) throws -> any AgentBackend {
         let choice = AgentProviderChoice(provider: provider, profile: profile)
         if let profileBackend { return try profileBackend(choice) }

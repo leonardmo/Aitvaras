@@ -98,6 +98,7 @@ struct WorkspaceBoundaryReviewView: View {
     @Environment(\.dismiss) private var dismiss
     let projectID: UUID
     var section: ProjectSettingsSection = .general
+    @State private var leanRevision = 0
     var embedded = false
     var navigationRevision: UUID? = nil
     var hasUnsavedChanges: (Bool) -> Void = { _ in }
@@ -249,6 +250,11 @@ struct WorkspaceBoundaryReviewView: View {
                 set: { model.setDefaultChatProject($0 ? projectID : nil) }))
             .settingsAnchor("project.default")
             .disabled(!project.isVisible)
+            Toggle("Lean Claude sessions", isOn: Binding(
+                get: { _ = leanRevision; return (try? model.stores?.agentLeanSession(projectID: projectID)) == true },
+                set: { try? model.stores?.setAgentLeanSession($0, projectID: projectID); leanRevision += 1 }))
+            .settingsAnchor("project.leanSession")
+            .help("Chats in this project load only project settings and the Aitvaras MCP servers, not your personal Claude setup (user settings, user MCP servers). Uses less context per turn. Applies to new sessions.")
             Text("Sidebar and default-project settings take effect immediately.")
                 .font(.caption).foregroundStyle(.secondary)
         }

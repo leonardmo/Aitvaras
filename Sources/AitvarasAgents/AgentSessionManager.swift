@@ -59,6 +59,7 @@ public actor AgentSessionManager {
     private var refreshing = Set<UUID>()
     private var historyWaiters: [UUID: [CheckedContinuation<Void, any Error>]] = [:]
     private var historyTokens: [UUID: UUID] = [:]
+    private var historyFingerprints: [UUID: [String: String]] = [:]
     private var approvalSubscribers: [UUID: AsyncStream<[AgentApprovalSuggestion]>.Continuation] = [:]
 
     /// Startup recovery is synchronous and must finish before any backend starts.
@@ -391,7 +392,11 @@ public actor AgentSessionManager {
             if let automatic, let continuationPersistence {
                 try await AgentActionCoordinator.authorizeAutomaticHistoryRead(automatic, persistence: continuationPersistence, clock: continuationClock, audit: audit)
             }
-            do { try await refreshNativeHistory(chatID: chatID) }
+            // Skip the re-read when every bound native history is exactly as our
+            // last refresh left it (#88); long chats read megabytes otherwise.
+            let known = historyFingerprints[chatID]
+            let current = known == nil ? nil : await nativeFingerprints(chatID: chatID)
+            do { if known == nil || current != known { try await refreshNativeHistory(chatID: chatID) } }
             catch where Self.historyUnavailable(error) {
                 // The durable transcript remains the context source when the
                 // CLI has no readable native history yet (or no full reader).
@@ -424,7 +429,10 @@ public actor AgentSessionManager {
             try persistence.saveAgentSession(session)
         }
         _ = try state(chatID: chatID)
-        let context = try automatic != nil ? nil : recovery.map(\.context) ?? (retry ? persistence.agentHandover(turnID: input.id) : persistence.agentContext(session: session))
+        // A slash command goes out bare; the handover stays pending (its receipt
+        // doesn't advance) and rides along with the next normal message (#86).
+        let context = try automatic != nil || (!retry && recovery == nil && input.isSlashCommand) ? nil
+            : recovery.map(\.context) ?? (retry ? persistence.agentHandover(turnID: input.id) : persistence.agentContext(session: session))
         let wireText = try recovery?.wireText ?? (retry ? persistence.agentTurn(id: input.id)?.prompt : nil)
         let wireInput = AgentInput(id: input.id, text: wireText ?? context?.wire(message: input.text) ?? input.text,
                                   attachments: input.attachments, mentions: input.mentions, command: input.command, automaticIntentID: input.automaticIntentID)
@@ -447,6 +455,7 @@ public actor AgentSessionManager {
         configuration.projectID = try persistence.agentProjectID(chatID: chatID)
         configuration.gatewayChatID = chatID
         configuration.permissions = try persistence.agentChatPermissions(chatID: chatID)
+        configuration.leanSession = try configuration.projectID.map(persistence.agentLeanSession) ?? false
         let revision = try (provider == .claude || provider == .local)
             ? mcpPolicy.snapshot(directory: configuration.directory, projectID: configuration.projectID).status.revision : nil
         let setupMatches = old?.coordinator?.mcpSetup.map { $0.revision == revision } ?? true
@@ -1171,7 +1180,23 @@ extension AgentSessionManager {
         catch { failure = error; throw error }
     }
 
+    /// Per-session fingerprints of the native histories, or nil when any bound
+    /// provider can't produce one (then Send always refreshes).
+    private func nativeFingerprints(chatID: UUID) async -> [String: String]? {
+        guard let sessions = try? persistence.agentSessions(chatID: chatID) else { return nil }
+        var result: [String: String] = [:]
+        for session in sessions where session.provider != .local {
+            guard let native = session.sessionID else { continue }
+            guard let backend = try? scopedBackend(session),
+                  let value = try? await backend.historyFingerprint(session: native) else { return nil }
+            result[session.id.uuidString] = value
+        }
+        return result
+    }
+
     private func refreshNativeHistory(chatID: UUID, store: any AgentHistoryPersistence, token: UUID) async throws {
+        historyFingerprints.removeValue(forKey: chatID)
+        let fingerprints = await nativeFingerprints(chatID: chatID)
         let previous = try persistence.agentEntries(chatID: chatID)
         var observations: [(AgentChatSession, [AgentTranscriptEntry])] = []
         for session in try persistence.agentSessions(chatID: chatID) where session.provider.supportsNativeHistory && session.sessionID != nil {
@@ -1201,6 +1226,8 @@ extension AgentSessionManager {
         }
         guard !closing, historyTokens[chatID] == token else { throw AgentSessionManagerError.staleRun }
         states[chatID]?.entries = entries
+        // Taken before the read: a change during the read makes the next Send re-read.
+        historyFingerprints[chatID] = fingerprints
         publish(chatID)
     }
 

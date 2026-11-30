@@ -24,6 +24,11 @@ struct AgentSetupSection: View {
             let value = AgentSetupModel(coordinator: coordinator, projectID: projectID, directory: directory,
                 accountChoices: chat?.allChoices.filter { $0.provider != .copilot } ?? [], preferred: preferred)
             value.didChange = { [weak model] in model?.chatModel?.invalidateCommandCatalog() }
+            value.install = { [weak model] draft, secrets in
+                guard let model else { return }
+                _ = try await model.installSettingsMCPDraft(draft, projectID: projectID, secrets: secrets)
+            }
+            value.syncSharedLinks = { [weak model] in model?.chatModel?.syncSharedClaudeLinks() ?? [] }
             setup = value
             await value.load()
         }
@@ -144,6 +149,17 @@ private struct AgentSetupContent: View {
                 }.buttonStyle(.link)
             } else if row.canRemove {
                 Button("Remove", role: .destructive) { removingServer = row }
+            }
+            if row.source == .user || row.source == .provider {
+                Menu("Use for all providers") {
+                    Button("In all projects") { setup.useForAllProviders(row, global: true) }
+                    if setup.projectID != nil {
+                        Button("In this project only") { setup.useForAllProviders(row, global: false) }
+                    }
+                }
+                .fixedSize()
+                .help("Only this \(setup.provider.rawValue.capitalized) account has this server. Bring it into Aitvaras so Claude, Codex and every account get it; secrets move to the Keychain.")
+                .accessibilityIdentifier("agentSetup.useForAll.\(row.name)")
             }
         }
     }

@@ -39,6 +39,15 @@ extension Stores {
         return chat
     }
 
+    /// Lean Claude sessions for this project's chats (#87). Off by default.
+    public func agentLeanSession(projectID: UUID) throws -> Bool {
+        try value(forKey: "project.leanSession.\(projectID.uuidString)") == "1"
+    }
+
+    public func setAgentLeanSession(_ lean: Bool, projectID: UUID) throws {
+        try setValues(["project.leanSession.\(projectID.uuidString)": lean ? "1" : ""])
+    }
+
     public func chatHasUnseenCompletion(_ id: UUID) throws -> Bool {
         try db.queue.read { dbc in
             let previous = try Self.savedChatReceipt(id, in: dbc)
@@ -85,15 +94,38 @@ extension Stores {
 }
 
 public enum ProjectChatVisibility {
+    /// The main list: archived chats leave it right away (#66) unless they're
+    /// the open chat, and they never count towards the recent five.
     public static func visible(_ chats: [WorkspaceChat], statuses: [UUID: ChatSidebarStatus],
                                selectedID: UUID?, expanded: Bool) -> [WorkspaceChat] {
-        let sorted = chats.sorted {
-            $0.lastActivityAt == $1.lastActivityAt ? $0.id.uuidString < $1.id.uuidString : $0.lastActivityAt > $1.lastActivityAt
-        }
+        let sorted = active(chats, selectedID: selectedID).sorted(by: newestFirst)
         if expanded { return sorted }
-        let recent = Set(sorted.prefix(5).map(\.id))
+        let recent = Set(sorted.filter { $0.archivedAt == nil }.prefix(5).map(\.id))
         return sorted.filter {
             recent.contains($0.id) || $0.id == selectedID || statuses[$0.id] == .running || statuses[$0.id] == .needsYou
         }
+    }
+
+    /// Active chats (plus the open one, even if archived): the base for "Show more".
+    public static func active(_ chats: [WorkspaceChat], selectedID: UUID?) -> [WorkspaceChat] {
+        chats.filter { $0.archivedAt == nil || $0.id == selectedID }
+    }
+
+    /// The collapsed "Archived (n)" section, most recently archived first.
+    public static func archived(_ chats: [WorkspaceChat], selectedID: UUID?) -> [WorkspaceChat] {
+        chats.filter { $0.archivedAt != nil && $0.id != selectedID }.sorted {
+            $0.archivedAt == $1.archivedAt ? newestFirst($0, $1) : $0.archivedAt! > $1.archivedAt!
+        }
+    }
+
+    /// The most urgent state among a project's chats, for the project header (#56).
+    public static func rollUp(_ statuses: some Sequence<ChatSidebarStatus>) -> ChatSidebarStatus? {
+        let order: [ChatSidebarStatus] = [.needsYou, .failed, .running, .finishedUnseen]
+        let present = Set(statuses)
+        return order.first { present.contains($0) }
+    }
+
+    private static func newestFirst(_ a: WorkspaceChat, _ b: WorkspaceChat) -> Bool {
+        a.lastActivityAt == b.lastActivityAt ? a.id.uuidString < b.id.uuidString : a.lastActivityAt > b.lastActivityAt
     }
 }

@@ -5,7 +5,7 @@ public enum AgentTranscriptRow: Identifiable, Equatable {
     case entry(AgentTranscriptEntry)
     case activity(id: UUID, entries: [AgentTranscriptEntry], isLive: Bool)
 
-    public enum ID: Hashable {
+    public enum ID: Hashable, Sendable {
         case entry(UUID)
         case activity(UUID)
     }

@@ -25,6 +25,7 @@ import UniformTypeIdentifiers
     /// Heights measured off-screen for widths other than the live one, so
     /// SwiftUI's repeated proposals are answered without relayout.
     private var measuredHeights: [CGFloat: CGFloat] = [:]
+    private var resizedDuringLiveResize = false
 
     /// `NSTextView(frame:textContainer: nil)` creates no text system at all,
     /// so build a TextKit 1 stack here. The view must own the storage: layout
@@ -56,6 +57,26 @@ import UniformTypeIdentifiers
     public required init?(coder: NSCoder) { fatalError("Use init(frame:textContainer:)") }
     public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
 
+    /// Find-in-chat highlight (#84): every occurrence, stronger in the current row.
+    public var findHighlight: (query: String, current: Bool, options: String.CompareOptions)? {
+        didSet {
+            if oldValue?.query != findHighlight?.query || oldValue?.current != findHighlight?.current
+                || oldValue?.options != findHighlight?.options { applyFindHighlight() }
+        }
+    }
+
+    private func applyFindHighlight() {
+        guard let layout = layoutManager, let storage = textStorage else { return }
+        let whole = NSRange(location: 0, length: storage.length)
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+        guard let find = findHighlight, !find.query.isEmpty else { return }
+        let text = storage.string
+        let color = find.current ? NSColor.systemOrange.withAlphaComponent(0.55) : NSColor.systemYellow.withAlphaComponent(0.35)
+        for range in ChatFind.ranges(of: find.query, in: text, options: find.options) {
+            layout.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: NSRange(range, in: text))
+        }
+    }
+
     public func update(_ source: String, resourceScope: ChatResourceScope = .init(),
                        images: [String: CGImage] = [:], figuresEnabled: Bool = true) {
         scope = resourceScope
@@ -82,6 +103,7 @@ import UniformTypeIdentifiers
                 }.max() ?? 0
             }
             measuredHeights.removeAll()
+            if findHighlight != nil { applyFindHighlight() }
             constrainParagraphs(in: NSRange(location: replacement.location, length: storage.length - replacement.location))
         }
     }
@@ -127,6 +149,17 @@ import UniformTypeIdentifiers
             return NSSize(width: width, height: max(20, ceil(layout.usedRect(for: container).maxY)))
         }
         if let height = measuredHeights[width] { return NSSize(width: width, height: height) }
+        // During a live resize every step is a new width. A scratch layout per
+        // message per step made resizing long chats sluggish (#88): estimate
+        // from the current layout and measure exactly once the resize ends.
+        if inLiveResize || window?.inLiveResize == true {
+            layout.ensureLayout(for: container)
+            let current = max(20, ceil(layout.usedRect(for: container).maxY))
+            let estimate = viewportWidth > 0 ? ceil(current * max(0.5, min(2, viewportWidth / width))) : current
+            resizedDuringLiveResize = true
+            return NSSize(width: width, height: estimate)
+        }
+        if measuredHeights.count > 24 { measuredHeights.removeAll() }
         let scratchStorage = NSTextStorage(attributedString: storage)
         let scratchLayout = NSLayoutManager()
         scratchStorage.addLayoutManager(scratchLayout)
@@ -140,6 +173,14 @@ import UniformTypeIdentifiers
         for (table, value, type) in tables { table.setValue(value, type: type, for: .width) }
         measuredHeights[width] = height
         return NSSize(width: width, height: height)
+    }
+
+    public override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        guard resizedDuringLiveResize else { return }
+        resizedDuringLiveResize = false
+        invalidateIntrinsicContentSize()
+        superview?.needsLayout = true
     }
 
     public override func setFrameSize(_ newSize: NSSize) {
