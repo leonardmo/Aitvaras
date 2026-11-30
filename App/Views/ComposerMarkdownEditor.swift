@@ -147,6 +147,12 @@ final class ComposerSourceTextView: NSTextView, @preconcurrency NSLayoutManagerD
         switch item.action {
         case Selector(("undo:")): return ownUndo.canUndo
         case Selector(("redo:")): return ownUndo.canRedo
+        // A plain-text view only enables Paste for text, URLs and files, so an
+        // image-only clipboard (a screenshot) never reached `paste(_:)` and ⌘V
+        // did nothing. Keep Paste on for images; `onPaste` attaches them.
+        case #selector(paste(_:)) where onPaste != nil && NSPasteboard.general.canReadItem(
+            withDataConformingToTypes: ComposerClipboardImage.types.map(\.identifier)):
+            return true
         default: return super.validateUserInterfaceItem(item)
         }
     }
