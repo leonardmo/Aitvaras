@@ -119,7 +119,6 @@ public enum SettingsRegistry {
                  hint: "Adding folders requires a separate review of provider file access."),
         .setting("project.folderAccess", "Provider access to project folders", "folders", .collection, scope: .project, risk: .sensitive),
         .setting("project.agentSetup", "Project agent configuration", "agent", .collection, scope: .project, risk: .sensitive),
-        .setting("project.codexLink", "Codex project link", "codex", .action, scope: .project),
         .setting("project.gatewayTools", "Aitvaras tools available to the project", "gateway", .collection, scope: .project, risk: .sensitive, editable: true,
                  hint: "Only in this project. Approved profile tools can return personal data to the agent."),
         .setting("project.knowledgeSources", "Linked knowledge sources", "gateway", .collection, scope: .project, risk: .sensitive),

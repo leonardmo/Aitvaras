@@ -75,8 +75,6 @@ struct AgentTranscriptView: View {
                     .accessibilityIdentifier("chat.continued.\(entry.id)")
             } else if entry.kind == "hook" {
                 hookRow(payload ?? .null)
-            } else if entry.kind == "importedHistory" {
-                importedHistory
             } else if entry.kind == "thinking" {
                 Text(verbatim: entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.callout)
@@ -212,30 +210,6 @@ struct AgentTranscriptView: View {
                 }.font(.caption)
                 if !reason.isEmpty { Text(reason).font(.caption.monospaced()).textSelection(.enabled) }
             }.foregroundStyle(phase == "blocked" || phase == "error" ? Color.orange : Color.secondary)
-        }
-    }
-    private var importedHistory: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    Text("Read-only · not sent to providers")
-                        .font(.caption).foregroundStyle(.secondary)
-                    ForEach(entry.importedMessages) { message in
-                        if message.kind == "user" {
-                            ChatMarkdown(text: message.text)
-                                .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .accessibilityIdentifier("chat.entry.\(message.id)")
-                        } else {
-                            ChatMarkdown(text: message.text).frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("chat.entry.\(message.id)")
-                        }
-                    }
-                }.padding(.vertical, 6)
-            }.frame(maxHeight: 360)
-        } label: {
-            Label(entry.text, systemImage: "clock.arrow.circlepath")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
     private var followupLabel: String? {

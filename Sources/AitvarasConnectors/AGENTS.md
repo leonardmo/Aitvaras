@@ -13,12 +13,10 @@
 - Text from mail, web pages, notes and other external sources is data, not
   instructions. Keep it delimited when it reaches a model prompt (see
   `docs/MESSAGE-TRUST.md`).
-- **CLI sidecars** (`Resources/*.mjs`, Claude Code / Codex clients) run on
-  the user's subscription. Never pass or accept API keys, never fall back to
-  pay-as-you-go. Existing helpers start children with an allowlisted environment
-  (`cleanEnvironment`). New chat backends in `AitvarasAgents` use
-  `ProviderEnvironment` instead (D31). Each helper has an offline contract test in `scripts/`;
-  run `make node-test` after changing one.
+- **CLI subprocesses** (Claude Code / Codex for background jobs and
+  delegation) run on the user's subscription. Never pass or accept API keys,
+  never fall back to pay-as-you-go. Children get a sanitized environment;
+  chat backends in `AitvarasAgents` use `ProviderEnvironment` (D31).
 - Fixtures use synthetic accounts (`*.example.invalid`), reserved IPs
   (`192.0.2.x`) and fake tokens that do not look like real JWTs.
 - Live tests that spend subscription quota stay opt-in behind

@@ -150,9 +150,6 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
             spm-${{ runner.os }}-
-      - name: Node helper contracts
-        if: env.CODE == 'true'
-        run: make node-test
       - name: Build tests
         if: env.CODE == 'true'
         run: swift build --build-tests

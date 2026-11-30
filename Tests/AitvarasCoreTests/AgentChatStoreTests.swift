@@ -49,20 +49,14 @@ import AitvarasAgents
             try stores.db.queue.write { try AgentTranscriptEntry(chatID: UUID(), provider: .claude, kind: "user").insert($0) }
         }
     }
-    @Test func upgradesPreserveLegacyChatAndConversation() throws {
+    @Test func upgradesPreserveChatAndConversation() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("agent-migration-\(UUID()).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
-        var chatID: UUID!; var conversationID: UUID!; var legacyID: UUID!
+        var chatID: UUID!; var conversationID: UUID!
         do {
             let stores = Stores(db: try AitvarasDatabase(url: url))
             let (chat, _) = try agentStoreChat(stores)
             chatID = chat.id; conversationID = chat.localConversationID
-            let review = try stores.workspacePolicyReview(projectID: chat.projectID)
-            let policy = try stores.reviewWorkspacePolicy(projectID: chat.projectID, allowedProviders: [.codex], expectedRevision: review.revision)
-            let packet = try stores.workspaceContextPacket(chatID: chat.id)
-            let legacy = try stores.createWorkspaceFrontierSession(chatID: chat.id, model: "legacy-model", effort: nil,
-                expectedPolicyRevision: policy.revision, reviewedContext: packet.promptText)
-            legacyID = legacy.id
             try stores.db.queue.write { db in
                 try db.drop(table: "agentTurn")
                 try db.drop(table: "agentTranscriptEntry")
@@ -76,9 +70,7 @@ import AitvarasAgents
         #expect(try reopened.workspaceChat(id: chatID)?.localConversationID == conversationID)
         #expect(try reopened.db.queue.read { try Conversation.fetchOne($0, key: conversationID!) != nil })
         #expect(try reopened.agentEntries(chatID: chatID).isEmpty)
-        #expect(try reopened.workspaceFrontierSessions(chatID: chatID).map(\.id) == [legacyID!])
-        #expect(try reopened.workspaceFrontierSession(id: legacyID)?.model == "legacy-model")
-        #expect(try reopened.db.queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='workspaceClaudeSessionImmutable'") } == 1)
+        #expect(try reopened.db.queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'workspaceClaude%' OR name LIKE 'workspaceFrontier%'") } == 0)
     }
 }
 

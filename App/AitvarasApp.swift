@@ -257,10 +257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             do {
                 // Journal interruption and detach chat generations before
-                // waiting for unrelated installers or legacy operations.
+                // waiting for unrelated installers.
                 // This also awaits Local's TERM/KILL of its entire server group.
                 try await AppModel.shared.shutdownAgentChats()
-                await AppModel.shared.nativeWorkspace.operations.stopBeforeTermination()
                 await AppModel.shared.shutdownMonitoring()
                 await AppModel.shared.captureRefinement.stopBeforeTermination()
                 AppModel.shared.modelDownloads.cancelActive()
@@ -274,7 +273,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 terminationPending = false
                 await AppModel.shared.resumeAgentChatsAfterCancelledTermination()
-                AppModel.shared.nativeWorkspace.operations.resumeAfterCancelledTermination()
                 CaptureWindows.shared.showSaveError(error)
                 sender.reply(toApplicationShouldTerminate: false)
             }

@@ -32,11 +32,10 @@ Use `make` targets so every agent runs the same thing:
 |---|---|
 | `make setup` | Once per clone: installs the git hooks (pre-commit, commit-msg, pre-push) for all worktrees and the private denylist template. |
 | `make test` | `swift test --no-parallel` on the AitvarasKit package, as in CI. Works without Xcode. |
-| `make node-test` | Offline contract tests for the Node sidecar helpers. |
 | `make app` | `xcodegen generate` plus a Debug app build into `.build-xcode`. |
 | `make privacy` | Privacy and secret sweep over tracked files, including the private denylist. |
 | `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main`. |
-| `make check` | privacy + rules + node-test + test. Run it before every commit. |
+| `make check` | privacy + rules + test. Run it before every commit. |
 | `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`. |
 
 Run a single suite with `swift test --filter <Suite>`. The app needs full

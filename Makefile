@@ -6,10 +6,8 @@ SHELL := /bin/bash
 # targets follow too; a project.yml setting would only cover the app's targets.
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
-NODE_TESTS := scripts/test-claude-interactive.mjs scripts/check-codex-interactive.mjs \
-	scripts/check-codex-native.mjs scripts/check-codex-shared-runtime.mjs
 
-.PHONY: sweep help setup test node-test project app e2e ui live release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test project app e2e ui live release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -23,9 +21,6 @@ test: ## Package tests, serial like CI (the suite has timing tests that fail in 
 
 sweep: ## Stop processes that test runs left behind (runs after every test target)
 	scripts/sweep-test-leftovers.sh
-
-node-test: ## Offline contract tests for the Node sidecar helpers
-	@set -e; for t in $(NODE_TESTS); do echo "── $$t"; node $$t; done
 
 project: ## Generate Aitvaras.xcodeproj from project.yml
 	xcodegen generate --quiet
@@ -73,7 +68,7 @@ rules: ## Hard rules a script can check (cloud endpoints, mail sending, edited m
 commits: ## Check commit metadata on this branch against origin/main
 	scripts/check-commits.sh origin/main..HEAD
 
-check: privacy rules node-test test ## Everything except the app build (before every commit)
+check: privacy rules test ## Everything except the app build (before every commit)
 
 smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 

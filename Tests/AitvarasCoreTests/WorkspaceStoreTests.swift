@@ -4,6 +4,19 @@ import GRDB
 import AitvarasCore
 import AitvarasStore
 
+
+/// The legacy chat tables are dropped by v57. Tests that rebuild an older
+/// schema forget the migrations that created them, so a reopen replays them
+/// and then drops them again.
+func removeLegacyChatMigrationsForTest(_ db: Database) throws {
+    try db.execute(sql: """
+        DELETE FROM grdb_migrations WHERE identifier IN ('v21-workspace-frontier-sessions',
+            'v22-workspace-codex-links', 'v23-workspace-codex-native', 'v24-frontier-turn-failure-reason',
+            'v25-workspace-handover', 'v26-workspace-claude-sessions', 'v27-workspace-claude-owned-history',
+            'v57-drop-legacy-chat-layer')
+        """)
+}
+
 @Suite(.timeLimit(.minutes(2))) struct WorkspaceStoreTests {
     @Test func projectsWithDuplicateTitlesAreDistinctAndHiddenProjectsKeepEverything() throws {
         let stores = try inMemoryStores()
@@ -113,21 +126,18 @@ import AitvarasStore
         }
     }
 
-    @Test func archivingAndRestoringRetainsMessagesAndProviderIdentity() throws {
+    @Test func archivingAndRestoringRetainsMessages() throws {
         let stores = try inMemoryStores()
         let project = try stores.createWorkspaceProject(title: "Example")
         let chat = try stores.createWorkspaceChat(projectID: project.id, title: "Temporary", kind: .temporary)
         let message = StoredMessage(conversationID: chat.localConversationID, role: "user", content: "Preserve me")
         try stores.appendMessage(message)
-        let link = try stores.saveWorkspaceSessionLink(.init(chatID: chat.id, provider: .codex,
-            externalID: "synthetic-session", displayName: "Example session"))
         let now = Date(timeIntervalSince1970: 2_000_000)
         try age(chat, stores: stores, at: now.addingTimeInterval(-Stores.workspaceTemporaryChatLifetime))
         #expect(try stores.archiveExpiredWorkspaceChats(now: now) == 1)
         #expect(try stores.workspaceChats(projectID: project.id).isEmpty)
         #expect(try stores.workspaceChats(projectID: project.id, includeArchived: true).count == 1)
         #expect(try stores.messages(in: chat.localConversationID).map(\.id) == [message.id])
-        #expect(try stores.workspaceSessionLinks(chatID: chat.id).map(\.id) == [link.id])
         try stores.setWorkspaceChatArchived(id: chat.id, archived: false, now: now)
         #expect(try stores.workspaceChats(projectID: project.id).count == 1)
         #expect(try stores.workspaceChat(id: chat.id)?.lastActivityAt == now)
@@ -203,37 +213,6 @@ import AitvarasStore
         #expect(try stores.workspaceChat(id: chat.id)?.lastActivityAt == beforeFailure)
     }
 
-    @Test func providerLinksUseExactIdentitiesAndRejectStealing() throws {
-        let stores = try inMemoryStores()
-        let first = try stores.createWorkspaceProject(title: "Same")
-        let second = try stores.createWorkspaceProject(title: "Same")
-        let firstChat = try stores.createWorkspaceChat(projectID: first.id, title: "Same")
-        let secondChat = try stores.createWorkspaceChat(projectID: second.id, title: "Same")
-        let link = try stores.saveWorkspaceProjectLink(.init(projectID: first.id, provider: .codex,
-            externalID: "synthetic-project", displayName: "Same"))
-        let duplicate = try stores.saveWorkspaceProjectLink(.init(projectID: first.id, provider: .codex,
-            externalID: "synthetic-project", displayName: "Renamed"))
-        #expect(duplicate.id == link.id)
-        #expect(throws: WorkspaceStoreError.linkAlreadyAssigned) {
-            try stores.saveWorkspaceProjectLink(.init(projectID: second.id, provider: .codex,
-                externalID: "synthetic-project", displayName: "Same"))
-        }
-        try stores.saveWorkspaceProjectLink(.init(projectID: second.id, provider: .codex,
-            externalID: "synthetic-project", hostID: "synthetic-host", displayName: "Same"))
-        let session = try stores.saveWorkspaceSessionLink(.init(chatID: firstChat.id, provider: .claude,
-            externalID: "synthetic-session", displayName: "Same"))
-        let repeated = try stores.saveWorkspaceSessionLink(.init(chatID: firstChat.id, provider: .claude,
-            externalID: "synthetic-session", displayName: "Changed"))
-        #expect(session.id == repeated.id)
-        #expect(throws: WorkspaceStoreError.linkAlreadyAssigned) {
-            try stores.saveWorkspaceSessionLink(.init(chatID: secondChat.id, provider: .claude,
-                externalID: "synthetic-session", displayName: "Same"))
-        }
-        #expect(try stores.workspaceProjectLinks(projectID: first.id).count == 1)
-        #expect(try stores.workspaceSessionLinks(chatID: firstChat.id).count == 1)
-        #expect(try stores.workspaceSessionLinks(chatID: secondChat.id).isEmpty)
-    }
-
     @Test func v16UpgradePreservesLegacyRowsAndPointersWithoutAssigningAnything() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("workspace-migration-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -249,18 +228,18 @@ import AitvarasStore
         do {
             let db = try AitvarasDatabase(url: url)
             try db.queue.write { dbc in
-                try removeWorkspaceFrontierMigrationForTest(dbc)
+                try removeLegacyChatMigrationsForTest(dbc)
                 for trigger in ["workspacePolicyProjectInsert", "workspacePolicyInstructionsUpdate", "workspacePolicyFolderInsert", "workspacePolicyFolderDelete", "workspacePolicyFolderUpdate", "workspaceCaptureTargetImmutable"] {
                     try dbc.execute(sql: "DROP TRIGGER IF EXISTS \(trigger)")
                 }
                 for table in ["workspaceCaptureTarget", "workspacePolicy", "workspacePolicyState"] { try dbc.drop(table: table) }
                 try dbc.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v20-workspace-policy-capture-targets'")
                 for table in ["workspaceNativeRevision", "workspaceNativeMessage", "workspaceNativeSnapshot"] {
-                    try dbc.drop(table: table)
+                    try dbc.execute(sql: "DROP TABLE IF EXISTS \(table)")
                 }
                 try dbc.execute(sql: "DELETE FROM grdb_migrations WHERE identifier IN ('v18-native-history', 'v19-native-history-refresh')")
                 for table in ["workspaceSessionLink", "workspaceProjectLink", "workspaceFolder", "workspaceChat", "workspaceProject"] {
-                    try dbc.drop(table: table)
+                    try dbc.execute(sql: "DROP TABLE IF EXISTS \(table)")
                 }
                 try dbc.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v17-workspaces'")
                 try conversation.insert(dbc)

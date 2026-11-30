@@ -8,7 +8,7 @@ import AitvarasStore
     @Test func stableIDsHaveOneSupportedHomeAndUserOnlySettingsCannotBeProposed() throws {
         let panes: Set<String> = ["overview", "providers", "models", "cloud", "connections", "routines",
                                   "background", "avatar", "voice", "capture", "memory", "access", "usage"]
-        let project: Set<String> = ["general", "folders", "agent", "codex", "gateway", "servers"]
+        let project: Set<String> = ["general", "folders", "agent", "gateway", "servers"]
         #expect(Set(SettingsRegistry.entries.map(\.id)).count == SettingsRegistry.entries.count)
         for setting in SettingsRegistry.entries {
             #expect(SettingsRegistry[setting.id] == setting)

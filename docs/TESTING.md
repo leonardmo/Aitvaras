@@ -276,7 +276,7 @@ terminate on their own and are reaped during cleanup. Coverage includes:
 In a supervised sandbox, build/test only with
 `scripts/codex-swift.sh build --build-tests` followed by
 `scripts/codex-swift.sh test --skip-build`, plus `make privacy`. The supervisor
-runs host-only checks, `make node-test` and `make app`; package tests cannot
+runs host-only checks and `make app`; package tests cannot
 compile or validate AppKit/SwiftUI interaction.
 
 **CLI evidence:** Claude CLI 2.1.300 was live-checked: an ephemeral side question
@@ -403,25 +403,7 @@ the native sessions created by this check.
 
 ## Legacy Claude subscription adapter checkpoint
 
-Historical adapter coverage retained until M6.3; superseded for current Chat
-by D31/D32 and [UNIFIED-CHAT-PLAN.md](UNIFIED-CHAT-PLAN.md).
-
-Run `node scripts/test-claude-interactive.mjs` for no-provider helper contracts,
-then package tests and an app build. `--claude-workspace-check --uishot <path>`
-uses an injected transport and synthetic in-memory data; require
-`AITVARAS_UI_TEST_MODE=1`, a fresh `AITVARAS_STATE_DIR`, and
-`AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1`. It exercises account isolation,
-history consent, durable delivery, partial text, cancellation, unknown outcomes,
-canonical message deduplication and failed-refresh preservation. It does not
-sign in, read a real account or send a model prompt. `--claude-ui-fixture`
-provides a separate visual fixture using the same isolation guards.
-
-Store tests cover v25 upgrades, immutable profile/session/message identity,
-independent revision-bound file grants, complete-history handover and canonical
-snapshot corrections without journal completion. Transport fixtures cover
-bounded framing, environment sanitization, durable acknowledgements, account
-drift and crash-safe worker ownership. Live subscription acceptance must use
-only a separately authorized synthetic project after offline checks pass.
+The legacy Claude adapter, its checks and its fixtures were removed in D49.
 
 ## Earlier unified-chat checkpoints
 
@@ -451,14 +433,6 @@ with available models; real model response generation was not tested.
 
 ## Interactive Codex prototype
 
-`--codex-workspace-check --uishot /tmp/codex-workspace-check.png` uses an injected
-synthetic transport and an in-memory database. As with other app diagnostics,
-both `AITVARAS_UI_TEST_MODE=1` and a new `AITVARAS_STATE_DIR` are mandatory; set
-`AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` too. It checks local-only opening,
-reviewed context, durable owned-ID binding, streamed partial output, follow-ups,
-acknowledged stopping, uncertain-outcome blocking, stale context and metadata-only
-Activity. It invokes no CLI, sign-in, model, account, device or external service.
-
 The simplified flow additionally verifies that explicit first Send creates one
 owned conversation and one turn, a follow-up reuses it, and unapproved project
 settings, empty prompts and invalid models do not reach the transport. Saving
@@ -473,32 +447,12 @@ policy/session tests and the synthetic app-level composer check. A concurrent
 build/test run hit two timing assertions; both passed on an isolated recheck and
 the complete sequential run. No live provider prompt was used.
 
-`--codex-ui-fixture --uishot /tmp/codex-ui.png` renders the same interactive view
-with a synthetic completed conversation. This is a layout check, not a live
-provider test. Layer-backed screenshots are not a substitute for supervised
-installed-app visual review.
-
 The native runtime has a separate private profile, Keychain-only authentication,
 strict version/schema/config gates and an owned-ID registry. Check the helper's
 synthetic tests as well as the older native loopback proof below. No production
 provider override exists. Live authentication, quota, catalog/tool selection and
 native multi-turn persistence must be tested only after explicit approval; do not
 describe those as verified by the app fixture.
-
-`node scripts/check-codex-interactive.mjs` runs 17 no-cloud helper contract tests.
-Its optional `--native-preflight <absolute executable>` runs a clean,
-unauthenticated startup with all native network access denied; it never starts a
-login or turn. Swift transport tests generate small Node fixtures to verify
-framing/UTF-8, binding acknowledgement, environment isolation and safe errors.
-
-`node scripts/check-codex-keychain.mjs` tests the macOS Keychain correction using
-only a unique temporary nonsensitive item, immediately deleted, with network
-denied. It verifies that the same sandbox denies private-home reads and allows
-the owned profile. No existing credential items are read and no Keychain default
-settings are changed.
-The native text-isolation proof now has five scenarios, including a contaminated
-HOME protected by this filesystem boundary. The real OAuth retry is supervised;
-these checks do not sign in or use a paid model.
 
 For the sidebar regression, run `--sidebar-window-check --uishot /tmp/sidebar.png`
 under the same isolated guards, with and without `--hide-sidebar-fixture`, and
@@ -558,14 +512,6 @@ state integrity, acknowledged cancellation/completion, restart reconciliation
 without replay and unresolved-work protection against automatic chat archival.
 They do not create a provider session or enable an interactive app feature.
 
-`node scripts/check-codex-text-isolation.mjs /absolute/path/to/codex` is a manual
-macOS/native compatibility proof with a loopback-only synthetic provider. It
-checks clean context, a contaminated-home negative control, exact advertised
-tool names, and native rejection of fabricated file/shell calls. No credentials,
-account, real model service or subscription quota are used. See
-[FRONTIER-CODEX-PROOF.md](FRONTIER-CODEX-PROOF.md) for limitations and required
-authenticated follow-up gates. Never ship its test provider override as fallback.
-
 Debug and optimized Release builds passed. Release capture lifecycle, native
 power-assertion, native-history, appearance and four workspace fixtures passed.
 After approved installation, the binary matched the verified Release build,
@@ -624,8 +570,8 @@ installed-app review is still required before claiming appearance is verified.
 `AgentHistoryReconciliationTests` covers native open/resume with executable
 Claude and Codex fixtures, streamed-row identity, external continuation,
 parent-branch selection, corrections/deletions, atomic rollback, duplicate IDs
-and failed/inconsistent refreshes. `AgentHandoverTests` covers normalized and
-legacy context beyond a UI page, UTF-8 byte limits and omission counts, revision
+and failed/inconsistent refreshes. `AgentHandoverTests` covers context beyond a
+UI page, UTF-8 byte limits and omission counts, revision
 receipts, exact-envelope stripping, and unknown delivery. Lifecycle/Stop tests
 retain their transport scripts and inject journal-backed history fixtures.
 
@@ -636,86 +582,9 @@ change, with light/dark appearance and the minimum window size. The sandbox
 package suite cannot compile or visually verify `App/ChatModel.swift` or
 `App/Views/AgentChatView.swift`.
 
-`WorkspaceHandoverTests` cover what a thread has not seen: a new thread is
-caught up on everything other threads wrote; after a delivered handover only
-newer messages travel; undelivered and uncertain turns never do; over budget
-the newest messages are kept and the rest counted; messages sharing a
-timestamp follow timeline order, not their IDs; and a recorded handover is
-never handed on again.
-
-The handover regression checks also cover 1,005 missed messages (all omissions
-counted), an older missed message behind more than 400 own-thread entries, and
-embedded/pasted handover markers. Native projection tests require exact recorded
-send/turn/wire evidence before hiding an envelope; another native turn or an
-edited message must retain its complete text. These checks use isolated stores,
-not real histories or providers.
-Exact watermark identity must also survive corrected native timestamps; only a
-missing watermark permits the conservative timestamp fallback (including ties).
-
-`--codex-workspace-check` keeps an Aitvaras-only thread across Local turns and
-checks the delta, an empty delta, a second thread being caught up on the first,
-and the byte limit. `--codex-native-workspace-check` checks consented handover
-inside a native message, its record after acknowledgement, and that Aitvaras
-shows only the typed text. `--codex-ui-fixture --open-chat` renders a chat with
-a handover line. All use synthetic transports; no provider is contacted.
-
 ## Legacy native history checkpoint A2
 
-Historical adapter/import checkpoint. Current unified discovery and canonical
-reconciliation use `AitvarasAgents`; see the D30 and M5 coverage sections here.
-
-Read-only native Codex and Claude Code history: discovery, preview, reviewed
-import and separate read-only source panes. The reader suites drive synthetic
-fixtures and the app-level checks stage synthetic pages, so no live provider,
-account or native session is contacted by these checks.
-
-The four `--workspace-fixture` scenarios above now also cover refused import
-into a hidden project with the reviewed preview retained, imported source
-identity by provider/host/external ID, the saved continuation cursor, local
-paging of saved text, separation of imported text from the local chat and its
-message store, and refusal to re-home a linked native session into another
-project.
-
-Live discovery against installed Codex and Claude Code and provider pagination
-over real histories remain separate from these synthetic checks. Reviewed
-folder/provider ceilings are covered by A2b below. The execution/trust work was
-not part of this checkpoint; current direct Chat uses D31's action coordinator
-and native permissions, with the live gates listed above still open.
-
-### Native import hardening
-
-Full serial package suite: 449 tests in 45 suites. Debug and optimized Release
-app builds pass, as do the Release app's synthetic native-history check and four
-workspace scenarios. Added coverage includes shared
-preview/storage ordering, conflicting message revisions, source-version/fence
-changes, non-advancing cursors, bounded complete refresh, transactional rollback,
-explicit fork versus spawned-parent provenance, and operation lifecycle handling.
-The v19 upgrade preserves old evidence and leaves complete-refresh/provenance
-claims unknown until explicitly established; a v18-to-v19 on-disk upgrade test
-checks retained message identities, revisions and legacy parent references.
-
-Run the bootstrap-free app check with an isolated `AITVARAS_STATE_DIR`,
-`AITVARAS_UI_TEST_MODE=1`, `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` and:
-
-`--native-history-fixes-check --uishot /tmp/native-history-fixes.png`
-
-This checks filter changes (including changing away and back during a read),
-same-count preview changes and stale consent, conflicting preview rejection,
-imports in Activity/History, refreshed tail edits beyond the first page, cached
-revision updates, and Activity Stop remaining pending until cancellation is
-acknowledged without mutating the saved snapshot. Readers are synthetic; there
-are no accounts, recordings, models, SDK downloads or native-session writes.
-The check exits with its result and does not produce a screenshot.
-
-The installed Release startup and v19 migration were checked after a local
-database/app backup. Existing conversation, message, native-message and revision
-identities were retained. This did not exercise live provider history or replace
-the user's visual review of the installed controls.
-
-History operations report generic purpose/provider/data categories, not native
-titles, paths or transcript content. Test telemetry-storage failure separately:
-it must never replay a provider operation. Quit waits for native helper cleanup;
-a refused quit may enable new explicit work but never replay cancelled work.
+Native import and its checks were removed in D49.
 
 ### Boundary/context and capture-target checkpoint A2b
 

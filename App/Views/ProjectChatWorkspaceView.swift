@@ -53,19 +53,10 @@ struct WorkspaceRailView: View {
                 Button("New project", systemImage: "folder.badge.plus") { model.chooseChatProjectFolder() }
                     .accessibilityIdentifier("chat.project.new")
                 Spacer()
-                Button("Refresh native chats", systemImage: model.chatModel?.nativeDiscoveryFailed == true ? "exclamationmark.circle" : "arrow.clockwise") {
-                    Task { await refreshNativeChats() }
-                }
-                .disabled(model.chatModel?.discoveringNativeSessions == true)
-                .help(model.chatModel?.nativeDiscoveryError ?? "Refresh native chats")
-                .accessibilityIdentifier("chat.native.refresh")
             }.buttonStyle(.borderless).labelStyle(.iconOnly).padding(10)
         }
         .disabled(model.isWorkspaceSelectionBusy || model.chatModel?.creatingChat == true)
         .task { model.refreshWorkspaces() }
-        .task(id: model.workspaceProjects.map { "\($0.id):\($0.updatedAt)" }.joined() + String(model.chatModel != nil)) {
-            await refreshNativeChats()
-        }
         .sheet(item: $assigningConversation) { WorkspaceConversationAssignmentEditor(conversation: $0) }
         .alert("Rename chat", isPresented: Binding(get: { renamingChat != nil }, set: { if !$0 { renamingChat = nil } })) {
             TextField("Title", text: $newTitle)
@@ -79,12 +70,6 @@ struct WorkspaceRailView: View {
             Button("Cancel", role: .cancel) { renamingChat = nil }
                 .accessibilityIdentifier("chat.rename.cancel")
         }
-    }
-
-    private func refreshNativeChats() async {
-        guard !model.workspaceProjects.isEmpty, let chat = model.chatModel else { return }
-        await chat.discoverNativeSessions()
-        model.refreshWorkspaces()
     }
 
     private func projectGroup(_ project: WorkspaceProject) -> some View {
@@ -304,15 +289,10 @@ extension ChatSidebarStatus {
 }
 
 /// Project chats use the unified screen; unassigned and voice history keep
-/// their existing local reader. Native imports remain read-only evidence.
+/// their existing local reader.
 struct ChatDetailView: View {
     @Environment(AppModel.self) private var model
-    @State private var importedHistory: WorkspaceSessionLink?
     @State private var showingDetails = false
-
-    private var nativeLinks: [WorkspaceSessionLink] {
-        model.selectedWorkspaceChatID.map { model.nativeSessionLinks(for: $0) } ?? []
-    }
 
     var body: some View {
         if model.showingEarlierChat {
@@ -332,24 +312,9 @@ struct ChatDetailView: View {
                         model.startNewAgentChat()
                     }
                     .disabled(model.isWorkspaceSelectionBusy).accessibilityIdentifier("chat.new")
-                    if !nativeLinks.isEmpty {
-                        Menu("Imported History", systemImage: "clock.arrow.circlepath") {
-                            ForEach(nativeLinks) { link in
-                                Button(link.displayName) { importedHistory = link }
-                                    .accessibilityIdentifier("chat.import.\(link.id)")
-                            }
-                        }.accessibilityIdentifier("chat.imports")
-                    }
                 }
                 .sheet(isPresented: $showingDetails) {
                     WorkspaceInspectorView(chatID: chatID, provider: chatModel.provider)
-                }
-                .sheet(item: $importedHistory) { link in
-                    VStack {
-                        Button("Done") { importedHistory = nil }
-                            .keyboardShortcut(.cancelAction).accessibilityIdentifier("chat.import.done")
-                        NativeSessionSourceView(link: link)
-                    }.padding().frame(width: 760, height: 600)
                 }
         } else {
             ProgressView().accessibilityLabel("Loading chat")

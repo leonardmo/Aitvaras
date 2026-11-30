@@ -31,10 +31,6 @@ import AitvarasCore
         await #expect(throws: AgentFailure.unsupported) {
             try await backend.nativeSessions(folder: nil, cursor: nil, archived: true)
         }
-        let browser = NativeBackendSessionReader(provider: .claude, backend: backend)
-        #expect(await browser.capabilities().state == .ready)
-        #expect(try await browser.listSessions(cursor: nil, archived: false).sessions.count == 1)
-        #expect(try await browser.readSession(id: fixture.id, directory: fixture.root.path, cursor: nil).messages.count == 2)
     }
 
     @Test func claudeHistoryOmitsPromptsTheCLIInjectsForAutonomousTurns() throws {
