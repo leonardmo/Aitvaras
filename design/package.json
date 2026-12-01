@@ -1,0 +1,17 @@
+{
+  "name": "aitvaras-design",
+  "private": true,
+  "type": "module",
+  "description": "Design tokens, generated platform code and the visual catalog (docs/features/design-system.md).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check",
+    "catalog": "node scripts/catalog-server.mjs"
+  },
+  "devDependencies": {
+    "style-dictionary": "5.8.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

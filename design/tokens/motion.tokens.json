@@ -1,0 +1,59 @@
+{
+  "duration": {
+    "$type": "duration",
+    "fast": {
+      "$value": "120ms"
+    },
+    "standard": {
+      "$value": "200ms"
+    },
+    "slow": {
+      "$value": "320ms"
+    },
+    "runningCycle": {
+      "$value": "2400ms",
+      "$description": "One loop of the running dot through gradient.running."
+    },
+    "needsYouPulse": {
+      "$value": "500ms",
+      "$description": "One of the three entry pulses of a needs-you row."
+    },
+    "needsYouBreath": {
+      "$value": "3000ms",
+      "$description": "Slow breathing sweep after the pulses, until the chat is opened."
+    }
+  },
+  "count": {
+    "$type": "number",
+    "needsYouPulses": {
+      "$value": 3
+    }
+  },
+  "easing": {
+    "$type": "cubicBezier",
+    "standard": {
+      "$value": [
+        0.2,
+        0,
+        0,
+        1
+      ]
+    },
+    "inOut": {
+      "$value": [
+        0.45,
+        0,
+        0.55,
+        1
+      ]
+    },
+    "out": {
+      "$value": [
+        0,
+        0,
+        0.2,
+        1
+      ]
+    }
+  }
+}

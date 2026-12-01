@@ -1,0 +1,149 @@
+{
+  "color": {
+    "$type": "color",
+    "surface": {
+      "content": {
+        "$value": "{palette.neutral.900}",
+        "$description": "Opaque transcript and content area."
+      },
+      "sidebarTint": {
+        "$value": "rgba(30, 30, 32, 0.58)",
+        "$description": "Tint over the backdrop where the platform has no sidebar material (web, Android without blur)."
+      },
+      "glass": {
+        "$value": "rgba(34, 34, 37, 0.86)",
+        "$description": "Liquid Glass fallback tint for floating elements (composer, popovers). Strong so text keeps contrast."
+      },
+      "glassEdge": {
+        "$value": "rgba(255, 255, 255, 0.14)"
+      },
+      "card": {
+        "$value": "{palette.neutral.850}",
+        "$description": "Cards inside the transcript (approval, proposal, memory)."
+      },
+      "userBubble": {
+        "$value": "{palette.neutral.800}"
+      },
+      "code": {
+        "$value": "{palette.neutral.850}"
+      },
+      "terminal": {
+        "$value": "{palette.neutral.950}",
+        "$description": "Inline terminal stays dark in both appearances."
+      },
+      "selection": {
+        "$value": "rgba(130, 170, 255, 0.13)",
+        "$description": "Selected sidebar row and list selection (Dusk tint)."
+      }
+    },
+    "text": {
+      "primary": {
+        "$value": "{palette.neutral.paper}",
+        "$description": "Body, chat names, every layout label."
+      },
+      "secondary": {
+        "$value": "#BFBFC4",
+        "$description": "Metadata only: time, model, counts."
+      },
+      "tertiary": {
+        "$value": "#77777C",
+        "$description": "Placeholders and disabled labels only."
+      },
+      "onAccent": {
+        "$value": "{palette.neutral.0}"
+      },
+      "link": {
+        "$value": "{palette.dusk.light}"
+      },
+      "terminal": {
+        "$value": "#E6E6E9"
+      },
+      "onNeedsYou": {
+        "$value": "{palette.neutral.paper}"
+      }
+    },
+    "line": {
+      "separator": {
+        "$value": "rgba(255, 255, 255, 0.09)"
+      },
+      "border": {
+        "$value": "rgba(255, 255, 255, 0.14)"
+      },
+      "focus": {
+        "$value": "{palette.dusk.light}"
+      }
+    },
+    "fill": {
+      "secondary": {
+        "$value": "rgba(255, 255, 255, 0.08)",
+        "$description": "Secondary button and chip fill."
+      },
+      "hover": {
+        "$value": "rgba(255, 255, 255, 0.07)"
+      },
+      "pressed": {
+        "$value": "rgba(255, 255, 255, 0.13)"
+      }
+    },
+    "state": {
+      "running": {
+        "$value": "{palette.dusk.light}"
+      },
+      "needsYou": {
+        "$value": "{palette.attention.amber}"
+      },
+      "needsYouRow": {
+        "$value": "rgba(255, 196, 77, 0.30)",
+        "$description": "Base tint of a needs-you row; the row gradient goes from this to needsYouRowEnd."
+      },
+      "needsYouRowEnd": {
+        "$value": "rgba(245, 140, 61, 0.16)"
+      },
+      "finished": {
+        "$value": "{palette.green.light}"
+      },
+      "failed": {
+        "$value": "{palette.red.light}"
+      },
+      "stopped": {
+        "$value": "{palette.gray.base}"
+      }
+    },
+    "accent": {
+      "primary": {
+        "$type": "gradient",
+        "$value": [
+          {
+            "color": "#2F6BDD",
+            "position": 0
+          },
+          {
+            "color": "#5550E6",
+            "position": 1
+          }
+        ]
+      },
+      "primaryHover": {
+        "$type": "gradient",
+        "$value": [
+          {
+            "color": "#2961D0",
+            "position": 0
+          },
+          {
+            "color": "#4C46DC",
+            "position": 1
+          }
+        ]
+      },
+      "destructive": {
+        "$value": "{palette.red.light}"
+      }
+    },
+    "backdropOpacity": {
+      "$type": "number",
+      "$value": 0.42,
+      "$description": "Opacity of the backdrop gradient under the sidebar."
+    }
+  }
+}

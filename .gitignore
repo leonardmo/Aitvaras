@@ -21,3 +21,6 @@ dist/
 
 # Rust workspace build output
 /core/target/
+
+# Design tooling (Style Dictionary)
+/design/node_modules/

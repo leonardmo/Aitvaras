@@ -1,0 +1,102 @@
+// WCAG contrast checks over the resolved tokens, in both appearances.
+// Translucent colors are composited over what is beneath them in the app, so
+// a pair is checked the way it is seen (for example the composer glass over
+// the transcript, or a needs-you row over the sidebar over each backdrop).
+
+export function parseColor(str) {
+  const s = String(str).trim();
+  let m = s.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);
+  if (m) {
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, m[2] ? parseInt(m[2], 16) / 255 : 1];
+  }
+  m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
+  if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+  throw new Error(`unsupported color ${str}`);
+}
+
+// Composite a list of colors, bottom first, into one opaque color.
+export function over(...layers) {
+  let [r, g, b] = [0, 0, 0];
+  for (const layer of layers) {
+    const [lr, lg, lb, a] = typeof layer === 'string' ? parseColor(layer) : layer;
+    r = lr * a + r * (1 - a); g = lg * a + g * (1 - a); b = lb * a + b * (1 - a);
+  }
+  return [r, g, b, 1];
+}
+
+const withAlpha = (c, a) => { const [r, g, b, ca] = parseColor(c); return [r, g, b, ca * a]; };
+
+function luminance([r, g, b]) {
+  const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+export function ratio(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Pairs: [label, foreground(get), background layers(get), minimum].
+// TEXT = 4.5 (body text), ICON = 3 (icons, badges, large text).
+const TEXT = 4.5;
+const ICON = 3;
+
+function pairs(get, mode) {
+  const content = get('color.surface.content');
+  const backdrops = ['dusk', 'ember', 'sea', 'moss', 'graphite'];
+  const backdropOpacity = get('color.backdropOpacity');
+  // The sidebar is the sidebar tint over the backdrop stop over the desktop;
+  // the desktop is unknown, so assume the content color beneath.
+  const sidebars = backdrops.flatMap((b) => get(`backdrop.${b}`).map((s, i) => [
+    `sidebar over ${b} backdrop stop ${i}`,
+    [content, withAlpha(s.color, backdropOpacity), get('color.surface.sidebarTint')],
+  ]));
+  const list = [];
+  for (const fg of ['primary', 'secondary']) {
+    for (const bg of ['content', 'card', 'userBubble', 'code']) {
+      list.push([`text.${fg} on surface.${bg}`, get(`color.text.${fg}`), [content, get(`color.surface.${bg}`)], TEXT]);
+    }
+    for (const [label, layers] of sidebars) list.push([`text.${fg} on ${label}`, get(`color.text.${fg}`), layers, TEXT]);
+    for (const [label, layers] of sidebars) list.push([`text.${fg} on selected row, ${label}`, get(`color.text.${fg}`), [...layers, get('color.surface.selection')], TEXT]);
+    // Glass over the transcript: worst case is text of either color beneath it.
+    for (const beneath of [content, get('color.text.primary')]) {
+      list.push([`text.${fg} on surface.glass over ${beneath === content ? 'content' : 'text'}`, get(`color.text.${fg}`), [content, beneath, get('color.surface.glass')], TEXT]);
+    }
+  }
+  for (const [label, layers] of sidebars) {
+    for (const end of ['needsYouRow', 'needsYouRowEnd']) {
+      list.push([`text.onNeedsYou on state.${end}, ${label}`, get('color.text.onNeedsYou'), [...layers, get(`color.state.${end}`)], TEXT]);
+    }
+  }
+  list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
+  list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
+  for (const [i, s] of get('color.accent.primary').entries()) {
+    list.push([`text.onAccent on accent.primary stop ${i}`, get('color.text.onAccent'), [content, s.color], TEXT]);
+  }
+  for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
+    list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);
+  }
+  list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);
+  list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
+  return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));
+}
+
+export function contrastReport(tokens) {
+  const out = [];
+  for (const mode of ['light', 'dark']) {
+    const map = new Map(tokens.map((t) => [t.key, t[mode]]));
+    const get = (k) => { if (!map.has(k)) throw new Error(`contrast pair uses unknown token ${k}`); return map.get(k); };
+    for (const p of pairs(get, mode)) {
+      const bg = over(...p.bg);
+      const fg = over(bg, p.fg);
+      out.push({ label: p.label, ratio: ratio(fg, bg), min: p.min });
+    }
+  }
+  return out;
+}
+
+export function contrastFailures(tokens) {
+  return contrastReport(tokens).filter((r) => r.ratio < r.min)
+    .map((r) => `${r.label}: ${r.ratio.toFixed(2)} < ${r.min}`);
+}

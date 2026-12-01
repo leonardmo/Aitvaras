@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aitvaras Design Catalog</title>
+<link rel="stylesheet" href="../generated/css/tokens.css">
+<link rel="stylesheet" href="catalog.css">
+<style id="live-tokens"></style>
+</head>
+<body>
+<div class="page" id="page">
+  <main>
+    <div class="topbar">
+      <h1><span class="dragon-mark sm"></span>Aitvaras design catalog</h1>
+      <div class="seg" id="appearance" role="group" aria-label="Appearance">
+        <button data-v="both" aria-pressed="true">Light + Dark</button>
+        <button data-v="light" aria-pressed="false">Light</button>
+        <button data-v="dark" aria-pressed="false">Dark</button>
+      </div>
+      <div class="seg" id="platform" role="group" aria-label="Platform">
+        <button data-v="mac" aria-pressed="true">Mac</button>
+        <button data-v="android" aria-pressed="false" disabled title="Added when the Android app starts">Android</button>
+        <button data-v="web" aria-pressed="false" disabled title="Added when the web UI starts">Web</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="reduce-motion"> Simulate Reduce Motion</label>
+      <label class="toggle"><input type="checkbox" id="play-anyway"> Play animations anyway</label>
+      <span class="spacer"></span>
+      <button class="btn secondary sm" id="toggle-controls">Token controls</button>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div id="sections"></div>
+  </main>
+  <aside class="controls" id="controls" aria-label="Token controls"></aside>
+</div>
+<script type="module" src="catalog.js"></script>
+</body>
+</html>

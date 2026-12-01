@@ -1,0 +1,152 @@
+{
+  "radius": {
+    "$type": "dimension",
+    "xs": {
+      "$value": "4px",
+      "$description": "Tags, inline code."
+    },
+    "sm": {
+      "$value": "8px",
+      "$description": "Buttons, text fields, sidebar rows."
+    },
+    "md": {
+      "$value": "12px",
+      "$description": "Cards, popovers, code blocks."
+    },
+    "lg": {
+      "$value": "18px",
+      "$description": "Composer, panels, sheets."
+    },
+    "full": {
+      "$value": "999px",
+      "$description": "Capsules: chips, gauges, Send."
+    }
+  },
+  "space": {
+    "$type": "dimension",
+    "xxs": {
+      "$value": "2px"
+    },
+    "xs": {
+      "$value": "4px"
+    },
+    "s": {
+      "$value": "6px"
+    },
+    "sm": {
+      "$value": "8px"
+    },
+    "md": {
+      "$value": "12px"
+    },
+    "lg": {
+      "$value": "16px"
+    },
+    "xl": {
+      "$value": "20px"
+    },
+    "2xl": {
+      "$value": "24px"
+    },
+    "3xl": {
+      "$value": "32px"
+    },
+    "4xl": {
+      "$value": "40px"
+    }
+  },
+  "icon": {
+    "$type": "dimension",
+    "$description": "Icons sit centered in square frames on whole points and are never scaled with a transform.",
+    "frameSm": {
+      "$value": "16px"
+    },
+    "frameMd": {
+      "$value": "20px"
+    },
+    "frameLg": {
+      "$value": "28px"
+    },
+    "glyph": {
+      "$value": "13px",
+      "$description": "Symbol point size inside a 20 pt frame."
+    },
+    "badge": {
+      "$value": "9px",
+      "$description": "State badge and running dot diameter."
+    }
+  },
+  "control": {
+    "$type": "dimension",
+    "heightSm": {
+      "$value": "22px"
+    },
+    "heightMd": {
+      "$value": "28px"
+    },
+    "heightLg": {
+      "$value": "36px"
+    },
+    "paddingSm": {
+      "$value": "8px"
+    },
+    "paddingMd": {
+      "$value": "12px"
+    },
+    "paddingLg": {
+      "$value": "16px"
+    }
+  },
+  "layout": {
+    "$type": "dimension",
+    "sidebarWidth": {
+      "$value": "260px"
+    },
+    "sidebarWidthMin": {
+      "$value": "220px"
+    },
+    "railWidth": {
+      "$value": "52px",
+      "$description": "Vertical section rail, variant A of the app shell."
+    },
+    "rowHeight": {
+      "$value": "30px",
+      "$description": "Sidebar chat row."
+    },
+    "windowMinWidth": {
+      "$value": "800px"
+    },
+    "windowMinHeight": {
+      "$value": "500px"
+    },
+    "settingsWidth": {
+      "$value": "680px"
+    }
+  },
+  "composer": {
+    "$type": "dimension",
+    "$description": "Editor height rules; see design/components/composer.md.",
+    "editorMin": {
+      "$value": "38px"
+    },
+    "autoGrowMin": {
+      "$value": "94px",
+      "$description": "Lower bound of the auto-grow limit (small windows)."
+    },
+    "autoGrowMax": {
+      "$value": "320px",
+      "$description": "Upper bound of the auto-grow limit (tall windows)."
+    },
+    "transcriptReserve": {
+      "$value": "168px",
+      "$description": "Transcript height always left visible above a manually enlarged composer."
+    }
+  },
+  "composerRatio": {
+    "$type": "number",
+    "autoGrow": {
+      "$value": 0.3,
+      "$description": "Auto-grow limit as a share of the transcript height, clamped to autoGrowMin...autoGrowMax."
+    }
+  }
+}
