@@ -345,6 +345,9 @@ public enum AitvarasTokens {
             public static let finished = SwiftUI.Color.token(light: (0.0902, 0.6, 0.3098, 1), dark: (0.2392, 0.8392, 0.549, 1))
             public static let failed = SwiftUI.Color.token(light: (0.898, 0.2824, 0.302, 1), dark: (1, 0.4196, 0.4353, 1))
             public static let stopped = SwiftUI.Color.token(0.5569, 0.5569, 0.5765, 1)
+            /// Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options.
+            public static let needsYouCard = SwiftUI.Color.token(light: (1, 0.7686, 0.302, 0.13), dark: (1, 0.7686, 0.302, 0.08))
+            public static let needsYouCardEnd = SwiftUI.Color.token(light: (0.9608, 0.651, 0.2392, 0.06), dark: (0.9608, 0.549, 0.2392, 0.04))
         }
         public enum Accent {
             public static let primary = SwiftUI.Gradient(stops: [

@@ -164,6 +164,8 @@
   --color-state-finished: #17994F;
   --color-state-failed: #E5484D;
   --color-state-stopped: #8E8E93;
+  --color-state-needs-you-card: rgba(255, 196, 77, 0.13);
+  --color-state-needs-you-card-end: rgba(245, 166, 61, 0.06);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #D1242A;
@@ -204,6 +206,8 @@
   --color-state-finished: #3DD68C;
   --color-state-failed: #FF6B6F;
   --color-state-stopped: #8E8E93;
+  --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
+  --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #FF6B6F;
@@ -245,6 +249,8 @@
     --color-state-finished: #3DD68C;
     --color-state-failed: #FF6B6F;
     --color-state-stopped: #8E8E93;
+    --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
+    --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
     --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
     --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
     --color-accent-destructive: #FF6B6F;

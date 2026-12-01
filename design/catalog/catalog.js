@@ -205,7 +205,7 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
-section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you uses the same amber and motion as its chat row in the sidebar: the entry flashes, then the slow drift and breathing. Once decided it becomes a quiet resolved line.', () => panes(() => h`
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you gets a lighter amber than its chat row and only the slow drift and breathing, no entry flashes; its text is in the contrast check. Once decided it becomes a quiet resolved line.', () => panes(() => h`
   <div class="stack">
     <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="detail">npm run build &amp;&amp; npm test</div>

@@ -116,6 +116,13 @@
       },
       "stopped": {
         "$value": "{palette.gray.base}"
+      },
+      "needsYouCard": {
+        "$value": "rgba(255, 196, 77, 0.13)",
+        "$description": "Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options."
+      },
+      "needsYouCardEnd": {
+        "$value": "rgba(245, 166, 61, 0.06)"
       }
     },
     "accent": {

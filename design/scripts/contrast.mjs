@@ -73,6 +73,14 @@ function pairs(get, mode) {
       list.push([`text.onNeedsYou on state.${end}, ${label}`, get('color.text.onNeedsYou'), [...layers, get(`color.state.${end}`)], TEXT]);
     }
   }
+  // A card that needs you: tint over the card, plus the breathing layer at
+  // its peak (the same tint again at 0.9).
+  for (const end of ['needsYouCard', 'needsYouCardEnd']) {
+    const tint = get(`color.state.${end}`);
+    const layers = [content, get('color.surface.card'), tint, withAlpha(tint, 0.9)];
+    for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on card with state.${end}`, get(`color.text.${fg}`), layers, TEXT]);
+    list.push([`text.primary on fill.secondary on card with state.${end}`, get('color.text.primary'), [...layers, get('color.fill.secondary')], TEXT]);
+  }
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {

@@ -301,17 +301,20 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
   box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-separator), var(--shadow-card);
 }
 .card.needs {
-  /* The same amber as a needs-you chat row, with the same motion: the drift
-     under the card's gloss, the entry flashes (::before) and the breathing
-     (::after) from .needs-row. Four layers, so the drift has its own
-     keyframes with four positions. */
+  /* Amber like a needs-you chat row but lighter (state.needsYouCard), with
+     the row's slow drift under the gloss and its breathing (::after). Four
+     layers, so the drift has its own keyframes with four positions. */
   background-image: var(--grain), linear-gradient(180deg, var(--color-surface-gloss), transparent 55%),
-    linear-gradient(100deg in oklab, var(--color-state-needs-you-row), var(--color-state-needs-you-row-end), var(--color-state-needs-you-row)),
+    linear-gradient(100deg in oklab, var(--color-state-needs-you-card), var(--color-state-needs-you-card-end), var(--color-state-needs-you-card)),
     linear-gradient(var(--color-surface-card), var(--color-surface-card));
   background-size: 128px 128px, 100% 100%, 200% 100%, 100% 100%;
   background-repeat: repeat, no-repeat, repeat-x, no-repeat;
   animation: needs-drift-card calc(var(--duration-needs-you-breath) * 2) linear infinite;
 }
+/* Cards are quieter than the row: their own lighter tint, no entry flashes,
+   only the slow drift and breathing. */
+.card.needs::before { content: none; }
+.card.needs::after { background: var(--grain), linear-gradient(100deg in oklab, transparent, var(--color-state-needs-you-card) 45%, var(--color-state-needs-you-card) 55%, transparent); }
 @keyframes needs-drift-card { from { background-position: 0 0, 0 0, 0% 0, 0 0; } to { background-position: 0 0, 0 0, -200% 0, 0 0; } }
 .card .card-head { display: flex; align-items: center; gap: 8px; font-weight: var(--font-weight-semibold); margin-bottom: 6px; }
 .card .card-head .kind { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-caption); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); }
@@ -442,3 +445,6 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .t { text-box: trim-both cap alphabetic; }
 
 #centering-failures { position: sticky; top: 0; z-index: 30; padding: 8px 24px; background: var(--color-state-failed); color: #fff; font-weight: var(--font-weight-semibold); }
+
+/* In a plan card the steps are the content being approved: full contrast. */
+.card .steps .pending { color: var(--color-text-primary); }
