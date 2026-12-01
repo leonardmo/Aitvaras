@@ -16,11 +16,23 @@ its source.
 - **Regression checks** (bottom) are bugs the Swift app had. The new app gets
   a test for each one in the matching feature's PR.
 
-Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
+Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`. Entries
+marked `→ #n` moved into a new issue for the rewrite.
+
+## New issues for the rewrite
+
+| Issue | Covers |
+|---|---|
+| #106 | Design system v1 (from #77, #34, #35) |
+| #107 | Agent adapters against recorded CLI sessions (from #94, #95; regressions #23, #86, #43, #57) |
+| #108 | Spike: pairing and transport (D9) |
+| #109 | One-time import from the Swift app (D3) |
+| #110 | Spike: CLI agents inside the Android app |
+| #111 | Self-hosted runner for the weekly suites |
 
 ## Chat ([features/chat.md](features/chat.md))
 
-- [ ] **Transcript is the only record** (#95): never read native session
+- → #107 **Transcript is the only record** (#95): never read native session
   files for display or correction. Capture everything from the live stream.
   Native files only for resume and fork.
 - [ ] **Long chats stay fast** (#88): no history re-read on Send, a paged
@@ -65,7 +77,7 @@ Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
 - [ ] **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
   Changes.
-- [ ] **Composer controls friendlier** (#35): fewer, clearer controls in the
+- → #106 **Composer controls friendlier** (#35): fewer, clearer controls in the
   control row. Follows the design system.
 - [ ] **Looping chats** (#26): a goal with a verifiable check judged by a
   separate evaluator, or self-paced watching with sleeps. Always a hard budget
@@ -77,7 +89,7 @@ Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
 
 ## Agents ([features/agents.md](features/agents.md))
 
-- [ ] **One capability table per agent** (#94): no scattered per-provider
+- → #107 **One capability table per agent** (#94): no scattered per-provider
   checks for attachments, native history, fork/resend, wake/cron, usage, PDF
   rules, follow-ups, icons and colors.
 - [ ] **MCP gateway for every agent** (#97): it's the default path for
@@ -144,11 +156,11 @@ Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
 
 ## Design system ([features/design-system.md](features/design-system.md))
 
-- [ ] **Design session and system** (#77): palette and background, the
+- → #106 **Design session and system** (#77): palette and background, the
   thinking indicator's colors, consistent radii and buttons, an Arc-like
   sidebar with customizable gradients, recognizing a chat at a glance (for
   example a content-matched icon).
-- [ ] **Both appearances verified** (#34): every component is checked in
+- → #106 **Both appearances verified** (#34): every component is checked in
   light and dark at default and minimum window sizes. Screenshots come from
   real windows, not cached views.
 
@@ -170,14 +182,14 @@ Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
 
 Each becomes a test in the matching feature's PR:
 
-- [ ] **Multi-tool turns survive** (#23): a Claude turn with several tool
+- → #107 **Multi-tool turns survive** (#23): a Claude turn with several tool
   calls, where tool-result frames carry their own UUIDs, must not rebind the
   user input or kill the turn.
-- [ ] **Slash commands stay commands** (#86): with a pending catch-up, a
+- → #107 **Slash commands stay commands** (#86): with a pending catch-up, a
   slash command is sent as a command, never wrapped into the handover text.
-- [ ] **Local commands render as commands** (#43): `/usage`-style command
+- → #107 **Local commands render as commands** (#43): `/usage`-style command
   echoes show as the command plus its attached output, never raw markup.
-- [ ] **Approved calls stay visible** (#57): a tool or MCP call that needed
+- → #107 **Approved calls stay visible** (#57): a tool or MCP call that needed
   approval keeps its row after approval.
 - [ ] **Archive moves the chat** (#66): archived and auto-archived chats leave
   the active list and the recent five.
