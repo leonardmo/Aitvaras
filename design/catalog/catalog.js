@@ -301,9 +301,9 @@ section('appicon', 'App icon (drafts)', 'The dragon in a gradient on a plain bac
     const shift = Math.round(sq * 0.1);
     return `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg};overflow:hidden;place-items:center ${mirror ? 'end' : 'start'}"><span style="display:block;margin-${mirror ? 'right' : 'left'}:-${shift}px">${dragon(v, sq, { fill, mirror })}</span></div></div>`;
   };
-  const heads = [['Head 1.3×, ember on night', 'ember', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, ember on night', 'ember', 'var(--palette-brand-night)', 'headClose'],
+  const heads = [['Head 1.3×, ember on night, facing right: chosen', 'ember', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, ember on night', 'ember', 'var(--palette-brand-night)', 'headClose'],
     ['Head 1.3×, running on night', 'running', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, dusk on paper', 'dusk', 'var(--palette-brand-paper)', 'headClose']];
-  return h`<div class="label" style="margin-bottom:8px">Zoomed on the head: reads better at 32 and 16 pt.</div>
+  return h`<div class="label" style="margin-bottom:8px">Zoomed on the head: reads better at 32 and 16 pt. Chosen: head 1.3×, ember on night, facing right (top left). The others stay for reference until the icon is produced.</div>
   <div class="appicons" style="margin-bottom:26px">${heads.map(([label, fill, bg, v]) => h`
     <div class="appicon-set"><div class="sizes">${headTile(128, fill, bg, false, v)}${headTile(64, fill, bg, false, v)}${headTile(32, fill, bg, false, v)}${headTile(16, fill, bg, false, v)}</div>
       <div class="sizes">${headTile(128, fill, bg, true, v)}${headTile(64, fill, bg, true, v)}${headTile(32, fill, bg, true, v)}${headTile(16, fill, bg, true, v)}</div>
