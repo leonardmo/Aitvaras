@@ -120,7 +120,7 @@ public enum AitvarasTokens {
             .init(color: SwiftUI.Color.token(0.8941, 0.1804, 0.4667, 1), location: 0.5),
             .init(color: SwiftUI.Color.token(0.9569, 0.4157, 0.3137, 1), location: 1),
         ])
-        /// Conic loop for the running dot and the thinking dot: starts and ends on the same color, so the rotation has no seam.
+        /// Repeating gradient that flows through the running and thinking dots: starts and ends on the same color, so the loop has no seam.
         public static let runningLoop = SwiftUI.Gradient(stops: [
             .init(color: SwiftUI.Color.token(0.2314, 0.498, 0.8784, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.6118, 0.3882, 0.8784, 1), location: 0.33),

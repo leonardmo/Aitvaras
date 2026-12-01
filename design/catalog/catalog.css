@@ -110,13 +110,17 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .badge.finished { background: linear-gradient(135deg, var(--gradient-finished)); }
 .badge.needs { background: linear-gradient(135deg, var(--gradient-needs-you)); }
 
-/* Running: a conic gradient that starts and ends on the same color turns
-   continuously, so it reads as rotating without a hard seam. The angle is
-   animated, not the element (no transform on icons). */
-@property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.spin-dot { background: conic-gradient(from var(--spin), var(--gradient-running-loop)); animation: spin var(--duration-running-cycle) linear infinite; }
-.badge.running { background: conic-gradient(from var(--spin), var(--gradient-running-loop)); animation: spin var(--duration-running-cycle) linear infinite; }
-@keyframes spin { to { --spin: 360deg; } }
+/* Running: the dot shows a window onto a gradient that starts and ends on
+   the same color and repeats. The gradient slides by exactly one tile per
+   cycle, so the colors flow through the dot with no seam and no jump. The
+   gradient moves, not the element (no transform on icons). */
+.spin-dot, .badge.running {
+  background-image: linear-gradient(90deg in oklab, var(--gradient-running-loop));
+  background-size: 300% 100%; background-repeat: repeat-x;
+  animation: running-flow var(--duration-running-cycle) linear infinite;
+}
+/* With a 300% tile, -150% moves the image by exactly one tile width. */
+@keyframes running-flow { from { background-position: 0% 0; } to { background-position: -150% 0; } }
 
 /* Reduce Motion (simulated by .reduce-motion, real by the media query) turns
    animations into their first frame, unless the user opted back in. */
@@ -168,23 +172,31 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
      exactly one tile per cycle, so the end frame equals the start frame;
    - ::before flashes three times on entry (opacity 0 → 1 → 0, ends at 0);
    - ::after breathes forever (opacity 0 → 1 → 0, eased both ways). */
+/* Faint grain over the soft amber gradients dithers them: without it, 8-bit
+   low-contrast gradients show bands, worst while they move. Native apps get
+   the same from a dithered gradient. */
+:root { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .needs-row {
-  background-image: linear-gradient(100deg, var(--color-state-needs-you-row), var(--color-state-needs-you-row-end), var(--color-state-needs-you-row));
-  background-size: 200% 100%; background-repeat: repeat-x;
+  background-image: var(--grain), linear-gradient(100deg in oklab, var(--color-state-needs-you-row), var(--color-state-needs-you-row-end), var(--color-state-needs-you-row));
+  background-size: 128px 128px, 200% 100%; background-repeat: repeat, repeat-x;
   animation: needs-drift calc(var(--duration-needs-you-breath) * 2) linear infinite;
 }
 .needs-row::before, .needs-row::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: 0; }
 .needs-row::before {
-  background: linear-gradient(100deg, var(--gradient-needs-you));
+  background: var(--grain), linear-gradient(100deg in oklab, var(--gradient-needs-you));
   animation: needs-flash var(--duration-needs-you-pulse) var(--easing-in-out) var(--count-needs-you-pulses);
 }
 .needs-row::after {
-  background: linear-gradient(100deg, transparent, var(--color-state-needs-you-row) 45%, var(--color-state-needs-you-row) 55%, transparent);
+  background: var(--grain), linear-gradient(100deg in oklab, transparent, var(--color-state-needs-you-row) 45%, var(--color-state-needs-you-row) 55%, transparent);
   animation: needs-breath var(--duration-needs-you-breath) var(--easing-in-out) calc(var(--duration-needs-you-pulse) * var(--count-needs-you-pulses)) infinite;
 }
 .needs-row > * { position: relative; z-index: 1; }
-@keyframes needs-drift { from { background-position: 0% 0; } to { background-position: -200% 0; } }
-@keyframes needs-flash { 0%, 100% { opacity: 0; } 50% { opacity: .45; } }
+@keyframes needs-drift { from { background-position: 0 0, 0% 0; } to { background-position: 0 0, -200% 0; } }
+@keyframes needs-flash { 0%, 100% { opacity: 0; } 50% { opacity: .7; } }
+/* Review aid: the entry flashes on repeat (three flashes, a pause). */
+.needs-row.entry-loop::before { animation: needs-entry-loop calc(var(--duration-needs-you-pulse) * var(--count-needs-you-pulses) + 1500ms) var(--easing-in-out) infinite; }
+.needs-row.entry-loop::after { animation: none; }
+@keyframes needs-entry-loop { 0%, 100% { opacity: 0; } 12% { opacity: .7; } 24% { opacity: 0; } 36% { opacity: .7; } 48% { opacity: 0; } 60% { opacity: .7; } 72% { opacity: 0; } }
 @keyframes needs-breath { 0%, 100% { opacity: 0; } 50% { opacity: .9; } }
 
 /* ---------- content / transcript ---------- */
@@ -245,13 +257,17 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
    capsule: the two windows on top, the context fill below. */
 .usage { display: inline-flex; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
 .usage::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--palette-neutral-0) 40%, transparent), transparent 55%); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--palette-neutral-0) 55%, transparent); }
-.usage .seg { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; font-size: var(--text-footnote); font-weight: var(--font-weight-semibold); color: var(--palette-neutral-ink); white-space: nowrap; }
-.usage .seg + .seg { box-shadow: inset 1px 0 0 color-mix(in srgb, var(--palette-neutral-0) 45%, transparent); }
-.usage .seg .icon { opacity: 1; }
+.usage .seg { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; color: var(--palette-neutral-ink); white-space: nowrap; border-radius: 0; }
+/* The window name is small and medium weight, the number is the reading. */
+.usage .seg .k { font-size: var(--text-caption); font-weight: var(--font-weight-medium); letter-spacing: .02em; }
+.usage .seg .v { font-size: var(--text-footnote); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; }
+/* A clean straight divider between the two windows, full height. */
+.usage .seg + .seg { border-left: 1px solid color-mix(in srgb, var(--palette-neutral-ink) 22%, transparent); }
 .g-low { background: linear-gradient(90deg, var(--gradient-gauge-low)); }
 .g-elevated { background: linear-gradient(90deg, var(--gradient-gauge-elevated)); }
 .g-high { background: linear-gradient(90deg, var(--gradient-gauge-high)); }
 .usage .seg.g-high { color: #fff; }
+.usage .seg.g-high + .seg, .usage .seg + .seg.g-high { border-left-color: color-mix(in srgb, var(--palette-neutral-ink) 35%, transparent); }
 .usage-mini { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 40px; height: 16px; border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
 .usage-mini::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--palette-neutral-0) 40%, transparent), transparent 55%); }
 .usage-mini .ctx { grid-column: 1 / -1; background: linear-gradient(90deg, var(--gradient-dusk)) 0 0 / var(--fill) 100% no-repeat, var(--color-fill-pressed); }
@@ -391,3 +407,8 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .appicon .sq .dmask { width: 76%; height: 76%; }
 .appicon-set { display: flex; flex-direction: column; gap: 8px; }
 .appicon-set .sizes { display: flex; gap: 10px; align-items: flex-end; }
+
+/* Labels in chips, pills and buttons are centered on their capitals, not on
+   the font's line box (which carries extra ascent and would sit the text
+   visibly off center). The JS wraps bare text in .t. */
+.t { text-box: trim-both cap alphabetic; }

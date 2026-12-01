@@ -61,7 +61,7 @@ section('palette', 'Palette and gradients', 'Dusk is everything you click. Ember
       ${sw('Dusk', 'Send, Approve, links, focus, selection', 'linear-gradient(100deg, var(--gradient-dusk))')}
       ${sw('Primary button', 'Two-stop Dusk, subtle', 'linear-gradient(100deg, var(--color-accent-primary))')}
       ${sw('Ember', 'Dragon, empty states, warm ends', 'linear-gradient(100deg, var(--gradient-ember))')}
-      ${sw('Running', 'The dot turns through this loop', 'conic-gradient(var(--gradient-running-loop))')}
+      ${sw('Running', 'Flows through the dot, looping', 'linear-gradient(90deg in oklab, var(--gradient-running-loop))')}
       ${sw('Needs you', 'Row background, badge', 'linear-gradient(100deg, var(--gradient-needs-you))')}
       ${sw('Finished', 'Static dot, slight gradient', 'linear-gradient(135deg, var(--gradient-finished))')}
       ${sw('Gauge low', 'Usage and context pills', 'linear-gradient(90deg, var(--gradient-gauge-low))')}
@@ -115,11 +115,12 @@ section('buttons', 'Buttons', 'Exactly four kinds. One primary per surface. Icon
     </div>`;
 }));
 
-section('states', 'Chat states', 'Motion only while something happens, and every animation loops without a seam. Running: a gradient dot that turns. Needs you: three flashes when it starts, then a slow drift and breathing until you open it. Titles stay full contrast in every state. Chat dots are the small size; device rows keep the regular size.', () => h`
+section('states', 'Chat states', 'Motion only while something happens, and every animation loops without a seam. Running: colors flow through the dot in a seamless loop. Needs you: three strong flashes when it starts, then a slow drift and breathing until you open it. Titles stay full contrast in every state. Chat dots are the small size; device rows keep the regular size.', () => h`
   <div class="row" style="margin-bottom:10px"><button class="btn secondary sm" id="replay">Replay needs-you entry</button><span class="label">Use the top bar to simulate Reduce Motion and the opt-in setting.</span></div>
   ${panes(() => h`<div class="window" style="height:auto;grid-template-columns:1fr;box-shadow:none"><div class="backdrop"></div><div class="sidebar-area" style="width:auto"><div class="sidebar" style="padding:8px">
     ${chats.map((c) => h`<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0">${chatRow(c)}</div><span class="label" style="width:84px">${{ running: 'Running', needs: 'Needs you', finished: 'Finished, new', seen: 'Seen', failed: 'Failed', stopped: 'Stopped' }[c.state]}</span></div>`)}
     ${chatRow({ ...chats[3], title: 'Selected row' }, { selected: true })}
+    <div class="row" style="gap:10px;flex-wrap:nowrap;margin-top:6px"><div style="flex:1;min-width:0"><div class="chat-row needs-row entry-loop">${glyph('doc', 'needs')}<span class="title">Entry flashes, on repeat</span></div></div><span class="label" style="width:84px">First seconds</span></div>
   </div></div></div>`)}`);
 
 const transcriptBody = () => h`
@@ -134,7 +135,7 @@ const transcriptBody = () => h`
   <div class="thinking"><span class="dot spin-dot"></span>Thinking</div>`;
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
-const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}">5h ${five}%</span><span class="seg ${gauge(week)}">W ${week}%${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
+const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span>${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
 const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 
@@ -458,10 +459,22 @@ async function renderPixelChecks() {
   }
 }
 
+// Wrap bare text in chips, pills and buttons so CSS can center it on the
+// capitals (see .t in catalog.css).
+function wrapLabels(root) {
+  for (const el of root.querySelectorAll('.chip, .btn, .usage .k, .usage .v')) {
+    for (const n of [...el.childNodes]) {
+      if (n.nodeType === 3 && n.textContent.trim()) { const t = document.createElement('span'); t.className = 't'; t.textContent = n.textContent; n.replaceWith(t); }
+    }
+    if (el.matches('.usage .k, .usage .v')) el.classList.add('t');
+  }
+}
+
 function render() {
   document.getElementById('nav').innerHTML = sections.map((s) => `<a href="#${s.id}">${s.title}</a>`).join('');
   document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
+  wrapLabels(document.getElementById('sections'));
   renderPixelChecks();
 }
 
