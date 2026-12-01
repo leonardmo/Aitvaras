@@ -247,7 +247,14 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: var(--chat-ratio-line-height); padding: 2px 0 6px; }
 .composer .editor .placeholder { color: var(--color-text-tertiary); }
 .composer .controls-row { display: flex; align-items: center; gap: 6px; }
-.composer .controls-row .grow { flex: 1; }
+/* Nothing in the row shrinks; only the spacer gives way. See fitComposer. */
+.composer .controls-row > * { flex: none; }
+.composer .controls-row > .grow { flex: 1 1 0; min-width: 0; }
+.composer .usage-mini { display: none; }
+.composer.compact-usage .usage, .composer.compact-usage .context-pill { display: none; }
+.composer.compact-usage .usage-mini { display: grid; }
+.composer.compact-labels .chip > .t { display: none; }
+.resizable { resize: horizontal; overflow: hidden; width: 100%; min-width: 260px; max-width: 100%; padding-bottom: 2px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: var(--control-height-md); padding: 0 10px; border-radius: var(--radius-full); background: var(--color-fill-secondary); font-size: var(--text-footnote); font-weight: var(--font-weight-medium); white-space: nowrap; color: var(--color-text-primary); }
 .chip .icon.dim { color: var(--color-text-secondary); }
 .chip.risk { background: var(--color-risk-fill); color: var(--color-risk-text); }

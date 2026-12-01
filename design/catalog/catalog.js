@@ -145,11 +145,11 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
     <div class="editor">${text || '<span class="placeholder">Message</span>'}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
-      <span class="chip"><span class="agent-mark">${icon('sparkle', { stroke: 2.5 })}</span>${narrow ? '' : 'Claude · Opus · Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
-      ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}${narrow ? '' : 'Full access'}</span>`
-        : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}${narrow ? '' : 'Ask first'}</span>`}
+      <span class="chip"><span class="agent-mark">${icon('sparkle', { stroke: 2.5 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}Full access</span>`
+        : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}Ask first</span>`}
       <span class="grow"></span>
-      ${narrow ? usageMini(five, week, 35) : `${contextPill(35)}${usage(five, week)}`}
+      ${contextPill(35)}${usage(five, week)}${usageMini(five, week, 35)}
       ${running ? `<button class="btn secondary send" title="Stop">${icon('stop', { size: 15 })}</button>` : `<button class="btn primary send" title="Send" ${text ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>`}
     </div>
   </div>`;
@@ -198,6 +198,8 @@ section('transcript', 'Message and prose column', 'One centered column for prose
 
 section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
   <div class="stack">
+    <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
+    <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
     ${[{}, { text: 'Summarize the open review comments', focused: true, access: 'ask', five: 22, week: 58 }, { running: true, text: '', five: 91, week: 40 }, { narrow: true, text: 'Short window' }].map((o) => h`
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
@@ -459,6 +461,27 @@ async function renderPixelChecks() {
   }
 }
 
+// Composer controls never shrink. When the row does not fit, step down:
+// 1. usage and context fold into the 2 x 2 mini capsule;
+// 2. the model and access chips drop their labels (icon only, tooltip).
+// This is "pick the first layout that fits" (SwiftUI ViewThatFits, a
+// measure-and-choose row on Android), not fixed breakpoints, so it follows
+// longer model names and bigger text.
+const fitSteps = ['compact-usage', 'compact-labels'];
+function fitComposer(c) {
+  const row = c.querySelector('.controls-row');
+  c.classList.remove(...fitSteps);
+  for (const step of fitSteps) {
+    if (row.scrollWidth <= row.clientWidth) break;
+    c.classList.add(step);
+  }
+}
+const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); });
+function fitComposers(root) {
+  composerObserver.disconnect();
+  for (const c of root.querySelectorAll('.composer')) { fitComposer(c); composerObserver.observe(c); }
+}
+
 // Wrap bare text in chips, pills and buttons so CSS can center it on the
 // capitals (see .t in catalog.css).
 function wrapLabels(root) {
@@ -475,6 +498,7 @@ function render() {
   document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
   wrapLabels(document.getElementById('sections'));
+  fitComposers(document.getElementById('sections'));
   renderPixelChecks();
 }
 
