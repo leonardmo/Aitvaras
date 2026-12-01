@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test project app e2e ui live release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core project app e2e ui live release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -68,7 +68,16 @@ rules: ## Hard rules a script can check (cloud endpoints, mail sending, edited m
 commits: ## Check commit metadata on this branch against origin/main
 	scripts/check-commits.sh origin/main..HEAD
 
-check: privacy rules test ## Everything except the app build (before every commit)
+# The Rust workspace of the rewrite, as the CI "Core (Rust)" job runs it.
+# cargo-nextest and cargo-deny are used when installed (cargo install
+# cargo-nextest cargo-deny); otherwise plain cargo test runs and deny is skipped.
+core: ## Rust core: format, lint, tests, licenses/advisories
+	cd core && cargo fmt --all --check
+	cd core && cargo clippy --workspace --all-targets --locked -- -D warnings
+	cd core && if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked; else cargo test --workspace --locked; fi
+	cd core && if command -v cargo-deny >/dev/null; then cargo deny --locked check; else echo "cargo-deny not installed; skipped (CI runs it)"; fi
+
+check: privacy rules core test ## Everything except the app build (before every commit)
 
 smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 

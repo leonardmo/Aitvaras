@@ -1,0 +1,66 @@
+name: Weekly
+
+# The slow suites from docs/TESTING.md ("Weekly suites"), on main only. A
+# failing job opens or updates one issue per job with a link to the run; the
+# issue text is fixed, so no log content or private data reaches it.
+#
+# Suites that need real CLI logins or devices (live agents, UI drive, Android
+# emulator, CLI drift) will run on a self-hosted runner that only accepts
+# scheduled and manual runs on main. They are added when that runner and the
+# code they test exist.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-deep:
+    name: Core deep tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Property tests with a large case budget
+        env:
+          PROPTEST_CASES: "20000"
+        run: cargo nextest run --workspace --locked --profile weekly
+      - name: Advisories against today's database
+        run: cargo deny --locked check advisories
+
+  report:
+    name: Report failures
+    needs: [core-deep]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the weekly failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly suite failed"
+          body="The weekly workflow failed: $RUN_URL"
+          number="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')"
+          if [[ -n "$number" ]]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

@@ -6,7 +6,7 @@
 
 - [ ] `make check`
 - [ ] `make app` (if `App/` or `project.yml` changed)
-- [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md` Layer 3
+- [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md`, "Isolated profiles"
 
 ## Not verified / follow-ups
 

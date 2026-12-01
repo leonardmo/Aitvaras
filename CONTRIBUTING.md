@@ -19,7 +19,7 @@ make app       # Debug app build
 ```
 
 Run the app against a throwaway profile, never your real one; see
-[docs/TESTING.md](docs/TESTING.md), Layer 3.
+[docs/TESTING.md](docs/TESTING.md), "Isolated profiles".
 
 ## Changes
 

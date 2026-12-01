@@ -1,0 +1,58 @@
+# Ideas
+
+Kept ideas that aren't scheduled. Each one needs a short decision before it
+becomes a milestone. Nothing here may be specific to one user's setup (D17).
+
+## Situational awareness
+
+- **Situation engine.** One component that answers "what is the user's
+  situation right now?" (at a desk, on the move, in a meeting, asleep, focused).
+  Its inputs are calendar state, device activity, phone location and presence.
+  Every judgment (triage, notifications, briefings) consumes it, instead of
+  each feature gathering its own signals.
+- **Gimmick filter.** A signal earns its place only if it changes a decision
+  Aitvaras already makes. Raw feeds never enter a prompt, only a short
+  situation summary.
+- **Restraint is the product.** An attention budget (interruptions per day,
+  quiet hours, at most N proactive pings a day), and every proactive ping can
+  say why now. Briefings are the default place for anything that can wait.
+- **Briefings.** Morning (the day's shape, what moved closer, the few mails
+  worth reading), evening (tomorrow, loose ends), and catch-up after time away.
+  Briefings are built from typed data (D19).
+- **Leave-now advisor.** For calendar events with a place: when to leave,
+  from travel time and weather at departure. Providers are configured by the
+  user; none are shipped.
+
+## Learning
+
+- **Learned shortcuts.** After three identical successful runs of the same
+  short command with the same reversible tool path, it runs without a model,
+  shown as "Shortcut · no AI". Time patterns only ever create suggestions, and
+  confirmable steps are never automated.
+- **Procedural memory.** "How to" notes grown from repeated corrections,
+  loaded by name and description and read on demand.
+- **Prompt learning.** The big model periodically distills corrections into
+  reviewable rule updates for the small models (triage rubric, routing,
+  voice style).
+
+## Presence
+
+- **Companion character.** An optional 3D companion, serious and not a mascot.
+  It looks good in screenshots and docs; whether it earns a place in daily use
+  is open.
+- **Focus coach.** Daily goals, gentle drift checks from the foreground app
+  (on desktop), break reminders. Off by default.
+- **Minigame while waiting.** An optional, original small game during long
+  agent turns. It pauses the moment the chat needs the user and is never
+  offered then.
+
+## Content
+
+- **News reader.** Quiet, source-first topics with fixed intervals and
+  attributed publisher summaries, never model-invented summaries. A good
+  candidate for a service (D26) rather than a built-in.
+
+## Explicitly rejected
+
+- Standalone weather/news/quote announcements, proactive small talk, analytics
+  dashboards about the user, ambient audio sensing, auto-drafted mail replies.
