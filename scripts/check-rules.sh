@@ -6,9 +6,9 @@
 #   scripts/check-rules.sh --base <rev>    # compare migrations with <rev>
 #
 # Checks:
-# - no cloud LLM API endpoints in app code (local only);
-# - no way to send email (D20): compose APIs, AppleScript outgoing messages,
-#   SMTP clients;
+# - no cloud LLM API endpoints in the frozen Swift app (its local-only rule);
+# - no way to send email (D18), in the Swift app and the rewrite: compose
+#   APIs, AppleScript outgoing messages, SMTP clients and crates;
 # - migrations that already exist on the base are unchanged and keep their
 #   order (new migrations are appended).
 #
@@ -25,24 +25,33 @@ case "${1:-}" in
     *) echo "usage: $0 [--base <rev>]" >&2; exit 2 ;;
 esac
 
-CODE_PATHS=(Sources App helper voice)
+# Word boundaries are spelled as character classes: BSD git grep (macOS)
+# doesn't support \b.
+# The frozen Swift app (local-only rule) and every code path of the rewrite
+# (no-send rule). The rewrite allows cloud models (D4), so the endpoint scan
+# covers only the Swift app.
+SWIFT_PATHS=(Sources App helper voice)
+ALL_CODE_PATHS=("${SWIFT_PATHS[@]}" core apps)
 FAILED=0
 
 # Tracked and new (not ignored) files, so uncommitted work is checked too.
 scan() {
     local label=$1 regex=$2 hits
-    if hits=$(git grep --untracked -nIiE "$regex" -- "${CODE_PATHS[@]}"); then
+    shift 2
+    if hits=$(git grep --untracked -nIiE "$regex" -- "$@"); then
         echo "✗ $label:" >&2
         sed 's/^/    /' <<< "$hits" >&2
         FAILED=1
     fi
 }
 
-scan "cloud LLM endpoint (AGENTS.md: local only)" \
-    'api\.anthropic\.com|api\.openai\.com|openai\.azure\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|bedrock-runtime|api\.mistral\.ai|api\.groq\.com|api\.cohere\.(ai|com)|openrouter\.ai|api\.together\.(ai|xyz)|api\.deepseek\.com|api\.x\.ai'
+scan "cloud LLM endpoint (frozen Swift app: local only)" \
+    'api\.anthropic\.com|api\.openai\.com|openai\.azure\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|bedrock-runtime|api\.mistral\.ai|api\.groq\.com|api\.cohere\.(ai|com)|openrouter\.ai|api\.together\.(ai|xyz)|api\.deepseek\.com|api\.x\.ai' \
+    "${SWIFT_PATHS[@]}"
 
-scan "email sending capability (D20: mail is read/search only)" \
-    'MFMailComposeViewController|\.composeEmail\b|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://'
+scan "email sending capability (D18: no mail sending)" \
+    'MFMailComposeViewController|\.composeEmail([^a-z0-9_]|$)|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://|(^|[^a-z0-9_])lettre([^a-z0-9_]|$)|async-smtp|mail-send' \
+    "${ALL_CODE_PATHS[@]}"
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

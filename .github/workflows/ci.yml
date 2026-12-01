@@ -58,8 +58,12 @@ jobs:
     name: Detect code changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # `code` means the Swift app or its build inputs changed (macOS jobs);
+    # `core` means the Rust workspace changed (Linux job). A change to this
+    # workflow counts as both.
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      core: ${{ steps.diff.outputs.core }}
       package: ${{ steps.diff.outputs.code == 'true' && steps.diff.outputs.package != 'false' && (github.event_name != 'pull_request' || vars.PR_PACKAGE_TESTS != 'off') }}
     steps:
       - uses: actions/checkout@v7
@@ -76,19 +80,24 @@ jobs:
           case "$EVENT" in
             pull_request) range="$PR_BASE...$PR_HEAD" ;;
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
-            *) echo "code=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) printf 'code=true\ncore=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
           if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\ncore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           code=false
+          core=false
           while IFS= read -r file; do
             case "$file" in
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
+              .github/workflows/ci.yml) code=true; core=true ;;
+              core/*) core=true ;;
               *) code=true ;;
             esac
           done <<< "$files"
+          echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "Core changed: $core"
           if [[ "$code" == true && "$EVENT" == pull_request ]]; then
             skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
             all='^skip([[:space:]]|[(]|$)'
@@ -106,6 +115,60 @@ jobs:
       - name: PR package tests switch
         if: github.event_name == 'pull_request' && vars.PR_PACKAGE_TESTS == 'off'
         run: echo "::notice title=PR package tests off::Repository variable PR_PACKAGE_TESTS=off. Run make check locally; main still runs the package tests after merge."
+
+  # The Rust workspace of the rewrite (docs/TESTING.md, "PR gate"). Runs on
+  # Linux and reports success without work when core/ is unchanged, like the
+  # macOS jobs do for docs-only changes.
+  core:
+    name: Core (Rust)
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CORE: ${{ needs.changes.outputs.core }}
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - name: Require change detection
+        if: needs.changes.result != 'success'
+        working-directory: .
+        run: |
+          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting core checks as passed."
+          exit 1
+      - name: Not needed
+        if: env.CORE != 'true'
+        working-directory: .
+        run: echo "Core unchanged; Rust checks skipped."
+      - uses: actions/checkout@v7
+        if: env.CORE == 'true'
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.CORE == 'true'
+        with:
+          components: rustfmt, clippy
+      # PRs read the cache that pushes to main refresh.
+      - uses: Swatinem/rust-cache@v2
+        if: env.CORE == 'true'
+        with:
+          workspaces: core
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - uses: taiki-e/install-action@v2
+        if: env.CORE == 'true'
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Format
+        if: env.CORE == 'true'
+        run: cargo fmt --all --check
+      - name: Lint
+        if: env.CORE == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        if: env.CORE == 'true'
+        run: cargo nextest run --workspace --locked --profile ci
+      - name: Licenses, advisories, sources
+        if: env.CORE == 'true'
+        run: cargo deny --locked check
 
   package:
     name: Package tests

@@ -94,15 +94,30 @@ Jobs run in parallel and each is required:
 
 ## Local commands
 
-The `make` targets mirror CI, so agents and humans run the same thing:
+`make` targets mirror CI, so agents and humans run the same thing:
 
-| Command | Runs |
-|---|---|
-| `make check` | hygiene + core (what the PR gate runs for the core) |
-| `make app-mac` / `make app-android` | that app's build, unit and screenshot tests |
-| `make e2e` | the Docker Compose mesh suite |
-| `make live` | live agent tests (spends a little usage, cheapest models) |
-| `make weekly` | everything the weekly workflow runs that works locally |
+| Command | Runs | Status |
+|---|---|---|
+| `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
+| `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
+| `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
+| `make e2e-mesh` | the Docker Compose mesh suite | with `aitvarasd` |
+| `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
+
+Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest
+cargo-deny`) to run exactly what CI runs.
+
+## What exists today
+
+- **The PR job "Core (Rust)"** runs fmt, clippy (`-D warnings`), nextest
+  (60-second limit per test) and cargo-deny on Linux. It runs only when
+  `core/` or the workflow changed, and reports success without work otherwise.
+- **The weekly workflow** runs the property tests with 20,000 cases and an
+  advisory check, and opens or updates one "Weekly suite failed" issue on
+  failure. The live, device and fuzz suites join it as their code and the
+  self-hosted runner arrive.
+- **The rule script** checks the Rust workspace for mail-sending crates too.
+- **The Swift app's macOS jobs no longer run** for core-only changes.
 
 ## Isolated profiles
 
