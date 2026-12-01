@@ -24,6 +24,7 @@ goes into the rewrite layout (`docs/ARCHITECTURE.md`).
 | `docs/ARCHITECTURE.md` | Core, apps, peers, repository layout. |
 | `docs/ROADMAP.md` | Milestones and their scope. |
 | `docs/TESTING.md` | Test layers, CI gates, weekly suites, time budget. |
+| `docs/CARRY-OVER.md` | Input from the Swift app's issues, per feature. Read the feature's section before building it and tick off what you built. |
 | `docs/README.md` | Index of all other docs. |
 
 The frozen Swift app's own docs (its decisions, test guide, plans) are in git
@@ -277,6 +278,8 @@ grade, and review ends when nothing graded Must fix is left:
   happy path is incomplete.
 - UI changes build (`make app`) and were checked in an isolated profile
   (`docs/TESTING.md`, "Isolated profiles") when behavior is visible.
+- The feature's entries in `docs/CARRY-OVER.md` are ticked with this PR,
+  moved to an issue, or still open on purpose (say which in the PR).
 - Docs that describe the changed behavior are updated in the same PR,
   including `DECISIONS.md` when a decision changed.
 - The PR description states what was verified and what wasn't.

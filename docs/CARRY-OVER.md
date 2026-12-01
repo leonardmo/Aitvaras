@@ -1,0 +1,211 @@
+# Carry-over checklist from the Swift app
+
+Every useful piece of feedback from the Swift app's issues, sorted by the
+feature it belongs to. The full discussion stays on GitHub; each entry links
+its source.
+
+**How to use it**
+- **Before building a feature,** read its section here next to its feature
+  doc. Every entry must end up in one of three states:
+  - ✅ built: tick it and add the PR (`✅ #123`);
+  - moved to its own issue: replace the box with the issue number;
+  - dropped: move it to "Dropped" with a reason. Only the maintainer drops
+    entries.
+- **Nothing is deleted from this file** until the new app has replaced the
+  Swift app.
+- **Regression checks** (bottom) are bugs the Swift app had. The new app gets
+  a test for each one in the matching feature's PR.
+
+Issue links: `https://github.com/leonardmo/Aitvaras/issues/<n>`.
+
+## Chat ([features/chat.md](features/chat.md))
+
+- [ ] **Transcript is the only record** (#95): never read native session
+  files for display or correction. Capture everything from the live stream.
+  Native files only for resume and fork.
+- [ ] **Long chats stay fast** (#88): no history re-read on Send, a paged
+  transcript, layout only for visible rows. The window resize must stay
+  smooth with 1,500+ entries and multi-MB payloads (the measured worst case).
+- [ ] **Context use is measured and visible** (#87): a gauge breakdown
+  (agent baseline, tools including gateway upstreams, history, tool output).
+  Keep Aitvaras's own additions small.
+- [ ] **Real compaction where Aitvaras owns context** (#103): a structured
+  model summary of the old part, recent messages verbatim, a "Context
+  compacted" marker, gauge reset. Show native compaction events for every
+  agent that sends them (including opencode's started/delta/ended/failed).
+  Never cut silently.
+- [ ] **Generic fallbacks for every agent** (#96): edit in place, compaction
+  and "use only this project's config" work everywhere. A failed native
+  version falls back with a quiet note ("Caught up from kept messages"). A
+  kept `/compact` stays a marker, never replayed as text.
+- [ ] **Edit a sent message and continue in the same chat** (#76).
+- [ ] **Short automatic titles** (#100): an instant placeholder without
+  filler words ("can you", "please", "bitte"), then a 2–4 word model title
+  with a calm fade. Wait for real text if the first message is only a command
+  or attachment. Manual rename stays.
+- [ ] **Find in chat and search across chats** (#84): search stored entries,
+  not views. Options for tool output, thinking and attachment names. Case and
+  diacritic insensitive by default. Unfold a folded match while it's
+  selected. Don't move the reading position until the user jumps, and don't
+  fight auto-scroll while streaming.
+- [ ] **Chats in a project know about each other** (#85): running status,
+  files being changed, explicit sharing of decisions. Warn before two agents
+  edit the same file.
+- [ ] **Several chats visible at once** (#60): split view and/or pop-out
+  compact windows. Explicitly not wanted: a second full main window, tabs
+  alone.
+- [ ] **Less text-heavy turns** (#61): a live step list from plan/todo
+  events (Codex `turn/plan/updated`, Claude `TodoWrite`), an inline terminal
+  with streamed output where the agent provides it, result cards, a "files
+  touched" pile, calm cues. Nothing jumps or steals focus.
+- [ ] **Readable answers and visuals** (#49): more line height and spacing
+  (text size unchanged), about 70–80 characters for prose, full width for
+  tables, code and visuals. Images, diagrams and charts render. Agent
+  instructions say what the chat can display.
+- [ ] **File previews with the platform previewer** (#62): Quick Look panel
+  on Space for file references, attachments and touched files. Diffs stay in
+  Changes.
+- [ ] **Composer controls friendlier** (#35): fewer, clearer controls in the
+  control row. Follows the design system.
+- [ ] **Looping chats** (#26): a goal with a verifiable check judged by a
+  separate evaluator, or self-paced watching with sleeps. Always a hard budget
+  (turns, tokens, time), a visible loop state with the next wake-up, a kill
+  switch. A goal must survive compaction.
+- [ ] **Wake for auto-continue** (#28): with a server peer, the better answer
+  is "move it to the server". Keep an opt-in laptop wake only if still
+  wanted (needs privileged scheduling on macOS).
+
+## Agents ([features/agents.md](features/agents.md))
+
+- [ ] **One capability table per agent** (#94): no scattered per-provider
+  checks for attachments, native history, fork/resend, wake/cron, usage, PDF
+  rules, follow-ups, icons and colors.
+- [ ] **MCP gateway for every agent** (#97): it's the default path for
+  Aitvaras's own servers. Agent-own servers stay where they are, and "use for
+  all" is a one-time import. Reach overview per agent.
+- [ ] **Copilot gaps** (#97): approvals, plan mode and token usage as far as
+  ACP allows. Anything it can't do is marked unsupported in the table.
+- [ ] **Background jobs as one-shot isolated runs** (#98): no tools, a temp
+  folder deleted afterwards, the job's chosen backend and account profile.
+  Replaces the separate binary lookup, sign-in check and flags.
+- [ ] **Account profiles that scale** (#9): any number of named profiles per
+  agent, each with its own CLI home. Recent ones inline, the rest under
+  "More". Switching profiles is a handover. Usage and sign-in per profile.
+- [ ] **First-time CLI setup** (#82): install instructions linked, Check
+  again without restart, detected version, sign-in, distinct messages for
+  missing / signed out / incompatible. Local chat stays usable meanwhile.
+  Tests with fake binaries.
+- [ ] **Per-task model assignment and local model sources** (#20): MLX,
+  Ollama, LM Studio as sources. Assign provider + model per task (local
+  coding, assistant and routines, embeddings, voice). Avoid holding the same
+  model twice in two formats where possible.
+- [ ] **Quiet background work** (#13): on by default. Duty-cycled decoding,
+  prefill in chunks, one background job at a time, back off on thermal
+  pressure and Low Power Mode, yield immediately to chat and voice.
+- [ ] **Gateway "Always allow in this project"** (#53): exact grant per tool
+  revision, dropped when the definition changes. Per-server approval modes.
+  Changes are logged.
+- [ ] **Agents propose MCP servers** (#48): name and URL or catalog entry,
+  scope; always a card; OAuth after approval; new tools reach a running
+  session without a restart. Open question: free-form URLs or a curated
+  catalog.
+- [ ] **Shared terminal and agent SSH keys** (#71): a terminal both the user
+  and the agent type into; agent-only keys in hardware-backed storage with
+  in-app grants per chat, host and time. Doesn't loosen any rule for tools
+  without a shell.
+
+## Settings and proposals ([features/settings-and-proposals.md](features/settings-and-proposals.md))
+
+- [ ] **Agents help set up Aitvaras** (#72): read settings, propose changes,
+  complete setup with prefilled permission scopes. The user only approves.
+- [ ] **One home per setting, flat menus** (#16): no hidden pickers inside
+  tabs, no duplicate entry points (project settings had four), no overlapping
+  pages ("cloud agents & privacy" vs. providers).
+
+## Projects ([features/projects.md](features/projects.md))
+
+- [ ] **Manage folders after creation** (#6): add and remove folders and
+  per-agent read switches from the one project page. Running chats keep their
+  folder, and the UI says changes apply next turn.
+
+## Voice and meetings ([features/voice-and-meetings.md](features/voice-and-meetings.md))
+
+- [ ] **Voice in chat** (#25): dictation in every composer, and voice mode
+  with the chat's selected model, with replies shaped for talking. VAD,
+  sentence-wise TTS and barge-in carried over.
+- [ ] **Recordings belong to any chat** (#75): any chat or a new one as the
+  target, reassignable later (logged), project vocabulary, precise
+  transcription by default, the language detected rather than fixed, sent to
+  the chat when ready.
+- [ ] **Live meeting assistant** (#78): a fast model spots answerable open
+  questions, the chat model answers from project context, one chat per
+  meeting, earlier questions recoverable from the transcript, findings into
+  the summary and knowledge.
+
+## Design system ([features/design-system.md](features/design-system.md))
+
+- [ ] **Design session and system** (#77): palette and background, the
+  thinking indicator's colors, consistent radii and buttons, an Arc-like
+  sidebar with customizable gradients, recognizing a chat at a glance (for
+  example a content-matched icon).
+- [ ] **Both appearances verified** (#34): every component is checked in
+  light and dark at default and minimum window sizes. Screenshots come from
+  real windows, not cached views.
+
+## Testing and CI ([TESTING.md](TESTING.md))
+
+- [ ] **No hanging test runs** (#12): per-test time limits (done for the
+  core via nextest), a watchdog for any non-Rust suite, no tests that depend
+  on what's installed on the machine.
+- [x] **Fast CI** (#10): docs-only and path-filtered jobs, caches refreshed
+  by main and read by PRs. Carried into the core job.
+
+## Ideas ([IDEAS.md](IDEAS.md))
+
+- [ ] **Minigame while waiting** (#101): only after ~20 s of a running turn
+  or while a model loads, never while the chat needs the user. Inline above
+  the composer, off in focus sessions, original game.
+
+## Regression checks (from fixed Swift-app bugs)
+
+Each becomes a test in the matching feature's PR:
+
+- [ ] **Multi-tool turns survive** (#23): a Claude turn with several tool
+  calls, where tool-result frames carry their own UUIDs, must not rebind the
+  user input or kill the turn.
+- [ ] **Slash commands stay commands** (#86): with a pending catch-up, a
+  slash command is sent as a command, never wrapped into the handover text.
+- [ ] **Local commands render as commands** (#43): `/usage`-style command
+  echoes show as the command plus its attached output, never raw markup.
+- [ ] **Approved calls stay visible** (#57): a tool or MCP call that needed
+  approval keeps its row after approval.
+- [ ] **Archive moves the chat** (#66): archived and auto-archived chats leave
+  the active list and the recent five.
+- [ ] **Auto-continue works for a signed-in account** (#79): if the account
+  of the stopped turn is known, auto-continue is offered; otherwise, a clear
+  reason and next step.
+- [ ] **Undo can't crash** (#83): undo and redo in every text surface,
+  including after edits made by the app itself.
+- [ ] **Full access keeps project setup** (#91): no permission preset may
+  drop project instructions, skills, commands, subagents or MCP servers. Only
+  confirmations are skipped.
+
+## Already settled and carried into the docs
+
+Done in the Swift app; their outcome is now part of the feature docs. Listed
+so nothing looks lost:
+- #7 unified chat
+- #14 project agent setup
+- #18 Home attention
+- #27 usage-reset continue
+- #42 queue
+- #45 / #51 / #89 MCP gateway and reach
+- #56 sidebar states
+- #59 composer permissions
+- #93 Aitvaras keeps only its own chats
+
+## Dropped
+
+- **#40 Telegram/WhatsApp chat.** Replaced by Aitvaras's own phone app (D1);
+  no messenger bot ships (D17). Two parts carry over to the phone app: voice
+  notes and photos as chat input, and streaming replies.

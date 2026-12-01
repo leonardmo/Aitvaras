@@ -12,6 +12,7 @@ frozen Swift app's docs are in git history at `d89a81e`.
 | [ROADMAP.md](ROADMAP.md) | Milestones and their scope. |
 | [TESTING.md](TESTING.md) | Test layers, CI gates, weekly suites, time budget. |
 | [IDEAS.md](IDEAS.md) | Kept ideas that aren't scheduled. |
+| [CARRY-OVER.md](CARRY-OVER.md) | Every useful item from the Swift app's issues, per feature, to tick off while building. |
 
 ## Feature docs
 
