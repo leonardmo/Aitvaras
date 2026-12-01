@@ -14,7 +14,7 @@ arguments for the full list.
 ## 1. Settle the goal
 
 Before starting, the goal needs acceptance criteria you can check. Read
-`docs/DECISIONS.md`, `docs/ROADMAP.md` and the code the goal touches. Ask the
+`docs/DECISIONS.md`, the relevant `docs/features/` doc, `docs/ROADMAP.md` and the code the goal touches. Ask the
 maintainer once, in one batch, about what you can't resolve yourself.
 
 Interrupt the maintainer later only for: a change to a hard rule or decision, a

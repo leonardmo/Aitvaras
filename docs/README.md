@@ -1,47 +1,44 @@
 # Documentation
 
+Aitvaras is being rewritten (D3). These docs describe the new app. The
+frozen Swift app's docs are in git history at `d89a81e`.
+
 ## Core references
 
-| Doc | What it is |
+| Doc | Role |
 |---|---|
-| [DECISIONS.md](DECISIONS.md) | Numbered product and architecture decisions; the source of truth. |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Modules and how they fit together. |
-| [ROADMAP.md](ROADMAP.md) | Milestones and their status. |
-| [MASTERPLAN.md](MASTERPLAN.md) | The forward plan. |
-| [TESTING.md](TESTING.md) | Test layers, isolated profiles, manual checklist. |
-| [MESSAGE-TRUST.md](MESSAGE-TRUST.md) | External message trust and the phishing boundary. |
+| [DECISIONS.md](DECISIONS.md) | Source of truth: numbered decisions, short. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Core, apps, peers, repository layout. |
+| [ROADMAP.md](ROADMAP.md) | Milestones and their scope. |
+| [TESTING.md](TESTING.md) | Test layers, CI gates, weekly suites, time budget. |
+| [IDEAS.md](IDEAS.md) | Kept ideas that aren't scheduled. |
 
-## Feature designs
+## Feature docs
 
-| Doc | Area |
+One level below the decisions: how each feature behaves. Issues link here.
+
+| Doc | Covers |
 |---|---|
-| [CAPTURE-REFINEMENT.md](CAPTURE-REFINEMENT.md) | Lecture capture, source retention, re-transcription. |
-| [CLAUDE-INTEGRATION.md](CLAUDE-INTEGRATION.md) | Claude Code provider and account modes. |
-| [CODEX-BIDIRECTIONAL-INTEGRATION.md](CODEX-BIDIRECTIONAL-INTEGRATION.md) | Native Codex projects and chats. |
-| [CODEX-NATIVE-SETUP.md](CODEX-NATIVE-SETUP.md) | Shared native Codex setup. |
-| [Agent MCP gateway](DECISIONS.md#d42--one-mcp-gateway-for-agent-clis--2026-11-19) | Gateway design, scope and [G1 acceptance](TESTING.md#agent-mcp-gateway-d42). |
-| [FRONTIER-INTEGRATION-STATUS.md](FRONTIER-INTEGRATION-STATUS.md) | Claude/Codex integration checklist. |
-| [FRONTIER-CODEX-PROOF.md](FRONTIER-CODEX-PROOF.md) | Codex text-only proof. |
-| [NEXT-WORKSPACE-PLAN.md](NEXT-WORKSPACE-PLAN.md) | Structured workspace checkpoints. |
-| [WORK-HUB-PLAN.md](WORK-HUB-PLAN.md) | Work hub, durable context, distributed execution. |
-| [STEP-ONE-OBSERVABILITY.md](STEP-ONE-OBSERVABILITY.md) | Observability and quiet operation. |
-| [UI-MENU-AUDIT.md](UI-MENU-AUDIT.md) | Menu and presentation audit. |
-| [MOBILE-COMPANION.md](MOBILE-COMPANION.md) | Mobile companion, multi-device. |
-| [FUTURE.md](FUTURE.md) | Ideas beyond the roadmap. |
+| [features/chat.md](features/chat.md) | transcript, sidebar, composer, cards, queue, stop/continue, compaction, find, git and forge, looping chats |
+| [features/agents.md](features/agents.md) | agent list, capability tables, profiles, background jobs, model router, MCP gateway |
+| [features/projects.md](features/projects.md) | projects, storage modes, remote files, agent setup |
+| [features/devices-and-sync.md](features/devices-and-sync.md) | pairing, capability mesh, sync, chats across devices |
+| [features/memory-and-knowledge.md](features/memory-and-knowledge.md) | memory records, learning, recall, Memory page, folder knowledge |
+| [features/accounts.md](features/accounts.md) | Microsoft, Google, CalDAV, Apple; mail triage; message trust |
+| [features/settings-and-proposals.md](features/settings-and-proposals.md) | settings registry, proposals, Home attention, notifications |
+| [features/voice-and-meetings.md](features/voice-and-meetings.md) | dictation, voice mode, meeting mode |
+| [features/services.md](features/services.md) | services and self-hosted pages (later) |
+| [features/design-system.md](features/design-system.md) | tokens, specs, catalog, screenshot tests |
 
 ## Background
 
-- [AITVARAS.md](AITVARAS.md): naming research (German).
-- [AITVARAS_CLOUD_AGENT.md](AITVARAS_CLOUD_AGENT.md): instructions Aitvaras
-  gives the cloud agents it delegates to.
-- [research/](research/): dated research notes.
-- [character/](character/): companion character direction.
-- [character/dragon-runtime/](character/dragon-runtime/): how the default dragon
-  asset is built and checked.
-- [archive/](archive/): superseded notes and session logs, kept for history.
+- [AITVARAS.md](AITVARAS.md): where the name comes from.
+- [research/](research/): earlier research notes, kept for reference only.
 
 ## Conventions
 
-- New design docs get a row here. When a doc is superseded, move it to
-  `archive/` and fix its inbound links.
-- Progress diaries and session logs go in PRs and issues, not in `docs/`.
+- A decision changes only through `DECISIONS.md`. A feature doc may refine
+  behavior within its decisions.
+- Feature docs describe behavior, not implementation diaries. Progress notes
+  and checkpoints go into the PR or issue.
+- No private data in any doc (`AGENTS.md`, "Public repository hygiene").

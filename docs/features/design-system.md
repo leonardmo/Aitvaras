@@ -1,0 +1,46 @@
+# Design system
+
+Decisions: D23, D24.
+
+## Sources (in `design/`)
+
+| Piece | Format | Generates / used by |
+|---|---|---|
+| Tokens | W3C design-tokens JSON: color (light/dark), type, spacing, radii, elevation, materials, motion | Style Dictionary → SwiftUI, Compose, CSS |
+| Component specs | one short Markdown file per component: anatomy, states, tokens used, platform differences | humans and agents building any app |
+| Catalog | web page: every component in every state, light and dark, with live token controls that save back to the tokens file | the user's single place to look and adjust |
+| Reference screenshots | PNG per component state, rendered from the catalog | screenshot tests in each app |
+
+**Rules:**
+- **Apps never hard-code** a color, size, radius or duration. They use
+  generated tokens, and a lint check enforces it.
+- **A new component starts as a spec.** Then the catalog, then the apps.
+- **Platform differences are written into the spec once**, for example:
+  translucent material on Mac; solid surface on Android unless blur is
+  available. Nobody re-decides them per app.
+- **Figma is optional**, for sketching new screens. If used, its variables
+  sync with the tokens file, which stays the source of truth.
+
+## Checks
+
+- **Gallery.** Each app has a gallery screen rendering every component state
+  from the specs.
+- **Screenshot tests** compare the gallery against the catalog references
+  with a tolerance. Changes need an explicit reference update in the same PR.
+- **Generated code drift.** Generated token code is checked in, and CI fails
+  if regenerating it changes anything.
+
+## First components
+
+App shell and sidebar (projects, chats, state icons), composer, message,
+activity panel with step list and inline terminal, approval/plan/question
+card, proposal card, memory card, stopped row, result card, empty states,
+settings page layout, device and service rows.
+
+## Direction to settle in the first design session
+
+- Palette and background (including how translucency is used on Mac).
+- Corner radii and button styles: one consistent set.
+- Sidebar layout and customizable background gradients. Arc is a reference.
+- Recognizing a chat at a glance, for example a content-matched icon.
+- Readable prose width and spacing (text size stays).

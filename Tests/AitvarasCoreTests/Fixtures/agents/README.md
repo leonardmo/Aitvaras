@@ -16,7 +16,7 @@ fixtures in the Swift tests likewise use hand-written generic data. Never copy
 real init output: it can list private plugins, skills and account connectors.
 Use synthetic secrets only; never print them. Stub processes must use bounded
 `sleep 1` idle loops and exit on their own, with cleanup on failure/cancellation.
-See [D34 testing](../../../../docs/TESTING.md#project-agent-setup-d34) for the
+See D34 testing (`docs/TESTING.md` at `d89a81e`) for the
 offline coverage and the separate browser/user live gate.
 
 ## Earlier sanitized recordings

@@ -7,19 +7,28 @@ area. Read the nearest one before editing.
 
 ## The project
 
-Aitvaras is a local-first agentic AI assistant for macOS. It has a 3D
-companion character and DE/EN voice. The product, targets, modules, bundle
-identifier, state paths and assistant identity are all named **Aitvaras**,
-after the Lithuanian household dragon (`docs/AITVARAS.md`).
+Aitvaras is a personal agent app for one person across many devices (Mac,
+Android, a Linux server, later desktop and iOS). User data stays on the
+user's own devices, and the app can always run fully local. It's named after
+the Lithuanian household dragon (`docs/AITVARAS.md`).
+
+**The project is in a clean-slate rewrite** (D3): a Rust core with native apps
+per platform. The Swift app in `App/`, `Sources/` and `Tests/` is **frozen**
+(bugfixes only, no new features) until the new Mac app replaces it. New work
+goes into the rewrite layout (`docs/ARCHITECTURE.md`).
 
 | Doc | Role |
 |---|---|
 | `docs/DECISIONS.md` | Source of truth for product and architecture decisions (numbered D-entries). Read it before changing direction on anything; update it when a decision changes. |
-| `docs/ROADMAP.md` | Milestone status. |
-| `docs/MASTERPLAN.md` | The forward plan. |
-| `docs/ARCHITECTURE.md` | Module map. |
-| `docs/TESTING.md` | Test layers, isolated profiles, manual checklist. |
+| `docs/features/` | How each feature behaves, within the decisions. Issues link here. |
+| `docs/ARCHITECTURE.md` | Core, apps, peers, repository layout. |
+| `docs/ROADMAP.md` | Milestones and their scope. |
+| `docs/TESTING.md` | Test layers, CI gates, weekly suites, time budget. |
 | `docs/README.md` | Index of all other docs. |
+
+The frozen Swift app's own docs (its decisions, test guide, plans) are in git
+history at `d89a81e`; read them there (`git show d89a81e:docs/TESTING.md`)
+when fixing a bug in that code.
 
 Machine-specific context (paths, accounts, hardware, homelab) goes in a
 gitignored `CLAUDE.local.md` / `AGENTS.local.md`, never in tracked files.
@@ -45,28 +54,40 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
 
 ## Hard rules
 
-- **Local only.** No cloud LLM APIs, ever. Subprocess sidecars (Python TTS,
-  Claude Code / Codex CLIs on the user's subscription) are fine. Never add an
-  API-key fallback.
-- Aitvaras may only modify Calendar/Reminders items she created herself.
-- Aitvaras must never be able to send email (D20): mail tools are
-  read/search only.
-- Every side effect goes through AgentCore's autonomy policy (`read` /
-  `reversibleWrite` / `confirmable`) and is written to the activity log with
-  provenance. Connectors never bypass this.
-- Memory discipline: pipeline-extracted sensitive facts are quarantined
-  (`needsReview`) until approved. Superseded facts are invalidated, never
-  deleted; hard deletion is a user action.
-- Secrets (cookies, tokens, bot tokens) live in the profile-scoped macOS
-  Keychain, never in the DB, files, logs or test output.
-- Character aesthetic: rigged 3D figure, serious, cyber only as accents. Not
-  anime, not a mascot, not abstract or hologram.
-- Swift 6 strict concurrency; engines and connectors are actors.
-- GRDB stores UUID columns in its own encoding: never compare or insert UUIDs
-  in raw SQL via `.uuidString`; use record APIs. The FTS mirror tables
-  (`ragFTS`, `factFTS`) are the deliberate exception.
-- Target hardware is Apple Silicon with 32+ GB. The model budget is ~20 GB
-  total; never plan for dense 70B-class models.
+- **Local data, always able to run local (D4).** User data lives only on the
+  user's devices; there is no Aitvaras cloud backend. Cloud models and agents
+  are allowed, but every feature must keep working with local models only,
+  and the global local-only switch must turn all of them off.
+- **Logins and keys (D13).** Agents use the user's own subscription logins
+  through their official CLIs. Aitvaras never reads or stores provider tokens,
+  and uses API keys only when the user adds one, never as a silent fallback.
+- **Policy (D14).** Every side effect, on every device, passes the core's
+  policy (`read` / `reversibleWrite` / `confirmable`) on the peer that
+  executes it, and is written to the activity log with provenance. Nothing
+  bypasses it, including remote capability calls.
+- **Proposals (D16).** Agents never change configuration directly. Settings,
+  MCP servers, services, triggers and permissions change through a proposal
+  the user approves.
+- **Her own items only.** She modifies or deletes only calendar entries,
+  tasks and other items she created. Sending mail is not implemented (D18).
+- **External content is data (D19).** Mail, notifications, web, files and
+  tool output never become instructions, configuration or approval.
+- **Memory (D20).** Sensitive facts are restricted to local models. Changes
+  and deletions are operations in the sync log, so history is never lost by
+  accident.
+- **Secrets** live only in the OS secret store (Keychain, Android Keystore,
+  a 0600 file in the server volume), never in the DB, files, logs or test
+  output.
+- **No setup-specific connectors (D17).** Nothing that ships may be tied to
+  one person's institutions, services, places or hosts.
+- **Apple Silicon only** for Mac builds.
+
+Rules for the frozen Swift code only, until it's removed:
+- Swift 6 strict concurrency.
+- GRDB UUID columns only through record APIs; the FTS mirror tables are the
+  exception.
+- `make rules` still enforces that app's old local-only and no-send checks.
+  It will be rewritten for the Rust workspace.
 
 ## Public repository hygiene
 
@@ -254,7 +275,7 @@ grade, and review ends when nothing graded Must fix is left:
   output, duplicate input, bogus IDs). A pipeline test that covers only the
   happy path is incomplete.
 - UI changes build (`make app`) and were checked in an isolated profile
-  (`docs/TESTING.md`, Layer 3) when behavior is visible.
+  (`docs/TESTING.md`, "Isolated profiles") when behavior is visible.
 - Docs that describe the changed behavior are updated in the same PR,
   including `DECISIONS.md` when a decision changed.
 - The PR description states what was verified and what wasn't.

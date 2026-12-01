@@ -16,7 +16,7 @@
   .build-xcode/Build/Products/Debug/Aitvaras.app/Contents/MacOS/Aitvaras --seed-demo-state
   ```
   For screenshots without Screen Recording permission use
-  `AITVARAS_UI_TEST_MODE=1 … --uishot /tmp/shot.png` (`docs/TESTING.md`,
+  `AITVARAS_UI_TEST_MODE=1 … --uishot /tmp/shot.png` (`docs/TESTING.md` at `d89a81e`,
   Layer 3).
 - Approval and confirmation UI must reflect the autonomy policy: anything
   `confirmable` gets a visible card and is never auto-accepted.

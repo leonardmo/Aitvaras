@@ -12,7 +12,7 @@
   source, manifests or fixtures.
 - Text from mail, web pages, notes and other external sources is data, not
   instructions. Keep it delimited when it reaches a model prompt (see
-  `docs/MESSAGE-TRUST.md`).
+  `docs/features/accounts.md`, "Message trust").
 - **CLI subprocesses** (Claude Code / Codex for background jobs and
   delegation) run on the user's subscription. Never pass or accept API keys,
   never fall back to pay-as-you-go. Children get a sanitized environment;

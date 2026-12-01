@@ -1,0 +1,101 @@
+# Agents and models
+
+Decisions: D4, D12, D13, D14, D15, D17.
+
+## The agent list
+
+| Agent | Interface | Runs on |
+|---|---|---|
+| Built-in agent | in-core loop, any model through the router | every peer |
+| Claude Code | `claude` stream-json + control protocol (permissions, MCP, plan, questions) | peers with the CLI |
+| Codex | `codex app-server` | peers with the CLI |
+| GitHub Copilot | Copilot CLI over ACP | peers with the CLI |
+| opencode (local coding) | `opencode serve` HTTP API, local models only | peers with the CLI and a local model server |
+| Other agents | ACP | peers with the CLI |
+
+- **Each agent declares a capability table**, with one entry per feature:
+  attachments, native resume, native fork, native compaction, plan mode,
+  questions, approvals, usage, wake-ups, live command output, effort, MCP.
+  The UI and chat layer read only this table; adding an agent never means
+  hunting through view code. Missing entries use the generic version
+  (D12), and unsupported controls keep their space empty.
+- **Account profiles.** Users add named accounts per agent, for example two
+  Claude accounts and one Codex account.
+  - Each profile has its own CLI home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …)
+    and signs in with the CLI's own browser flow.
+  - One profile per CLI can reuse its default home.
+  - Removing a profile keeps its chats readable.
+  - Switching between two profiles of the same agent is a handover like any
+    other switch.
+- **Setup help.**
+  - **CLI missing:** show the official install instructions and a Check
+    again button.
+  - **Signed out:** offer inline sign-in.
+  - **Incompatible version:** say so.
+  An agent can do this setup through a proposal (D16).
+- **Child environments** inherit only what the CLI needs. Credential and
+  endpoint overrides are stripped unless the user configured them for that
+  profile.
+- **Concurrency.** Up to eight chats per peer can have a turn in progress.
+  Idle agent processes are evicted (least recently used first, chats with
+  pending wake-ups last) and resume their native session on the next Send.
+- **The built-in agent** handles assistant work, voice, background jobs and
+  devices without CLI agents. It is not a coding harness: local coding goes
+  through opencode, sandboxed to the project folders and loopback-only.
+
+## Background jobs
+
+Jobs nobody watches use **one-shot isolated runs**: memory consolidation,
+title generation, routine review, drafting a proposal, and the like.
+- **The backend** is whatever the user picked for that job, falling back to
+  the built-in agent.
+- **The run** asks once, gets one answer, uses no tools, and works in a
+  temporary folder that's deleted afterwards.
+- **Choosing a cloud backend for a job shows what leaves the device**, for
+  example "conversation summaries and relevant facts".
+- **Background work on local models is throttled** so the fans stay off: one
+  job at a time, paced decoding, backing off when the device runs hot. It
+  yields immediately when the user is waiting.
+
+## Model router
+
+- Per task (chat, voice, triage, titles, extraction, consolidation, planning,
+  embeddings), the user chooses a provider + model with a local fallback.
+- **Local model sources:** the built-in MLX engine on the Mac, plus Ollama, LM
+  Studio and llama.cpp servers on loopback. On Android, LiteRT or llama.cpp.
+  - Each source reports its models and status.
+  - Nothing is downloaded or bundled without the user asking.
+- **The router enforces scopes:** a task that touches local-only data never
+  goes to a cloud model. The global local-only switch (D4) disables every
+  cloud model and agent at once.
+- **Every routing decision is logged** (model, reason, latency, cost), so
+  defaults can be tuned from evidence later.
+
+## MCP gateway
+
+- **One gateway per peer** serves every agent it launches. The gateway
+  exposes:
+  - **Aitvaras tools**, scoped per project: memory, knowledge, calendar/tasks,
+    mail read, activity, settings proposals, mesh capabilities.
+  - **The user's MCP servers** (stdio and HTTPS), with secrets in the secret
+    store.
+- **Policy sits in front of every call.**
+  - Tools without read-only annotations need approval.
+  - "Always allow in this project" creates an exact grant for that tool
+    revision, which drops when the definition changes.
+  - Per server and project, an approval mode can make a trusted server
+    hands-free.
+- **MCP servers an agent already has** in its own config keep working.
+  "Use for all agents" copies one into Aitvaras once, and Aitvaras shows the
+  command that removes the agent-side copy.
+- **Agents can propose new MCP servers** (name, URL or catalog entry, scope).
+  After approval, the OAuth sign-in runs in the browser, and the agent never
+  sees credentials.
+- **A reach overview** shows which agents and accounts get which servers.
+
+## Terminal and SSH (later)
+
+- **A shared terminal** that the user and a chat's agent both type into, for
+  example after the user logged in to a remote machine.
+- **Agent SSH keys** held in hardware-backed storage, with in-app grants like
+  "this chat may use key X on host Y for 2 hours", and every use logged.
