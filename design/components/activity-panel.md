@@ -70,12 +70,13 @@ It stays at least `duration.liveMinDwell` (1.2 s). When the action ends it
 shrinks into its new bubble in **one continuous move** (`activity.liveToToolbar`,
 `spring.glide`, about 0.75 s):
 
-- the view itself travels and scales to the bubble (translate and scale only);
+- the view's outline shrinks to the bubble's: all four sides move in evenly and
+  the corner radius grows in real points. It is never scaled, so it never turns
+  into an oval: it stays a rounded rectangle, becomes a capsule, and lands as a
+  28 pt square with 14 pt corners, which is the bubble's circle;
 - its content fades in the first 30% of the move;
 - its own color (dark for a terminal) cross-fades into the bubble's color from
   10% to 55%;
-- its corners round so it lands as an exact circle (in its own unscaled space
-  the radius is `(w/2)/sx` by `(h/2)/sy`);
 - the bubble's icon fades in from 45%, under the landing view, which then
   dissolves into it;
 - the thinking layer fades back in at once, so the stage is never blank.

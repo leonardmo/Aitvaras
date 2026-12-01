@@ -7,9 +7,8 @@
 // - mark:          the master, centered on a square canvas (the master sits
 //                  ~2% right of center, which shows as an off-center icon).
 // - head:          zoomed 1.3x toward the head; the chosen app icon artwork.
-// - headCut:       head only, the master cut to a circle around the head, for
-//                  20-32 pt.
-// - headCutSmall:  the same, thicker with a larger eye, for 20 pt and below.
+// - headCut:       head only, the master cut to a circle around the head; the
+//                  chosen mark below 40 pt.
 // Each also comes mirrored. Thickening is a stroke for now; an approved
 // variant gets flattened into a single filled path.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -97,7 +96,6 @@ function headCut({ mirror = false, stroke = 18, eyeScale = 1 } = {}) {
 
 for (const mirror of [false, true]) {
   await writeFile(join(out, `headCut${mirror ? '-mirrored' : ''}.svg`), headCut({ mirror }));
-  await writeFile(join(out, `headCutSmall${mirror ? '-mirrored' : ''}.svg`), headCut({ mirror, stroke: 34, eyeScale: 1.4 }));
 }
 for (const [name, opts] of Object.entries(variants)) {
   for (const mirror of [false, true]) {

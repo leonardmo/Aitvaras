@@ -371,7 +371,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* ---------- empty state ---------- */
 .empty { text-align: center; padding: 36px 12px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .dragon-mark { width: 64px; height: 64px; background: linear-gradient(135deg, var(--gradient-ember)); -webkit-mask: url(assets/dragon.svg) center / contain no-repeat; mask: url(assets/dragon.svg) center / contain no-repeat; }
-.dragon-mark.sm { width: 18px; height: 18px; -webkit-mask-image: url(assets/dragon/headCutSmall.svg); mask-image: url(assets/dragon/headCutSmall.svg); }
+.dragon-mark.sm { width: 18px; height: 18px; -webkit-mask-image: url(assets/dragon/headCut.svg); mask-image: url(assets/dragon/headCut.svg); }
 .empty h3 { margin: 4px 0 0; font-size: var(--text-title3); }
 .empty p { margin: 0; color: var(--color-text-secondary); max-width: 320px; }
 
@@ -524,8 +524,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .statbar i { width: 8px; height: 8px; border-radius: 2px; background: var(--color-accent-destructive); }
 .statbar i.a { background: var(--color-state-finished); }
 .batch-list li { display: flex; align-items: center; gap: 6px; }
-.ghost { position: absolute; z-index: 4; transform-origin: 0 0; will-change: transform, opacity; pointer-events: none; }
-.ghost-shape { position: absolute; inset: 0; overflow: hidden; }
+.ghost { position: absolute; z-index: 4; pointer-events: none; will-change: clip-path, opacity; }
 .ghost-face { position: absolute; inset: 0; will-change: opacity; }
 
 /* History: one line per entry, time, mark or tool icon, text. */
@@ -595,5 +594,5 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .idle-text { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-footnote); color: var(--color-text-primary); }
 .idle-text p { margin: 0; will-change: transform, opacity; }
 .ghost-tint { position: absolute; inset: 0; opacity: 0; background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card); }
-.ghost-shape .live-content { will-change: opacity; }
+.ghost .live-content { will-change: opacity; }
 .after-panel { will-change: transform, opacity; }

@@ -293,11 +293,14 @@ async function think(panel, lines) {
   }
 }
 
-// The live view shrinks into its new bubble, in one continuous move: the
-// live view itself travels and scales to the bubble (transform only) while
-// its content fades in the first third, its own color cross-fades into the
-// bubble's, and its corners round so it lands as an exact circle. The idle
-// stage is already showing beneath it, so the stage is never blank.
+// The live view shrinks into its new bubble, in one continuous move. Nothing
+// is scaled: a ghost covers the area spanning the live view and the bubble,
+// and only its clip animates, from the live view's rounded rectangle to the
+// bubble's. All four sides move in evenly and the corner radius grows in real
+// points, so the box never turns into an oval; it ends as a 28 pt square with
+// 14 pt corners, which is the bubble's circle. Meanwhile the content fades, the
+// view's color (dark for a terminal) cross-fades into the bubble's, and the
+// thinking layer is already back beneath it, so the stage is never blank.
 async function toToolbar(panel, ic, label, count) {
   const stage = panel.querySelector('.stage-live');
   const live = stage.querySelector('.live');
@@ -313,34 +316,23 @@ async function toToolbar(panel, ic, label, count) {
   idle.getAnimations().forEach((x) => x.cancel());
   animate(idle, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
 
-  // Outer layer moves and scales (compositor); the inner shape rounds its
-  // corners; the tint is the bubble's color fading in over the live view's.
+  const u = { left: Math.min(from.left, to.left), top: Math.min(from.top, to.top), right: Math.max(from.right, to.right), bottom: Math.max(from.bottom, to.bottom) };
+  const inset = (r, radius) => `inset(${r.top - u.top}px ${u.right - r.right}px ${u.bottom - r.bottom}px ${r.left - u.left}px round ${radius}px)`;
   const ghost = document.createElement('div');
-  ghost.className = 'ghost';
-  Object.assign(ghost.style, { left: `${from.left - p.left}px`, top: `${from.top - p.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  const shape = document.createElement('div');
-  shape.className = `ghost-shape ${live.classList.contains('terminal-live') ? 'terminal-live' : 'file-live'}`;
-  shape.style.borderRadius = `${r0}px`;
+  ghost.className = `ghost ${live.classList.contains('terminal-live') ? 'terminal-live' : 'file-live'}`;
+  Object.assign(ghost.style, { left: `${u.left - p.left}px`, top: `${u.top - p.top}px`, width: `${u.right - u.left}px`, height: `${u.bottom - u.top}px`, clipPath: inset(from, r0) });
   const content = live.querySelector('.live-content');
-  shape.append(content);
+  Object.assign(content.style, { position: 'absolute', left: `${from.left - u.left}px`, top: `${from.top - u.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  ghost.append(content);
   const tint = document.createElement('div');
   tint.className = 'ghost-tint';
-  shape.append(tint);
-  ghost.append(shape);
+  ghost.append(tint);
   panel.append(ghost);
   live.remove();
 
-  const sx = to.width / from.width;
-  const sy = to.height / from.height;
-  const dx = to.left - from.left;
-  const dy = to.top - from.top;
-  // In unscaled space a radius of (w/2)/sx by (h/2)/sy renders as a circle.
-  const rx = to.width / 2 / sx;
-  const ry = to.height / 2 / sy;
   const t = timing({ spring: 'glide' });
   const off = motionOff();
-  const move = animate(ghost, [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` }], { spring: 'glide' });
-  animate(shape, [{ borderRadius: `${r0}px / ${r0}px` }, { borderRadius: `${rx}px / ${ry}px` }], { spring: 'glide' });
+  const move = animate(ghost, [{ clipPath: inset(from, r0) }, { clipPath: inset(to, to.height / 2) }], { spring: 'glide' });
   content.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.3, easing: 'ease-out', fill: 'both' });
   tint.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.45, delay: off ? 0 : t.duration * 0.1, easing: 'ease-in-out', fill: 'both' });
   // The bubble's icon fades in under the landing ghost; the ghost then

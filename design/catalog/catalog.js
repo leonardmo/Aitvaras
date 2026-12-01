@@ -276,25 +276,23 @@ section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence an
 
 const dragon = (variant, px, { mirror = false, fill = '' } = {}) => `<span class="dmask ${fill}" style="--src:url(assets/dragon/${variant}${mirror ? '-mirrored' : ''}.svg);width:${px}px;height:${px}px" title="${variant}${mirror ? ', mirrored' : ''} at ${px} pt"></span>`;
 
-// Retina sizes in pt: the master from 32 pt up, the head cut below, and the
-// thicker head cut from 20 pt down.
-const pickVariant = (px) => (px >= 40 ? 'mark' : px > 20 ? 'headCut' : 'headCutSmall');
+// Retina sizes in pt: the master from 40 pt up, the head cut below.
+const pickVariant = (px) => (px >= 40 ? 'mark' : 'headCut');
 
-section('brand', 'Dragon mark (drafts for small sizes)', 'The master stays as it is from 32 pt up; it reads best there. Below that its strands turn into noise, so the small sizes keep only the head: the master cut to a circle around the head (head cut), and for 20 pt and below the same with a thicker outline and a larger eye. These are cut from the master, not redrawn; a crisp 16 pt mark still needs hand work on the vector. The pixel check shows how each one really rasterizes.', () => panes(() => {
+section('brand', 'Dragon mark', 'Chosen: the master from 40 pt up, and below that the head cut, the master cut to a circle around the head. It is cut from the master, not redrawn; a crisp 16 pt version may still get hand work on the vector. The pixel check shows how each one really rasterizes.', () => panes(() => {
   const sizes = [64, 32, 24, 20, 16];
   const row = (label, variant, opts = {}) => h`<span class="label">${label}</span>${sizes.map((px) => `<div class="cell">${dragon(variant === 'auto' ? pickVariant(px) : variant, px, opts)}</div>`)}`;
   return h`<div class="stack">
     <div class="ladder" style="grid-template-columns:140px repeat(5, 72px)"><span></span>${sizes.map((px) => `<span class="label" style="text-align:center">${px} pt</span>`)}
       ${row('Master', 'mark')}
       ${row('Head cut', 'headCut')}
-      ${row('Head cut, small', 'headCutSmall')}
       ${row('By size (proposal)', 'auto')}
       ${row('By size, ember', 'auto', { fill: 'ember' })}
       ${row('By size, mirrored', 'auto', { mirror: true })}
     </div>
     <div class="row" style="gap:18px;margin-top:6px">
-      <div class="row" style="gap:8px">${dragon('headCutSmall', 16)}<span>Menu bar idle (template)</span></div>
-      <div class="row" style="gap:8px">${dragon('headCutSmall', 16, { fill: 'running' })}<span>Menu bar running</span></div>
+      <div class="row" style="gap:8px">${dragon('headCut', 16)}<span>Menu bar idle (template)</span></div>
+      <div class="row" style="gap:8px">${dragon('headCut', 16, { fill: 'running' })}<span>Menu bar running</span></div>
       <div class="row" style="gap:8px">${dragon('headCut', 24, { fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
     </div>
     <div class="label" style="margin-top:6px">Pixel check: each one rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
@@ -475,7 +473,7 @@ const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload 
 async function renderPixelChecks() {
   for (const box of document.querySelectorAll('.pxcheck')) {
     const color = getComputedStyle(box).color;
-    for (const [v, px] of [['mark', 32], ['headCut', 32], ['headCutSmall', 32], ['mark', 16], ['headCut', 16], ['headCutSmall', 16]]) {
+    for (const [v, px] of [['mark', 32], ['headCut', 32], ['mark', 16], ['headCut', 16]]) {
       const svg = await (await fetch(`assets/dragon/${v}.svg`)).text();
       const img = await loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll('currentColor', color))}`);
       const c = document.createElement('canvas'); c.width = px; c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px);

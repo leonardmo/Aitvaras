@@ -48,21 +48,21 @@
     ]
   },
   "activity.liveToToolbar": {
-    "description": "One continuous move: the live view travels and scales into its new bubble while its content fades, its color cross-fades into the bubble's and its corners round into a circle; the bubble's icon fades in under it and the thinking layer returns at once.",
+    "description": "One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color cross-fades into the bubble's and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.",
     "tracks": [
       {
         "target": "live",
         "property": "frame",
         "to": "toolbar.slot.bubble",
         "spring": "glide",
-        "note": "translate and scale only"
+        "note": "the outline itself shrinks and moves: no scale, so no oval. Web: an animated clip over the area spanning both frames; SwiftUI and Compose: the shape's frame"
       },
       {
-        "target": "live.shape",
+        "target": "live",
         "property": "cornerRadius",
         "to": "full",
         "spring": "glide",
-        "note": "in unscaled space (w/2)/sx by (h/2)/sy, so it renders as a circle"
+        "note": "in real points, from the view's radius to half the bubble's height"
       },
       {
         "target": "live.content",

@@ -53,7 +53,7 @@ moves where.
 | `height`, `width` | size, `"auto"` = natural size | layout change in `withAnimation` | `animateContentSize` | measured height, WAAPI |
 | `offsetY` | small vertical travel, in pt | `.offset(y:)` | `offset` | `transform: translateY` |
 | `scale` | only while moving; never at rest (no scaled icons) | `.scaleEffect` | `scale` | `transform: scale` |
-| `frame` | the element travels to another element's frame | `matchedGeometryEffect` | `SharedTransitionLayout` | measured rects (FLIP) |
+| `frame` | the element's outline travels and resizes to another element's frame; never by scaling, so rounded shapes don't distort | `matchedGeometryEffect` (frame) | `SharedTransitionLayout` / `animateBounds` | an animated `clip-path: inset(… round r)` over the area spanning both frames |
 | `cornerRadius` | `"full"` = capsule or circle | `.clipShape` animatable radius | `RoundedCornerShape` | `border-radius` |
 | `fill`, `highlight` | color changes | color animation | `animateColorAsState` | color transition |
 
@@ -76,15 +76,17 @@ critical path, so:
 - **Keep the transcript still.** An element that animates a lot inside the
   transcript (the activity panel) has a fixed size for as long as it animates,
   so the long text of a chat around it is never re-laid out by it.
-- **Isolate what can't be composited.** If a non-compositable property must
-  animate (a corner radius), it goes on an inner layer, so the movement itself
-  stays on the compositor.
+- **Shapes change outline, not scale.** Scaling a rounded rectangle unevenly
+  turns it into an oval. A shape that changes size and corner radius (a live
+  view shrinking into a bubble) animates its outline instead; keep that surface
+  plain (no text left on it) so each frame is a cheap repaint.
 - In SwiftUI, animated views avoid layout-dependent modifiers on large text and
   use `geometryGroup()` / `drawingGroup()` where it helps; on Android,
   `graphicsLayer` transforms instead of size or offset modifiers.
 
-The catalog follows the same rules; the only main-thread animation in the
-activity panel is the bubble ghost's corner radius, on its own inner layer.
+The catalog follows the same rules; the only animation in the activity panel
+that isn't a transform or opacity is the shrinking outline, a clip on a plain
+surface.
 
 ## Reduce Motion
 
