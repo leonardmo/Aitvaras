@@ -288,8 +288,8 @@ public enum AitvarasTokens {
         public static let smooth = SwiftUI.Animation.spring(response: 0.6, dampingFraction: 1)
         /// Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow.
         public static let calm = SwiftUI.Animation.spring(response: 1.1, dampingFraction: 1)
-        /// A live view shrinking into its tool bubble: a touch quicker than calm.
-        public static let glide = SwiftUI.Animation.spring(response: 0.8, dampingFraction: 1)
+        /// A live view shrinking into its tool bubble: one quick continuous move.
+        public static let glide = SwiftUI.Animation.spring(response: 0.5, dampingFraction: 1)
     }
     public enum Material {
         public enum Sidebar {

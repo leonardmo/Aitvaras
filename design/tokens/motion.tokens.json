@@ -105,10 +105,10 @@
     },
     "glide": {
       "$value": {
-        "response": 0.8,
+        "response": 0.5,
         "dampingFraction": 1
       },
-      "$description": "A live view shrinking into its tool bubble: a touch quicker than calm."
+      "$description": "A live view shrinking into its tool bubble: one quick continuous move."
     }
   }
 }

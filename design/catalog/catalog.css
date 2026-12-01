@@ -214,7 +214,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .content .header .sub { font-weight: var(--font-weight-regular); color: var(--color-text-secondary); font-size: var(--text-footnote); }
 .transcript { position: relative; flex: 1; overflow: hidden; }
 .transcript .scroller { position: absolute; inset: 0; overflow: auto; padding: 20px 20px 150px; }
-.column { --chat: var(--chat-size); max-width: calc(var(--chat) * var(--chat-ratio-column-width)); margin: 0 auto; font-size: var(--chat); line-height: round(calc(var(--chat) * var(--chat-ratio-line-height)), 1px); }
+.column { --chat: var(--chat-size); max-width: round(calc(var(--chat) * var(--chat-ratio-column-width)), 1px); margin: 0 auto; font-size: var(--chat); line-height: round(calc(var(--chat) * var(--chat-ratio-line-height)), 1px); }
 .column p { margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); }
 .column h3 { font-size: round(1.15em, 1px); margin: round(calc(var(--chat-ratio-heading-spacing) * 1em), 1px) 0 round(.4em, 1px); line-height: round(1.3em, 1px); }
 .column ul { margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); padding-left: round(1.3em, 1px); }
@@ -245,7 +245,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* ---------- composer ---------- */
 .composer {
   position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto;
-  max-width: calc(var(--chat-size) * var(--chat-ratio-composer-width));
+  max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px);
   border-radius: var(--radius-lg); padding: 10px 8px 8px 14px;
 }
 .composer.focused { box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 -1px 0 var(--color-surface-glass-shade), inset 0 0 0 1px var(--color-line-focus), var(--shadow-floating); }
@@ -461,12 +461,14 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* ---------- live activity panel ----------
    Docked above the composer in its own layer; one fixed size per run; inner
    motion is transform and opacity only (compositor, full frame rate). */
-.act-frame { position: relative; height: 700px; border-radius: var(--radius-lg); overflow: hidden; background: var(--color-surface-content); box-shadow: inset 0 0 0 .5px var(--color-line-separator); }
+.act-frame { position: relative; height: 720px; border-radius: var(--radius-lg); overflow: hidden; background: var(--color-surface-content); box-shadow: inset 0 0 0 .5px var(--color-line-separator); }
 .act-frame .transcript { position: absolute; inset: 0; }
-.act-frame .scroller { padding-bottom: 470px; }
-.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: calc(var(--chat-size) * var(--chat-ratio-composer-width)); display: flex; flex-direction: column; gap: 8px; }
+.act-frame .scroller { padding-bottom: 130px; }
+.act-frame .live-panel { margin: 0 0 16px; }
+.act-frame .after-panel:empty { display: none; }
+.dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
 .dock .composer { position: relative; left: auto; right: auto; bottom: auto; max-width: none; margin: 0; width: 100%; }
-.live-panel { position: relative; isolation: isolate; height: 396px; display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; contain: layout paint; }
+.live-panel { position: relative; isolation: isolate; height: 404px; display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; contain: layout paint; }
 .live-panel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--color-state-finished-tint); opacity: 0; transition: opacity var(--duration-slow) var(--easing-standard); }
 .live-panel.finished::before { opacity: 1; }
 .live-panel .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px; font-weight: var(--font-weight-semibold); }
@@ -523,7 +525,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .statbar i.a { background: var(--color-state-finished); }
 .batch-list li { display: flex; align-items: center; gap: 6px; }
 .ghost { position: absolute; z-index: 4; transform-origin: 0 0; will-change: transform, opacity; pointer-events: none; }
-.ghost-shape { position: absolute; inset: 0; overflow: hidden; background: var(--color-surface-card); }
+.ghost-shape { position: absolute; inset: 0; overflow: hidden; }
 .ghost-face { position: absolute; inset: 0; will-change: opacity; }
 
 /* History: one line per entry, time, mark or tool icon, text. */
@@ -567,10 +569,31 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* Inline code inside a caption must not grow the caption's line. */
 .label code { line-height: 1; }
-/* While the stage has no live view, a quiet placeholder. */
-.stage-live:empty::after { content: "Thinking…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--color-text-secondary); font-size: var(--text-footnote); border-radius: var(--radius-sm); background: var(--color-fill-secondary); }
 .stage > [hidden] { display: none !important; }
 .summary-live { background: var(--color-fill-secondary); }
 .summary-live .live-content { justify-content: center; gap: 4px; font-size: var(--text-footnote); }
 .sum-row { display: grid; grid-template-columns: 72px 1fr; gap: 8px; }
 .sum-k { color: var(--color-text-secondary); }
+
+/* Agent marks the user customized: a tile color (glyph in white) or an image
+   of their own, clipped to the tile. The catalog shows a neutral stand-in
+   image; Aitvaras never ships third-party logos. */
+.agent-mark.user-color { background: var(--mark); color: #fff; }
+.agent-mark.user-image { background: radial-gradient(circle at 35% 30%, #ffe08a, #f0a35e 45%, #6b7cff); }
+
+/* Idle stage: between tool calls, the model's thinking on a soft flowing
+   wash of the running gradient. Live views are opaque and cover it. */
+.stage-idle { position: absolute; inset: 0; isolation: isolate; overflow: hidden; border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.stage-idle::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: calc(var(--color-working-wash) * .55);
+  background-image: linear-gradient(90deg in oklab, var(--gradient-running-loop)); background-size: 300% 100%; background-repeat: repeat-x;
+  animation: running-flow calc(var(--duration-running-cycle) * 3) linear infinite; }
+.reduce-motion:not(.play-anyway) .stage-idle::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { body:not(.play-anyway) .stage-idle::before { animation: none; } }
+.idle-head { display: flex; align-items: center; gap: 8px; font-weight: var(--font-weight-semibold); font-size: var(--text-footnote); }
+.idle-head .spin-dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: var(--radius-full); }
+.idle-head .idle-time { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+.idle-text { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-footnote); color: var(--color-text-primary); }
+.idle-text p { margin: 0; will-change: transform, opacity; }
+.ghost-tint { position: absolute; inset: 0; opacity: 0; background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card); }
+.ghost-shape .live-content { will-change: opacity; }
+.after-panel { will-change: transform, opacity; }

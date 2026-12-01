@@ -20,15 +20,23 @@
     ]
   },
   "activity.liveOpen": {
-    "description": "A live view enters its fixed stage: a fade and a short rise. Nothing resizes.",
+    "description": "A live view enters its fixed stage: the thinking layer steps back, then the view fades in and rises. Nothing resizes.",
     "tracks": [
+      {
+        "target": "stage.idle",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
       {
         "target": "live",
         "property": "opacity",
         "from": 0,
         "to": 1,
         "duration": "slow",
-        "easing": "out"
+        "easing": "out",
+        "delay": "80ms"
       },
       {
         "target": "live",
@@ -40,56 +48,64 @@
     ]
   },
   "activity.liveToToolbar": {
-    "description": "The live view shrinks into its new bubble. Its content fades, then a ghost of its surface travels to the bubble by translate and scale only while its corners round into an exact circle; its own color fades into the bubble's; the bubble's icon fades in under it and the ghost fades out.",
+    "description": "One continuous move: the live view travels and scales into its new bubble while its content fades, its color cross-fades into the bubble's and its corners round into a circle; the bubble's icon fades in under it and the thinking layer returns at once.",
     "tracks": [
+      {
+        "target": "live",
+        "property": "frame",
+        "to": "toolbar.slot.bubble",
+        "spring": "glide",
+        "note": "translate and scale only"
+      },
+      {
+        "target": "live.shape",
+        "property": "cornerRadius",
+        "to": "full",
+        "spring": "glide",
+        "note": "in unscaled space (w/2)/sx by (h/2)/sy, so it renders as a circle"
+      },
       {
         "target": "live.content",
         "property": "opacity",
         "to": 0,
-        "duration": "fast",
-        "easing": "out"
+        "duration": "standard",
+        "easing": "out",
+        "note": "over the first 30% of glide"
       },
       {
-        "target": "ghost",
-        "property": "frame",
-        "to": "toolbar.slot.bubble",
-        "spring": "glide",
-        "delay": "120ms",
-        "note": "translate and scale only"
-      },
-      {
-        "target": "ghost.shape",
-        "property": "cornerRadius",
-        "to": "full",
-        "spring": "glide",
-        "delay": "120ms",
-        "note": "in unscaled space (w/2)/sx by (h/2)/sy, so it renders as a circle"
-      },
-      {
-        "target": "ghost.face",
+        "target": "live.tint",
         "property": "opacity",
-        "to": 0,
-        "duration": "slow",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
         "easing": "inOut",
-        "delay": "0.3 × glide",
-        "note": "the live view's own color fades into the bubble color"
+        "delay": "0.1 × glide",
+        "note": "the bubble's color over the view's own color"
       },
       {
         "target": "toolbar.slot.bubble",
         "property": "opacity",
         "from": 0,
         "to": 1,
-        "duration": "standard",
+        "duration": "fast",
         "easing": "out",
-        "delay": "0.7 × glide"
+        "delay": "0.45 × glide"
       },
       {
-        "target": "ghost",
+        "target": "live",
         "property": "opacity",
         "to": 0,
         "duration": "fast",
         "easing": "out",
         "delay": "glide"
+      },
+      {
+        "target": "stage.idle",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
       }
     ]
   },
@@ -277,6 +293,33 @@
         "to": 1,
         "duration": "slow",
         "easing": "out"
+      },
+      {
+        "target": "transcript.summary",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "smooth",
+        "note": "the agent's summary below the panel, rising 6 pt"
+      }
+    ]
+  },
+  "activity.thinkingLine": {
+    "description": "A reasoning summary line appears on the thinking stage.",
+    "tracks": [
+      {
+        "target": "idle.line",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "smooth"
+      },
+      {
+        "target": "idle.line",
+        "property": "offsetY",
+        "from": 4,
+        "to": 0,
+        "spring": "smooth"
       }
     ]
   }

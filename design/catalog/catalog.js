@@ -154,7 +154,7 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
     <div class="editor">${text || '<span class="placeholder">Message</span>'}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
-      <span class="chip"><span class="agent-mark">${icon('sparkle', { stroke: 2.5 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
       ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}Full access</span>`
         : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}Ask first</span>`}
       <span class="grow"></span>
@@ -208,6 +208,15 @@ section('transcript', 'Message and prose column', 'One centered column for prose
 
 section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
   <div class="stack">
+    <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
+    <div class="row" style="gap:8px">
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus</span>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Codex · GPT</span>
+      <span class="chip"><span class="agent-mark">${icon('chip', { stroke: 2.25 })}</span>Local · Qwen 3</span>
+      <span class="chip"><span class="agent-mark">${icon('server', { stroke: 2.25 })}</span>Server · Llama</span>
+      <span class="chip"><span class="agent-mark user-color" style="--mark:#2E8B8B">${icon('cloud', { stroke: 2.25 })}</span>Claude · user color</span>
+      <span class="chip"><span class="agent-mark user-image"></span>User's own image</span>
+    </div>
     <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
     <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
     <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
@@ -246,10 +255,13 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
   </div>`));
 
-section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The panel is docked above the composer, separate from the transcript, and keeps one size for the whole run, so the transcript never moves; everything inside moves with transforms and fades only. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage with the live view of the current action, which shrinks into its bubble when it ends; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
+section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The panel sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
   ${panes(() => h`<div class="act-frame">
-    <div class="transcript"><div class="scroller"><div class="column">${transcriptBody({ working: false })}</div></div></div>
-    <div class="dock">${panelHtml()}${composer({ running: true, text: '' })}</div>
+    <div class="transcript"><div class="scroller"><div class="column">
+      <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
+      ${panelHtml()}
+      <div class="after-panel"></div>
+    </div></div>${composer({ running: true, text: '' })}</div>
   </div>`)}
   <div class="label" style="margin-top:10px">A step that failed:</div>
   ${panes(() => h`<div class="activity">

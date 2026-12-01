@@ -9,12 +9,12 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
 
 ## Placement and size
 
-- The panel is **docked above the composer**, in the same column and width, as
-  its own glass layer. It is not part of the transcript, so nothing in the
-  transcript moves while it works. The transcript reserves space for it once,
-  when a turn starts, and gives it back when the panel is dismissed.
-- It keeps **one fixed size for the whole run**. Live views, history and
-  narration change inside fixed slots, so the panel never resizes during a run.
+- The panel sits **in the chat, right after the user's message**, in the prose
+  column. When the run finishes, the agent writes its summary **below the
+  panel**, and the panel stays in the chat as the record of the run.
+- It keeps **one fixed size for the whole run**. Live views, the thinking
+  stage, history and narration change inside fixed slots, so the panel never
+  resizes and nothing above or below it in the transcript moves while it works.
 - Everything that moves inside it is a **transform or an opacity change**. Those
   run on the compositor at the display's full refresh rate (120 Hz on ProMotion)
   even while text streams in. See "Frame rate" in `../motion/README.md`.
@@ -36,8 +36,8 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
    glass bubble with the tool's symbol at the right end. Its tooltip names the
    call ("Terminal: cargo test sync"). When it overflows it scrolls and stays
    pinned to the newest bubble. Empty: "Tool calls land here".
-5. **Stage.** A fixed area showing what the agent is doing right now (the live
-   view), or the history when that is open.
+5. **Stage.** A fixed area: the live view of the current action; between
+   actions, the model's thinking (below); the history when that is open.
 6. **Narration.** One sentence (below) in a fixed two-line slot, with a History
    button that swaps the stage to the history and back.
 
@@ -64,19 +64,21 @@ removed share), with the total in the title ("Edited 2 files +14 −6"). The
 changed lines themselves appear only for a small edit (6 changed lines or fewer
 in all). The full diff lives in the result card and the review view, not here.
 
-**Lifecycle.** A live view enters with `activity.liveOpen` (fade and a short
-rise, `spring.calm`). It stays at least `duration.liveMinDwell` (1.2 s). When the
-action ends it shrinks into its new bubble (`activity.liveToToolbar`,
-`spring.glide`, about 1.2 s):
+**Lifecycle.** A live view enters with `activity.liveOpen`: the thinking layer
+steps back (`duration.fast`), then the view fades in and rises (`spring.calm`).
+It stays at least `duration.liveMinDwell` (1.2 s). When the action ends it
+shrinks into its new bubble in **one continuous move** (`activity.liveToToolbar`,
+`spring.glide`, about 0.75 s):
 
-1. its content fades out (`duration.fast`);
-2. a ghost of its surface travels to the bubble by translate and scale only,
-   while its corners round so that it ends as an exact circle (in its own
-   unscaled space the radius is `(w/2)/sx` by `(h/2)/sy`);
-3. the ghost's own color (dark for a terminal) fades into the bubble's color
-   between 30% and 80% of the move;
-4. the bubble's icon fades in from 70% of the move, under the ghost, which then
-   fades out: the two merge, nothing switches.
+- the view itself travels and scales to the bubble (translate and scale only);
+- its content fades in the first 30% of the move;
+- its own color (dark for a terminal) cross-fades into the bubble's color from
+  10% to 55%;
+- its corners round so it lands as an exact circle (in its own unscaled space
+  the radius is `(w/2)/sx` by `(h/2)/sy`);
+- the bubble's icon fades in from 45%, under the landing view, which then
+  dissolves into it;
+- the thinking layer fades back in at once, so the stage is never blank.
 
 ### Faster than the animation
 
@@ -91,6 +93,16 @@ queues animations behind the agent:
   names appearing one by one) and lands as **one bubble with a count** per tool.
   Mixed tools in one batch: one view, one bubble per tool, each with its count.
 - The history always lists every call individually.
+
+## Between actions: thinking
+
+When no tool runs, the stage shows the model's thinking instead of an empty
+box: a soft wash of the running gradient (`color.workingWash` at 55%, drifting
+slowly), the running dot, **Thinking** with the time since the last action, and
+the model's reasoning summary lines as the provider streams them (Claude and
+Codex both offer reasoning summaries). Without a summary it shows only the
+heading and the timer. Live views are opaque and cover it; the finished panel
+replaces it with the run summary.
 
 ## Narration
 

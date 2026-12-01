@@ -39,7 +39,7 @@ the generator and the catalog.
 | `quick` | 0.35 s / 0.86 | 0.5 s | small things appearing |
 | `pop` | 0.45 s / 0.62 | 0.74 s | a tool icon landing, with a little bounce |
 | `smooth` | 0.6 s / 1.0 | 0.89 s | layout you follow with your eyes: composer resize, history opening |
-| `glide` | 0.8 s / 1.0 | 1.18 s | a live view shrinking into its tool bubble |
+| `glide` | 0.5 s / 1.0 | 0.74 s | a live view shrinking into its tool bubble, one continuous move |
 | `calm` | 1.1 s / 1.0 | 1.62 s | big elements entering: the live view opening |
 
 The activity panel is slow on purpose: the user should be able to follow what
@@ -73,9 +73,9 @@ critical path, so:
 - **Don't animate layout while content streams.** A region whose content grows
   (terminal output, narration, a reply) gets a fixed size, and new content slides
   in by transform. The activity panel keeps one size per run for this reason.
-- **Keep the transcript out of it.** Elements that animate a lot (the activity
-  panel) live in their own layer above the transcript, so the long text of a
-  chat is never re-laid out by them.
+- **Keep the transcript still.** An element that animates a lot inside the
+  transcript (the activity panel) has a fixed size for as long as it animates,
+  so the long text of a chat around it is never re-laid out by it.
 - **Isolate what can't be composited.** If a non-compositable property must
   animate (a corner radius), it goes on an inner layer, so the movement itself
   stays on the compositor.

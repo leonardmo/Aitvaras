@@ -21,19 +21,19 @@ export const steps = ['Read the failing test', 'Replace the fixed wait', 'Run th
 // design/components/activity-panel.md): what it does now, then why or what
 // it found.
 const script = [
-  { step: 0, say: 'Reading the failing sync test to see what it waits for.' },
+  { step: 0, say: 'Reading the failing sync test to see what it waits for.', think: ['The test fails on CI only, so timing is the likely difference.', 'Start with what the test waits for before it checks the log.'] },
   { tool: 'read', label: 'sync_test.rs', live: 'file', ms: 2200 },
-  { say: 'Checking how the merge reports completion, since the test sleeps a fixed 200 ms.' },
+  { say: 'Checking how the merge reports completion, since the test sleeps a fixed 200 ms.', think: ['A fixed sleep is fragile on slower runners.', 'If the merge emits an event, the test can wait for that instead.'] },
   // Faster than the animation: five reads arrive within a few hundred ms and
   // land as one batched view and one bubble with a count.
   { batch: 'read', items: ['sync.rs', 'merge.rs', 'log.rs', 'events.rs', 'clock.rs'] },
   // Too quick to be worth a view: only the icon lands.
   { tool: 'search', label: '"merged" in src/', quick: true },
-  { step: 1, say: 'Replacing the fixed wait with the merged event, which sync emits after the log write.' },
+  { step: 1, say: 'Replacing the fixed wait with the merged event, which sync emits after the log write.', think: ['Keep a timeout so a missing event still fails with a clear message.'] },
   { tool: 'edit', label: '2 files, +14 −6', live: 'edit', ms: 2400 },
-  { step: 2, say: 'Running the sync test 20 times to check the fix holds on slow runners.' },
+  { step: 2, say: 'Running the sync test 20 times to check the fix holds on slow runners.', think: ['Twenty runs in a row should surface the old flake if it is still there.'] },
   { tool: 'terminal', label: 'cargo test sync', live: 'terminal' },
-  { step: 3, say: 'Writing the summary: the test now waits for the merged event and all 20 runs passed.' },
+  { step: 3, say: 'Writing the summary: the test now waits for the merged event and all 20 runs passed.', think: ['All runs passed; the change is small and contained to the test.'] },
   { done: true },
 ];
 
@@ -87,6 +87,7 @@ export const panelHtml = () => `
     <ul class="steps">${steps.map((s) => `<li class="pending"><span class="mark"></span>${s}</li>`).join('')}</ul>
     <div class="toolbar"><div class="slots"></div><span class="toolbar-empty">Tool calls land here</span></div>
     <div class="stage">
+      <div class="stage-idle"><div class="idle-head"><span class="spin-dot"></span><span>Thinking</span><span class="idle-time">0:00</span></div><div class="idle-text"></div></div>
       <div class="stage-live"></div>
       <ol class="stage-history" hidden></ol>
     </div>
@@ -108,6 +109,12 @@ export async function play(panel) {
   panel.querySelector('.stage-history').innerHTML = '';
   panel.querySelector('.narration .lines').innerHTML = '';
   panel.querySelector('.stage-history').hidden = true;
+  panel.querySelector('.idle-text').innerHTML = '';
+  panel.querySelector('.stage-idle').hidden = false;
+  const after = panel.closest('.column')?.querySelector('.after-panel');
+  if (after) after.innerHTML = '';
+  let idleSince = performance.now();
+  panel._idleReset = () => { idleSince = performance.now(); };
   panel.querySelector('.stage-live').hidden = false;
   panel.querySelector('.stage-live').style.opacity = '';
   panel.querySelector('.history-toggle').setAttribute('aria-pressed', 'false');
@@ -120,6 +127,7 @@ export async function play(panel) {
   const clock = setInterval(() => {
     if (!alive()) { clearInterval(clock); return; }
     panel.querySelector('.elapsed').textContent = fmt(elapsed());
+    panel.querySelector('.idle-time').textContent = fmt((performance.now() - idleSince) / 1000);
   }, 250);
   const log = (html) => {
     const li = document.createElement('li');
@@ -134,7 +142,8 @@ export async function play(panel) {
     if (beat.say) {
       say(panel, beat.say);
       log(`<span class="h-mark"></span><span class="h-say">${beat.say}</span>`);
-      await sleep(1400);
+      if (beat.think) await think(panel, beat.think);
+      else await sleep(1400);
     }
     if (beat.quick) {
       land(panel, tools[beat.tool].icon, `${tools[beat.tool].name}: ${beat.label}`);
@@ -164,6 +173,12 @@ export async function play(panel) {
       panel.querySelector('.head-title').textContent = 'Finished';
       panel.classList.add('finished');
       say(panel, 'Finished: the test now waits for the merged event, and all 20 runs passed.');
+      panel.querySelector('.stage-idle').hidden = true;
+      const below = panel.closest('.column')?.querySelector('.after-panel');
+      if (below) {
+        below.innerHTML = '<p>The test waited a fixed 200 ms before checking the merged log, which was too short on slower CI runners. It now waits for the <code>merged</code> event, with a 5 s timeout that fails with a clear message.</p><p>All 20 CI runs passed. Nothing is committed yet.</p>';
+        animate(below, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { spring: 'smooth' });
+      }
       const calls = panel.querySelectorAll('.slot').length;
       const stage = panel.querySelector('.stage-live');
       stage.innerHTML = `<div class="live summary-live"><div class="live-content">
@@ -217,7 +232,11 @@ async function showLive(panel, html) {
   const stage = panel.querySelector('.stage-live');
   stage.innerHTML = html;
   const live = stage.querySelector('.live');
-  animate(live, [{ opacity: 0 }, { opacity: 1 }], { duration: 'slow', easing: 'out' });
+  // The thinking layer steps back first, so the two never blend as text.
+  const idle = panel.querySelector('.stage-idle');
+  idle.getAnimations().forEach((x) => x.cancel());
+  animate(idle, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' });
+  animate(live, [{ opacity: 0 }, { opacity: 1 }], { duration: 'slow', easing: 'out', delay: '80ms' });
   await animate(live, [{ transform: 'translateY(14px)' }, { transform: 'none' }], { spring: 'calm' });
 }
 
@@ -258,11 +277,27 @@ function land(panel, ic, label, count) {
   return bubble;
 }
 
-// The live view shrinks into its new bubble. A ghost takes the live view's
-// place: first the content fades, then the ghost travels and scales to the
-// bubble (transform only) while its corners round so it ends as an exact
-// circle, and its own color (dark for a terminal) fades into the bubble's.
-// The bubble's icon fades in under the ghost's last moments, so they merge.
+// Between tool calls the stage shows the model's thinking: a soft flowing
+// wash, "Thinking" with the time since the last action, and the reasoning
+// summary lines as the provider streams them (when it offers them).
+async function think(panel, lines) {
+  const box = panel.querySelector('.idle-text');
+  for (const old of [...box.children]) animate(old, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' }).then(() => old.remove());
+  await sleep(150);
+  for (const text of lines) {
+    const p = document.createElement('p');
+    p.textContent = text;
+    box.append(p);
+    animate(p, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { spring: 'smooth' });
+    await sleep(1100);
+  }
+}
+
+// The live view shrinks into its new bubble, in one continuous move: the
+// live view itself travels and scales to the bubble (transform only) while
+// its content fades in the first third, its own color cross-fades into the
+// bubble's, and its corners round so it lands as an exact circle. The idle
+// stage is already showing beneath it, so the stage is never blank.
 async function toToolbar(panel, ic, label, count) {
   const stage = panel.querySelector('.stage-live');
   const live = stage.querySelector('.live');
@@ -272,37 +307,46 @@ async function toToolbar(panel, ic, label, count) {
   const from = live.getBoundingClientRect();
   const to = bubble.getBoundingClientRect();
   const r0 = parseFloat(getComputedStyle(live).borderTopLeftRadius);
+  panel._idleReset?.();
+  const idle = panel.querySelector('.stage-idle');
+  idle.querySelector('.idle-text').innerHTML = '';
+  idle.getAnimations().forEach((x) => x.cancel());
+  animate(idle, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
 
+  // Outer layer moves and scales (compositor); the inner shape rounds its
+  // corners; the tint is the bubble's color fading in over the live view's.
   const ghost = document.createElement('div');
   ghost.className = 'ghost';
   Object.assign(ghost.style, { left: `${from.left - p.left}px`, top: `${from.top - p.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  // Two layers: the outer one only moves and scales (compositor), the inner
-  // one rounds its corners, so the movement never waits for the main thread.
-  ghost.innerHTML = `<div class="ghost-shape" style="border-radius:${r0}px"><div class="ghost-face ${live.classList.contains('terminal-live') ? 'terminal-live' : 'file-live'}"></div></div>`;
-  panel.append(ghost);
+  const shape = document.createElement('div');
+  shape.className = `ghost-shape ${live.classList.contains('terminal-live') ? 'terminal-live' : 'file-live'}`;
+  shape.style.borderRadius = `${r0}px`;
   const content = live.querySelector('.live-content');
-  live.style.background = 'transparent';
-  live.style.boxShadow = 'none';
-  await animate(content, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' });
+  shape.append(content);
+  const tint = document.createElement('div');
+  tint.className = 'ghost-tint';
+  shape.append(tint);
+  ghost.append(shape);
+  panel.append(ghost);
   live.remove();
 
   const sx = to.width / from.width;
   const sy = to.height / from.height;
   const dx = to.left - from.left;
   const dy = to.top - from.top;
-  // In the ghost's own (unscaled) space, a radius of (w/2)/sx by (h/2)/sy
-  // renders as an exact circle once scaled.
+  // In unscaled space a radius of (w/2)/sx by (h/2)/sy renders as a circle.
   const rx = to.width / 2 / sx;
   const ry = to.height / 2 / sy;
   const t = timing({ spring: 'glide' });
+  const off = motionOff();
   const move = animate(ghost, [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` }], { spring: 'glide' });
-  animate(ghost.querySelector('.ghost-shape'), [{ borderRadius: `${r0}px / ${r0}px` }, { borderRadius: `${rx}px / ${ry}px` }], { spring: 'glide' });
-  const face = ghost.querySelector('.ghost-face');
-  if (!motionOff()) face.animate([{ opacity: 1 }, { opacity: 0 }], { duration: t.duration * 0.5, delay: t.duration * 0.3, easing: 'ease-in-out', fill: 'both' });
-  else face.style.opacity = '0';
-  setTimeout(() => animate(bubble, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' }), motionOff() ? 0 : t.duration * 0.7);
+  animate(shape, [{ borderRadius: `${r0}px / ${r0}px` }, { borderRadius: `${rx}px / ${ry}px` }], { spring: 'glide' });
+  content.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.3, easing: 'ease-out', fill: 'both' });
+  tint.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.45, delay: off ? 0 : t.duration * 0.1, easing: 'ease-in-out', fill: 'both' });
+  // The bubble's icon fades in under the landing ghost; the ghost then
+  // dissolves into it.
+  setTimeout(() => { bubble.style.opacity = ''; animate(bubble, [{ opacity: 0 }, { opacity: 1 }], { duration: 'fast', easing: 'out' }); }, off ? 0 : t.duration * 0.45);
   await move;
-  bubble.style.opacity = '';
   await animate(ghost, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' });
   ghost.remove();
 }
