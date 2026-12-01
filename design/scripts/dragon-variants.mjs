@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Draft size variants of the dragon mark for the catalog (#106), generated
+// from the master silhouette so they stay in step with it.
+//
+//   node scripts/dragon-variants.mjs   writes catalog/assets/dragon/*.svg
+//
+// - mark:  the master, centered on a square canvas (the master sits ~2% right
+//          of center, which shows as an off-center icon).
+// - small: for 14-32 pt on Retina (28-64 px). Outer contours thickened, the
+//          nostril dropped, the eye opened up so it survives.
+// - tiny:  for 14-18 px on 1x displays only. Thickened more, eye larger.
+// Each also comes mirrored (facing left). Thickening is a stroke for now; when
+// a variant is approved it gets flattened into a single filled path.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, 'catalog/assets/dragon');
+const master = await readFile(join(root, 'catalog/assets/dragon.svg'), 'utf8');
+const d = master.match(/ d="([^"]+)"/s)[1];
+
+// The master uses absolute M, C, L and Z only, so every number pair is a point.
+const subpaths = d.split(/(?=M )/).map((s) => s.trim().replace(/\s+/g, ' ')).filter(Boolean);
+const points = (s) => { const n = s.match(/-?[\d.]+/g).map(Number); const p = []; for (let i = 0; i < n.length; i += 2) p.push([n[i], n[i + 1]]); return p; };
+const mapPoints = (s, f) => { let i = 0; const n = s.match(/-?[\d.]+/g).map(Number); return s.replace(/-?[\d.]+,-?[\d.]+/g, () => { const [x, y] = f(n[i], n[i + 1]); i += 2; return `${x.toFixed(1)},${y.toFixed(1)}`; }); };
+const inside = ([x, y], poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i]; const [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+const area = (p) => Math.abs(p.reduce((a, [x1, y1], i) => { const [x2, y2] = p[(i + 1) % p.length]; return a + x1 * y2 - x2 * y1; }, 0) / 2);
+
+const parts = subpaths.map((s) => ({ s, p: points(s) }));
+for (const part of parts) part.hole = parts.filter((q) => q !== part && inside(part.p[0], q.p)).length % 2 === 1;
+const outer = parts.filter((x) => !x.hole);
+const xs = outer.flatMap((x) => x.p.map((q) => q[0]));
+const ys = outer.flatMap((x) => x.p.map((q) => q[1]));
+const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+const cx = (box.x0 + box.x1) / 2;
+const cy = (box.y0 + box.y1) / 2;
+
+function variant({ stroke = 0, dropHolesBelow = 0, eyeScale = 1, mirror = false }) {
+  const pad = 0.03;
+  const side = Math.max(box.x1 - box.x0, box.y1 - box.y0) + stroke;
+  const size = side * (1 + 2 * pad);
+  const shift = (x, y) => [(mirror ? cx - x : x - cx) + size / 2, y - cy + size / 2];
+  const kept = parts.filter((x) => !(x.hole && area(x.p) < dropHolesBelow));
+  const eye = kept.filter((x) => x.hole).sort((a, b) => area(b.p) - area(a.p))[0];
+  const path = (list) => list.map((x) => {
+    let s = x.s;
+    if (x === eye && eyeScale !== 1) {
+      const ex = x.p.reduce((a, q) => a + q[0], 0) / x.p.length;
+      const ey = x.p.reduce((a, q) => a + q[1], 0) / x.p.length;
+      s = mapPoints(s, (px, py) => [ex + (px - ex) * eyeScale, ey + (py - ey) * eyeScale]);
+    }
+    return mapPoints(s, shift);
+  }).join(' ');
+  const fill = `<path fill="currentColor" fill-rule="evenodd" d="${path(kept)}"/>`;
+  const thick = stroke ? `<path fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linejoin="round" d="${path(outer)}"/>` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size.toFixed(0)} ${size.toFixed(0)}" role="img" aria-label="Aitvaras">${thick}${fill}</svg>\n`;
+}
+
+const variants = {
+  mark: {},
+  small: { stroke: 20, dropHolesBelow: 2000, eyeScale: 1.3 },
+  tiny: { stroke: 28, dropHolesBelow: 2000, eyeScale: 1.55 },
+};
+await mkdir(out, { recursive: true });
+for (const [name, opts] of Object.entries(variants)) {
+  for (const mirror of [false, true]) {
+    const file = `${name}${mirror ? '-mirrored' : ''}.svg`;
+    await writeFile(join(out, file), variant({ ...opts, mirror }));
+    console.log(`wrote design/catalog/assets/dragon/${file}`);
+  }
+}
+console.log(`master was off center by ${(cx - 627).toFixed(1)} of 1254 horizontally, ${(cy - 627).toFixed(1)} vertically`);

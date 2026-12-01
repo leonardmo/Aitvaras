@@ -1,25 +1,17 @@
 {
   "radius": {
     "$type": "dimension",
-    "xs": {
-      "$value": "4px",
-      "$description": "Tags, inline code."
-    },
     "sm": {
       "$value": "8px",
-      "$description": "Buttons, text fields, sidebar rows."
-    },
-    "md": {
-      "$value": "12px",
-      "$description": "Cards, popovers, code blocks."
+      "$description": "Buttons, fields, sidebar rows, square chips. Inline code uses half of it."
     },
     "lg": {
-      "$value": "18px",
-      "$description": "Composer, panels, sheets."
+      "$value": "16px",
+      "$description": "Cards, code blocks, composer, panels, popovers, windows."
     },
     "full": {
       "$value": "999px",
-      "$description": "Capsules: chips, gauges, Send."
+      "$description": "Capsules: chips, gauges, Send, state dots."
     }
   },
   "space": {
@@ -73,7 +65,15 @@
     },
     "badge": {
       "$value": "9px",
-      "$description": "State badge and running dot diameter."
+      "$description": "State dot on device and service rows and in the activity step list."
+    },
+    "badgeSm": {
+      "$value": "7px",
+      "$description": "State dot on chat glyphs in the sidebar and the chat header."
+    },
+    "stepMark": {
+      "$value": "12px",
+      "$description": "Every mark in the activity step list (done, running, failed, pending) has this size."
     }
   },
   "control": {

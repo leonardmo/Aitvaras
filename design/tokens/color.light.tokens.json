@@ -11,11 +11,12 @@
         "$description": "Tint over the backdrop where the platform has no sidebar material (web, Android without blur)."
       },
       "glass": {
-        "$value": "rgba(255, 255, 255, 0.84)",
-        "$description": "Liquid Glass fallback tint for floating elements (composer, popovers). Strong so text keeps contrast."
+        "$value": "rgba(255, 255, 255, 0.62)",
+        "$description": "Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text."
       },
       "glassEdge": {
-        "$value": "rgba(255, 255, 255, 0.90)"
+        "$value": "rgba(255, 255, 255, 0.95)",
+        "$description": "Specular rim on the lit (top) edge of glass."
       },
       "card": {
         "$value": "{palette.neutral.50}",
@@ -34,6 +35,14 @@
       "selection": {
         "$value": "rgba(59, 127, 224, 0.12)",
         "$description": "Selected sidebar row and list selection (Dusk tint)."
+      },
+      "glassShade": {
+        "$value": "rgba(0, 0, 0, 0.07)",
+        "$description": "Shade on the far (bottom) edge of glass."
+      },
+      "gloss": {
+        "$value": "rgba(255, 255, 255, 0.55)",
+        "$description": "Specular gloss at the top of glass, cards and gauges; fades to nothing halfway down."
       }
     },
     "text": {
@@ -138,6 +147,16 @@
       },
       "destructive": {
         "$value": "#D1242A"
+      }
+    },
+    "risk": {
+      "fill": {
+        "$value": "rgba(224, 34, 42, 0.12)",
+        "$description": "Background of controls that grant risky access (Full access)."
+      },
+      "text": {
+        "$value": "#A21D17",
+        "$description": "Label and icon on risk.fill."
       }
     },
     "backdropOpacity": {

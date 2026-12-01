@@ -94,17 +94,29 @@
       "700": {
         "$value": "#3A3A3E"
       },
+      "750": {
+        "$value": "#303034"
+      },
       "800": {
         "$value": "#2A2A2D"
       },
       "850": {
         "$value": "#232325"
       },
+      "875": {
+        "$value": "#1F1F22"
+      },
       "900": {
         "$value": "#1C1C1E"
       },
+      "925": {
+        "$value": "#161618"
+      },
       "950": {
         "$value": "#141415"
+      },
+      "975": {
+        "$value": "#0E0E0F"
       },
       "ink": {
         "$value": "#1D1D1F"
@@ -114,6 +126,16 @@
       },
       "inkDim": {
         "$value": "#A8A8AD"
+      }
+    },
+    "brand": {
+      "night": {
+        "$value": "#19243C",
+        "$description": "Dragon navy; app icon background option."
+      },
+      "paper": {
+        "$value": "#FBF6EE",
+        "$description": "Warm paper; app icon background option."
       }
     }
   },
@@ -236,6 +258,27 @@
         },
         {
           "color": "#F46A50",
+          "position": 1
+        }
+      ]
+    },
+    "runningLoop": {
+      "$description": "Conic loop for the running dot and the thinking dot: starts and ends on the same color, so the rotation has no seam.",
+      "$value": [
+        {
+          "color": "{palette.dusk.blue}",
+          "position": 0
+        },
+        {
+          "color": "{palette.dusk.violet}",
+          "position": 0.33
+        },
+        {
+          "color": "{palette.coral}",
+          "position": 0.66
+        },
+        {
+          "color": "{palette.dusk.blue}",
           "position": 1
         }
       ]

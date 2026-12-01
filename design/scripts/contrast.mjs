@@ -41,6 +41,7 @@ export function ratio(a, b) {
 // TEXT = 4.5 (body text), ICON = 3 (icons, badges, large text).
 const TEXT = 4.5;
 const ICON = 3;
+const BLURRED_TEXT_COVER = 0.35;
 
 function pairs(get, mode) {
   const content = get('color.surface.content');
@@ -59,9 +60,12 @@ function pairs(get, mode) {
     }
     for (const [label, layers] of sidebars) list.push([`text.${fg} on ${label}`, get(`color.text.${fg}`), layers, TEXT]);
     for (const [label, layers] of sidebars) list.push([`text.${fg} on selected row, ${label}`, get(`color.text.${fg}`), [...layers, get('color.surface.selection')], TEXT]);
-    // Glass over the transcript: worst case is text of either color beneath it.
-    for (const beneath of [content, get('color.text.primary')]) {
-      list.push([`text.${fg} on surface.glass over ${beneath === content ? 'content' : 'text'}`, get(`color.text.${fg}`), [content, beneath, get('color.surface.glass')], TEXT]);
+    // Glass over the transcript. The glass blurs what is beneath it, so text
+    // under it reaches the glass as an average: assume a dense block where
+    // text covers BLURRED_TEXT_COVER of the area (well above normal prose).
+    const blurredText = withAlpha(get('color.text.primary'), BLURRED_TEXT_COVER);
+    for (const [name, beneath] of [['content', []], ['blurred text', [blurredText]]]) {
+      list.push([`text.${fg} on surface.glass over ${name}`, get(`color.text.${fg}`), [content, ...beneath, get('color.surface.glass')], TEXT]);
     }
   }
   for (const [label, layers] of sidebars) {
@@ -77,6 +81,9 @@ function pairs(get, mode) {
   for (const state of ['running', 'needsYou', 'finished', 'failed', 'stopped']) {
     list.push([`state.${state} on surface.content`, get(`color.state.${state}`), [content], ICON]);
   }
+  const glass = [content, withAlpha(get('color.text.primary'), BLURRED_TEXT_COVER), get('color.surface.glass')];
+  list.push(['risk.text on risk.fill on glass', get('color.risk.text'), [...glass, get('color.risk.fill')], TEXT]);
+  list.push(['risk.text on risk.fill on glass over content', get('color.risk.text'), [content, get('color.surface.glass'), get('color.risk.fill')], TEXT]);
   list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);
   list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
   return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));

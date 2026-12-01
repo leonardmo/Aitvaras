@@ -23,14 +23,17 @@ function panes(render, { single = false } = {}) {
   return h`<div class="duo ${single || modes.length === 1 ? 'single' : ''}">${modes.map((m) => h`<div class="pane" data-theme="${m}"><div class="pane-label">${m}</div>${render(m)}</div>`)}</div>`;
 }
 
-const glyph = (name, badge) => h`<span class="glyph">${icon(name, { size: 15 })}${badge ? badgeHtml(badge) : ''}</span>`;
-function badgeHtml(kind) {
+// Chat glyphs carry the small dot (icon.badgeSm); device and service rows the
+// regular one (icon.badge).
+const glyph = (name, badge, size = 'sm') => h`<span class="glyph">${icon(name, { size: 15 })}${badge ? badgeHtml(badge, size) : ''}</span>`;
+function badgeHtml(kind, size = '') {
+  const c = `badge ${size}`;
   switch (kind) {
-    case 'running': return '<span class="badge running" aria-label="Running"></span>';
-    case 'needs': return '<span class="badge needs" aria-label="Needs you"></span>';
-    case 'finished': return '<span class="badge finished" aria-label="Finished, new"></span>';
-    case 'failed': return `<span class="badge failed" aria-label="Failed">${icon('exclamation', { stroke: 4 })}</span>`;
-    case 'stopped': return `<span class="badge stopped" aria-label="Stopped">${icon('pause')}</span>`;
+    case 'running': return `<span class="${c} running" aria-label="Running"></span>`;
+    case 'needs': return `<span class="${c} needs" aria-label="Needs you"></span>`;
+    case 'finished': return `<span class="${c} finished" aria-label="Finished, new"></span>`;
+    case 'failed': return `<span class="${c} failed" aria-label="Failed">${icon('exclamation', { stroke: 4 })}</span>`;
+    case 'stopped': return `<span class="${c} stopped" aria-label="Stopped">${icon('pause')}</span>`;
     default: return '';
   }
 }
@@ -58,7 +61,7 @@ section('palette', 'Palette and gradients', 'Dusk is everything you click. Ember
       ${sw('Dusk', 'Send, Approve, links, focus, selection', 'linear-gradient(100deg, var(--gradient-dusk))')}
       ${sw('Primary button', 'Two-stop Dusk, subtle', 'linear-gradient(100deg, var(--color-accent-primary))')}
       ${sw('Ember', 'Dragon, empty states, warm ends', 'linear-gradient(100deg, var(--gradient-ember))')}
-      ${sw('Running', 'Animated dot cycles through it', 'linear-gradient(100deg, var(--gradient-running))')}
+      ${sw('Running', 'The dot turns through this loop', 'conic-gradient(var(--gradient-running-loop))')}
       ${sw('Needs you', 'Row background, badge', 'linear-gradient(100deg, var(--gradient-needs-you))')}
       ${sw('Finished', 'Static dot, slight gradient', 'linear-gradient(135deg, var(--gradient-finished))')}
       ${sw('Gauge low', 'Usage and context pills', 'linear-gradient(90deg, var(--gradient-gauge-low))')}
@@ -74,19 +77,21 @@ section('palette', 'Palette and gradients', 'Dusk is everything you click. Ember
       ${sw('Secondary text', 'Metadata only', 'var(--color-text-secondary)')}
       ${sw('Link', '', 'var(--color-text-link)')}
       ${sw('Failed', '', 'var(--color-state-failed)')}
+      ${sw('Risk', 'Full access and other risky grants', 'var(--color-risk-fill)')}
       ${sw('Stopped', '', 'var(--color-state-stopped)')}
     </div>
   </div>`;
 }));
 
-section('radii', 'Corner radii', 'Four steps plus capsules. Nested shapes are concentric: the inner radius is the outer radius minus the padding between them.', () => panes(() => h`
+section('radii', 'Corner radii', 'Two radii plus capsules. Anything smaller is derived, never a new step: inline code uses half of sm, and nested shapes are concentric (the inner radius is the outer radius minus the padding between them).', () => panes(() => h`
   <div class="radius-demo">
-    ${[['xs', '4 pt', 'tags, inline code'], ['sm', '8 pt', 'buttons, fields, rows'], ['md', '12 pt', 'cards, popovers, code'], ['lg', '18 pt', 'composer, panels'], ['full', 'capsule', 'chips, gauges, Send']].map(([k, v, u]) => h`
+    ${[['sm', '8 pt', 'buttons, fields, rows, square chips'], ['lg', '16 pt', 'cards, code blocks, composer, panels, popovers'], ['full', 'capsule', 'chips, gauges, Send, dots']].map(([k, v, u]) => h`
       <div class="swatch"><div class="shape" style="border-radius:var(--radius-${k})">${k}</div><div class="name">${v}</div><div class="use">${u}</div></div>`)}
   </div>
   <div style="margin-top:20px" class="row">
     <div class="concentric"><div class="inner"><button class="btn primary">Concentric</button></div></div>
     <span class="label">lg panel → padding → inner → button: each radius shrinks by the padding</span>
+    <span class="label">Inline: <code style="font-family:var(--font-mono);background:var(--color-surface-code);padding:.1em .35em;border-radius:calc(var(--radius-sm) / 2)">sync.until(.merged)</code> uses sm ÷ 2</span>
   </div>`));
 
 section('buttons', 'Buttons', 'Exactly four kinds. One primary per surface. Icon-only buttons are plain or secondary and always have a tooltip.', () => panes(() => {
@@ -110,7 +115,7 @@ section('buttons', 'Buttons', 'Exactly four kinds. One primary per surface. Icon
     </div>`;
 }));
 
-section('states', 'Chat states', 'Motion only while something happens. Running: an animated gradient dot. Needs you: three pulses when it starts, then slow breathing until you open it. Titles stay full contrast in every state.', () => h`
+section('states', 'Chat states', 'Motion only while something happens, and every animation loops without a seam. Running: a gradient dot that turns. Needs you: three flashes when it starts, then a slow drift and breathing until you open it. Titles stay full contrast in every state. Chat dots are the small size; device rows keep the regular size.', () => h`
   <div class="row" style="margin-bottom:10px"><button class="btn secondary sm" id="replay">Replay needs-you entry</button><span class="label">Use the top bar to simulate Reduce Motion and the opt-in setting.</span></div>
   ${panes(() => h`<div class="window" style="height:auto;grid-template-columns:1fr;box-shadow:none"><div class="backdrop"></div><div class="sidebar-area" style="width:auto"><div class="sidebar" style="padding:8px">
     ${chats.map((c) => h`<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0">${chatRow(c)}</div><span class="label" style="width:84px">${{ running: 'Running', needs: 'Needs you', finished: 'Finished, new', seen: 'Seen', failed: 'Failed', stopped: 'Stopped' }[c.state]}</span></div>`)}
@@ -126,33 +131,31 @@ const transcriptBody = () => h`
 #expect(log.entries.count == 3)</pre>
   <table><tr><th>Run</th><th>Before</th><th>After</th></tr><tr><td>Local</td><td>passed</td><td>passed</td></tr><tr><td>CI, 20 runs</td><td>3 failed</td><td>all passed</td></tr></table>
   <p>Nothing is committed yet. See the <a href="#">test file</a> for the full change.</p>
-  <div class="thinking"><span class="dot"></span>Thinking</div>`;
+  <div class="thinking"><span class="dot spin-dot"></span>Thinking</div>`;
 
-const composer = ({ text = '', focused = false, running = false, narrow = false } = {}) => h`
-  <div class="composer ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px"' : ''}>
+const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
+const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}">5h ${five}%</span><span class="seg ${gauge(week)}">W ${week}%${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
+const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
+const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
+
+const composer = ({ text = '', focused = false, running = false, narrow = false, access = 'full', five = 64, week = 13 } = {}) => h`
+  <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px"' : ''}>
     <div class="grip"></div>
     <div class="editor">${text || '<span class="placeholder">Message</span>'}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
       <span class="chip"><span class="agent-mark">${icon('sparkle', { stroke: 2.5 })}</span>${narrow ? '' : 'Claude · Opus · Medium'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
-      <span class="chip">${icon('shield', { size: 13, cls: 'dim' })}${narrow ? '' : 'Full access'}</span>
+      ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}${narrow ? '' : 'Full access'}</span>`
+        : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}${narrow ? '' : 'Ask first'}</span>`}
       <span class="grow"></span>
-      <span class="gauge low">5h 4%</span>
-      <span class="gauge elevated">W 51%</span>
-      ${running ? `<button class="btn secondary send" title="Stop">${icon('stop', { size: 14 })}</button>` : `<button class="btn primary send" title="Send" ${text ? '' : 'disabled'}>${icon('arrowUp', { size: 16, stroke: 2.25 })}</button>`}
+      ${narrow ? usageMini(five, week, 35) : `${contextPill(35)}${usage(five, week)}`}
+      ${running ? `<button class="btn secondary send" title="Stop">${icon('stop', { size: 15 })}</button>` : `<button class="btn primary send" title="Send" ${text ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>`}
     </div>
   </div>`;
 
-const sidebar = (variant) => h`
-  ${variant === 'rail' ? h`<div class="rail">
-      <button class="btn plain active" title="Chats">${icon('chat')}</button>
-      <button class="btn plain" title="Memory">${icon('memory')}</button>
-      <button class="btn plain" title="Activity">${icon('activity')}</button>
-      <span class="grow"></span>
-      <button class="btn plain" title="Settings">${icon('settings')}</button>
-    </div>` : ''}
+const sidebar = () => h`
   <div class="sidebar">
-    ${variant === 'rail' ? '' : '<div class="traffic"><span></span><span></span><span></span></div>'}
+    <div class="traffic"><span></span><span></span><span></span></div>
     <button class="btn plain new-chat">${icon('compose')}New chat</button>
     <div class="scroll">
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Website</span></div>
@@ -160,66 +163,59 @@ const sidebar = (variant) => h`
       <div class="show-more">Show more</div>
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Garden planner</span></div>
       ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}
-      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Recipes app</span><span class="agg glyph" style="width:16px;height:16px">${badgeHtml('needs').replace('class="badge', 'style="position:static;border:0" class="badge')}</span></div>
+      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Recipes app</span><span class="agg glyph" style="width:16px;height:16px">${badgeHtml('needs', 'sm').replace('class="badge', 'style="position:static;border:0" class="badge')}</span></div>
       <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Travel 2027</span></div>
     </div>
-    ${variant === 'rail' ? h`<div class="bottom-row"><button class="btn plain" title="New project">${icon('folderPlus')}</button></div>`
-      : h`<div class="bottom-row">
+    <div class="bottom-row">
       <button class="btn plain" title="Memory">${icon('memory')}</button>
       <button class="btn plain" title="Activity">${icon('activity')}</button>
       <span class="grow"></span>
       <button class="btn plain" title="New project">${icon('folderPlus')}</button>
-      <button class="btn plain" title="Settings (⌘,)">${icon('settings')}</button></div>`}
+      <button class="btn plain" title="Settings (⌘,)">${icon('settings')}</button></div>
   </div>`;
 
-const appWindow = (variant) => h`
-  <div class="window variant-${variant}" style="--backdrop: var(--backdrop-${state.backdrop})">
+const appWindow = () => h`
+  <div class="window" style="--backdrop: var(--backdrop-${state.backdrop})">
     <div class="backdrop"></div>
-    ${variant === 'rail' ? '<div class="traffic"><span></span><span></span><span></span></div>' : ''}
-    <div class="sidebar-area">${sidebar(variant)}</div>
+    <div class="sidebar-area">${sidebar()}</div>
     <div class="content">
       <div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
       <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div>
     </div>
   </div>`;
 
-section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. Two variants for the other sections: A, a vertical rail like today; B, a plain icon row at the bottom.', () => h`
+section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
   <div class="row" style="margin-bottom:10px"><span class="label">Backdrop</span><div class="presets" id="backdrops">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`)}</div></div>
-  <h3 class="label" style="margin:12px 0 6px">Variant A: vertical rail</h3>
-  ${panes(() => appWindow('rail'), { single: true })}
-  <h3 class="label" style="margin:18px 0 6px">Variant B: bottom icon row</h3>
-  ${panes(() => appWindow('bottom'), { single: true })}`);
+  ${panes(() => appWindow(), { single: true })}`);
 
-section('transcript', 'Message and prose column', 'One centered column for prose, tables and code, sized in em of the chat text so it grows with ⌘+. Press ⌘+ / ⌘− / ⌘0 on this page to try the chat text size.', () => h`
+section('transcript', 'Message and prose column', 'One centered column for prose, tables and code: 800 pt at 13 pt text, sized in em so it grows with ⌘+. The composer stays narrower (about 700 pt). Press ⌘+ / ⌘− / ⌘0 on this page to try the chat text size.', () => h`
   <div class="row" style="margin-bottom:10px">
-    <span class="label">Column width at 13 pt</span>
-    ${[760, 800, 832, 880].map((w) => `<button class="btn secondary sm" data-col="${w}">${w} pt</button>`)}
     <span class="label" id="col-now"></span>
     <span class="label" id="size-now"></span>
   </div>
-  ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-md);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
+  ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
 
-section('composer', 'Composer', 'One Liquid Glass panel over the transcript. The controls sit directly on the glass; there is no inner bar. Empty, typing and focused, running (Stop), and narrow (the agent chip collapses to its mark).', () => panes(() => h`
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
   <div class="stack">
-    ${[{}, { text: 'Summarize the open review comments', focused: true }, { running: true, text: '' }, { narrow: true, text: 'Short window' }].map((o) => h`
-      <div class="transcript" style="height:150px;border-radius:var(--radius-md);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
+    ${[{}, { text: 'Summarize the open review comments', focused: true, access: 'ask', five: 22, week: 58 }, { running: true, text: '', five: 91, week: 40 }, { narrow: true, text: 'Short window' }].map((o) => h`
+      <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
-section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. A card that needs you has an amber edge; once decided it becomes a quiet resolved line.', () => panes(() => h`
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you carries an amber wash from its corner; once decided it becomes a quiet resolved line.', () => panes(() => h`
   <div class="stack">
-    <div class="card needs"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind">Needs you</span></div>
+    <div class="card needs"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="detail">npm run build &amp;&amp; npm test</div>
       <div class="actions"><button class="btn plain">Always for this project</button><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>
     <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Approved: npm run build &amp;&amp; npm test</div></div>
-    <div class="card needs"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind">Needs you</span></div>
+    <div class="card needs"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <ul class="steps" style="padding:0 0 8px"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>
       <div class="actions"><button class="btn secondary">Revise</button><button class="btn primary">Start</button></div></div>
-    <div class="card needs"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind">Needs you</span></div>
+    <div class="card needs"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <p>Which timeout should the test use?</p>
       <div class="option picked">${icon('check', { size: 14 })}<div><b>5 seconds</b><div class="label">Fails fast on CI</div></div></div>
       <div class="option"><span style="width:14px"></span><div><b>30 seconds</b><div class="label">Tolerates slow runners</div></div></div>
       <div class="actions"><button class="btn primary">Answer</button></div></div>
-    <div class="card needs"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind">Needs you</span></div>
+    <div class="card needs"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
       <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Apply</button></div></div>
     <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
@@ -231,20 +227,20 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
   </div>`));
 
-section('activity', 'Activity panel', 'Step list from the agent’s plan, an inline terminal with streamed output, and the files touched.', () => panes(() => h`
+section('activity', 'Activity panel', 'Step list from the agent’s plan, an inline terminal with streamed output, and the files touched. Every step mark has one size (12 pt); a line joins them, green where done.', () => panes(() => h`
   <div class="activity">
-    <div class="head">${icon('activity', { size: 15 })}Activity<span class="meta">4 steps · 38 s</span></div>
+    <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span>Activity<span class="meta">4 steps · 38 s</span></div>
     <ul class="steps">
-      <li class="done"><span class="mark">${icon('check', { size: 10, stroke: 3 })}</span>Read the failing test</li>
-      <li class="done"><span class="mark">${icon('check', { size: 10, stroke: 3 })}</span>Replace the fixed wait</li>
-      <li class="active"><span class="mark"><span class="badge running"></span></span>Run the test 20 times</li>
+      <li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Read the failing test</li>
+      <li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Replace the fixed wait</li>
+      <li class="active"><span class="mark spin-dot"></span>Run the test 20 times</li>
       <li class="pending"><span class="mark"></span>Summarize</li>
     </ul>
-    <div class="terminal"><div class="cmd">$ cargo test sync -- --test-threads 1</div><div class="dim">running 20 tests</div><div>test merge_waits_for_event ... <span class="ok">ok</span></div><div>test merge_times_out_cleanly ... <span class="ok">ok</span></div><div class="dim">…</div></div>
-    <div class="files"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>
+    <div class="terminal"><div class="cmd"><span class="prompt">$</span> cargo test sync -- --test-threads 1</div><div class="dim">running 20 tests</div><div>test merge_waits_for_event ... <span class="ok">ok</span></div><div>test merge_times_out_cleanly ... <span class="ok">ok</span></div><div class="dim">…</div></div>
+    <div class="files"><span class="chip"><span class="add">M</span>sync_test.rs</span><span class="chip"><span class="add">M</span>ci.yml</span></div>
   </div>
   <div class="activity" style="margin-top:12px">
-    <ul class="steps"><li class="done"><span class="mark">${icon('check', { size: 10, stroke: 3 })}</span>Fetch the usage data</li><li class="failed"><span class="mark">${icon('exclamation', { size: 10, stroke: 3.5 })}</span>Render the chart: the data file is empty</li></ul>
+    <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Fetch the usage data</li><li class="failed"><span class="mark">${icon('exclamation', { size: 8, stroke: 4 })}</span>Render the chart: the data file is empty</li></ul>
   </div>`));
 
 section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
@@ -253,9 +249,50 @@ section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence an
     <div class="empty" style="flex:1"><div class="dragon-mark" style="filter:grayscale(1);opacity:.5"></div><h3>Nothing remembered yet</h3><p>Facts appear here as you chat. You can edit or forget each one.</p></div>
   </div>`));
 
-section('settings', 'Settings page layout', 'Settings is its own window (⌘,). Every setting has one home and menus stay flat. Device and service rows use the same glyph and badge as chats.', () => panes(() => h`
-  <div class="settings">
-    <nav>${[['settings', 'General'], ['sidebar', 'Appearance'], ['laptop', 'Devices'], ['memory', 'Memory'], ['sparkle', 'Agents']].map(([i, l], n) => `<div class="item ${n === 1 ? 'active' : ''}">${icon(i, { size: 15 })}${l}</div>`)}</nav>
+const dragon = (variant, px, { mirror = false, fill = '' } = {}) => `<span class="dmask ${fill}" style="--src:url(assets/dragon/${variant}${mirror ? '-mirrored' : ''}.svg);width:${px}px;height:${px}px" title="${variant}${mirror ? ', mirrored' : ''} at ${px} pt"></span>`;
+// Retina sizes in pt: small up to 32 pt; tiny is for 1x displays only.
+const pickVariant = (px) => (px <= 32 ? 'small' : 'mark');
+
+section('brand', 'Dragon mark and app icon (drafts)', 'The current dragon stays the master. These are drafts next to it, nothing is replaced yet. The master sits about 2% right of center, so every variant is re-centered on a square canvas. Below 32 pt thin strands turn into grey smudges, so two size variants thicken the outline, drop the nostril and open the eye: small for 14 to 32 pt on Retina (menu bar, sidebar, tabs), tiny only for 16 to 18 px on 1x displays. Each comes mirrored (facing left) as well. The pixel check at the end shows how each one actually rasterizes.', () => panes(() => {
+  const sizes = [64, 32, 24, 18, 16, 14];
+  const row = (label, variant, opts = {}) => h`<span class="label">${label}</span>${sizes.map((px) => `<div class="cell ${opts.sidebar ? 'on-sidebar' : ''}">${dragon(variant === 'auto' ? pickVariant(px) : variant, px, opts)}</div>`)}`;
+  return h`<div class="stack">
+    <div class="ladder"><span></span>${sizes.map((px) => `<span class="label" style="text-align:center">${px} pt</span>`)}
+      ${row('Master', 'mark')}
+      ${row('Small variant', 'small')}
+      ${row('Tiny variant', 'tiny')}
+      ${row('By size (proposal)', 'auto')}
+      ${row('Mirrored, by size', 'auto', { mirror: true })}
+      ${row('Ember, by size', 'auto', { fill: 'ember' })}
+      ${row('Ember, mirrored', 'auto', { fill: 'ember', mirror: true })}
+    </div>
+    <div class="row" style="gap:18px;margin-top:6px">
+      <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true })}<span>Menu bar idle (template)</span></div>
+      <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true, fill: 'running' })}<span>Menu bar running</span></div>
+      <div class="row" style="gap:8px">${dragon('small', 24, { mirror: true, fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
+    </div>
+    <div class="label" style="margin-top:6px">Pixel check: each variant rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
+    <div class="pxcheck row" style="align-items:flex-end"></div>
+  </div>`;
+}));
+
+section('appicon', 'App icon (drafts)', 'The dragon in a gradient on a plain background, on the standard macOS icon grid (824 of 1024 with continuous corners). Sizes up to 64 pt use the small variant. Pick a background and a direction.', () => panes(() => {
+  const options = [
+    ['Ember on night', 'ember', 'var(--palette-brand-night)'],
+    ['Ember on paper', 'ember', 'var(--palette-brand-paper)'],
+    ['Running on night', 'running', 'var(--palette-brand-night)'],
+    ['Dusk on paper', 'dusk', 'var(--palette-brand-paper)'],
+  ];
+  const tile = (px, fill, bg, mirror) => `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg}">${dragon(px <= 64 ? 'small' : 'mark', Math.round(px * 0.805 * 0.76), { fill, mirror })}</div></div>`;
+  return h`<div class="appicons">${options.map(([label, fill, bg]) => h`
+    <div class="appicon-set"><div class="sizes">${tile(128, fill, bg, false)}${tile(64, fill, bg, false)}${tile(32, fill, bg, false)}${tile(16, fill, bg, false)}</div>
+      <div class="sizes">${tile(128, fill, bg, true)}${tile(64, fill, bg, true)}${tile(32, fill, bg, true)}${tile(16, fill, bg, true)}</div>
+      <span class="label">${label} · top: facing right, bottom: mirrored</span></div>`)}</div>`;
+}));
+
+section('settings', 'Settings page layout', 'Settings is its own window (⌘,) with the same translucent sidebar over the same backdrop as the main window. Every setting has one home and menus stay flat. Device and service rows use the regular dot size.', () => panes(() => h`
+  <div class="settings" style="--backdrop: var(--backdrop-${state.backdrop})">
+    <nav><div class="traffic"><span></span><span></span><span></span></div>${[['settings', 'General'], ['sidebar', 'Appearance'], ['laptop', 'Devices'], ['memory', 'Memory'], ['sparkle', 'Agents']].map(([i, l], n) => `<div class="item ${n === 1 ? 'active' : ''}">${icon(i, { size: 15 })}${l}</div>`)}</nav>
     <div class="page-body">
       <h3>Appearance</h3>
       <div class="group-title">Sidebar backdrop</div>
@@ -404,10 +441,28 @@ function updateReadouts() {
   if (sz) sz.textContent = `· chat text ${size} pt`;
 }
 
+const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = src; });
+async function renderPixelChecks() {
+  for (const box of document.querySelectorAll('.pxcheck')) {
+    const color = getComputedStyle(box).color;
+    for (const [v, px] of [['mark', 32], ['small', 32], ['tiny', 32], ['mark', 16], ['small', 16], ['tiny', 16]]) {
+      const svg = await (await fetch(`assets/dragon/${v}.svg`)).text();
+      const img = await loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll('currentColor', color))}`);
+      const c = document.createElement('canvas'); c.width = px; c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px);
+      const k = Math.round(96 / px); const big = document.createElement('canvas'); big.width = big.height = px * k;
+      const b = big.getContext('2d'); b.imageSmoothingEnabled = false; b.drawImage(c, 0, 0, px * k, px * k);
+      const cell = document.createElement('div'); cell.className = 'stack'; cell.style.gap = '4px';
+      const label = document.createElement('span'); label.className = 'label'; label.textContent = `${v}, ${px} px`;
+      cell.append(big, label); box.append(cell);
+    }
+  }
+}
+
 function render() {
   document.getElementById('nav').innerHTML = sections.map((s) => `<a href="#${s.id}">${s.title}</a>`).join('');
   document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
+  renderPixelChecks();
 }
 
 async function loadTokens() {

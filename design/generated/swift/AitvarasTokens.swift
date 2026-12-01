@@ -61,13 +61,23 @@ public enum AitvarasTokens {
             public static let n500 = SwiftUI.Color.token(0.5412, 0.5412, 0.5569, 1)
             public static let n600 = SwiftUI.Color.token(0.3686, 0.3686, 0.3882, 1)
             public static let n700 = SwiftUI.Color.token(0.2275, 0.2275, 0.2431, 1)
+            public static let n750 = SwiftUI.Color.token(0.1882, 0.1882, 0.2039, 1)
             public static let n800 = SwiftUI.Color.token(0.1647, 0.1647, 0.1765, 1)
             public static let n850 = SwiftUI.Color.token(0.1373, 0.1373, 0.1451, 1)
+            public static let n875 = SwiftUI.Color.token(0.1216, 0.1216, 0.1333, 1)
             public static let n900 = SwiftUI.Color.token(0.1098, 0.1098, 0.1176, 1)
+            public static let n925 = SwiftUI.Color.token(0.0863, 0.0863, 0.0941, 1)
             public static let n950 = SwiftUI.Color.token(0.0784, 0.0784, 0.0824, 1)
+            public static let n975 = SwiftUI.Color.token(0.0549, 0.0549, 0.0588, 1)
             public static let ink = SwiftUI.Color.token(0.1137, 0.1137, 0.1216, 1)
             public static let paper = SwiftUI.Color.token(0.9608, 0.9608, 0.9686, 1)
             public static let inkDim = SwiftUI.Color.token(0.6588, 0.6588, 0.6784, 1)
+        }
+        public enum Brand {
+            /// Dragon navy; app icon background option.
+            public static let night = SwiftUI.Color.token(0.098, 0.1412, 0.2353, 1)
+            /// Warm paper; app icon background option.
+            public static let paper = SwiftUI.Color.token(0.9843, 0.9647, 0.9333, 1)
         }
     }
     public enum Gradient {
@@ -110,6 +120,13 @@ public enum AitvarasTokens {
             .init(color: SwiftUI.Color.token(0.8941, 0.1804, 0.4667, 1), location: 0.5),
             .init(color: SwiftUI.Color.token(0.9569, 0.4157, 0.3137, 1), location: 1),
         ])
+        /// Conic loop for the running dot and the thinking dot: starts and ends on the same color, so the rotation has no seam.
+        public static let runningLoop = SwiftUI.Gradient(stops: [
+            .init(color: SwiftUI.Color.token(0.2314, 0.498, 0.8784, 1), location: 0),
+            .init(color: SwiftUI.Color.token(0.6118, 0.3882, 0.8784, 1), location: 0.33),
+            .init(color: SwiftUI.Color.token(0.9569, 0.4745, 0.3294, 1), location: 0.66),
+            .init(color: SwiftUI.Color.token(0.2314, 0.498, 0.8784, 1), location: 1),
+        ])
     }
     public enum Backdrop {
         public static let dusk = SwiftUI.Gradient(stops: [
@@ -134,15 +151,11 @@ public enum AitvarasTokens {
         ])
     }
     public enum Radius {
-        /// Tags, inline code.
-        public static let xs: CGFloat = 4
-        /// Buttons, text fields, sidebar rows.
+        /// Buttons, fields, sidebar rows, square chips. Inline code uses half of it.
         public static let sm: CGFloat = 8
-        /// Cards, popovers, code blocks.
-        public static let md: CGFloat = 12
-        /// Composer, panels, sheets.
-        public static let lg: CGFloat = 18
-        /// Capsules: chips, gauges, Send.
+        /// Cards, code blocks, composer, panels, popovers, windows.
+        public static let lg: CGFloat = 16
+        /// Capsules: chips, gauges, Send, state dots.
         public static let full: CGFloat = 999
     }
     public enum Space {
@@ -163,8 +176,12 @@ public enum AitvarasTokens {
         public static let frameLg: CGFloat = 28
         /// Symbol point size inside a 20 pt frame.
         public static let glyph: CGFloat = 13
-        /// State badge and running dot diameter.
+        /// State dot on device and service rows and in the activity step list.
         public static let badge: CGFloat = 9
+        /// State dot on chat glyphs in the sidebar and the chat header.
+        public static let badgeSm: CGFloat = 7
+        /// Every mark in the activity step list (done, running, failed, pending) has this size.
+        public static let stepMark: CGFloat = 12
     }
     public enum Control {
         public static let heightSm: CGFloat = 22
@@ -228,10 +245,12 @@ public enum AitvarasTokens {
         public static let paragraphSpacing: Double = 0.8
         /// em above a heading
         public static let headingSpacing: Double = 1.2
-        /// em; prose, tables and code share this centered column. To be finalized on the catalog slider.
-        public static let columnWidth: Double = 64
+        /// Prose column width in em of the chat text (61.5 em = 800 pt at 13 pt).
+        public static let columnWidth: Double = 61.5
         /// Code relative to the chat text.
         public static let codeSize: Double = 0.92
+        /// Composer maximum width in em of the chat text (54 em = 702 pt at 13 pt); narrower than the column.
+        public static let composerWidth: Double = 54
     }
     public enum Duration {
         public static let fast: TimeInterval = 0.12
@@ -274,20 +293,25 @@ public enum AitvarasTokens {
         public static let backdropOpacity = AitvarasTokens.Appearance<Double>(light: 0.55, dark: 0.42)
         public enum Surface {
             /// Opaque transcript and content area.
-            public static let content = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.1098, 0.1098, 0.1176, 1))
+            public static let content = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.0863, 0.0863, 0.0941, 1))
             /// Tint over the backdrop where the platform has no sidebar material (web, Android without blur).
             public static let sidebarTint = SwiftUI.Color.token(light: (0.9647, 0.9647, 0.9725, 0.62), dark: (0.1176, 0.1176, 0.1255, 0.58))
-            /// Liquid Glass fallback tint for floating elements (composer, popovers). Strong so text keeps contrast.
-            public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.84), dark: (0.1333, 0.1333, 0.1451, 0.86))
-            public static let glassEdge = SwiftUI.Color.token(light: (1, 1, 1, 0.9), dark: (1, 1, 1, 0.14))
+            /// Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text.
+            public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.62), dark: (0.1725, 0.1725, 0.1882, 0.58))
+            /// Specular rim on the lit (top) edge of glass.
+            public static let glassEdge = SwiftUI.Color.token(light: (1, 1, 1, 0.95), dark: (1, 1, 1, 0.22))
             /// Cards inside the transcript (approval, proposal, memory).
-            public static let card = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1373, 0.1373, 0.1451, 1))
-            public static let userBubble = SwiftUI.Color.token(light: (0.9373, 0.9373, 0.9451, 1), dark: (0.1647, 0.1647, 0.1765, 1))
-            public static let code = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1373, 0.1373, 0.1451, 1))
+            public static let card = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1647, 0.1647, 0.1765, 1))
+            public static let userBubble = SwiftUI.Color.token(light: (0.9373, 0.9373, 0.9451, 1), dark: (0.1882, 0.1882, 0.2039, 1))
+            public static let code = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1216, 0.1216, 0.1333, 1))
             /// Inline terminal stays dark in both appearances.
-            public static let terminal = SwiftUI.Color.token(light: (0.1098, 0.1098, 0.1176, 1), dark: (0.0784, 0.0784, 0.0824, 1))
+            public static let terminal = SwiftUI.Color.token(light: (0.1098, 0.1098, 0.1176, 1), dark: (0.0549, 0.0549, 0.0588, 1))
             /// Selected sidebar row and list selection (Dusk tint).
             public static let selection = SwiftUI.Color.token(light: (0.2314, 0.498, 0.8784, 0.12), dark: (0.5098, 0.6667, 1, 0.13))
+            /// Shade on the far (bottom) edge of glass.
+            public static let glassShade = SwiftUI.Color.token(light: (0, 0, 0, 0.07), dark: (0, 0, 0, 0.45))
+            /// Specular gloss at the top of glass, cards and gauges; fades to nothing halfway down.
+            public static let gloss = SwiftUI.Color.token(light: (1, 1, 1, 0.55), dark: (1, 1, 1, 0.045))
         }
         public enum Text {
             /// Body, chat names, every layout label.
@@ -302,15 +326,15 @@ public enum AitvarasTokens {
             public static let onNeedsYou = SwiftUI.Color.token(light: (0.1137, 0.1137, 0.1216, 1), dark: (0.9608, 0.9608, 0.9686, 1))
         }
         public enum Line {
-            public static let separator = SwiftUI.Color.token(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.09))
-            public static let border = SwiftUI.Color.token(light: (0, 0, 0, 0.12), dark: (1, 1, 1, 0.14))
+            public static let separator = SwiftUI.Color.token(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.12))
+            public static let border = SwiftUI.Color.token(light: (0, 0, 0, 0.12), dark: (1, 1, 1, 0.18))
             public static let focus = SwiftUI.Color.token(light: (0.2314, 0.498, 0.8784, 1), dark: (0.5098, 0.6667, 1, 1))
         }
         public enum Fill {
             /// Secondary button and chip fill.
-            public static let secondary = SwiftUI.Color.token(light: (0, 0, 0, 0.055), dark: (1, 1, 1, 0.08))
-            public static let hover = SwiftUI.Color.token(light: (0, 0, 0, 0.05), dark: (1, 1, 1, 0.07))
-            public static let pressed = SwiftUI.Color.token(light: (0, 0, 0, 0.1), dark: (1, 1, 1, 0.13))
+            public static let secondary = SwiftUI.Color.token(light: (0, 0, 0, 0.055), dark: (1, 1, 1, 0.1))
+            public static let hover = SwiftUI.Color.token(light: (0, 0, 0, 0.05), dark: (1, 1, 1, 0.08))
+            public static let pressed = SwiftUI.Color.token(light: (0, 0, 0, 0.1), dark: (1, 1, 1, 0.16))
         }
         public enum State {
             public static let running = SwiftUI.Color.token(light: (0.2314, 0.498, 0.8784, 1), dark: (0.5098, 0.6667, 1, 1))
@@ -332,6 +356,12 @@ public enum AitvarasTokens {
                 .init(color: SwiftUI.Color.token(0.298, 0.2745, 0.8627, 1), location: 1),
             ])
             public static let destructive = SwiftUI.Color.token(light: (0.8196, 0.1412, 0.1647, 1), dark: (1, 0.4196, 0.4353, 1))
+        }
+        public enum Risk {
+            /// Background of controls that grant risky access (Full access).
+            public static let fill = SwiftUI.Color.token(light: (0.8784, 0.1333, 0.1647, 0.12), dark: (1, 0.4196, 0.4353, 0.2))
+            /// Label and icon on risk.fill.
+            public static let text = SwiftUI.Color.token(light: (0.6353, 0.1137, 0.0902, 1), dark: (1, 0.7216, 0.7294, 1))
         }
     }
 }
