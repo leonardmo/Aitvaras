@@ -6,6 +6,10 @@
 html, body { margin: 0; }
 body {
   font: var(--text-body)/1.4 var(--font-ui);
+  /* Every line height and em-based spacing is rounded to whole points, so
+     nothing below a paragraph lands between pixels (native layout snaps on
+     its own; the web needs it spelled out). */
+  line-height: round(1.4em, 1px);
   color: var(--color-text-primary);
   background: var(--color-surface-content);
   -webkit-font-smoothing: antialiased;
@@ -102,9 +106,11 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
   position: absolute; right: -3px; bottom: -3px; width: calc(var(--dot) + 2 * var(--ring)); height: calc(var(--dot) + 2 * var(--ring));
   border-radius: var(--radius-full); display: grid; place-items: center; border: var(--ring) solid var(--badge-ring, var(--color-surface-content));
 }
-.badge.sm { --dot: var(--icon-badge-sm); --ring: 1.5px; right: -2px; bottom: -2px; }
-.badge .icon { width: 7px; height: 7px; }
-.badge.sm .icon { width: 5px; height: 5px; }
+.badge.sm { --dot: var(--icon-badge-sm); --ring: 2px; right: -2px; bottom: -2px; }
+.dot-glyph { display: block; width: 100%; height: 100%; }
+/* A glyph dot has no inner layout: the glyph SVG fills the dot exactly and
+   is centered by its own geometry. */
+.badge > .dot-glyph, .steps .mark > .dot-glyph { grid-area: 1 / 1; }
 .badge.failed { background: var(--color-state-failed); color: #fff; }
 .badge.stopped { background: var(--color-state-stopped); color: #fff; }
 .badge.finished { background: linear-gradient(135deg, var(--gradient-finished)); }
@@ -208,20 +214,20 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .content .header .sub { font-weight: var(--font-weight-regular); color: var(--color-text-secondary); font-size: var(--text-footnote); }
 .transcript { position: relative; flex: 1; overflow: hidden; }
 .transcript .scroller { position: absolute; inset: 0; overflow: auto; padding: 20px 20px 150px; }
-.column { --chat: var(--chat-size); max-width: calc(var(--chat) * var(--chat-ratio-column-width)); margin: 0 auto; font-size: var(--chat); line-height: var(--chat-ratio-line-height); }
-.column p { margin: 0 0 calc(var(--chat-ratio-paragraph-spacing) * 1em); }
-.column h3 { font-size: 1.15em; margin: calc(var(--chat-ratio-heading-spacing) * 1em) 0 .4em; line-height: 1.3; }
-.column ul { margin: 0 0 calc(var(--chat-ratio-paragraph-spacing) * 1em); padding-left: 1.3em; }
-.column li { margin: .25em 0; }
-.column code { font-family: var(--font-mono); font-size: calc(var(--chat-ratio-code-size) * 1em); background: var(--color-surface-code); padding: .1em .35em; border-radius: calc(var(--radius-sm) / 2); }
-.column pre { font-family: var(--font-mono); font-size: calc(var(--chat-ratio-code-size) * 1em); line-height: 1.5; background: var(--color-surface-code); border: 1px solid var(--color-line-separator); border-radius: var(--radius-lg); padding: 12px 14px; overflow: auto; margin: 0 0 calc(var(--chat-ratio-paragraph-spacing) * 1em); }
-.column table { width: 100%; border-collapse: collapse; margin: 0 0 calc(var(--chat-ratio-paragraph-spacing) * 1em); font-size: .95em; }
-.column th, .column td { text-align: left; padding: .45em .7em; border-bottom: 1px solid var(--color-line-separator); }
+.column { --chat: var(--chat-size); max-width: calc(var(--chat) * var(--chat-ratio-column-width)); margin: 0 auto; font-size: var(--chat); line-height: round(calc(var(--chat) * var(--chat-ratio-line-height)), 1px); }
+.column p { margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); }
+.column h3 { font-size: round(1.15em, 1px); margin: round(calc(var(--chat-ratio-heading-spacing) * 1em), 1px) 0 round(.4em, 1px); line-height: round(1.3em, 1px); }
+.column ul { margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); padding-left: round(1.3em, 1px); }
+.column li { margin: round(.25em, 1px) 0; }
+.column code { font-family: var(--font-mono); font-size: round(calc(var(--chat-ratio-code-size) * 1em), 1px); background: var(--color-surface-code); padding: round(.1em, 1px) round(.35em, 1px); border-radius: calc(var(--radius-sm) / 2); }
+.column pre { font-family: var(--font-mono); font-size: round(calc(var(--chat-ratio-code-size) * 1em), 1px); line-height: round(1.5em, 1px); background: var(--color-surface-code); border: 1px solid var(--color-line-separator); border-radius: var(--radius-lg); padding: 12px 14px; overflow: auto; margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); }
+.column table { width: 100%; border-collapse: collapse; margin: 0 0 round(calc(var(--chat-ratio-paragraph-spacing) * 1em), 1px); font-size: round(.95em, 1px); }
+.column th, .column td { text-align: left; padding: round(.45em, 1px) round(.7em, 1px); border-bottom: 1px solid var(--color-line-separator); }
 .column th { font-weight: var(--font-weight-semibold); }
 .column a { color: var(--color-text-link); text-decoration: none; }
-.user-msg { display: flex; justify-content: flex-end; margin: 0 0 1.2em; }
-.user-msg > div { max-width: 80%; background: var(--color-surface-user-bubble); padding: .55em .9em; border-radius: var(--radius-lg); }
-.thinking { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); margin: .5em 0 1em; }
+.user-msg { display: flex; justify-content: flex-end; margin: 0 0 round(1.2em, 1px); }
+.user-msg > div { max-width: 80%; background: var(--color-surface-user-bubble); padding: round(.55em, 1px) round(.9em, 1px); border-radius: var(--radius-lg); }
+.thinking { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary); margin: round(.5em, 1px) 0 round(1em, 1px); }
 .thinking .dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: 50%; }
 
 /* ---------- glass ----------
@@ -244,7 +250,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 }
 .composer.focused { box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 -1px 0 var(--color-surface-glass-shade), inset 0 0 0 1px var(--color-line-focus), var(--shadow-floating); }
 .composer .grip { width: 36px; height: 4px; border-radius: var(--radius-full); background: var(--color-line-border); margin: -4px auto 6px; }
-.composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: var(--chat-ratio-line-height); padding: 2px 0 6px; }
+.composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: round(calc(var(--chat-size) * var(--chat-ratio-line-height)), 1px); padding: 2px 0 6px; }
 .composer .editor .placeholder { color: var(--color-text-tertiary); }
 .composer .controls-row { display: flex; align-items: center; gap: 6px; }
 /* Nothing in the row shrinks; only the spacer gives way. See fitComposer. */
@@ -278,7 +284,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .g-high { background: linear-gradient(90deg, var(--gradient-gauge-high)); }
 .usage .seg.g-high { color: #fff; }
 .usage .seg.g-high + .seg, .usage .seg + .seg.g-high { border-left-color: color-mix(in srgb, var(--palette-neutral-ink) 35%, transparent); }
-.usage-mini { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 40px; height: 16px; border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
+.usage-mini { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 52px; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
 .usage-mini::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--palette-neutral-0) 40%, transparent), transparent 55%); }
 .usage-mini .ctx { grid-column: 1 / -1; background: linear-gradient(90deg, var(--gradient-dusk)) 0 0 / var(--fill) 100% no-repeat, var(--color-fill-pressed); }
 .context-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; color: var(--color-text-primary);
@@ -328,7 +334,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .steps li.done + li.active::before { background: linear-gradient(180deg, var(--color-state-finished), var(--color-state-running)); opacity: 1; }
 .steps li.done + li.failed::before { background: linear-gradient(180deg, var(--color-state-finished), var(--color-state-failed)); opacity: 1; }
 .steps .mark { width: var(--m); height: var(--m); border-radius: var(--radius-full); display: grid; place-items: center; flex: none; color: #fff; }
-.steps .mark .icon { width: 8px; height: 8px; }
+
 .steps .done .mark { background: linear-gradient(135deg, var(--gradient-finished)); }
 .steps .active { background: var(--color-surface-selection); font-weight: var(--font-weight-medium); }
 .steps .failed .mark { background: var(--color-state-failed); }
@@ -422,3 +428,5 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
    the font's line box (which carries extra ascent and would sit the text
    visibly off center). The JS wraps bare text in .t. */
 .t { text-box: trim-both cap alphabetic; }
+
+#centering-failures { position: sticky; top: 0; z-index: 30; padding: 8px 24px; background: var(--color-state-failed); color: #fff; font-weight: var(--font-weight-semibold); }

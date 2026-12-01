@@ -1,7 +1,7 @@
 // Design catalog: renders every component state in light and dark from the
 // generated tokens, with live token controls that save back to design/tokens
 // through scripts/catalog-server.mjs. Sample content is fictional.
-import { icon } from './icons.js';
+import { icon, dotGlyph } from './icons.js';
 
 const state = {
   appearance: 'both',
@@ -32,8 +32,9 @@ function badgeHtml(kind, size = '') {
     case 'running': return `<span class="${c} running" aria-label="Running"></span>`;
     case 'needs': return `<span class="${c} needs" aria-label="Needs you"></span>`;
     case 'finished': return `<span class="${c} finished" aria-label="Finished, new"></span>`;
-    case 'failed': return `<span class="${c} failed" aria-label="Failed">${icon('exclamation', { stroke: 4 })}</span>`;
-    case 'stopped': return `<span class="${c} stopped" aria-label="Stopped">${icon('pause')}</span>`;
+    // Dots that carry a glyph always use the regular size: a glyph needs room.
+    case 'failed': return `<span class="badge failed" aria-label="Failed">${dotGlyph('exclamation')}</span>`;
+    case 'stopped': return `<span class="badge stopped" aria-label="Stopped">${dotGlyph('pause')}</span>`;
     default: return '';
   }
 }
@@ -234,8 +235,8 @@ section('activity', 'Activity panel', 'Step list from the agent’s plan, an inl
   <div class="activity">
     <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span>Activity<span class="meta">4 steps · 38 s</span></div>
     <ul class="steps">
-      <li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Read the failing test</li>
-      <li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Replace the fixed wait</li>
+      <li class="done"><span class="mark">${dotGlyph('check')}</span>Read the failing test</li>
+      <li class="done"><span class="mark">${dotGlyph('check')}</span>Replace the fixed wait</li>
       <li class="active"><span class="mark spin-dot"></span>Run the test 20 times</li>
       <li class="pending"><span class="mark"></span>Summarize</li>
     </ul>
@@ -243,7 +244,7 @@ section('activity', 'Activity panel', 'Step list from the agent’s plan, an inl
     <div class="files"><span class="chip"><span class="add">M</span>sync_test.rs</span><span class="chip"><span class="add">M</span>ci.yml</span></div>
   </div>
   <div class="activity" style="margin-top:12px">
-    <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${icon('check', { size: 8, stroke: 3.5 })}</span>Fetch the usage data</li><li class="failed"><span class="mark">${icon('exclamation', { size: 8, stroke: 4 })}</span>Render the chart: the data file is empty</li></ul>
+    <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
   </div>`));
 
 section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
@@ -348,6 +349,7 @@ function applyLive() {
   document.getElementById('live-tokens').textContent = state.edits.size
     ? `:root, [data-theme="light"] {${decl('light', false)}} [data-theme="dark"] {${decl('dark', true)}} ${chat}` : chat;
   updateReadouts();
+  scheduleCheck();
 }
 
 // ---------- controls ----------
@@ -476,11 +478,73 @@ function fitComposer(c) {
     c.classList.add(step);
   }
 }
-const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); });
+const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); scheduleCheck(); });
 function fitComposers(root) {
   composerObserver.disconnect();
   for (const c of root.querySelectorAll('.composer')) { fitComposer(c); composerObserver.observe(c); }
 }
+
+// Icons are centered on what they draw, not on their 24 pt design box:
+// many symbol paths sit off center in that box (an exclamation mark is drawn
+// high, a paperclip leans). Every icon's viewBox is shifted so the drawing's
+// bounding box is centered; native apps get the same from SF Symbols /
+// Material Symbols alignment and from dotGlyph-style shapes.
+function centerIcons(root) {
+  for (const svg of root.querySelectorAll('svg.icon')) {
+    const b = svg.getBBox();
+    if (!b.width && !b.height) continue;
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    svg.setAttribute('viewBox', `${cx - 12} ${cy - 12} 24 24`);
+  }
+}
+
+// The guard: every glyph that sits in a shape (dot, mark, round or square
+// button, tile, chip) must have its drawing centered in that shape to within
+// a quarter point. Failures are listed in a red bar at the top of the page
+// and in the console, so an off-center icon cannot go unnoticed.
+const CENTER_TOLERANCE = 0.25;
+function checkCentering(root) {
+  const bad = [];
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill';
+  for (const box of root.querySelectorAll(containers)) {
+    const svg = box.querySelector(':scope > svg');
+    if (!svg || !svg.getBoundingClientRect().width) continue;
+    const r = svg.getBoundingClientRect();
+    const b = svg.getBBox();
+    const vb = svg.viewBox.baseVal;
+    const k = r.width / vb.width;
+    const gx = r.left + (b.x + b.width / 2 - vb.x) * k;
+    const gy = r.top + (b.y + b.height / 2 - vb.y) * k;
+    const c = box.getBoundingClientRect();
+    const isPill = box.matches('.context-pill');
+    const dx = isPill ? 0 : gx - (c.left + c.width / 2);
+    const dy = gy - (c.top + c.height / 2);
+    if (Math.abs(dx) > CENTER_TOLERANCE || Math.abs(dy) > CENTER_TOLERANCE) {
+      bad.push(`${box.className.trim()} in #${box.closest('section')?.id}: off by ${dx.toFixed(2)}, ${dy.toFixed(2)} pt`);
+    }
+    // Small shapes must sit on whole device pixels, or the glyph is smeared
+    // unevenly across pixels and looks off center even when the math is right.
+    if (c.width <= 40) {
+      const dpr = window.devicePixelRatio || 1;
+      const off = (v) => Math.abs(v * dpr - Math.round(v * dpr)) > 0.02;
+      if (off(c.left) || off(c.top) || off(c.width) || off(c.height) || off(r.left) || off(r.top)) {
+        bad.push(`${box.className.trim()} in #${box.closest('section')?.id}: not on the pixel grid (${c.left.toFixed(2)}, ${c.top.toFixed(2)}, ${c.width.toFixed(2)} × ${c.height.toFixed(2)} at ${dpr}x)`);
+      }
+    }
+  }
+  let bar = document.getElementById('centering-failures');
+  if (bad.length) {
+    console.error('Off-center glyphs:\n' + bad.join('\n'));
+    if (!bar) { bar = document.createElement('div'); bar.id = 'centering-failures'; document.querySelector('main').prepend(bar); }
+    bar.textContent = `${bad.length} glyph(s) off center: ${bad.slice(0, 5).join(' · ')}${bad.length > 5 ? ' …' : ''}`;
+  } else bar?.remove();
+  return bad;
+}
+window.checkCentering = () => checkCentering(document.getElementById('sections'));
+let checkTimer;
+const scheduleCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(window.checkCentering, 150); };
+window.addEventListener('resize', scheduleCheck);
 
 // Wrap bare text in chips, pills and buttons so CSS can center it on the
 // capitals (see .t in catalog.css).
@@ -499,6 +563,8 @@ function render() {
   updateReadouts();
   wrapLabels(document.getElementById('sections'));
   fitComposers(document.getElementById('sections'));
+  centerIcons(document);
+  scheduleCheck();
   renderPixelChecks();
 }
 

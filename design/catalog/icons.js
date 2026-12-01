@@ -51,3 +51,20 @@ export function icon(name, { size = 16, stroke = 1.75, cls = '' } = {}) {
 }
 
 export const iconNames = Object.keys(paths);
+
+// Glyphs inside state dots and step marks. They are drawn in the dot's own
+// 12 x 12 box, symmetric about its center (6, 6), and fill the dot through
+// the SVG's own scaling, so they are centered by construction at every size.
+// Never put a general 24 pt icon into a dot.
+const dotGlyphs = {
+  // Bar 1.85-6.95 and dot 7.85-10.15: the whole mark spans 1.85-10.15 around 6.
+  exclamation: '<rect x="5.05" y="1.85" width="1.9" height="5.1" rx=".95"/><circle cx="6" cy="9" r="1.15"/>',
+  pause: '<rect x="3.5" y="3" width="1.9" height="6" rx=".5"/><rect x="6.6" y="3" width="1.9" height="6" rx=".5"/>',
+  check: '<path d="M3.1 6.1 5.2 8.2 8.9 3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+
+export function dotGlyph(name) {
+  const body = dotGlyphs[name];
+  if (!body) throw new Error(`no dot glyph ${name}`);
+  return `<svg class="dot-glyph" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">${body}</svg>`;
+}
