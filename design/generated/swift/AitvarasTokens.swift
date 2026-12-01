@@ -266,6 +266,10 @@ public enum AitvarasTokens {
         public static let narrationFade: TimeInterval = 0.6
         /// The working timer counts whole seconds.
         public static let workingTick: TimeInterval = 1
+        /// A live view stays at least this long; tool calls that arrive meanwhile are batched.
+        public static let liveMinDwell: TimeInterval = 1.2
+        /// A tool call shorter than this with nothing worth showing skips the live view and only lands its icon.
+        public static let iconOnlyBelow: TimeInterval = 0.4
     }
     public enum Count {
         public static let needsYouPulses: Double = 3
@@ -284,6 +288,8 @@ public enum AitvarasTokens {
         public static let smooth = SwiftUI.Animation.spring(response: 0.6, dampingFraction: 1)
         /// Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow.
         public static let calm = SwiftUI.Animation.spring(response: 1.1, dampingFraction: 1)
+        /// A live view shrinking into its tool bubble: a touch quicker than calm.
+        public static let glide = SwiftUI.Animation.spring(response: 0.8, dampingFraction: 1)
     }
     public enum Material {
         public enum Sidebar {
@@ -364,6 +370,8 @@ public enum AitvarasTokens {
             /// Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options.
             public static let needsYouCard = SwiftUI.Color.token(light: (1, 0.7686, 0.302, 0.13), dark: (1, 0.7686, 0.302, 0.08))
             public static let needsYouCardEnd = SwiftUI.Color.token(light: (0.9608, 0.651, 0.2392, 0.06), dark: (0.9608, 0.549, 0.2392, 0.04))
+            /// Background tint of the activity panel once the run finished.
+            public static let finishedTint = SwiftUI.Color.token(light: (0.0902, 0.6, 0.3098, 0.07), dark: (0.2392, 0.8392, 0.549, 0.08))
         }
         public enum Accent {
             public static let primary = SwiftUI.Gradient(stops: [

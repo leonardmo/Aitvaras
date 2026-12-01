@@ -123,6 +123,10 @@
       },
       "needsYouCardEnd": {
         "$value": "rgba(245, 166, 61, 0.06)"
+      },
+      "finishedTint": {
+        "$value": "rgba(23, 153, 79, 0.07)",
+        "$description": "Background tint of the activity panel once the run finished."
       }
     },
     "accent": {

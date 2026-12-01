@@ -1,65 +1,283 @@
 {
   "$comment": "Platform-neutral choreography: what moves, how and in which order. Values name tokens (spring.*, duration.*, easing.*). Each platform implements the tracks with its own primitives (docs: design/motion/README.md); the catalog plays this file directly.",
   "activity.toolLand": {
-    "description": "A tool call's icon arrives in the tool bar at the right end.",
+    "description": "A quick call (or one that needs no view) lands its icon directly at the right end of the tool bar.",
     "tracks": [
-      { "target": "toolbar.slot", "property": "width", "from": 0, "to": "auto", "spring": "smooth" },
-      { "target": "toolbar.slot.bubble", "property": "scale", "from": 0.4, "to": 1, "spring": "pop", "delay": "80ms" },
-      { "target": "toolbar.slot.bubble", "property": "opacity", "from": 0, "to": 1, "duration": "standard", "easing": "out", "delay": "80ms" }
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "scale",
+        "from": 0.5,
+        "to": 1,
+        "spring": "pop"
+      },
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "pop"
+      }
     ]
   },
   "activity.liveOpen": {
-    "description": "The live view (terminal, file, web page) opens under the tool bar. Slow on purpose.",
+    "description": "A live view enters its fixed stage: a fade and a short rise. Nothing resizes.",
     "tracks": [
-      { "target": "live", "property": "height", "from": 0, "to": "auto", "spring": "calm" },
-      { "target": "live.content", "property": "opacity", "from": 0, "to": 1, "duration": "slow", "easing": "out", "delay": "250ms" }
+      {
+        "target": "live",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "out"
+      },
+      {
+        "target": "live",
+        "property": "offsetY",
+        "from": 14,
+        "to": 0,
+        "spring": "calm"
+      }
     ]
   },
   "activity.liveToToolbar": {
-    "description": "When the action ends, the live view shrinks into its tool bubble: its frame travels to the new slot, its corners round to a circle, its content fades, and the panel closes the space it leaves.",
+    "description": "The live view shrinks into its new bubble. Its content fades, then a ghost of its surface travels to the bubble by translate and scale only while its corners round into an exact circle; its own color fades into the bubble's; the bubble's icon fades in under it and the ghost fades out.",
     "tracks": [
-      { "target": "toolbar.slot", "property": "width", "from": 0, "to": "auto", "spring": "smooth" },
-      { "target": "live", "property": "frame", "to": "toolbar.slot.bubble", "spring": "calm" },
-      { "target": "live", "property": "cornerRadius", "to": "full", "spring": "calm" },
-      { "target": "live.content", "property": "opacity", "to": 0, "duration": "standard", "easing": "out" },
-      { "target": "live.space", "property": "height", "to": 0, "spring": "calm" },
-      { "target": "toolbar.slot.bubble", "property": "opacity", "from": 0, "to": 1, "duration": "standard", "easing": "out", "delay": "calm" }
+      {
+        "target": "live.content",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "ghost",
+        "property": "frame",
+        "to": "toolbar.slot.bubble",
+        "spring": "glide",
+        "delay": "120ms",
+        "note": "translate and scale only"
+      },
+      {
+        "target": "ghost.shape",
+        "property": "cornerRadius",
+        "to": "full",
+        "spring": "glide",
+        "delay": "120ms",
+        "note": "in unscaled space (w/2)/sx by (h/2)/sy, so it renders as a circle"
+      },
+      {
+        "target": "ghost.face",
+        "property": "opacity",
+        "to": 0,
+        "duration": "slow",
+        "easing": "inOut",
+        "delay": "0.3 × glide",
+        "note": "the live view's own color fades into the bubble color"
+      },
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.7 × glide"
+      },
+      {
+        "target": "ghost",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out",
+        "delay": "glide"
+      }
     ]
   },
   "activity.narrationLine": {
-    "description": "A new narration entry replaces the current one; the old one moves into the history.",
+    "description": "A new narration sentence replaces the old one; they never overlap as text.",
     "tracks": [
-      { "target": "narration.current", "property": "opacity", "from": 0, "to": 1, "duration": "narrationFade", "easing": "out" },
-      { "target": "narration.current", "property": "offsetY", "from": 6, "to": 0, "spring": "smooth" }
+      {
+        "target": "narration.old",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "narration.old",
+        "property": "offsetY",
+        "to": -6,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "narration.new",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "narrationFade",
+        "easing": "out",
+        "delay": "120ms"
+      },
+      {
+        "target": "narration.new",
+        "property": "offsetY",
+        "from": 6,
+        "to": 0,
+        "spring": "smooth",
+        "delay": "120ms"
+      }
     ]
   },
   "activity.historyToggle": {
-    "description": "Opening or closing the history under the narration.",
+    "description": "History and the live view swap in the same fixed stage.",
     "tracks": [
-      { "target": "history", "property": "height", "to": "auto", "spring": "smooth" },
-      { "target": "history.content", "property": "opacity", "to": 1, "duration": "standard", "easing": "out" }
+      {
+        "target": "stage.incoming",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "stage.outgoing",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out"
+      }
     ]
   },
   "activity.stepAdvance": {
     "description": "A step finishes and the next one starts.",
     "tracks": [
-      { "target": "step.done.mark", "property": "fill", "to": "state.finished", "duration": "slow", "easing": "standard" },
-      { "target": "step.next", "property": "highlight", "to": "surface.selection", "duration": "slow", "easing": "standard" },
-      { "target": "progress", "property": "width", "to": "doneFraction", "spring": "smooth" }
+      {
+        "target": "step.done.mark",
+        "property": "fill",
+        "to": "state.finished",
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "step.next",
+        "property": "highlight",
+        "to": "surface.selection",
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "progress.fill",
+        "property": "scaleX",
+        "to": "doneFraction",
+        "spring": "smooth"
+      }
     ]
   },
   "composer.resize": {
     "description": "Between the compact composer (one line) and the expanded one. The controls row stays attached to the bottom; only the editor height moves.",
     "tracks": [
-      { "target": "composer.editor", "property": "height", "to": "auto", "spring": "smooth" },
-      { "target": "composer.grip", "property": "opacity", "to": 1, "duration": "fast", "easing": "standard" }
+      {
+        "target": "composer.editor",
+        "property": "height",
+        "to": "auto",
+        "spring": "smooth"
+      },
+      {
+        "target": "composer.grip",
+        "property": "opacity",
+        "to": 1,
+        "duration": "fast",
+        "easing": "standard"
+      }
     ]
   },
   "working.appear": {
     "description": "The working pill in the transcript appears when a turn starts and leaves when it ends.",
     "tracks": [
-      { "target": "working", "property": "opacity", "from": 0, "to": 1, "duration": "standard", "easing": "out" },
-      { "target": "working", "property": "offsetY", "from": 4, "to": 0, "spring": "smooth" }
+      {
+        "target": "working",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "working",
+        "property": "offsetY",
+        "from": 4,
+        "to": 0,
+        "spring": "smooth"
+      }
+    ]
+  },
+  "activity.batchItem": {
+    "description": "In a batch view, each item appears in turn, 120 ms apart.",
+    "tracks": [
+      {
+        "target": "batch.item",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "quick"
+      },
+      {
+        "target": "batch.item",
+        "property": "offsetX",
+        "from": -6,
+        "to": 0,
+        "spring": "quick"
+      }
+    ]
+  },
+  "activity.terminalLine": {
+    "description": "A new terminal line: the block slides up by one line (no reflow), the line fades in.",
+    "tracks": [
+      {
+        "target": "terminal.lines",
+        "property": "offsetY",
+        "from": "lineHeight",
+        "to": 0,
+        "spring": "quick"
+      },
+      {
+        "target": "terminal.newLine",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ]
+  },
+  "activity.finish": {
+    "description": "The run finished: tint, green bar and summary.",
+    "tracks": [
+      {
+        "target": "panel.tint",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "progress.done",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "stage.summary",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "out"
+      }
     ]
   }
 }

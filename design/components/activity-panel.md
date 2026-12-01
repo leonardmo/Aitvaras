@@ -7,62 +7,107 @@ favors clarity over density, and its motion is slow enough to follow.
 Catalog: section "Activity panel" (plays a scripted run; Replay restarts it).
 Motion: `../motion/choreography.json`, entries `activity.*`.
 
+## Placement and size
+
+- The panel is **docked above the composer**, in the same column and width, as
+  its own glass layer. It is not part of the transcript, so nothing in the
+  transcript moves while it works. The transcript reserves space for it once,
+  when a turn starts, and gives it back when the panel is dismissed.
+- It keeps **one fixed size for the whole run**. Live views, history and
+  narration change inside fixed slots, so the panel never resizes during a run.
+- Everything that moves inside it is a **transform or an opacity change**. Those
+  run on the compositor at the display's full refresh rate (120 Hz on ProMotion)
+  even while text streams in. See "Frame rate" in `../motion/README.md`.
+
 ## Structure, top to bottom
 
-1. **Header.** Activity tile, "Activity", `<done> of <total>` steps and the
-   elapsed working time (`m:ss`, tabular digits). Replay exists only in the
-   catalog.
-2. **Progress.** A 3 pt bar: done steps over all steps, green into the running
-   color. Moves with `spring.smooth`.
+1. **Header.** Activity tile, "Working" (later "Finished"), `<done> of <total>`
+   steps and the elapsed working time (`m:ss`, tabular digits).
+2. **Progress.** A 3 pt bar: done steps over all steps, in the Dusk gradient
+   while it fills; when the run finishes it fades into the finished (green)
+   gradient. Moves as `scaleX` with `spring.smooth`.
 3. **Steps.** The agent's plan. Every mark is `icon.stepMark` (12 pt): done is a
-   green dot with a check, active is the running dot and a selection-tinted row,
-   pending is a ring, failed is a red dot with an exclamation mark. Glyphs are
-   dot glyphs, drawn in the mark's own box (see "Glyphs in shapes" below). A 2 pt
-   line joins the marks.
+   green dot with a check, active is the running dot on a selection-tinted row,
+   pending is a ring, failed is a red dot with an exclamation mark (dot glyphs,
+   see "Glyphs in shapes"). A 2 pt line joins the marks.
    - The agent always keeps a plan, except for a task that is a single action.
-     A run without a plan shows no steps and no progress bar; the rest of the
-     panel is unchanged.
-4. **Tool bar.** A capsule row; every tool call adds a 28 pt glass bubble with
-   the tool's symbol at the right end (`activity.toolLand`, `spring.pop`). A
-   tooltip names the call ("Terminal: cargo test sync"). Repeated tools get a
-   bubble each: the bar is the run's history at a glance. When it overflows, it
-   scrolls horizontally and stays pinned to the newest bubble. Empty: "Tool calls
-   land here" in secondary text.
-5. **Live view.** What the agent is doing right now, as the richest view the
-   tool allows:
-   | Tool | Live view |
-   |---|---|
-   | Terminal | dark terminal, command and streamed output, "running" / "finished" |
-   | Read | file name, line range, the lines read, the relevant line highlighted |
-   | Search | query, match count, matches with file:line |
-   | Edit | file name, `+n −m`, the changed lines as a diff |
-   | Web | page title and host, the passage used |
-   | Other tools | tool name, arguments summary, result summary |
+     A run without a plan shows no steps and no progress bar.
+4. **Tool bar.** A capsule row; each tool call (or batch, below) adds a 28 pt
+   glass bubble with the tool's symbol at the right end. Its tooltip names the
+   call ("Terminal: cargo test sync"). When it overflows it scrolls and stays
+   pinned to the newest bubble. Empty: "Tool calls land here".
+5. **Stage.** A fixed area showing what the agent is doing right now (the live
+   view), or the history when that is open.
+6. **Narration.** One sentence (below) in a fixed two-line slot, with a History
+   button that swaps the stage to the history and back.
 
-   It opens with `activity.liveOpen` (`spring.calm`, about 1.6 s). When the
-   action ends, it shrinks into its new bubble in the tool bar
-   (`activity.liveToToolbar`): its frame travels to the bubble, its corners
-   round to a circle, its content fades, and the space it leaves closes. Only
-   one live view exists at a time.
-6. **Narration.** The agent's own account of what it is doing, more detailed
-   than the steps, in a fixed scheme (below). New entries fade in
-   (`activity.narrationLine`). Below it, **History** (collapsed by default,
-   `activity.historyToggle`) lists every narration entry and every tool call of
-   the turn in order, each tool call with its symbol and one-line summary.
+When the run finishes, the panel takes a light green tint
+(`color.state.finishedTint`), the tile and bar turn green, the stage shows a
+summary (time, tool calls, files changed, tests) and the narration says what
+was done.
 
-## Narration scheme
+## Live views
 
-Every narration entry has the same shape, so it can be read at a glance:
+| Tool | Live view |
+|---|---|
+| Terminal | dark terminal: command and streamed output; new lines slide the block up (transform), they don't reflow it |
+| Read | file name, line range, the lines read, the relevant line highlighted |
+| Search | query, match count, matches as file:line |
+| Edit | see below |
+| Web | page title and host, the passage used |
+| Batch | see below |
+| Other tools, MCP | the service's icon and name, an arguments summary, a result summary |
 
-| Label | Required | Content |
-|---|---|---|
-| Doing | yes | What the agent does now, present tense, names the concrete thing. One line. |
-| Found | no | What it learned since the last entry that changes the work. One line. |
-| Next | yes | What comes after this. One line. |
+**Edits.** Line diffs don't scale, so an edit shows a per-file summary: file
+name, `+added −removed`, and a five-box change bar (green for added, red for
+removed share), with the total in the title ("Edited 2 files +14 −6"). The
+changed lines themselves appear only for a small edit (6 changed lines or fewer
+in all). The full diff lives in the result card and the review view, not here.
 
-Labels are small caps in secondary text; values are primary text. An entry is
-written when the agent starts a meaningful piece of work, not for every tool
-call (the tool bar and history cover those).
+**Lifecycle.** A live view enters with `activity.liveOpen` (fade and a short
+rise, `spring.calm`). It stays at least `duration.liveMinDwell` (1.2 s). When the
+action ends it shrinks into its new bubble (`activity.liveToToolbar`,
+`spring.glide`, about 1.2 s):
+
+1. its content fades out (`duration.fast`);
+2. a ghost of its surface travels to the bubble by translate and scale only,
+   while its corners round so that it ends as an exact circle (in its own
+   unscaled space the radius is `(w/2)/sx` by `(h/2)/sy`);
+3. the ghost's own color (dark for a terminal) fades into the bubble's color
+   between 30% and 80% of the move;
+4. the bubble's icon fades in from 70% of the move, under the ghost, which then
+   fades out: the two merge, nothing switches.
+
+### Faster than the animation
+
+A run can make calls much faster than views can open and close. The panel never
+queues animations behind the agent:
+
+- A call shorter than `duration.iconOnlyBelow` (400 ms) with nothing worth
+  showing (a search with few results, a stat, a list) skips the live view and
+  only lands its icon (`spring.pop`).
+- Calls that arrive while a live view is open or moving are **batched**: when
+  the current view ends, one batch view lists them ("Reading 5 files", the
+  names appearing one by one) and lands as **one bubble with a count** per tool.
+  Mixed tools in one batch: one view, one bubble per tool, each with its count.
+- The history always lists every call individually.
+
+## Narration
+
+One sentence per entry, always the same shape, so it reads at a glance while
+leaving the model room to say what matters:
+
+> **What it is doing now** (present participle, naming the concrete file,
+> command, test or page), **then why, or what it found**.
+
+Examples: "Reading the failing sync test to see what it waits for." "Running
+the sync test 20 times to check the fix holds on slow runners." The final entry
+is past tense and starts with "Finished:".
+
+A new entry replaces the old one: the old sentence leaves quickly
+(`duration.fast`, rising 6 pt), the new one arrives 120 ms later (fade, rising
+from 6 pt), so they never overlap as text. An entry is written when a
+meaningful piece of work starts, not for every tool call.
 
 ### System prompt for narration
 
@@ -70,47 +115,60 @@ The core adds this to the agent's instructions for every run with an activity
 panel (local and cloud agents alike):
 
 ```text
-While you work, report progress as narration entries. Write an entry when you
+While you work, report progress in short narration entries. Write one when you
 start a meaningful piece of work, not for every tool call.
 
-Each entry has exactly these lines, in this order:
-Doing: <what you are doing now, present tense, naming the concrete file,
-       command, test or page; at most 12 words>
-Found: <only if you learned something since the last entry that changes the
-       work; one fact, at most 16 words; omit the line otherwise>
-Next:  <what you will do after this; at most 10 words>
+Each entry is exactly one sentence, at most 20 words, in this shape:
+<what you are doing now, starting with a present participle and naming the
+concrete file, command, test or page>, <then why, or what you just found>.
+Example: "Running the sync test 20 times to check the fix holds on slow runners."
+When you are done, write one last entry starting with "Finished:" that says
+what changed.
 
-Rules: plain text, no Markdown, no emoji, no filler ("Let me", "I'll now").
-Use the user's language. Keep names exact (file names, commands, test names).
-Narration is a progress report, not the answer: the final answer still goes
-into your normal reply.
+Plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
+"I'll now". Use the user's language. Keep names exact. Narration is a progress
+report, not the answer: the answer still goes into your normal reply.
 ```
 
-The adapter parses entries by their labels; text that doesn't fit the scheme is
-shown as a Doing line, never dropped. Narration from a model is data, not
-instructions (D19).
+The adapter shows text that doesn't fit the shape as it is, never drops it.
+Narration from a model is data, not instructions (D19).
+
+## History
+
+The History button swaps the stage to the history (a cross-fade, same size):
+one line per entry, oldest first, scrolled to the newest.
+
+| Column | Content |
+|---|---|
+| time | elapsed `m:ss` since the turn started, secondary, tabular digits |
+| mark | a small Dusk dot for narration, the tool's icon in a 16 pt circle for a call |
+| text | narration in primary text; calls in monospace secondary text, for example `Read sync.rs, merge.rs` |
+
+## Service and MCP icons
+
+Every service and MCP server has an icon from the fixed symbol set (the same set
+as chat glyphs). It is chosen when the server is added: the add-server proposal
+shows the icon the agent proposes, with the alternatives to pick from, and
+Settings > Services lets the user change it later. Tool bubbles, live views and
+history lines for that service use its icon. Built-in tools have fixed icons.
 
 ## Working pill (transcript)
 
-While a turn runs, the transcript ends with the working pill instead of a bare
-dot: a 36 pt capsule with the running gradient flowing behind it at
-`color.workingWash`, the running dot, **Working**, the current Doing line
-(truncated), and a timer.
-
-- The timer counts the time the agent has actively worked on this turn,
-  `m:ss`, tabular digits. It pauses while the turn waits for the user
-  (approval, question) and resumes after.
-- Appears and leaves with `working.appear`.
-- Text on it is in the contrast check at every stop of the gradient.
+The working pill stays in the transcript for when the panel is collapsed or out
+of view: a 36 pt capsule with the running gradient flowing behind it at
+`color.workingWash`, the running dot, **Working**, the current narration
+sentence (truncated), and the active-time timer. The timer counts the time the
+agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
+for the user. Text on it is in the contrast check at every stop of the gradient.
 
 ## Glyphs in shapes
 
-Any glyph that sits inside a shape (state dots, step marks, tool bubbles, round
-or square buttons, tiles) is centered on what it draws, not on its design box,
-and the shape sits on whole device pixels. Glyphs inside state dots and step
+Any glyph inside a shape (state dots, step marks, tool bubbles, round or square
+buttons, tiles) is centered on what it draws, not on its design box, and the
+shape sits on whole device pixels at rest. Glyphs inside state dots and step
 marks are dot glyphs: drawn in the dot's own box, symmetric about its center,
-never a general icon scaled down. The catalog checks every such glyph; native
-apps check it in a snapshot test.
+never a general icon scaled down. The catalog checks every such glyph after each
+animation settles; native apps check it in a snapshot test.
 
 ## Accessibility
 

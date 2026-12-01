@@ -132,7 +132,7 @@ section('states', 'Chat states', 'Motion only while something happens, and every
 // the turn waits for you).
 const workingPill = (doing, seconds) => `<div class="working" data-start="${seconds}"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing">${doing}</span><span class="w-timer">0:${String(seconds).padStart(2, '0')}</span></div>`;
 
-const transcriptBody = () => h`
+const transcriptBody = ({ working = true } = {}) => h`
   <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
   <p>The test waits for a fixed 200 ms before checking the merged log. On the CI runners the merge sometimes takes longer, so the assertion runs too early.</p>
   <h3>What I changed</h3>
@@ -141,7 +141,7 @@ const transcriptBody = () => h`
 #expect(log.entries.count == 3)</pre>
   <table><tr><th>Run</th><th>Before</th><th>After</th></tr><tr><td>Local</td><td>passed</td><td>passed</td></tr><tr><td>CI, 20 runs</td><td>3 failed</td><td>all passed</td></tr></table>
   <p>Nothing is committed yet. See the <a href="#">test file</a> for the full change.</p>
-  ${workingPill('Running the sync test 20 times', 38)}`;
+  ${working ? workingPill('Running the sync test 20 times', 38) : ''}`;
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
 const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span>${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
@@ -233,6 +233,10 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="card needs needs-row"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
       <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Apply</button></div></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('server', { size: 15 })}Proposal: add an MCP server<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <div class="diff"><span class="label">Name</span><span></span><span>Calendar</span><span class="label">Command</span><span></span><span style="font-family:var(--font-mono)">calendar-mcp --read-only</span></div>
+      <div class="icon-pick"><span class="label">Icon in the tool bar</span>${['calendar', 'clock', 'mail', 'globe', 'server', 'doc'].map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="${n}">${icon(n, { size: 15 })}</button>`).join('')}<span class="label">proposed by the agent; pick another</span></div>
+      <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Add server</button></div></div>
     <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
       <p>Prefers short answers with the result first.</p>
       <div class="row" style="gap:8px"><span class="label">From the chat “Plan the week”, 2 days ago</span><span class="grow" style="flex:1"></span><button class="btn plain sm">Forget</button><button class="btn secondary sm">Edit</button></div></div>
@@ -242,8 +246,11 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
   </div>`));
 
-section('activity', 'Activity panel', 'The run plays live (Replay restarts it). From the top: the plan as steps with a progress bar, which the agent always keeps except for one-action tasks; the tool bar, where every tool call lands as a bubble; the live view of what the agent is doing right now (terminal, file, search, diff), which opens slowly and, when the action ends, shrinks into its bubble; and the narration in a fixed scheme (Doing, Found, Next), with the full history of narration and tool calls below. All motion comes from design/motion/choreography.json.', () => h`
-  ${panes(() => panelHtml())}
+section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The panel is docked above the composer, separate from the transcript, and keeps one size for the whole run, so the transcript never moves; everything inside moves with transforms and fades only. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage with the live view of the current action, which shrinks into its bubble when it ends; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
+  ${panes(() => h`<div class="act-frame">
+    <div class="transcript"><div class="scroller"><div class="column">${transcriptBody({ working: false })}</div></div></div>
+    <div class="dock">${panelHtml()}${composer({ running: true, text: '' })}</div>
+  </div>`)}
   <div class="label" style="margin-top:10px">A step that failed:</div>
   ${panes(() => h`<div class="activity">
     <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
@@ -305,6 +312,11 @@ section('settings', 'Settings page layout', 'Settings is its own window (⌘,) w
       <div class="group-title">Motion and text</div>
       <div class="group"><div class="setting"><div class="text">Play animations even with Reduce Motion<div class="hint">Running and needs-you animations stay on.</div></div><span class="switch on"></span></div>
         <div class="setting"><div class="text">Chat text size<div class="hint">View &gt; Make Text Bigger / Smaller (⌘+ / ⌘−)</div></div><span class="label">13 pt</span></div></div>
+      <div class="group-title">Services</div>
+      <div class="group">
+        <div class="setting device-row"><span class="svc-icon">${icon('calendar', { size: 15 })}</span><div class="text">Calendar<div class="hint">MCP server · read only</div></div><button class="btn plain sm">Change icon</button></div>
+        <div class="setting device-row"><span class="svc-icon">${icon('globe', { size: 15 })}</span><div class="text">Web search<div class="hint">Built in</div></div><button class="btn plain sm">Change icon</button></div>
+      </div>
       <div class="group-title">Devices</div>
       <div class="group">
         <div class="setting device-row"><span class="glyph">${icon('laptop', { size: 15 })}${badgeHtml('finished')}</span><div class="text">This Mac<div class="hint">Connected</div></div></div>
@@ -473,11 +485,13 @@ async function renderPixelChecks() {
 const fitSteps = ['compact-usage', 'compact-labels'];
 function fitComposer(c) {
   const row = c.querySelector('.controls-row');
+  c.querySelectorAll('[style*="min-width"]').forEach((el) => { el.style.minWidth = ''; });
   c.classList.remove(...fitSteps);
   for (const step of fitSteps) {
     if (row.scrollWidth <= row.clientWidth) break;
     c.classList.add(step);
   }
+  snapWidths(c);
 }
 const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); scheduleCheck(); });
 function fitComposers(root) {
@@ -507,7 +521,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -550,6 +564,18 @@ const moving = () => document.getAnimations().some((x) => x.playState === 'runni
 const scheduleCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(() => (moving() ? scheduleCheck() : window.checkCentering()), 150); };
 window.addEventListener('resize', scheduleCheck);
 
+// Text-sized controls (chips, pills, text buttons) take whole device pixels:
+// text widths are fractional, and every control after one in a row would
+// otherwise sit between pixels. Native layout rounds the same way.
+function snapWidths(root) {
+  const dpr = window.devicePixelRatio || 1;
+  for (const el of root.querySelectorAll('.chip, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
+    el.style.minWidth = '';
+    const w = el.getBoundingClientRect().width;
+    if (w) el.style.minWidth = `${Math.ceil(w * dpr) / dpr}px`;
+  }
+}
+
 // Wrap bare text in chips, pills and buttons so CSS can center it on the
 // capitals (see .t in catalog.css).
 function wrapLabels(root) {
@@ -566,6 +592,7 @@ function render() {
   document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
   wrapLabels(document.getElementById('sections'));
+  snapWidths(document.getElementById('sections'));
   fitComposers(document.getElementById('sections'));
   centerIcons(document);
   scheduleCheck();

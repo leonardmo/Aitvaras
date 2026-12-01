@@ -252,7 +252,12 @@ async function main() {
         const v = track[field];
         if (v !== undefined && !known.has(`${group}.${v}`)) { console.error(`motion/choreography.json ${name}: unknown ${group}.${v}`); failed = true; }
       }
-      if (track.delay !== undefined && !/^\d+ms$/.test(track.delay) && !known.has(`spring.${track.delay}`)) { console.error(`motion/choreography.json ${name}: delay ${track.delay} is neither ms nor a spring`); failed = true; }
+      // A delay is milliseconds, a spring name (after it settles) or a
+      // fraction of a spring ("0.7 × glide").
+      const d = track.delay;
+      const springName = typeof d === 'string' ? d.split(' × ').at(-1) : '';
+      const delayOk = d === undefined || /^\d+ms$/.test(d) || ((/^[\d.]+ × \w+$/.test(d) || !d.includes(' ')) && known.has(`spring.${springName}`));
+      if (!delayOk) { console.error(`motion/choreography.json ${name}: delay ${d} is not ms, a spring, or a fraction of a spring`); failed = true; }
     }
   }
   const failures = contrastFailures(tokens);

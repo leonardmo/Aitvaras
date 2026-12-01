@@ -124,6 +124,8 @@
   --duration-needs-you-breath: 3000ms;
   --duration-narration-fade: 600ms;
   --duration-working-tick: 1000ms;
+  --duration-live-min-dwell: 1200ms;
+  --duration-icon-only-below: 400ms;
   --count-needs-you-pulses: 3;
   --easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --easing-in-out: cubic-bezier(0.45, 0, 0.55, 1);
@@ -136,6 +138,8 @@
   --spring-smooth-duration: 890ms;
   --spring-calm: linear(0, 0.0164, 0.0577, 0.1148, 0.1809, 0.251, 0.3217, 0.3906, 0.4562, 0.5176, 0.5741, 0.6256, 0.6722, 0.714, 0.7511, 0.7841, 0.8131, 0.8386, 0.8609, 0.8804, 0.8973, 0.9119, 0.9246, 0.9355, 0.9449, 0.953, 0.96, 0.9659, 0.971, 0.9754, 0.9791, 0.9823, 0.985, 0.9873, 0.9892, 0.9909, 0.9923, 0.9935, 0.9945, 0.9954, 0.9961, 0.9967, 0.9972, 0.9977, 0.998, 0.9983, 0.9986, 0.9988, 1);
   --spring-calm-duration: 1620ms;
+  --spring-glide: linear(0, 0.0164, 0.0579, 0.1151, 0.1813, 0.2515, 0.3223, 0.3913, 0.457, 0.5184, 0.5749, 0.6265, 0.673, 0.7147, 0.7519, 0.7848, 0.8138, 0.8392, 0.8615, 0.8809, 0.8977, 0.9123, 0.925, 0.9359, 0.9453, 0.9533, 0.9602, 0.9662, 0.9712, 0.9756, 0.9793, 0.9824, 0.9851, 0.9874, 0.9893, 0.991, 0.9924, 0.9936, 0.9946, 0.9954, 0.9961, 0.9967, 0.9973, 0.9977, 0.9981, 0.9984, 0.9986, 0.9988, 1);
+  --spring-glide-duration: 1180ms;
   --material-sidebar-blur: 30px;
   --material-glass-blur: 22px;
   --material-saturation-sidebar: 1.6;
@@ -176,6 +180,7 @@
   --color-state-stopped: #8E8E93;
   --color-state-needs-you-card: rgba(255, 196, 77, 0.13);
   --color-state-needs-you-card-end: rgba(245, 166, 61, 0.06);
+  --color-state-finished-tint: rgba(23, 153, 79, 0.07);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #D1242A;
@@ -219,6 +224,7 @@
   --color-state-stopped: #8E8E93;
   --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
   --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
+  --color-state-finished-tint: rgba(61, 214, 140, 0.08);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #FF6B6F;
@@ -263,6 +269,7 @@
     --color-state-stopped: #8E8E93;
     --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
     --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
+    --color-state-finished-tint: rgba(61, 214, 140, 0.08);
     --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
     --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
     --color-accent-destructive: #FF6B6F;

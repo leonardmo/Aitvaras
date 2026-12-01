@@ -29,6 +29,14 @@
     "workingTick": {
       "$value": "1000ms",
       "$description": "The working timer counts whole seconds."
+    },
+    "liveMinDwell": {
+      "$value": "1200ms",
+      "$description": "A live view stays at least this long; tool calls that arrive meanwhile are batched."
+    },
+    "iconOnlyBelow": {
+      "$value": "400ms",
+      "$description": "A tool call shorter than this with nothing worth showing skips the live view and only lands its icon."
     }
   },
   "count": {
@@ -94,6 +102,13 @@
         "dampingFraction": 1
       },
       "$description": "Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow."
+    },
+    "glide": {
+      "$value": {
+        "response": 0.8,
+        "dampingFraction": 1
+      },
+      "$description": "A live view shrinking into its tool bubble: a touch quicker than calm."
     }
   }
 }

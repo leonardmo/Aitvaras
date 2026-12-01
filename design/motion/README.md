@@ -39,7 +39,8 @@ the generator and the catalog.
 | `quick` | 0.35 s / 0.86 | 0.5 s | small things appearing |
 | `pop` | 0.45 s / 0.62 | 0.74 s | a tool icon landing, with a little bounce |
 | `smooth` | 0.6 s / 1.0 | 0.89 s | layout you follow with your eyes: composer resize, history opening |
-| `calm` | 1.1 s / 1.0 | 1.62 s | big elements entering or leaving: the live view opening, closing, moving into the tool bar |
+| `glide` | 0.8 s / 1.0 | 1.18 s | a live view shrinking into its tool bubble |
+| `calm` | 1.1 s / 1.0 | 1.62 s | big elements entering: the live view opening |
 
 The activity panel is slow on purpose: the user should be able to follow what
 moves where.
@@ -56,8 +57,34 @@ moves where.
 | `cornerRadius` | `"full"` = capsule or circle | `.clipShape` animatable radius | `RoundedCornerShape` | `border-radius` |
 | `fill`, `highlight` | color changes | color animation | `animateColorAsState` | color transition |
 
-A `delay` is either milliseconds or a spring name, meaning "after that spring
-settles".
+A `delay` is milliseconds, a spring name ("after that spring settles"), or a
+fraction of a spring ("0.7 × glide", 70% into it). An optional `note` explains a
+track in words.
+
+## Frame rate
+
+Every animation runs at the display's full refresh rate (120 Hz on ProMotion),
+also while text streams in. That holds only if the main thread isn't on the
+critical path, so:
+
+- **Move with transform and opacity only** (translate, scale, alpha). Those run
+  on the compositor (Core Animation's render server, Android's RenderThread, the
+  browser's compositor) and keep their pace when layout or text is busy.
+- **Don't animate layout while content streams.** A region whose content grows
+  (terminal output, narration, a reply) gets a fixed size, and new content slides
+  in by transform. The activity panel keeps one size per run for this reason.
+- **Keep the transcript out of it.** Elements that animate a lot (the activity
+  panel) live in their own layer above the transcript, so the long text of a
+  chat is never re-laid out by them.
+- **Isolate what can't be composited.** If a non-compositable property must
+  animate (a corner radius), it goes on an inner layer, so the movement itself
+  stays on the compositor.
+- In SwiftUI, animated views avoid layout-dependent modifiers on large text and
+  use `geometryGroup()` / `drawingGroup()` where it helps; on Android,
+  `graphicsLayer` transforms instead of size or offset modifiers.
+
+The catalog follows the same rules; the only main-thread animation in the
+activity panel is the bubble ghost's corner radius, on its own inner layer.
 
 ## Reduce Motion
 
