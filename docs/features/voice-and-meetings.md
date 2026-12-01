@@ -37,11 +37,14 @@ Decisions: D5, D15, D25.
     project context can answer, and hands them to the chat's model. Short
     answers appear while the meeting runs.
   - **The user can ask too,** referring to anything said earlier.
-  - **One chat per meeting** keeps both together.
+  - **One chat per meeting** keeps both together. It lives in a project,
+    because answering may need commands in its folders.
 - **Summary afterwards:**
   - decisions, action items, open questions and notes per topic;
   - action items become task suggestions under normal policy;
-  - useful findings can be saved to the project's knowledge.
+  - useful findings can be saved to the project's knowledge;
+  - the finished meeting is handed to the Aitvaras chat, which can propose
+    follow-up work in other projects ([dispatcher.md](dispatcher.md)).
 - **Consent.** In many places, recording people without their consent is
   illegal. The summary records whether participants knew, and the docs and UI
   say: announce it or don't use it.
@@ -50,5 +53,6 @@ Decisions: D5, D15, D25.
 
 ## Minimal overlay
 
-A small floating panel for quick voice or text interaction and status. The
+A small floating panel for quick voice or text interaction and status. Its
+shortcut opens a quick input to the Aitvaras chat ([dispatcher.md](dispatcher.md)). The
 companion character is a later idea ([../IDEAS.md](../IDEAS.md)).
