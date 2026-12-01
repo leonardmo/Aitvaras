@@ -172,6 +172,7 @@ const sidebar = () => h`
       <button class="btn plain" title="Memory">${icon('memory')}</button>
       <button class="btn plain" title="Activity">${icon('activity')}</button>
       <span class="grow"></span>
+      <button class="btn plain appearance-toggle" title="Switch appearance (⇧⌘L)"><span class="show-light">${icon('moon')}</span><span class="show-dark">${icon('sun')}</span></button>
       <button class="btn plain" title="New project">${icon('folderPlus')}</button>
       <button class="btn plain" title="Settings (⌘,)">${icon('settings')}</button></div>
   </div>`;
@@ -186,7 +187,7 @@ const appWindow = () => h`
     </div>
   </div>`;
 
-section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
+section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). The sun/moon button in the bottom row switches light and dark in one click (also ⇧⌘L); try it here. Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
   <div class="row" style="margin-bottom:10px"><span class="label">Backdrop</span><div class="presets" id="backdrops">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`)}</div></div>
   ${panes(() => appWindow(), { single: true })}`);
 
@@ -323,6 +324,8 @@ section('settings', 'Settings page layout', 'Settings is its own window (⌘,) w
       <div class="group-title">Sidebar backdrop</div>
       <div class="group"><div class="setting"><div class="text">Gradient<div class="hint">Shows through the translucent sidebar.</div></div><div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b, i) => `<span class="p ${i === 0 ? 'on' : ''}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></span>`)}</div></div>
         <div class="setting"><div class="text">Custom colors</div><button class="btn secondary sm">Choose…</button></div></div>
+      <div class="group-title">Appearance</div>
+      <div class="group"><div class="setting"><div class="text">Light or dark<div class="hint">Switch any time with the sun/moon button in the sidebar or ⇧⌘L (View &gt; Switch Appearance). Match system goes back to automatic.</div></div><div class="seg"><button aria-pressed="false">Match system</button><button aria-pressed="true">Light</button><button aria-pressed="false">Dark</button></div></div></div>
       <div class="group-title">Motion and text</div>
       <div class="group"><div class="setting"><div class="text">Play animations even with Reduce Motion<div class="hint">Running and needs-you animations stay on.</div></div><span class="switch on"></span></div>
         <div class="setting"><div class="text">Chat text size<div class="hint">View &gt; Make Text Bigger / Smaller (⌘+ / ⌘−)</div></div><span class="label">13 pt</span></div></div>
@@ -529,7 +532,7 @@ function checkCentering(root) {
   const bad = [];
   const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill';
   for (const box of root.querySelectorAll(containers)) {
-    const svg = box.querySelector(':scope > svg');
+    const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
     const r = svg.getBoundingClientRect();
     const b = svg.getBBox();
@@ -632,6 +635,17 @@ function bind() {
     if (e.target.id === 'reset') { state.edits.clear(); applyLive(); renderControls(); }
   });
   // Chat text size: Cmd +/- /0 like View > Make Text Bigger / Smaller / Actual Size.
+  // Appearance switch: one button and ⇧⌘L flip between light and dark. On
+  // this page it flips the catalog itself (both panes view becomes the
+  // opposite single appearance of the page's current one).
+  const flipAppearance = () => {
+    const now = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    document.querySelector(`#appearance [data-v="${now === 'dark' ? 'light' : 'dark'}"]`).click();
+  };
+  document.addEventListener('click', (e) => { if (e.target.closest('.appearance-toggle')) flipAppearance(); });
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); flipAppearance(); }
+  });
   document.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey)) return;
     const def = parseFloat(state.byKey.get('chat.size').light);

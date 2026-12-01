@@ -448,3 +448,10 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* In a plan card the steps are the content being approved: full contrast. */
 .card .steps .pending { color: var(--color-text-primary); }
+
+/* The appearance button shows where it switches to: a moon in light, a sun
+   in dark. */
+.appearance-toggle .show-dark { display: none; }
+[data-theme="dark"] .appearance-toggle .show-light { display: none; }
+[data-theme="dark"] .appearance-toggle .show-dark { display: contents; }
+.appearance-toggle > span { display: contents; }
