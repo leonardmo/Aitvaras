@@ -81,6 +81,11 @@ function pairs(get, mode) {
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on card with state.${end}`, get(`color.text.${fg}`), layers, TEXT]);
     list.push([`text.primary on fill.secondary on card with state.${end}`, get('color.text.primary'), [...layers, get('color.fill.secondary')], TEXT]);
   }
+  // The working pill: the running gradient at workingWash over the content,
+  // checked at every stop of the loop.
+  for (const [i, stop] of get('gradient.runningLoop').entries()) {
+    for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on working pill, stop ${i}`, get(`color.text.${fg}`), [content, withAlpha(stop.color, get('color.workingWash'))], TEXT]);
+  }
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {

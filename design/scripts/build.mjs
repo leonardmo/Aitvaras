@@ -13,6 +13,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import StyleDictionary from 'style-dictionary';
 import { contrastFailures, parseColor } from './contrast.mjs';
+import { cssLinear, settle } from './spring.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shared = ['palette', 'size', 'type', 'motion', 'material'].map((n) => `tokens/${n}.tokens.json`);
@@ -64,12 +65,16 @@ const cssValue = (t, v) => {
     case 'fontFamily': return v.map((f) => (/[\s]/.test(f) ? `"${f}"` : f)).join(', ');
     case 'cubicBezier': return `cubic-bezier(${v.join(', ')})`;
     case 'shadow': return `${v.offsetX} ${v.offsetY} ${v.blur} ${v.spread} ${v.color}`;
+    case 'spring': return cssLinear(v);
     default: return String(v);
   }
 };
 
 function css(tokens) {
-  const block = (sel, list, mode) => `${sel} {\n${list.map((t) => `  --${t.name}: ${cssValue(t, t[mode])};`).join('\n')}\n}\n`;
+  // A spring becomes two variables: the easing curve and how long it runs.
+  const line = (t, mode) => `  --${t.name}: ${cssValue(t, t[mode])};`
+    + (t.type === 'spring' ? `\n  --${t.name}-duration: ${Math.round(settle(t[mode]) * 1000)}ms;` : '');
+  const block = (sel, list, mode) => `${sel} {\n${list.map((t) => line(t, mode)).join('\n')}\n}\n`;
   const modal = tokens.filter((t) => t.modal);
   return `/* ${header} */\n/* Gradients are stop lists: use linear-gradient(<angle>, var(--gradient-dusk)). */\n\n`
     + block(':root, [data-theme="light"]', tokens, 'light') + '\n'
@@ -111,6 +116,7 @@ function swiftMember(t, name) {
       const v = t.light;
       return `${doc}public static let ${name} = AitvarasTokens.ShadowStyle(color: SwiftUI.Color${swiftColor(v.color, v.color)}, x: ${num(px(v.offsetX))}, y: ${num(px(v.offsetY))}, radius: ${num(px(v.blur) / 2)})`;
     }
+    case 'spring': return `${doc}public static let ${name} = SwiftUI.Animation.spring(response: ${num(t.light.response)}, dampingFraction: ${num(t.light.dampingFraction)})`;
     case 'fontFamily': return null; // Apple platforms use the system fonts.
     default: throw new Error(`no Swift mapping for type ${t.type} (${t.key})`);
   }
@@ -234,6 +240,19 @@ async function main() {
     if (JSON.stringify(JSON.parse(text), null, 2) + '\n' !== text) {
       console.error(`design/${file} is not in canonical form (2-space JSON, no integer-like keys).`);
       failed = true;
+    }
+  }
+  // Choreography may only name springs, durations and easings that exist.
+  const choreo = JSON.parse(await readFile(join(root, 'motion/choreography.json'), 'utf8'));
+  const known = new Set(tokens.map((t) => t.key));
+  for (const [name, c] of Object.entries(choreo)) {
+    if (name.startsWith('$')) continue;
+    for (const track of c.tracks) {
+      for (const [field, group] of [['spring', 'spring'], ['duration', 'duration'], ['easing', 'easing']]) {
+        const v = track[field];
+        if (v !== undefined && !known.has(`${group}.${v}`)) { console.error(`motion/choreography.json ${name}: unknown ${group}.${v}`); failed = true; }
+      }
+      if (track.delay !== undefined && !/^\d+ms$/.test(track.delay) && !known.has(`spring.${track.delay}`)) { console.error(`motion/choreography.json ${name}: delay ${track.delay} is neither ms nor a spring`); failed = true; }
     }
   }
   const failures = contrastFailures(tokens);

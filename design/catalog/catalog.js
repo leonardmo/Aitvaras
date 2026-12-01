@@ -2,6 +2,9 @@
 // generated tokens, with live token controls that save back to design/tokens
 // through scripts/catalog-server.mjs. Sample content is fictional.
 import { icon, dotGlyph } from './icons.js';
+import { useTokens, animate, animateHeight } from './motion.js';
+import { panelHtml, play, toggleHistory } from './activity.js';
+import { cssLinear, settle } from '../scripts/spring.mjs';
 
 const state = {
   appearance: 'both',
@@ -124,6 +127,11 @@ section('states', 'Chat states', 'Motion only while something happens, and every
     <div class="row" style="gap:10px;flex-wrap:nowrap;margin-top:6px"><div style="flex:1;min-width:0"><div class="chat-row needs-row entry-loop">${glyph('doc', 'needs')}<span class="title">Entry flashes, on repeat</span></div></div><span class="label" style="width:84px">First seconds</span></div>
   </div></div></div>`)}`);
 
+// The working pill: the running gradient flows behind it, and the timer
+// counts the time the agent has been working on this turn (it pauses while
+// the turn waits for you).
+const workingPill = (doing, seconds) => `<div class="working" data-start="${seconds}"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing">${doing}</span><span class="w-timer">0:${String(seconds).padStart(2, '0')}</span></div>`;
+
 const transcriptBody = () => h`
   <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
   <p>The test waits for a fixed 200 ms before checking the merged log. On the CI runners the merge sometimes takes longer, so the assertion runs too early.</p>
@@ -133,7 +141,7 @@ const transcriptBody = () => h`
 #expect(log.entries.count == 3)</pre>
   <table><tr><th>Run</th><th>Before</th><th>After</th></tr><tr><td>Local</td><td>passed</td><td>passed</td></tr><tr><td>CI, 20 runs</td><td>3 failed</td><td>all passed</td></tr></table>
   <p>Nothing is committed yet. See the <a href="#">test file</a> for the full change.</p>
-  <div class="thinking"><span class="dot spin-dot"></span>Thinking</div>`;
+  ${workingPill('Running the sync test 20 times', 38)}`;
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
 const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span>${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
@@ -200,6 +208,8 @@ section('transcript', 'Message and prose column', 'One centered column for prose
 
 section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
   <div class="stack">
+    <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
+    <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
     <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
     <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
     ${[{}, { text: 'Summarize the open review comments', focused: true, access: 'ask', five: 22, week: 58 }, { running: true, text: '', five: 91, week: 40 }, { narrow: true, text: 'Short window' }].map((o) => h`
@@ -232,21 +242,12 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
   </div>`));
 
-section('activity', 'Activity panel', 'Step list from the agent’s plan, an inline terminal with streamed output, and the files touched. Every step mark has one size (12 pt); a line joins them, green where done.', () => panes(() => h`
-  <div class="activity">
-    <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span>Activity<span class="meta">4 steps · 38 s</span></div>
-    <ul class="steps">
-      <li class="done"><span class="mark">${dotGlyph('check')}</span>Read the failing test</li>
-      <li class="done"><span class="mark">${dotGlyph('check')}</span>Replace the fixed wait</li>
-      <li class="active"><span class="mark spin-dot"></span>Run the test 20 times</li>
-      <li class="pending"><span class="mark"></span>Summarize</li>
-    </ul>
-    <div class="terminal"><div class="cmd"><span class="prompt">$</span> cargo test sync -- --test-threads 1</div><div class="dim">running 20 tests</div><div>test merge_waits_for_event ... <span class="ok">ok</span></div><div>test merge_times_out_cleanly ... <span class="ok">ok</span></div><div class="dim">…</div></div>
-    <div class="files"><span class="chip"><span class="add">M</span>sync_test.rs</span><span class="chip"><span class="add">M</span>ci.yml</span></div>
-  </div>
-  <div class="activity" style="margin-top:12px">
+section('activity', 'Activity panel', 'The run plays live (Replay restarts it). From the top: the plan as steps with a progress bar, which the agent always keeps except for one-action tasks; the tool bar, where every tool call lands as a bubble; the live view of what the agent is doing right now (terminal, file, search, diff), which opens slowly and, when the action ends, shrinks into its bubble; and the narration in a fixed scheme (Doing, Found, Next), with the full history of narration and tool calls below. All motion comes from design/motion/choreography.json.', () => h`
+  ${panes(() => panelHtml())}
+  <div class="label" style="margin-top:10px">A step that failed:</div>
+  ${panes(() => h`<div class="activity">
     <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
-  </div>`));
+  </div>`)}`);
 
 section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
   <div class="row" style="align-items:stretch">
@@ -255,65 +256,40 @@ section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence an
   </div>`));
 
 const dragon = (variant, px, { mirror = false, fill = '' } = {}) => `<span class="dmask ${fill}" style="--src:url(assets/dragon/${variant}${mirror ? '-mirrored' : ''}.svg);width:${px}px;height:${px}px" title="${variant}${mirror ? ', mirrored' : ''} at ${px} pt"></span>`;
-// Retina sizes in pt: small up to 32 pt; tiny is for 1x displays only.
-const pickVariant = (px) => (px <= 32 ? 'small' : 'mark');
 
-section('brand', 'Dragon mark and app icon (drafts)', 'The current dragon stays the master. These are drafts next to it, nothing is replaced yet. The master sits about 2% right of center, so every variant is re-centered on a square canvas. Below 32 pt thin strands turn into grey smudges, so two size variants thicken the outline, drop the nostril and open the eye: small for 14 to 32 pt on Retina (menu bar, sidebar, tabs), tiny only for 16 to 18 px on 1x displays. Each comes mirrored (facing left) as well. The pixel check at the end shows how each one actually rasterizes.', () => panes(() => {
-  const sizes = [64, 32, 24, 18, 16, 14];
-  const row = (label, variant, opts = {}) => h`<span class="label">${label}</span>${sizes.map((px) => `<div class="cell ${opts.sidebar ? 'on-sidebar' : ''}">${dragon(variant === 'auto' ? pickVariant(px) : variant, px, opts)}</div>`)}`;
+// Retina sizes in pt: the master from 32 pt up, the head cut below, and the
+// thicker head cut from 20 pt down.
+const pickVariant = (px) => (px >= 40 ? 'mark' : px > 20 ? 'headCut' : 'headCutSmall');
+
+section('brand', 'Dragon mark (drafts for small sizes)', 'The master stays as it is from 32 pt up; it reads best there. Below that its strands turn into noise, so the small sizes keep only the head: the master cut to a circle around the head (head cut), and for 20 pt and below the same with a thicker outline and a larger eye. These are cut from the master, not redrawn; a crisp 16 pt mark still needs hand work on the vector. The pixel check shows how each one really rasterizes.', () => panes(() => {
+  const sizes = [64, 32, 24, 20, 16];
+  const row = (label, variant, opts = {}) => h`<span class="label">${label}</span>${sizes.map((px) => `<div class="cell">${dragon(variant === 'auto' ? pickVariant(px) : variant, px, opts)}</div>`)}`;
   return h`<div class="stack">
-    <div class="ladder"><span></span>${sizes.map((px) => `<span class="label" style="text-align:center">${px} pt</span>`)}
+    <div class="ladder" style="grid-template-columns:140px repeat(5, 72px)"><span></span>${sizes.map((px) => `<span class="label" style="text-align:center">${px} pt</span>`)}
       ${row('Master', 'mark')}
-      ${row('Small variant', 'small')}
-      ${row('Tiny variant', 'tiny')}
+      ${row('Head cut', 'headCut')}
+      ${row('Head cut, small', 'headCutSmall')}
       ${row('By size (proposal)', 'auto')}
-      ${row('Mirrored, by size', 'auto', { mirror: true })}
-      ${row('Ember, by size', 'auto', { fill: 'ember' })}
-      ${row('Ember, mirrored', 'auto', { fill: 'ember', mirror: true })}
-      ${row('Head, 1.3×', 'head')}
-      ${row('Head, 1.6×', 'headClose')}
-      ${row('Head 1.3×, ember', 'head', { fill: 'ember' })}
-      ${row('Head 1.6×, mirrored', 'headClose', { mirror: true })}
+      ${row('By size, ember', 'auto', { fill: 'ember' })}
+      ${row('By size, mirrored', 'auto', { mirror: true })}
     </div>
     <div class="row" style="gap:18px;margin-top:6px">
-      <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true })}<span>Menu bar idle (template)</span></div>
-      <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true, fill: 'running' })}<span>Menu bar running</span></div>
-      <div class="row" style="gap:8px">${dragon('small', 24, { mirror: true, fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
-      <div class="row" style="gap:8px">${dragon('head', 16, { mirror: true })}${dragon('head', 16, { mirror: true, fill: 'running' })}<span>Menu bar, head crop</span></div>
+      <div class="row" style="gap:8px">${dragon('headCutSmall', 16)}<span>Menu bar idle (template)</span></div>
+      <div class="row" style="gap:8px">${dragon('headCutSmall', 16, { fill: 'running' })}<span>Menu bar running</span></div>
+      <div class="row" style="gap:8px">${dragon('headCut', 24, { fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
     </div>
-    <div class="label" style="margin-top:6px">Pixel check: each variant rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
+    <div class="label" style="margin-top:6px">Pixel check: each one rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
     <div class="pxcheck row" style="align-items:flex-end"></div>
   </div>`;
 }));
 
-section('appicon', 'App icon (drafts)', 'The dragon in a gradient on a plain background, on the standard macOS icon grid (824 of 1024 with continuous corners). Sizes up to 64 pt use the small variant. Pick a background and a direction.', () => panes(() => {
-  const options = [
-    ['Ember on night', 'ember', 'var(--palette-brand-night)'],
-    ['Ember on paper', 'ember', 'var(--palette-brand-paper)'],
-    ['Running on night', 'running', 'var(--palette-brand-night)'],
-    ['Dusk on paper', 'dusk', 'var(--palette-brand-paper)'],
-  ];
-  const tile = (px, fill, bg, mirror) => `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg}">${dragon(px <= 64 ? 'small' : 'mark', Math.round(px * 0.805 * 0.76), { fill, mirror })}</div></div>`;
-  // Head crops fill the whole tile and let the mane run off its edges.
-  // The face keeps a margin on its side (10% of the tile); the mane runs off
-  // the far edges.
-  const headTile = (px, fill, bg, mirror, v) => {
+section('appicon', 'App icon', 'Chosen: the head zoomed 1.3×, ember gradient on night, facing right, on the macOS icon grid (824 of 1024, continuous corners). The face keeps a margin; the mane runs off the tile.', () => panes(() => {
+  const tile = (px) => {
     const sq = Math.round(px * 0.805);
     const shift = Math.round(sq * 0.1);
-    return `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg};overflow:hidden;place-items:center ${mirror ? 'end' : 'start'}"><span style="display:block;margin-${mirror ? 'right' : 'left'}:-${shift}px">${dragon(v, sq, { fill, mirror })}</span></div></div>`;
+    return `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="width:${sq}px;height:${sq}px;background:var(--palette-brand-night);overflow:hidden;place-items:center start"><span style="display:block;margin-left:-${shift}px">${dragon('head', sq, { fill: 'ember' })}</span></div></div>`;
   };
-  const heads = [['Head 1.3×, ember on night, facing right: chosen', 'ember', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, ember on night', 'ember', 'var(--palette-brand-night)', 'headClose'],
-    ['Head 1.3×, running on night', 'running', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, dusk on paper', 'dusk', 'var(--palette-brand-paper)', 'headClose']];
-  return h`<div class="label" style="margin-bottom:8px">Zoomed on the head: reads better at 32 and 16 pt. Chosen: head 1.3×, ember on night, facing right (top left). The others stay for reference until the icon is produced.</div>
-  <div class="appicons" style="margin-bottom:26px">${heads.map(([label, fill, bg, v]) => h`
-    <div class="appicon-set"><div class="sizes">${headTile(128, fill, bg, false, v)}${headTile(64, fill, bg, false, v)}${headTile(32, fill, bg, false, v)}${headTile(16, fill, bg, false, v)}</div>
-      <div class="sizes">${headTile(128, fill, bg, true, v)}${headTile(64, fill, bg, true, v)}${headTile(32, fill, bg, true, v)}${headTile(16, fill, bg, true, v)}</div>
-      <span class="label">${label}</span></div>`)}</div>
-  <div class="label" style="margin-bottom:8px">Whole dragon, for comparison.</div>
-  <div class="appicons">${options.map(([label, fill, bg]) => h`
-    <div class="appicon-set"><div class="sizes">${tile(128, fill, bg, false)}${tile(64, fill, bg, false)}${tile(32, fill, bg, false)}${tile(16, fill, bg, false)}</div>
-      <div class="sizes">${tile(128, fill, bg, true)}${tile(64, fill, bg, true)}${tile(32, fill, bg, true)}${tile(16, fill, bg, true)}</div>
-      <span class="label">${label} · top: facing right, bottom: mirrored</span></div>`)}</div>`;
+  return h`<div class="appicons"><div class="appicon-set"><div class="sizes">${tile(256)}${tile(128)}${tile(64)}${tile(32)}${tile(16)}</div><span class="label">256, 128, 64, 32 and 16 pt</span></div></div>`;
 }));
 
 section('settings', 'Settings page layout', 'Settings is its own window (⌘,) with the same translucent sidebar over the same backdrop as the main window. Every setting has one home and menus stay flat. Device and service rows use the regular dot size.', () => panes(() => h`
@@ -364,11 +340,12 @@ function cssValue(t, v) {
     case 'fontFamily': return v.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(', ');
     case 'cubicBezier': return `cubic-bezier(${v.join(', ')})`;
     case 'shadow': return `${v.offsetX} ${v.offsetY} ${v.blur} ${v.spread} ${v.color}`;
+    case 'spring': return cssLinear(v);
     default: return String(v);
   }
 }
 function applyLive() {
-  const decl = (mode, onlyModal) => state.tokens.filter((t) => !onlyModal || t.modal).map((t) => `--${t.name}: ${cssValue(t, resolve(sourceOf(t, mode), mode))};`).join('');
+  const decl = (mode, onlyModal) => state.tokens.filter((t) => !onlyModal || t.modal).map((t) => `--${t.name}: ${cssValue(t, resolve(sourceOf(t, mode), mode))};${t.type === 'spring' ? `--${t.name}-duration: ${Math.round(settle(resolve(sourceOf(t, mode), mode)) * 1000)}ms;` : ''}`).join('');
   const chat = state.chatSize ? `.column, .composer { --chat-size: ${state.chatSize}px; }` : '';
   document.getElementById('live-tokens').textContent = state.edits.size
     ? `:root, [data-theme="light"] {${decl('light', false)}} [data-theme="dark"] {${decl('dark', true)}} ${chat}` : chat;
@@ -390,7 +367,7 @@ function renderControls() {
   const el = document.getElementById('controls');
   const groups = new Map();
   for (const t of state.tokens) {
-    if (t.type === 'fontFamily' || t.type === 'fontWeight' || t.type === 'cubicBezier' || t.type === 'shadow') continue;
+    if (t.type === 'fontFamily' || t.type === 'fontWeight' || t.type === 'cubicBezier' || t.type === 'shadow' || t.type === 'spring') continue;
     if (!groups.has(groupOf(t))) groups.set(groupOf(t), []);
     groups.get(groupOf(t)).push(t);
   }
@@ -474,7 +451,7 @@ const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload 
 async function renderPixelChecks() {
   for (const box of document.querySelectorAll('.pxcheck')) {
     const color = getComputedStyle(box).color;
-    for (const [v, px] of [['mark', 32], ['small', 32], ['head', 32], ['headClose', 32], ['mark', 16], ['small', 16], ['head', 16], ['headClose', 16]]) {
+    for (const [v, px] of [['mark', 32], ['headCut', 32], ['headCutSmall', 32], ['mark', 16], ['headCut', 16], ['headCutSmall', 16]]) {
       const svg = await (await fetch(`assets/dragon/${v}.svg`)).text();
       const img = await loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll('currentColor', color))}`);
       const c = document.createElement('canvas'); c.width = px; c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px);
@@ -567,7 +544,10 @@ function checkCentering(root) {
 }
 window.checkCentering = () => checkCentering(document.getElementById('sections'));
 let checkTimer;
-const scheduleCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(window.checkCentering, 150); };
+// Layout is checked at rest: springs pass through fractional sizes while
+// they move, so wait until no finite animation is running.
+const moving = () => document.getAnimations().some((x) => x.playState === 'running' && x.effect?.getComputedTiming().iterations !== Infinity);
+const scheduleCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(() => (moving() ? scheduleCheck() : window.checkCentering()), 150); };
 window.addEventListener('resize', scheduleCheck);
 
 // Wrap bare text in chips, pills and buttons so CSS can center it on the
@@ -589,6 +569,7 @@ function render() {
   fitComposers(document.getElementById('sections'));
   centerIcons(document);
   scheduleCheck();
+  document.querySelectorAll('.live-panel').forEach((p) => play(p));
   renderPixelChecks();
 }
 
@@ -627,6 +608,21 @@ function bind() {
       for (const row of document.querySelectorAll('.needs-row')) { row.classList.remove('needs-row'); void row.offsetWidth; row.classList.add('needs-row'); }
     }
   });
+  document.getElementById('sections').addEventListener('click', (e) => {
+    const replay = e.target.closest('.replay');
+    if (replay) play(replay.closest('.live-panel'));
+    const hist = e.target.closest('.history-toggle');
+    if (hist) toggleHistory(hist);
+    if (e.target.closest('#composer-grow')) growComposer(e.target.closest('#composer-grow'));
+  });
+  // Working timers tick once a second.
+  const t0 = performance.now();
+  setInterval(() => {
+    for (const el of document.querySelectorAll('.working')) {
+      const s = Number(el.dataset.start) + Math.floor((performance.now() - t0) / 1000);
+      el.querySelector('.w-timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+  }, 1000);
   const controls = document.getElementById('controls');
   controls.addEventListener('input', onControlInput);
   controls.addEventListener('click', (e) => {
@@ -663,8 +659,22 @@ function bind() {
   });
 }
 
+const longDraft = 'Also check the other timing tests in the sync module. Several of them still sleep for a fixed time before asserting, which is the same pattern that made this one flaky.<br><br>For each one: switch it to wait for the event it actually depends on, add a timeout with a clear failure message, and run it 20 times on CI before you call it done.';
+async function growComposer(button) {
+  const editor = document.querySelector('#composer-anim .editor');
+  const expand = button.textContent.trim() === 'Expand';
+  const from = editor.getBoundingClientRect().height;
+  editor.innerHTML = expand ? longDraft : 'Also check the other timing tests';
+  editor.style.height = '';
+  const to = editor.getBoundingClientRect().height;
+  button.querySelector('.t') ? (button.querySelector('.t').textContent = expand ? 'Collapse' : 'Expand') : (button.textContent = expand ? 'Collapse' : 'Expand');
+  await animate(editor, [{ height: `${from}px` }, { height: `${to}px` }], { spring: 'smooth' });
+  editor.getAnimations().forEach((a) => a.cancel());
+}
+
 async function main() {
   await loadTokens();
+  useTokens((k) => state.byKey.get(k)?.light);
   try { state.writable = (await (await fetch('/api/status')).json()).writable; } catch { state.writable = false; }
   bind();
   render();

@@ -262,6 +262,10 @@ public enum AitvarasTokens {
         public static let needsYouPulse: TimeInterval = 0.5
         /// Slow breathing sweep after the pulses, until the chat is opened.
         public static let needsYouBreath: TimeInterval = 3
+        /// A narration line fading in.
+        public static let narrationFade: TimeInterval = 0.6
+        /// The working timer counts whole seconds.
+        public static let workingTick: TimeInterval = 1
     }
     public enum Count {
         public static let needsYouPulses: Double = 3
@@ -270,6 +274,16 @@ public enum AitvarasTokens {
         public static let standard = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0, y: 1))
         public static let inOut = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.45, y: 0), endControlPoint: UnitPoint(x: 0.55, y: 1))
         public static let out = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0, y: 0), endControlPoint: UnitPoint(x: 0.2, y: 1))
+    }
+    public enum Spring {
+        /// Small things appearing: a tool icon landing, a chip, a badge.
+        public static let quick = SwiftUI.Animation.spring(response: 0.35, dampingFraction: 0.86)
+        /// A satisfying arrival with a little bounce: a new tool icon in the tool bar.
+        public static let pop = SwiftUI.Animation.spring(response: 0.45, dampingFraction: 0.62)
+        /// Layout changes you follow with your eyes: composer resize, cards expanding, history opening.
+        public static let smooth = SwiftUI.Animation.spring(response: 0.6, dampingFraction: 1)
+        /// Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow.
+        public static let calm = SwiftUI.Animation.spring(response: 1.1, dampingFraction: 1)
     }
     public enum Material {
         public enum Sidebar {
@@ -289,6 +303,8 @@ public enum AitvarasTokens {
         public static let popover = AitvarasTokens.ShadowStyle(color: SwiftUI.Color.token(0, 0, 0, 0.18), x: 0, y: 10, radius: 18)
     }
     public enum Color {
+        /// Opacity of the flowing running gradient behind the working pill in the transcript.
+        public static let workingWash = AitvarasTokens.Appearance<Double>(light: 0.2, dark: 0.3)
         /// Opacity of the backdrop gradient under the sidebar.
         public static let backdropOpacity = AitvarasTokens.Appearance<Double>(light: 0.55, dark: 0.42)
         public enum Surface {

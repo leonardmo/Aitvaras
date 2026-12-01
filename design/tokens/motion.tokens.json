@@ -21,6 +21,14 @@
     "needsYouBreath": {
       "$value": "3000ms",
       "$description": "Slow breathing sweep after the pulses, until the chat is opened."
+    },
+    "narrationFade": {
+      "$value": "600ms",
+      "$description": "A narration line fading in."
+    },
+    "workingTick": {
+      "$value": "1000ms",
+      "$description": "The working timer counts whole seconds."
     }
   },
   "count": {
@@ -54,6 +62,38 @@
         0.2,
         1
       ]
+    }
+  },
+  "spring": {
+    "$type": "spring",
+    "$description": "Springs drive every movement (size, position, appearing). Durations and cubic easings stay for color and opacity only.",
+    "quick": {
+      "$value": {
+        "response": 0.35,
+        "dampingFraction": 0.86
+      },
+      "$description": "Small things appearing: a tool icon landing, a chip, a badge."
+    },
+    "pop": {
+      "$value": {
+        "response": 0.45,
+        "dampingFraction": 0.62
+      },
+      "$description": "A satisfying arrival with a little bounce: a new tool icon in the tool bar."
+    },
+    "smooth": {
+      "$value": {
+        "response": 0.6,
+        "dampingFraction": 1
+      },
+      "$description": "Layout changes you follow with your eyes: composer resize, cards expanding, history opening."
+    },
+    "calm": {
+      "$value": {
+        "response": 1.1,
+        "dampingFraction": 1
+      },
+      "$description": "Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow."
     }
   }
 }

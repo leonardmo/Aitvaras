@@ -4,15 +4,14 @@
 //
 //   node scripts/dragon-variants.mjs   writes catalog/assets/dragon/*.svg
 //
-// - mark:  the master, centered on a square canvas (the master sits ~2% right
-//          of center, which shows as an off-center icon).
-// - small: for 14-32 pt on Retina (28-64 px). Outer contours thickened, the
-//          nostril dropped, the eye opened up so it survives.
-// - tiny:  for 14-18 px on 1x displays only. Thickened more, eye larger.
-// - head, headClose: zoomed toward the head (1.3x, 1.6x) for small marks and
-//          the app icon; the outer strands run off the edge.
-// Each also comes mirrored (facing left). Thickening is a stroke for now; when
-// a variant is approved it gets flattened into a single filled path.
+// - mark:          the master, centered on a square canvas (the master sits
+//                  ~2% right of center, which shows as an off-center icon).
+// - head:          zoomed 1.3x toward the head; the chosen app icon artwork.
+// - headCut:       head only, the master cut to a circle around the head, for
+//                  20-32 pt.
+// - headCutSmall:  the same, thicker with a larger eye, for 20 pt and below.
+// Each also comes mirrored. Thickening is a stroke for now; an approved
+// variant gets flattened into a single filled path.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,13 +71,34 @@ function variant({ stroke = 0, dropHolesBelow = 0, eyeScale = 1, mirror = false,
 
 const variants = {
   mark: {},
-  small: { stroke: 20, dropHolesBelow: 2000, eyeScale: 1.3 },
-  tiny: { stroke: 28, dropHolesBelow: 2000, eyeScale: 1.55 },
-  // Head crops: easier to read small, and for the app icon.
+  // The chosen app icon: the head zoomed 1.3x.
   head: { stroke: 16, dropHolesBelow: 2000, eyeScale: 1.2, zoom: 1.3 },
-  headClose: { stroke: 12, dropHolesBelow: 2000, eyeScale: 1.1, zoom: 1.6 },
 };
 await mkdir(out, { recursive: true });
+
+// Head only, cut from the master: the master inside a circle around the
+// head, thickened a little. Faithful, but the mane is cut where the circle
+// crosses it.
+function headCut({ mirror = false, stroke = 18, eyeScale = 1 } = {}) {
+  const [hx, hy, r] = [860, 590, 390];
+  const size = 2 * r;
+  const shift = (x, y) => [(mirror ? hx - x : x - hx) + r, y - hy + r];
+  const kept = parts.filter((x) => !(x.hole && area(x.p) < 2000));
+  const eye = kept.filter((x) => x.hole).sort((a, b) => area(b.p) - area(a.p))[0];
+  const grow = (x) => {
+    if (x !== eye || eyeScale === 1) return x.s;
+    const ex = x.p.reduce((a, q) => a + q[0], 0) / x.p.length;
+    const ey = x.p.reduce((a, q) => a + q[1], 0) / x.p.length;
+    return mapPoints(x.s, (px, py) => [ex + (px - ex) * eyeScale, ey + (py - ey) * eyeScale]);
+  };
+  const d2 = kept.map((x) => mapPoints(grow(x), shift)).join(' ');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="Aitvaras"><defs><clipPath id="c"><circle cx="${r}" cy="${r}" r="${r}"/></clipPath></defs><g clip-path="url(#c)"><path fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linejoin="round" d="${outer.map((x) => mapPoints(x.s, shift)).join(' ')}"/><path fill="currentColor" fill-rule="evenodd" d="${d2}"/></g></svg>\n`;
+}
+
+for (const mirror of [false, true]) {
+  await writeFile(join(out, `headCut${mirror ? '-mirrored' : ''}.svg`), headCut({ mirror }));
+  await writeFile(join(out, `headCutSmall${mirror ? '-mirrored' : ''}.svg`), headCut({ mirror, stroke: 34, eyeScale: 1.4 }));
+}
 for (const [name, opts] of Object.entries(variants)) {
   for (const mirror of [false, true]) {
     const file = `${name}${mirror ? '-mirrored' : ''}.svg`;

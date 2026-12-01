@@ -166,6 +166,11 @@
         "$description": "Label and icon on risk.fill."
       }
     },
+    "workingWash": {
+      "$type": "number",
+      "$value": 0.2,
+      "$description": "Opacity of the flowing running gradient behind the working pill in the transcript."
+    },
     "backdropOpacity": {
       "$type": "number",
       "$value": 0.55,
