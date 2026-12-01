@@ -121,6 +121,22 @@ marked `→ #n` moved into a new issue for the rewrite.
   scope; always a card; OAuth after approval; new tools reach a running
   session without a restart. Open question: free-form URLs or a curated
   catalog.
+- [ ] **Chat safety by capability, not word filters** (#104). Grill first;
+  the issue lists the questions.
+  - **What to enforce:** a chat is limited by what it can reach (processes,
+    OS permissions, files, network, tools), never by scanning tool names or
+    command text.
+  - **OS permissions:** agent CLIs are spawned so they never inherit
+    Aitvaras's OS privacy grants (mail automation, calendar, reminders,
+    microphone). A probe test proves it per preset.
+  - **MCP tools:** decided by their annotations plus per-project grants.
+  - **Shell:** the sandbox per preset. Destructive-command approvals are
+    optional seatbelts at most.
+  - **A denial is a proper deny:** the tool doesn't run, the model sees the
+    reason, and the turn continues. A blocked tool shows "Blocked by
+    Aitvaras: <reason>", never "Succeeded".
+  - **Silent stops get a note:** a turn that ends after a tool without an
+    answer gets "The agent stopped without answering" with Continue.
 - [ ] **Shared terminal and agent SSH keys** (#71): a terminal both the user
   and the agent type into; agent-only keys in hardware-backed storage with
   in-app grants per chat, host and time. Doesn't loosen any rule for tools
@@ -198,6 +214,9 @@ Each becomes a test in the matching feature's PR:
   reason and next step.
 - [ ] **Undo can't crash** (#83): undo and redo in every text surface,
   including after edits made by the app itself.
+- [ ] **No word-filter false positives** (#104): a command or tool whose
+  text merely contains words like "mail" or "post" runs normally. A real
+  denial never lets the tool run and never ends a turn silently.
 - [ ] **Full access keeps project setup** (#91): no permission preset may
   drop project instructions, skills, commands, subagents or MCP servers. Only
   confirmations are skipped.
