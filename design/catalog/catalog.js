@@ -205,21 +205,21 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
-section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you carries an amber wash from its corner; once decided it becomes a quiet resolved line.', () => panes(() => h`
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you uses the same amber and motion as its chat row in the sidebar: the entry flashes, then the slow drift and breathing. Once decided it becomes a quiet resolved line.', () => panes(() => h`
   <div class="stack">
-    <div class="card needs"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="detail">npm run build &amp;&amp; npm test</div>
       <div class="actions"><button class="btn plain">Always for this project</button><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>
     <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Approved: npm run build &amp;&amp; npm test</div></div>
-    <div class="card needs"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <ul class="steps" style="padding:0 0 8px"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>
       <div class="actions"><button class="btn secondary">Revise</button><button class="btn primary">Start</button></div></div>
-    <div class="card needs"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <p>Which timeout should the test use?</p>
       <div class="option picked">${icon('check', { size: 14 })}<div><b>5 seconds</b><div class="label">Fails fast on CI</div></div></div>
       <div class="option"><span style="width:14px"></span><div><b>30 seconds</b><div class="label">Tolerates slow runners</div></div></div>
       <div class="actions"><button class="btn primary">Answer</button></div></div>
-    <div class="card needs"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
       <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Apply</button></div></div>
     <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
@@ -269,11 +269,16 @@ section('brand', 'Dragon mark and app icon (drafts)', 'The current dragon stays 
       ${row('Mirrored, by size', 'auto', { mirror: true })}
       ${row('Ember, by size', 'auto', { fill: 'ember' })}
       ${row('Ember, mirrored', 'auto', { fill: 'ember', mirror: true })}
+      ${row('Head, 1.3×', 'head')}
+      ${row('Head, 1.6×', 'headClose')}
+      ${row('Head 1.3×, ember', 'head', { fill: 'ember' })}
+      ${row('Head 1.6×, mirrored', 'headClose', { mirror: true })}
     </div>
     <div class="row" style="gap:18px;margin-top:6px">
       <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true })}<span>Menu bar idle (template)</span></div>
       <div class="row" style="gap:8px">${dragon('small', 16, { mirror: true, fill: 'running' })}<span>Menu bar running</span></div>
       <div class="row" style="gap:8px">${dragon('small', 24, { mirror: true, fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
+      <div class="row" style="gap:8px">${dragon('head', 16, { mirror: true })}${dragon('head', 16, { mirror: true, fill: 'running' })}<span>Menu bar, head crop</span></div>
     </div>
     <div class="label" style="margin-top:6px">Pixel check: each variant rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
     <div class="pxcheck row" style="align-items:flex-end"></div>
@@ -288,7 +293,23 @@ section('appicon', 'App icon (drafts)', 'The dragon in a gradient on a plain bac
     ['Dusk on paper', 'dusk', 'var(--palette-brand-paper)'],
   ];
   const tile = (px, fill, bg, mirror) => `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg}">${dragon(px <= 64 ? 'small' : 'mark', Math.round(px * 0.805 * 0.76), { fill, mirror })}</div></div>`;
-  return h`<div class="appicons">${options.map(([label, fill, bg]) => h`
+  // Head crops fill the whole tile and let the mane run off its edges.
+  // The face keeps a margin on its side (10% of the tile); the mane runs off
+  // the far edges.
+  const headTile = (px, fill, bg, mirror, v) => {
+    const sq = Math.round(px * 0.805);
+    const shift = Math.round(sq * 0.1);
+    return `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="background:${bg};overflow:hidden;place-items:center ${mirror ? 'end' : 'start'}"><span style="display:block;margin-${mirror ? 'right' : 'left'}:-${shift}px">${dragon(v, sq, { fill, mirror })}</span></div></div>`;
+  };
+  const heads = [['Head 1.3×, ember on night', 'ember', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, ember on night', 'ember', 'var(--palette-brand-night)', 'headClose'],
+    ['Head 1.3×, running on night', 'running', 'var(--palette-brand-night)', 'head'], ['Head 1.6×, dusk on paper', 'dusk', 'var(--palette-brand-paper)', 'headClose']];
+  return h`<div class="label" style="margin-bottom:8px">Zoomed on the head: reads better at 32 and 16 pt.</div>
+  <div class="appicons" style="margin-bottom:26px">${heads.map(([label, fill, bg, v]) => h`
+    <div class="appicon-set"><div class="sizes">${headTile(128, fill, bg, false, v)}${headTile(64, fill, bg, false, v)}${headTile(32, fill, bg, false, v)}${headTile(16, fill, bg, false, v)}</div>
+      <div class="sizes">${headTile(128, fill, bg, true, v)}${headTile(64, fill, bg, true, v)}${headTile(32, fill, bg, true, v)}${headTile(16, fill, bg, true, v)}</div>
+      <span class="label">${label}</span></div>`)}</div>
+  <div class="label" style="margin-bottom:8px">Whole dragon, for comparison.</div>
+  <div class="appicons">${options.map(([label, fill, bg]) => h`
     <div class="appicon-set"><div class="sizes">${tile(128, fill, bg, false)}${tile(64, fill, bg, false)}${tile(32, fill, bg, false)}${tile(16, fill, bg, false)}</div>
       <div class="sizes">${tile(128, fill, bg, true)}${tile(64, fill, bg, true)}${tile(32, fill, bg, true)}${tile(16, fill, bg, true)}</div>
       <span class="label">${label} · top: facing right, bottom: mirrored</span></div>`)}</div>`;
@@ -450,7 +471,7 @@ const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload 
 async function renderPixelChecks() {
   for (const box of document.querySelectorAll('.pxcheck')) {
     const color = getComputedStyle(box).color;
-    for (const [v, px] of [['mark', 32], ['small', 32], ['tiny', 32], ['mark', 16], ['small', 16], ['tiny', 16]]) {
+    for (const [v, px] of [['mark', 32], ['small', 32], ['head', 32], ['headClose', 32], ['mark', 16], ['small', 16], ['head', 16], ['headClose', 16]]) {
       const svg = await (await fetch(`assets/dragon/${v}.svg`)).text();
       const img = await loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll('currentColor', color))}`);
       const c = document.createElement('canvas'); c.width = px; c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px);

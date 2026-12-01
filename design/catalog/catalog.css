@@ -133,11 +133,11 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* Reduce Motion (simulated by .reduce-motion, real by the media query) turns
    animations into their first frame, unless the user opted back in. */
-.reduce-motion:not(.play-anyway) :is(.badge.running, .spin-dot, .needs-row),
+.reduce-motion:not(.play-anyway) :is(.badge.running, .spin-dot, .needs-row, .card.needs),
 .reduce-motion:not(.play-anyway) .needs-row::before,
 .reduce-motion:not(.play-anyway) .needs-row::after { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  body:not(.play-anyway) :is(.badge.running, .spin-dot, .needs-row),
+  body:not(.play-anyway) :is(.badge.running, .spin-dot, .needs-row, .card.needs),
   body:not(.play-anyway) .needs-row::before,
   body:not(.play-anyway) .needs-row::after { animation: none !important; }
 }
@@ -300,7 +300,19 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
   background: linear-gradient(180deg, var(--color-surface-gloss), transparent 55%), var(--color-surface-card);
   box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-separator), var(--shadow-card);
 }
-.card.needs { background: linear-gradient(180deg, var(--color-surface-gloss), transparent 55%), linear-gradient(135deg, var(--color-state-needs-you-row), transparent 60%), var(--color-surface-card); }
+.card.needs {
+  /* The same amber as a needs-you chat row, with the same motion: the drift
+     under the card's gloss, the entry flashes (::before) and the breathing
+     (::after) from .needs-row. Four layers, so the drift has its own
+     keyframes with four positions. */
+  background-image: var(--grain), linear-gradient(180deg, var(--color-surface-gloss), transparent 55%),
+    linear-gradient(100deg in oklab, var(--color-state-needs-you-row), var(--color-state-needs-you-row-end), var(--color-state-needs-you-row)),
+    linear-gradient(var(--color-surface-card), var(--color-surface-card));
+  background-size: 128px 128px, 100% 100%, 200% 100%, 100% 100%;
+  background-repeat: repeat, no-repeat, repeat-x, no-repeat;
+  animation: needs-drift-card calc(var(--duration-needs-you-breath) * 2) linear infinite;
+}
+@keyframes needs-drift-card { from { background-position: 0 0, 0 0, 0% 0, 0 0; } to { background-position: 0 0, 0 0, -200% 0, 0 0; } }
 .card .card-head { display: flex; align-items: center; gap: 8px; font-weight: var(--font-weight-semibold); margin-bottom: 6px; }
 .card .card-head .kind { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-caption); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); }
 .card .card-head .kind .needs-dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: var(--radius-full); background: linear-gradient(135deg, var(--gradient-needs-you)); }

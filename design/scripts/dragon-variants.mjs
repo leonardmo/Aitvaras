@@ -9,6 +9,8 @@
 // - small: for 14-32 pt on Retina (28-64 px). Outer contours thickened, the
 //          nostril dropped, the eye opened up so it survives.
 // - tiny:  for 14-18 px on 1x displays only. Thickened more, eye larger.
+// - head, headClose: zoomed toward the head (1.3x, 1.6x) for small marks and
+//          the app icon; the outer strands run off the edge.
 // Each also comes mirrored (facing left). Thickening is a stroke for now; when
 // a variant is approved it gets flattened into a single filled path.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -36,11 +38,22 @@ const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1:
 const cx = (box.x0 + box.x1) / 2;
 const cy = (box.y0 + box.y1) / 2;
 
-function variant({ stroke = 0, dropHolesBelow = 0, eyeScale = 1, mirror = false }) {
+// The head's height: the eye sits near y 615.
+const HEAD = [880, 600];
+
+function variant({ stroke = 0, dropHolesBelow = 0, eyeScale = 1, mirror = false, zoom = 1 }) {
   const pad = 0.03;
-  const side = Math.max(box.x1 - box.x0, box.y1 - box.y0) + stroke;
+  // zoom > 1 crops toward the head: the canvas shrinks by the zoom and its
+  // center moves from the figure's center toward the head, so the head grows
+  // and the outer strands run off the edge.
+  const side = (Math.max(box.x1 - box.x0, box.y1 - box.y0) + stroke) / zoom;
   const size = side * (1 + 2 * pad);
-  const shift = (x, y) => [(mirror ? cx - x : x - cx) + size / 2, y - cy + size / 2];
+  const pull = zoom === 1 ? 0 : Math.min(1, (zoom - 1) * 1.6);
+  // Keep the whole face: the crop's leading edge stays at the snout tip, so
+  // only the mane and neck run off the other edges.
+  const fx = zoom === 1 ? cx : box.x1 + stroke / 2 - side / 2;
+  const fy = cy + (HEAD[1] - cy) * pull;
+  const shift = (x, y) => [(mirror ? fx - x : x - fx) + size / 2, y - fy + size / 2];
   const kept = parts.filter((x) => !(x.hole && area(x.p) < dropHolesBelow));
   const eye = kept.filter((x) => x.hole).sort((a, b) => area(b.p) - area(a.p))[0];
   const path = (list) => list.map((x) => {
@@ -61,6 +74,9 @@ const variants = {
   mark: {},
   small: { stroke: 20, dropHolesBelow: 2000, eyeScale: 1.3 },
   tiny: { stroke: 28, dropHolesBelow: 2000, eyeScale: 1.55 },
+  // Head crops: easier to read small, and for the app icon.
+  head: { stroke: 16, dropHolesBelow: 2000, eyeScale: 1.2, zoom: 1.3 },
+  headClose: { stroke: 12, dropHolesBelow: 2000, eyeScale: 1.1, zoom: 1.6 },
 };
 await mkdir(out, { recursive: true });
 for (const [name, opts] of Object.entries(variants)) {
