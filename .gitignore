@@ -21,6 +21,8 @@ dist/
 
 # Rust workspace build output
 /core/target/
+# The core's static library for the Mac app (scripts/core-bindings.sh)
+/apps/macos/.build-rust/
 
 # Design tooling (Style Dictionary)
 /design/node_modules/

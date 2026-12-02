@@ -1,0 +1,287 @@
+//! The core as native apps call it (D5, D10).
+//!
+//! A thin layer: [`AitvarasCore`] owns a Tokio runtime and the view-model
+//! [`Core`]; every method forwards to it. The screen types, listeners and
+//! errors are the view models' own (UniFFI derives behind their `ffi`
+//! feature), so Swift and Kotlin see exactly the types the Rust tests use.
+//!
+//! Threads: listener calls arrive on core threads, never the app's main
+//! thread; apps hop to their UI thread themselves. Async methods run on the
+//! core's runtime, so the app's executor only waits for them.
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_model::{Notification, NotificationKind, Notifier};
+use aitvaras_viewmodels::{
+    ActivityListener, ActivitySearch, ActivitySubscription, ApprovalsListener, Core, CoreConfig,
+    CoreError, DemoAction, MetricsSnapshot, ProjectRow, ProjectsListener, Subscription,
+    WindowRequest,
+};
+use tokio::runtime::Runtime;
+
+/// The core's runtime. Shut down without waiting when the last owner goes:
+/// the app may drop the core on its main thread (which must not block) or
+/// a subscription on a core thread (where a blocking shutdown panics).
+#[derive(Debug)]
+struct CoreRuntime(Option<Runtime>);
+
+impl std::ops::Deref for CoreRuntime {
+    type Target = Runtime;
+
+    #[allow(clippy::expect_used)]
+    fn deref(&self) -> &Runtime {
+        // Only `drop` takes it out.
+        self.0.as_ref().expect("runtime present until drop")
+    }
+}
+
+impl Drop for CoreRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+uniffi::setup_scaffolding!();
+
+/// How the app opens the core.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CoreOptions {
+    /// The database file. Its directory must exist.
+    pub db_path: String,
+    /// Shortest gap between two batches to one screen, in milliseconds.
+    /// 8 (one frame at 120 Hz) when `None`.
+    pub frame_ms: Option<u32>,
+}
+
+/// A notification the core asks the app to post.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NotificationRequest {
+    /// Stable per subject: posting the same ID again replaces it.
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    /// Whether it needs the user (an approval card) or is only news.
+    pub needs_you: bool,
+}
+
+/// The app's notification capability (D5): the core decides what to post,
+/// the app knows how.
+#[uniffi::export(with_foreign)]
+pub trait NotificationSink: Send + Sync {
+    fn post(&self, notification: NotificationRequest);
+}
+
+struct SinkNotifier(Arc<dyn NotificationSink>);
+
+impl fmt::Debug for SinkNotifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SinkNotifier")
+    }
+}
+
+impl Notifier for SinkNotifier {
+    fn notify(&self, notification: Notification) {
+        self.0.post(NotificationRequest {
+            id: notification.id,
+            title: notification.title,
+            body: notification.body,
+            needs_you: notification.kind == NotificationKind::NeedsYou,
+        });
+    }
+}
+
+/// One per app process.
+#[derive(uniffi::Object)]
+pub struct AitvarasCore {
+    core: Arc<Core>,
+    runtime: Arc<CoreRuntime>,
+}
+
+impl fmt::Debug for AitvarasCore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AitvarasCore")
+    }
+}
+
+impl AitvarasCore {
+    /// Runs `future` on the core's runtime and waits for it from whatever
+    /// executor the app uses.
+    async fn run<T: Send + 'static>(
+        &self,
+        future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        self.runtime
+            .spawn(future)
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "the core is shutting down".into(),
+            })?
+    }
+}
+
+#[uniffi::export]
+impl AitvarasCore {
+    /// Opens the core. Blocks while the database opens and migrates; call
+    /// it off the main thread.
+    #[uniffi::constructor]
+    pub fn open(
+        options: CoreOptions,
+        notifications: Arc<dyn NotificationSink>,
+    ) -> Result<Arc<Self>, CoreError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("aitvaras-core")
+            .enable_all()
+            .build()
+            .map_err(|error| CoreError::Storage {
+                message: format!("could not start the core: {error}"),
+            })?;
+        let mut config = CoreConfig::new(options.db_path);
+        if let Some(ms) = options.frame_ms {
+            config.frame = Duration::from_millis(u64::from(ms));
+        }
+        let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
+        Ok(Arc::new(AitvarasCore {
+            core,
+            runtime: Arc::new(CoreRuntime(Some(runtime))),
+        }))
+    }
+
+    pub fn subscribe_projects(
+        &self,
+        listener: Arc<dyn ProjectsListener>,
+    ) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_projects(listener), &self.runtime)
+    }
+
+    pub fn subscribe_approvals(
+        &self,
+        listener: Arc<dyn ApprovalsListener>,
+    ) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_approvals(listener), &self.runtime)
+    }
+
+    pub fn subscribe_activity(
+        &self,
+        window: WindowRequest,
+        listener: Arc<dyn ActivityListener>,
+    ) -> Arc<ActivityScreenSubscription> {
+        let _guard = self.runtime.enter();
+        Arc::new(ActivityScreenSubscription {
+            inner: Mutex::new(Some(self.core.subscribe_activity(window, listener))),
+            runtime: self.runtime.clone(),
+        })
+    }
+
+    pub async fn create_project(&self, name: String) -> Result<ProjectRow, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.create_project(&name).await })
+            .await
+    }
+
+    /// "Allow once" (`for_project` false) or "Always allow in this project".
+    pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.approve(&card_id, for_project).await })
+            .await
+    }
+
+    pub async fn deny(&self, card_id: String, reason: Option<String>) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.deny(&card_id, reason).await })
+            .await
+    }
+
+    pub async fn search_activity(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<ActivitySearch, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.search_activity(query, limit).await })
+            .await
+    }
+
+    /// Starts a demo tool call; returns its invocation ID.
+    pub fn run_demo(
+        &self,
+        action: DemoAction,
+        project_id: Option<String>,
+    ) -> Result<String, CoreError> {
+        let _guard = self.runtime.enter();
+        self.core.run_demo(action, project_id)
+    }
+
+    /// Adds `entries` logged demo calls, for trying long lists.
+    pub async fn seed_demo(&self, entries: u32) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.seed_demo(entries).await }).await
+    }
+
+    pub fn metrics(&self) -> MetricsSnapshot {
+        self.core.metrics()
+    }
+}
+
+/// A live subscription to the projects or approvals screen. Dropping it
+/// stops updates; `close` also waits until no listener call can follow.
+#[derive(Debug, uniffi::Object)]
+pub struct ScreenSubscription {
+    inner: Mutex<Option<Subscription>>,
+    runtime: Arc<CoreRuntime>,
+}
+
+impl ScreenSubscription {
+    fn new(subscription: Subscription, runtime: &Arc<CoreRuntime>) -> Arc<Self> {
+        Arc::new(ScreenSubscription {
+            inner: Mutex::new(Some(subscription)),
+            runtime: runtime.clone(),
+        })
+    }
+}
+
+#[uniffi::export]
+impl ScreenSubscription {
+    /// Stops it. When this returns, the listener won't be called again.
+    /// Closing twice is fine.
+    pub async fn close(&self) {
+        let taken = self.inner.lock().ok().and_then(|mut inner| inner.take());
+        if let Some(subscription) = taken {
+            let _ = self.runtime.spawn(subscription.close()).await;
+        }
+    }
+}
+
+/// The activity screen's subscription; its window can move.
+#[derive(Debug, uniffi::Object)]
+pub struct ActivityScreenSubscription {
+    inner: Mutex<Option<ActivitySubscription>>,
+    runtime: Arc<CoreRuntime>,
+}
+
+#[uniffi::export]
+impl ActivityScreenSubscription {
+    /// Follow the end (`Tail`) or show the rows around one entry
+    /// (`Around`). Answered with patches; never blocks.
+    pub fn set_window(&self, window: WindowRequest) {
+        if let Ok(inner) = self.inner.lock()
+            && let Some(subscription) = inner.as_ref()
+        {
+            subscription.set_window(window);
+        }
+    }
+
+    /// Stops it. When this returns, the listener won't be called again.
+    pub async fn close(&self) {
+        let taken = self.inner.lock().ok().and_then(|mut inner| inner.take());
+        if let Some(subscription) = taken {
+            let _ = self.runtime.spawn(subscription.close()).await;
+        }
+    }
+}
