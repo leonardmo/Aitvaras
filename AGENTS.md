@@ -51,7 +51,7 @@ Use `make` targets so every agent runs the same thing:
 | `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
 | `make app-mac` | Builds the new Mac app ("Aitvaras Next") into `apps/macos/.build-xcode`. |
 | `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
-| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or the FFI surface. |
+| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`. |
 
 Run a single suite with `swift test --filter <Suite>`. The app needs full
 Xcode 27 (Xcode 26.6's compiler crashes on the app target); the package

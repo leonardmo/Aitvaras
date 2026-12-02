@@ -98,9 +98,9 @@ jobs:
             case "$file" in
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
               .github/workflows/ci.yml) code=true; core=true; design=true; mac=true ;;
-              # The FFI surface: what the Swift bindings are generated from.
-              core/crates/aitvaras-ffi/* | core/crates/aitvaras-viewmodels/* | core/Cargo.toml | core/Cargo.lock) core=true; mac=true ;;
-              core/*) core=true ;;
+              # The Mac app links the core and its tests run against it, so
+              # any core change can break them (store, policy, bindings).
+              core/*) core=true; mac=true ;;
               apps/macos/* | scripts/core-bindings.sh) mac=true ;;
               design/generated/swift/*) design=true; mac=true ;;
               design/*) design=true ;;

@@ -18,7 +18,8 @@ final class SessionTests: XCTestCase {
         session = try await AppSession.open(
             database: directory.appendingPathComponent("core.sqlite"),
             notifier: MacNotifier(enabled: false))
-        await session.firstContent()
+        let loaded = await session.firstContent(within: .seconds(10))
+        XCTAssertTrue(loaded, "every screen sends its first content")
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)

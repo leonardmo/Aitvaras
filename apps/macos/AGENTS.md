@@ -33,7 +33,8 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
 - No database or file access on the main thread. Core calls are async or
   return at once; listener batches arrive through `PatchFeed`.
 - The window opens only with content (`AppSession.firstContent`), never with
-  a spinner.
+  a spinner, or after 3 seconds at the latest, so a slow or failing screen
+  never hides the app; that screen fills in when it arrives.
 - Long lists are `NSTableView`s with fixed row heights, so resizing measures
   nothing. They follow the scroll rule (`docs/features/chat.md`,
   "Following"); `ScrollRuleTests` checks it pixel-exact. Keep it green.

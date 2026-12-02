@@ -17,8 +17,7 @@ public final class AppSession {
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private var activitySubscription: ActivityScreenSubscription?
-    @ObservationIgnored private var loaded: Set<Screen> = []
-    @ObservationIgnored private var waitingForContent: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .activity])
     @ObservationIgnored private let notifier: MacNotifier
 
     private enum Screen { case projects, approvals, activity }
@@ -66,16 +65,15 @@ public final class AppSession {
     }
 
     /// Returns once every screen has its first content, so the window
-    /// never opens empty.
-    public func firstContent() async {
-        if loaded.count == 3 { return }
-        await withCheckedContinuation { waitingForContent.append($0) }
+    /// never opens empty, or after `limit`, so a slow or failing screen
+    /// never hides the app. True if every screen loaded in time.
+    @discardableResult
+    public func firstContent(within limit: Duration) async -> Bool {
+        await firstContentGate.wait(within: limit)
     }
 
     private func markLoaded(_ screen: Screen) {
-        guard loaded.insert(screen).inserted, loaded.count == 3 else { return }
-        for waiting in waitingForContent { waiting.resume() }
-        waitingForContent = []
+        firstContentGate.markLoaded(screen)
     }
 
     /// Stops every subscription; no listener runs after this returns.

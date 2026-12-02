@@ -21,15 +21,14 @@ public final class AppController: NSObject, NSApplicationDelegate {
         notifier.requestPermission()
         Task {
             do {
-                let database = try StateDirectory.resolve().appendingPathComponent("core.sqlite")
+                // File system work stays off the main thread.
+                let database = try await Task.detached(priority: .userInitiated) {
+                    try StateDirectory.resolve().appendingPathComponent("core.sqlite")
+                }.value
                 let session = try await AppSession.open(database: database, notifier: notifier)
                 self.session = session
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { await session.firstContent() }
-                    group.addTask { try? await Task.sleep(for: Self.firstContentLimit) }
-                    await group.next()
-                    group.cancelAll()
-                }
+                // Screens that load later fill in when they arrive.
+                await session.firstContent(within: Self.firstContentLimit)
                 showWindow(session)
             } catch {
                 fail(error)
