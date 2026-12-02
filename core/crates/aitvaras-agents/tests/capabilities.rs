@@ -21,7 +21,11 @@ fn every_missing_entry_names_its_generic_version() {
     for table in tables() {
         for feature in Feature::ALL {
             if table.support(feature) == Support::Generic {
-                assert!(matches!(feature.generic(), Generic::Version(how) if !how.is_empty()), "{}: {feature:?}", table.agent);
+                assert!(
+                    matches!(feature.generic(), Generic::Version(how) if !how.is_empty()),
+                    "{}: {feature:?}",
+                    table.agent
+                );
             }
         }
     }
@@ -53,7 +57,8 @@ fn feature_list_is_complete_and_unique() {
 /// `UPDATE_DOCS=1` to rewrite it after changing a table.
 #[test]
 fn docs_table_matches_the_code() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/features/agent-capabilities.md");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/features/agent-capabilities.md");
     let doc = std::fs::read_to_string(&path).unwrap_or_default();
     let start = "<!-- capability-table:start -->\n";
     let end = "<!-- capability-table:end -->";
@@ -65,6 +70,9 @@ fn docs_table_matches_the_code() {
     if std::env::var_os("UPDATE_DOCS").is_some() {
         std::fs::write(&path, &expected).unwrap();
     } else {
-        assert_eq!(doc, expected, "run `UPDATE_DOCS=1 cargo nextest run -p aitvaras-agents docs_table` to update the docs");
+        assert_eq!(
+            doc, expected,
+            "run `UPDATE_DOCS=1 cargo nextest run -p aitvaras-agents docs_table` to update the docs"
+        );
     }
 }

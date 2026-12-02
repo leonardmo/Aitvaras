@@ -36,7 +36,10 @@ fn support(feature: Feature) -> Support {
         Feature::NativeFork => Support::Native("thread/fork with lastTurnId"),
         Feature::NativeCompaction => Support::Native("thread/compact/start"),
         Feature::PlanMode => Support::Generic,
-        Feature::Questions => Support::Native("item/tool/requestUserInput"),
+        // `request_user_input` exists only in the Plan collaboration mode,
+        // which app-server doesn't offer on its stable surface (verified
+        // live with codex-cli 0.172). Requests that do arrive are handled.
+        Feature::Questions => Support::Generic,
         Feature::Approvals => {
             Support::Native("command, file change, permission and MCP approval requests")
         }
@@ -77,6 +80,9 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
             McpServer::Http { url, .. } => set(format!("{key}.url"), json!(url)),
         }
     }
+    // Strict MCP: the account's built-in connector server (`codex_apps`)
+    // is off too, like claude.ai connectors under `--strict-mcp-config`.
+    set("features.apps".into(), json!(false));
     if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
         set("features.shell_tool".into(), json!(false));
         set("features.unified_exec".into(), json!(false));

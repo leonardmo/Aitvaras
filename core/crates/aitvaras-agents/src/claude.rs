@@ -146,12 +146,25 @@ fn mcp_config(servers: &[McpServer]) -> Value {
 }
 
 /// Claude Code behind a [`Transport`].
-#[derive(Debug)]
 pub struct ClaudeAdapter {
     link: Link<ClaudeProtocol>,
     cwd: PathBuf,
     config_home: Option<PathBuf>,
     next_request: AtomicU64,
+    is_file: FileProbe,
+}
+
+/// Decides whether a path is a file. Injected so replays don't depend on
+/// the disk.
+pub type FileProbe = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+impl std::fmt::Debug for ClaudeAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClaudeAdapter")
+            .field("link", &self.link)
+            .field("cwd", &self.cwd)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ClaudeAdapter {
@@ -167,7 +180,14 @@ impl ClaudeAdapter {
             cwd: cwd.into(),
             config_home,
             next_request: AtomicU64::new(1),
+            is_file: Arc::new(Path::is_file),
         }
+    }
+
+    /// Replace the file check used for `@file` mentions and command files.
+    pub fn with_file_probe(mut self, probe: FileProbe) -> Self {
+        self.is_file = probe;
+        self
     }
 
     fn request_id(&self) -> String {
@@ -191,7 +211,12 @@ impl ClaudeAdapter {
         let mut commands = self.link.with(|p| p.commands.clone());
         for command in &mut commands {
             if command.path.is_none() {
-                command.path = command_path(&command.name, &self.cwd, self.config_home.as_deref());
+                command.path = command_path(
+                    &command.name,
+                    &self.cwd,
+                    self.config_home.as_deref(),
+                    self.is_file.as_ref(),
+                );
                 if command
                     .path
                     .as_deref()
@@ -253,7 +278,12 @@ async fn attachment_block(attachment: &crate::input::Attachment) -> Result<Value
 
 /// The file behind a skill or command name, if one exists in the project or
 /// the profile's CLI home.
-fn command_path(name: &str, cwd: &Path, config_home: Option<&Path>) -> Option<String> {
+fn command_path(
+    name: &str,
+    cwd: &Path,
+    config_home: Option<&Path>,
+    is_file: &(dyn Fn(&Path) -> bool + Send + Sync),
+) -> Option<String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
         return None;
     }
@@ -266,7 +296,7 @@ fn command_path(name: &str, cwd: &Path, config_home: Option<&Path>) -> Option<St
             root.join("commands").join(format!("{file}.md")),
         ]
         .into_iter()
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_file(candidate))
         .map(|path| path.to_string_lossy().into_owned())
     })
 }
@@ -312,50 +342,49 @@ impl Agent for ClaudeAdapter {
             commands: &commands,
             project: &self.cwd,
         };
-        let segments = input::parse(&input.text, &context, &|path| path.is_file());
+        let segments = input::parse(&input.text, &context, &|path| (self.is_file)(path));
         let text = input::resolve_paths(&segments);
+        let leading = input::leading_command(&segments);
         let control = matches!(
-            input::leading_command(&segments),
+            leading,
             Some(Segment::Command { name, .. }) if CONTROL_COMMANDS.contains(&name.as_str())
         );
-        let leading = input::leading_command(&segments).is_some();
-        let (frames, catch_up) = match (&input.catch_up, control, leading) {
-            (None, ..) => (
-                vec![
-                    self.user_frame(Some(input.id), &text, &input.attachments)
-                        .await?,
-                ],
-                CatchUp::None,
-            ),
-            (Some(_), true, _) => (
-                vec![
-                    self.user_frame(Some(input.id), &text, &input.attachments)
-                        .await?,
-                ],
-                CatchUp::Deferred,
-            ),
-            // A prompt command must start its own frame for the CLI to run
-            // it, so the catch-up goes first in a frame of its own (#86).
-            (Some(catch_up), false, true) => (
-                vec![
-                    self.user_frame(None, catch_up, &[]).await?,
-                    self.user_frame(Some(input.id), &text, &input.attachments)
-                        .await?,
-                ],
-                CatchUp::Sent,
-            ),
-            (Some(catch_up), false, false) => (
-                vec![
-                    self.user_frame(
-                        Some(input.id),
-                        &format!("{catch_up}\n\n{text}"),
-                        &input.attachments,
-                    )
-                    .await?,
-                ],
-                CatchUp::Sent,
-            ),
+        let (text_to_send, catch_up) = match (&input.catch_up, leading) {
+            (None, _) => (text.clone(), CatchUp::None),
+            // Control commands never reach the model; the catch-up waits
+            // for the next message (#86).
+            (Some(_), _) if control => (text.clone(), CatchUp::Deferred),
+            // Claude runs a command only when it starts its own message, and
+            // every message is its own turn. So a prompt command with a
+            // catch-up is sent as the catch-up plus the command's file, which
+            // the agent reads and follows.
+            (
+                Some(catch_up),
+                Some(Segment::Command {
+                    name,
+                    path: Some(path),
+                    ..
+                }),
+            ) => {
+                let args = text
+                    .strip_prefix(&format!("/{name}"))
+                    .unwrap_or_default()
+                    .trim_start();
+                let line = if args.is_empty() {
+                    format!("Follow the instructions in {path}.")
+                } else {
+                    format!("Follow the instructions in {path} with these arguments: {args}")
+                };
+                (format!("{catch_up}\n\n{line}"), CatchUp::Sent)
+            }
+            // A command without a file (built-in or plugin): send it as a
+            // command and keep the catch-up for later, never wrap it.
+            (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred),
+            (Some(catch_up), None) => (format!("{catch_up}\n\n{text}"), CatchUp::Sent),
         };
+        let frame = self
+            .user_frame(Some(input.id), &text_to_send, &input.attachments)
+            .await?;
         let started = self
             .link
             .with(|p| p.queue_input(input.id, control.then(|| text.clone())));
@@ -364,9 +393,7 @@ impl Agent for ClaudeAdapter {
                 origin: TurnOrigin::User,
             }]);
         }
-        for frame in &frames {
-            self.link.send(frame).await?;
-        }
+        self.link.send(&frame).await?;
         Ok(catch_up)
     }
 
@@ -547,6 +574,13 @@ impl ClaudeProtocol {
         }
     }
 
+    /// The oldest sent control command not yet answered.
+    fn oldest_control(&self) -> Option<(InputId, String)> {
+        self.pending
+            .iter()
+            .find_map(|id| self.control_inputs.get(id).map(|text| (*id, text.clone())))
+    }
+
     fn interrupt(&mut self) -> bool {
         match &mut self.turn {
             Some(turn) => {
@@ -579,14 +613,9 @@ impl ClaudeProtocol {
             };
             out.events.push(AgentEvent::TurnStarted { origin });
         }
-        // The CLI is working on the oldest pending input even if it hasn't
-        // echoed it (older CLIs don't replay).
-        if let (Some(turn), Some(&oldest)) = (&self.turn, self.pending.first())
-            && turn.accepted.is_empty()
-            && !self.control_inputs.contains_key(&oldest)
-        {
-            self.accept(oldest, out);
-        }
+        // Inputs are bound only by their echo (--replay-user-messages).
+        // Guessing from order credited queued inputs to turns that weren't
+        // theirs.
     }
 
     fn system(&mut self, frame: &Value, out: &mut Out) {
@@ -722,14 +751,21 @@ impl ClaudeProtocol {
                 _ => turn.failure = Some(FailureKind::Provider),
             }
         }
-        // A local command's output can come back as a synthetic message.
-        if message["model"].as_str() == Some("<synthetic>")
-            && self
-                .local_command
-                .as_ref()
-                .is_some_and(|command| command.output.is_none())
-            && let Some(text) = message_text(&message["content"])
-        {
+        // A local command's output comes back as a synthetic message,
+        // sometimes before the command's own echo.
+        let local = frame.get("local_command_run").is_some()
+            || (message["model"].as_str() == Some("<synthetic>")
+                && (self.local_command.is_some() || self.oldest_control().is_some()));
+        if local && let Some(text) = message_text(&message["content"]) {
+            if self.local_command.is_none()
+                && let Some((input, command)) = self.oldest_control()
+            {
+                self.local_command = Some(LocalCommand {
+                    input: Some(input),
+                    text: command,
+                    output: None,
+                });
+            }
             self.command_output(local_output_text(&text).unwrap_or(text), out);
             return;
         }
@@ -830,11 +866,17 @@ impl ClaudeProtocol {
         if let Some(id) = echoed {
             let text = message_text(content).unwrap_or_default();
             if let Some(command) = self.control_inputs.remove(&id) {
-                self.local_command = Some(LocalCommand {
-                    input: Some(id),
-                    text: command_envelope(&text).unwrap_or(command),
-                    output: None,
-                });
+                let known = self
+                    .local_command
+                    .as_ref()
+                    .is_some_and(|local| local.input == Some(id));
+                if !known {
+                    self.local_command = Some(LocalCommand {
+                        input: Some(id),
+                        text: command_envelope(&text).unwrap_or(command),
+                        output: None,
+                    });
+                }
             }
             let display = command_envelope(&text).unwrap_or(text);
             let first_echo = self.pending.contains(&id);
@@ -899,6 +941,9 @@ impl ClaudeProtocol {
     }
 
     fn command_output(&mut self, output: String, out: &mut Out) {
+        if output.trim().is_empty() {
+            return;
+        }
         let Some(command) = &mut self.local_command else {
             return;
         };

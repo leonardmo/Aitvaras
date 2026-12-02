@@ -1,0 +1,198 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "questions": [
+          {
+            "header": "Color",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "Choose red",
+                "label": "Red"
+              },
+              {
+                "description": "Choose blue",
+                "label": "Blue"
+              }
+            ],
+            "question": "Do you prefer red or blue?"
+          }
+        ]
+      },
+      "name": "AskUserQuestion"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000027",
+      "kind": {
+        "questions": {
+          "questions": [
+            {
+              "free_text": true,
+              "id": "Do you prefer red or blue?",
+              "multiple": false,
+              "options": [
+                {
+                  "description": "Choose red",
+                  "label": "Red"
+                },
+                {
+                  "description": "Choose blue",
+                  "label": "Blue"
+                }
+              ],
+              "prompt": "Do you prefer red or blue?"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000027"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": "Your questions have been answered: \"Do you prefer red or blue?\"=\"Red\". You can now continue with these answers in mind.",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "You prefer red."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000039",
+      "role": "assistant",
+      "text": "You prefer red."
+    },
+    {
+      "cache_read_tokens": 32816,
+      "cache_write_tokens": 11028,
+      "context_tokens": 22024,
+      "context_window": 1000000,
+      "cost_usd": 0.0026041600000000003,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 140
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "questions": [
+          {
+            "header": "Color",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "Choose red",
+                "label": "Red"
+              },
+              {
+                "description": "Choose blue",
+                "label": "Blue"
+              }
+            ],
+            "question": "Do you prefer red or blue?"
+          }
+        ]
+      },
+      "name": "AskUserQuestion",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000008",
+      "kind": {
+        "questions": {
+          "questions": [
+            {
+              "free_text": true,
+              "id": "Do you prefer red or blue?",
+              "multiple": false,
+              "options": [
+                {
+                  "description": "Choose red",
+                  "label": "Red"
+                },
+                {
+                  "description": "Choose blue",
+                  "label": "Blue"
+                }
+              ],
+              "prompt": "Do you prefer red or blue?"
+            }
+          ]
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000027",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000039",
+      "row": "assistant",
+      "text": "You prefer red."
+    }
+  ]
+}

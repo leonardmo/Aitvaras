@@ -74,7 +74,7 @@ pub struct Run {
 
 /// How long a wait may take. Replays run on tokio's paused clock, where a
 /// stuck wait fails at once instead of after this long.
-pub const WAIT: Duration = Duration::from_secs(300);
+pub const WAIT: Duration = Duration::from_secs(150);
 
 pub async fn run(agent: &dyn Agent, scenario: &Scenario) -> Run {
     let mut run = Run::default();
@@ -148,6 +148,9 @@ async fn until(
             },
             (AgentEvent::RequestResolved { id }, _) => open.retain(|(open_id, _)| open_id != id),
             (AgentEvent::TurnEnded { .. }, Wait::TurnEnded) => return Ok(()),
+            (AgentEvent::TurnEnded { .. }, Wait::Request) => {
+                return Err("the turn ended without a request".into());
+            }
             (AgentEvent::Exited { .. }, Wait::Exited) => return Ok(()),
             (AgentEvent::Exited { .. }, _) => {
                 return Err(format!("the agent exited while waiting for {wait:?}"));
@@ -243,7 +246,7 @@ pub fn all() -> Vec<Scenario> {
         });
         let needs_approval = match agent {
             Claude => {
-                "Run the shell command `echo approved > out.txt` with the Bash tool, then say done."
+                "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
             }
             Codex => {
                 "Run the shell command `curl -sI https://example.com` (it needs network access, so request it), then say done."
@@ -297,22 +300,17 @@ pub fn all() -> Vec<Scenario> {
             ],
             files: vec![],
         });
-        let ask = match agent {
-            Claude => {
-                "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer."
-            }
-            Codex => {
-                "Use the request_user_input tool to ask me whether I prefer red or blue, then state my answer."
-            }
-        };
-        scenarios.push(Scenario {
+        // Codex offers questions only in its Plan collaboration mode, which
+        // app-server doesn't expose; its capability entry is generic.
+        if agent == Claude {
+            scenarios.push(Scenario {
             name: "question",
             agent,
             policy: Auto,
             steps: vec![
                 Step::Send {
                     input: 1,
-                    text: ask,
+                    text: "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer.",
                     catch_up: None,
                 },
                 Step::Until(Wait::Request),
@@ -321,6 +319,7 @@ pub fn all() -> Vec<Scenario> {
             ],
             files: vec![],
         });
+        }
         scenarios.push(Scenario {
             name: "compaction",
             agent,

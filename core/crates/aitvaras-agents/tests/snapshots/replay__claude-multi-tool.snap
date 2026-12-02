@@ -1,0 +1,131 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Read a.txt and b.txt with two separate Read tool calls in one message, then name both fruits in one sentence."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "file_path": "/tmp/project/a.txt"
+      },
+      "name": "Read"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": "1\tapple\n2\t",
+      "status": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000019",
+      "event": "tool_started",
+      "input": {
+        "file_path": "/tmp/project/b.txt"
+      },
+      "name": "Read"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000019",
+      "event": "tool_finished",
+      "output": "1\tbanana\n2\t",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000047",
+      "role": "assistant",
+      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+    },
+    {
+      "cache_read_tokens": 32827,
+      "cache_write_tokens": 11080,
+      "context_tokens": 22076,
+      "context_window": 1000000,
+      "cost_usd": 0.00264017,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 191
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Read a.txt and b.txt with two separate Read tool calls in one message, then name both fruits in one sentence."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "file_path": "/tmp/project/a.txt"
+      },
+      "name": "Read",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000019",
+      "input": {
+        "file_path": "/tmp/project/b.txt"
+      },
+      "name": "Read",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000047",
+      "row": "assistant",
+      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+    }
+  ]
+}

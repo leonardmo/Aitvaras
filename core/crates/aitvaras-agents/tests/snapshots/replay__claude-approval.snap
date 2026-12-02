@@ -1,0 +1,142 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "command": "date > /tmp/aitvaras-approval-check",
+        "description": "Write current date to approval check file"
+      },
+      "name": "Bash"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000021",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "date > /tmp/aitvaras-approval-check",
+            "description": "Write current date to approval check file"
+          },
+          "tool": "Bash"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000021"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": "(Bash completed with no output)",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "Done."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000032",
+      "role": "assistant",
+      "text": "Done."
+    },
+    {
+      "cache_read_tokens": 32821,
+      "cache_write_tokens": 10964,
+      "context_tokens": 21960,
+      "context_window": 1000000,
+      "cost_usd": 0.0025699100000000003,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 97
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "command": "date > /tmp/aitvaras-approval-check",
+        "description": "Write current date to approval check file"
+      },
+      "name": "Bash",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000008",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "date > /tmp/aitvaras-approval-check",
+            "description": "Write current date to approval check file"
+          },
+          "tool": "Bash"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000021",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000032",
+      "row": "assistant",
+      "text": "Done."
+    }
+  ]
+}

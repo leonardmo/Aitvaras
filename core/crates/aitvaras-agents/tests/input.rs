@@ -25,7 +25,14 @@ fn exists(path: &Path) -> bool {
 
 fn segments(text: &str) -> Vec<Segment> {
     let commands = commands();
-    parse(text, &MentionContext { commands: &commands, project: Path::new("/p") }, &exists)
+    parse(
+        text,
+        &MentionContext {
+            commands: &commands,
+            project: Path::new("/p"),
+        },
+        &exists,
+    )
 }
 
 fn resolved(text: &str) -> String {
@@ -34,20 +41,34 @@ fn resolved(text: &str) -> String {
 
 #[test]
 fn leading_command_stays_as_typed() {
-    assert!(matches!(segments("/compact").first(), Some(Segment::Command { name, .. }) if name == "compact"));
+    assert!(
+        matches!(segments("/compact").first(), Some(Segment::Command { name, .. }) if name == "compact")
+    );
     assert_eq!(resolved("/review the diff"), "/review the diff");
 }
 
 #[test]
 fn mid_text_command_and_skill_become_full_paths() {
-    assert_eq!(resolved("please /review this"), "please /p/.claude/commands/review.md this");
-    assert_eq!(resolved("use $shout here"), "use /p/.claude/skills/shout/SKILL.md here");
-    assert_eq!(resolved("(see /review)"), "(see /p/.claude/commands/review.md)");
+    assert_eq!(
+        resolved("please /review this"),
+        "please /p/.claude/commands/review.md this"
+    );
+    assert_eq!(
+        resolved("use $shout here"),
+        "use /p/.claude/skills/shout/SKILL.md here"
+    );
+    assert_eq!(
+        resolved("(see /review)"),
+        "(see /p/.claude/commands/review.md)"
+    );
 }
 
 #[test]
 fn files_resolve_relative_to_the_project() {
-    assert_eq!(resolved("look at @notes.md and @src/main.rs."), "look at /p/notes.md and /p/src/main.rs.");
+    assert_eq!(
+        resolved("look at @notes.md and @src/main.rs."),
+        "look at /p/notes.md and /p/src/main.rs."
+    );
     assert_eq!(resolved("@/abs/file.txt"), "/abs/file.txt");
 }
 
@@ -71,5 +92,8 @@ fn emails_paths_urls_and_code_stay_text() {
 
 #[test]
 fn unknown_commands_stay_text() {
-    assert_eq!(segments("/unknown thing"), vec![Segment::Text("/unknown thing".into())]);
+    assert_eq!(
+        segments("/unknown thing"),
+        vec![Segment::Text("/unknown thing".into())]
+    );
 }

@@ -32,6 +32,8 @@ const IDENTITY_KEYS: &[(&str, &str)] = &[
     ("account_uuid", "account-example"),
     ("chatgptAccountId", "account-example"),
     ("organization_uuid", "org-example"),
+    ("subscriptionType", "subscription"),
+    ("planType", "subscription"),
 ];
 
 impl Sanitizer {
@@ -40,6 +42,9 @@ impl Sanitizer {
     pub fn new(project: &str, home: &str, user: &str, host: &str) -> Self {
         let mut literals = Vec::new();
         for path in [project.to_owned(), format!("/private{project}")] {
+            // Claude names its per-project folders after the path with `-`
+            // for `/`.
+            literals.push((path.replace('/', "-"), PROJECT.replace('/', "-")));
             literals.push((path, PROJECT.to_owned()));
         }
         if !home.is_empty() {
@@ -160,11 +165,12 @@ fn native_id_at(text: &str, previous: Option<char>) -> Option<(&'static str, usi
     let prefix = NATIVE_PREFIXES
         .iter()
         .find(|prefix| text.starts_with(**prefix))?;
-    let body = text[prefix.len()..]
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-        .count();
-    (body >= 8).then_some((prefix, prefix.len() + body))
+    // Native IDs are long and alphanumeric (`toolu_01AbC…`); names such as
+    // `msg_queue_v1` stay.
+    let rest = &text[prefix.len()..];
+    let body = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let next = rest.as_bytes().get(body);
+    (body >= 16 && next.is_none_or(|b| *b != b'_')).then_some((prefix, prefix.len() + body))
 }
 
 fn replace_emails(text: &str) -> String {
@@ -208,7 +214,12 @@ mod tests {
 
     #[test]
     fn replaces_paths_identities_and_ids() {
-        let mut s = Sanitizer::new("/tmp/aitvaras-rec-1", "/var/homes/someone", "someone", "box-7");
+        let mut s = Sanitizer::new(
+            "/tmp/aitvaras-rec-1",
+            "/var/homes/someone",
+            "someone",
+            "box-7",
+        );
         let input = json!({
             "cwd": "/private/tmp/aitvaras-rec-1",
             "note": "saved to /var/homes/someone/x on box-7 by someone",
@@ -217,7 +228,8 @@ mod tests {
             "session_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
             "again": "0f8fad5b-d9cb-469f-a165-70867728950e",
             "input": "a17a0000-0000-4000-8000-000000000001",
-            "tool": "toolu_01ABCdefGHIjklMNO",
+            "tool": "toolu_01ABCdefGHIjklMNOpq",
+            "capability": "msg_queue_v1",
             "email_like": "user@localhost",
         });
         let out = s.value(&input);
@@ -230,5 +242,6 @@ mod tests {
         assert_eq!(out["input"], "a17a0000-0000-4000-8000-000000000001");
         assert!(out["tool"].as_str().unwrap().starts_with("toolu_0000"));
         assert_eq!(out["email_like"], "user@localhost");
+        assert_eq!(out["capability"], "msg_queue_v1");
     }
 }

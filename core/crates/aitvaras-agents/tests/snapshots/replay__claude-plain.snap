@@ -1,0 +1,83 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Reply with the single word: pong."
+    },
+    {
+      "event": "text_delta",
+      "text": "pong"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "role": "assistant",
+      "text": "pong"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "cache_read_tokens": 10994,
+      "cache_write_tokens": 10807,
+      "context_tokens": 21803,
+      "context_window": 1000000,
+      "cost_usd": 0.0022735400000000005,
+      "event": "usage",
+      "input_tokens": 2,
+      "output_tokens": 4
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Reply with the single word: pong."
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "row": "assistant",
+      "text": "pong"
+    }
+  ]
+}

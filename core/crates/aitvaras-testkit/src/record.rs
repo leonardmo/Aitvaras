@@ -24,7 +24,7 @@ use crate::scenario::{self, Scenario};
 
 /// The cheapest models (live tests never use bigger ones).
 pub const CLAUDE_MODEL: &str = "haiku";
-pub const CODEX_MODEL: &str = "gpt-5.4-mini";
+pub const CODEX_MODEL: &str = "gpt-6-luna";
 
 /// Logs every line in both directions.
 #[derive(Debug)]
@@ -100,11 +100,17 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
                     problems.push(name.to_owned());
                 }
             }
-            for name in ["skills", "plugins/installed_plugins.json"] {
-                if (name == "skills" && non_empty_dir(name)) || (name != "skills" && present(name))
-                {
-                    problems.push(name.to_owned());
-                }
+            // `skills/synced` holds the account's Anthropic-provided skills,
+            // which the CLI syncs on its own; skills the user wrote don't
+            // belong in a recording profile.
+            let own_skills = std::fs::read_dir(home.join("skills"))
+                .map(|entries| entries.flatten().any(|entry| entry.file_name() != "synced"))
+                .unwrap_or(false);
+            if own_skills {
+                problems.push("skills".to_owned());
+            }
+            if present("plugins/installed_plugins.json") {
+                problems.push("plugins/installed_plugins.json".to_owned());
             }
             for file in [".claude.json", "settings.json"] {
                 let text = std::fs::read_to_string(home.join(file)).unwrap_or_default();
@@ -135,7 +141,15 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
                     problems.push(name.to_owned());
                 }
             }
-            if non_empty_dir("skills") {
+            // `skills/.system` holds the skills Codex installs itself.
+            let own_skills = std::fs::read_dir(home.join("skills"))
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .any(|entry| entry.file_name() != ".system")
+                })
+                .unwrap_or(false);
+            if own_skills {
                 problems.push("skills".into());
             }
             let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
@@ -215,6 +229,9 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         AgentKind::Claude => CLAUDE_MODEL.into(),
         AgentKind::Codex => CODEX_MODEL.into(),
     });
+    if scenario.agent == AgentKind::Codex {
+        spec.effort = Some("low".into());
+    }
     let args = match scenario.agent {
         AgentKind::Claude => claude::arguments(&spec, &SessionStart::New),
         AgentKind::Codex => codex::arguments(&spec),
@@ -241,9 +258,6 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         .map_err(|e| e.to_string())?;
     let run = scenario::run(agent.as_ref(), scenario).await;
     agent.shutdown().await;
-    if !run.failures.is_empty() {
-        return Err(run.failures.join("; "));
-    }
     let version = std::process::Command::new(&program)
         .arg("--version")
         .output()
@@ -277,5 +291,31 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         "scenario": scenario.name,
         "source": "recorded",
     });
-    Ok(Fixture { meta, entries })
+    let fixture = Fixture { meta, entries };
+    if run.failures.is_empty() {
+        return Ok(fixture);
+    }
+    // Keep the sanitized partial recording for diagnosis, outside the
+    // fixtures folder.
+    let failed =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/record-failed");
+    let _ = std::fs::create_dir_all(&failed);
+    let path = failed.join(format!(
+        "{}-{}.jsonl",
+        meta_name(scenario.agent),
+        scenario.name
+    ));
+    let _ = std::fs::write(&path, fixture.to_jsonl());
+    Err(format!(
+        "{} (partial recording: {})",
+        run.failures.join("; "),
+        path.display()
+    ))
+}
+
+fn meta_name(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Claude => "claude",
+        AgentKind::Codex => "codex",
+    }
 }

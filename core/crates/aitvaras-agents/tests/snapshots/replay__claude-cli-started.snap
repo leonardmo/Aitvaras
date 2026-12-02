@@ -1,0 +1,201 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Call the ScheduleWakeup tool once with delaySeconds 60, reason 'fixture', and prompt 'Say: woke up.' Then reply with: scheduled."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "query": "select:ScheduleWakeup"
+      },
+      "name": "ToolSearch"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": [
+        {
+          "tool_name": "ScheduleWakeup",
+          "type": "tool_reference"
+        }
+      ],
+      "status": "succeeded"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "event": "tool_started",
+      "input": {
+        "delaySeconds": 60,
+        "noop": false,
+        "prompt": "Say: woke up.",
+        "reason": "fixture"
+      },
+      "name": "ScheduleWakeup"
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "event": "tool_finished",
+      "output": "Next wakeup scheduled for 15:46:00 (in 82s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "scheduled."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000054",
+      "role": "assistant",
+      "text": "scheduled."
+    },
+    {
+      "cache_read_tokens": 56503,
+      "cache_write_tokens": 13046,
+      "context_tokens": 24042,
+      "context_window": 1000000,
+      "cost_usd": 0.00334483,
+      "event": "usage",
+      "input_tokens": 6,
+      "output_tokens": 340
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "turn_started",
+      "origin": {
+        "autonomous": "wakeup"
+      }
+    },
+    {
+      "event": "text_delta",
+      "text": "woke up."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000069",
+      "role": "assistant",
+      "text": "woke up."
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "cache_read_tokens": 24040,
+      "cache_write_tokens": 16,
+      "context_tokens": 24060,
+      "context_window": 1000000,
+      "cost_usd": 0.00359183,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 6
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Call the ScheduleWakeup tool once with delaySeconds 60, reason 'fixture', and prompt 'Say: woke up.' Then reply with: scheduled."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "query": "select:ScheduleWakeup"
+      },
+      "name": "ToolSearch",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "input": {
+        "delaySeconds": 60,
+        "noop": false,
+        "prompt": "Say: woke up.",
+        "reason": "fixture"
+      },
+      "name": "ScheduleWakeup",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000054",
+      "row": "assistant",
+      "text": "scheduled."
+    },
+    {
+      "autonomous": "wakeup",
+      "row": "marker"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000069",
+      "row": "assistant",
+      "text": "woke up."
+    }
+  ]
+}

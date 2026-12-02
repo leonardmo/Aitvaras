@@ -16,6 +16,8 @@ pub mod record;
 pub mod replay;
 pub mod sanitize;
 pub mod scenario;
+pub mod sink;
 
 pub use fixture::{Entry, Fixture};
 pub use replay::{End, Replay};
+pub use sink::Sink;

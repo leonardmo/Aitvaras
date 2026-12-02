@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core design tokens catalog project app e2e ui live release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core design tokens catalog project app e2e ui live record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -49,6 +49,15 @@ ui: ## Real-app chat scenario with no system permission
 
 # Real CLIs on the real login. Runs from a launchd-style environment on purpose,
 # because a GUI app gets none of the shell's variables. Spends a little usage.
+# Re-records the agent fixtures from the installed CLIs in the recording profile
+# (docs/TESTING.md, "Re-recording agent fixtures"). Spends a little usage on the
+# cheapest models. AGENT=claude|codex|all, SCENARIO=<name> for one.
+record-agents: ## Re-record agent CLI fixtures (recording profile, cheapest models)
+	cd core && cargo run -q -p aitvaras-testkit --bin aitvaras-record -- $(or $(AGENT),all) $(SCENARIO)
+	for f in core/crates/aitvaras-testkit/fixtures/*/*.jsonl; do scripts/check-privacy.sh --text < "$$f" >/dev/null || { echo "privacy check failed: $$f"; exit 1; }; done
+	cd core && INSTA_UPDATE=always cargo nextest run -p aitvaras-agents
+	@echo "Review the fixture and snapshot changes with git diff before committing."
+
 live: ## Live provider checks against the installed CLIs
 	swift build --build-tests -q
 	env -i HOME="$$HOME" USER="$$USER" LOGNAME="$$USER" SHELL="$$SHELL" TMPDIR="$$TMPDIR" LANG=en_US.UTF-8 \
