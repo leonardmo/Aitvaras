@@ -226,6 +226,35 @@ Look for:
   ignores the global local-only switch (D4).
 - **Modifying or deleting items Aitvaras didn't create**; any mail send.
 
+## S. Security: mesh, pairing, keys, gateway auth (D9, D14)
+
+Applies as the mesh, pairing and gateway land. A gap here means remote
+execution on every paired device, so treat it as the most severe area.
+Check only what the diff touches, but when unsure, check more.
+
+Look for:
+- **Anything an unknown device gets before it proves a pinned key:** a
+  banner, a version, an error that differs between "unknown key" and "bad
+  packet", a response at all where the listener should stay silent (D9).
+- **Key handling:** a revoked key still accepted (cached session, resumed
+  connection), a key compared by prefix or by name, pairing accepted outside
+  the user-opened window, a pairing secret reused or logged.
+- **Downgrade and replay:** a fallback to a weaker protocol, cipher or an
+  unauthenticated path when the strong one fails; a message or capability
+  call that can be replayed.
+- **Gateway launch tokens:** a token on a command line, in a log or a file;
+  a token still valid after its launch ended; a token for one chat or
+  project that reaches another's tools; a socket another user can open.
+- **Remote and shared calls:** the executing peer trusting the caller's
+  approval or grant instead of its own policy; a shared MCP server reachable
+  by a device the D7 switch says "never" for.
+- **Plaintext:** anything crossing devices outside the encrypted channel,
+  including a fallback for "just discovery" or "just status".
+
+Confirm: write the attack as a test (in-memory mesh or a real two-process
+run) and check it fails on the change. Every attack tried stays as a
+regression test (AGENTS.md, "Definition of done").
+
 ## G. Public repository hygiene
 
 Everything in the PR is public forever (`AGENTS.md`). Beyond what

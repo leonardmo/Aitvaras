@@ -150,8 +150,29 @@ the phone or read the Mac's calendar.
   trusted.
 - Connections are QUIC (`quinn`) with TLS 1.3 (`rustls`), authenticated by
   the pinned device keys.
-- Discovery uses the local network and whatever VPN the user already runs,
-  plus a manually entered address. Aitvaras builds no VPN and no relay.
+- **Every network is hostile**, the home network included (a compromised
+  device on the LAN is the expected attacker). Security comes from the
+  device keys, never from which network a device is on, so there's no
+  "trusted network" setting.
+- **Nothing answers an unknown device.** A connection proves a pinned device
+  key (mutual TLS) before any application data, and no banner or version is
+  sent before that. A listener stays silent, WireGuard-style, unless the
+  first packet proves a key derived from the pairing. This is always on, not
+  an option: #108 checks that it's feasible; if it isn't, the decision comes
+  back to the user instead of becoming a setting.
+- **As few listeners as possible.** Phones never listen; they connect
+  outward. The server listens. A Mac listens only while other devices need
+  to reach it (no server paired).
+- **Pairing** runs only in a window the user opens, for about a minute. The
+  QR code carries the key, the addresses and a one-time secret; the short
+  code goes through a PAKE, so a captured exchange can't be brute-forced
+  offline.
+- **No public discovery.** Addresses come from the QR code, a manual entry
+  or the user's VPN, and paired devices tell each other new addresses over
+  the mesh. Nothing announces Aitvaras or a device name to the network.
+  #108 checks whether a Mac without a server needs private discovery
+  (identifiers only paired devices recognize). Aitvaras builds no VPN and no
+  relay.
 - Peers never aim to be publicly exposed.
 - The transport sits behind Aitvaras's own interface. `iroh` (NAT traversal,
   self-hostable relay) is the candidate if "reach my devices without a VPN"
@@ -258,6 +279,11 @@ readable diff that the user approves or rejects.
 - There is one settings registry with stable IDs, types, scopes, one home in
   the UI, and Normal / Sensitive / User-only classes. Sensitive changes get an
   extra review step, and User-only settings can't be proposed at all.
+- **Everything except User-only is reachable.** Through the gateway's
+  settings tools an agent can read every setting (secrets only as "set" or
+  "not set") and propose a change to any setting or configuration that
+  isn't User-only, including MCP servers, permissions and grants. Nothing
+  applies without the user's approval.
 - Whenever an agent can do part of a setup itself, it does, and the user's
   job becomes reviewing.
 - Credentials enter only through secure fields or OAuth. Agents never see

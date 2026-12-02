@@ -13,9 +13,13 @@ Decisions: D1, D5, D7, D8, D9, D11.
   start.
 - **Removing a device** revokes its key everywhere. Its owned chats stay on
   it, and their mirrors stay readable.
-- **Discovery** works on the local network and through whatever VPN the user
-  runs. A manual address works too. There's no relay and no public exposure
-  by default.
+- **Addresses** come from the QR code, a manual entry or the user's VPN, and
+  paired devices tell each other new addresses over the mesh. Nothing
+  announces Aitvaras on the network, there's no relay, and no public
+  exposure (D9).
+- **Listening.** Phones only connect outward. The server listens, and a Mac
+  listens only while other devices need to reach it. A listener stays
+  silent towards anything that doesn't prove a paired key.
 
 ## Capabilities and the mesh
 

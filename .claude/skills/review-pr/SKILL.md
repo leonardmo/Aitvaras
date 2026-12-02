@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: Deep review of an important Aitvaras PR or branch by a fresh agent, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", or before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch or the hard rules. Not for posting comments; the output is a local report.
+description: Deep review of an important Aitvaras PR or branch by a fresh agent, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", or before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch, pairing, transport, keys, the MCP gateway or the hard rules (required for security-relevant PRs, AGENTS.md). Not for posting comments; the output is a local report.
 ---
 
 # Deep review of one PR
