@@ -1,0 +1,542 @@
+//! The chats list and transcript screens end to end: a scripted agent, the
+//! core's actions, and mirrors built only from patches.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
+use aitvaras_model::ProjectId;
+use aitvaras_viewmodels::{
+    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
+    TranscriptPatch, WindowRequest,
+};
+use common::chat::{ChatsMirror, TranscriptMirror, message, open_chats};
+
+/// A well-formed ID that names nothing.
+const NIL: &str = "00000000-0000-0000-0000-000000000000";
+
+const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_in_a_long_chat_reads_only_that_row() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "Go")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({ "command": "make" }),
+    });
+    for n in 1..=500 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 600 }, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().total == 502)
+        .await;
+
+    let before = core.metrics();
+    agent.emit(AgentEvent::ToolOutput {
+        call: "c1".into(),
+        text: "building\n".into(),
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(&mirror.window().rows[1].item,
+                TranscriptItem::Tool { output, .. } if output == "building\n")
+        })
+        .await;
+    let spent = core.metrics().since(before);
+    // One changed row read and sent, not the 502-row window.
+    assert!(spent.rows_read <= 2, "{spent:?}");
+    assert!(spent.patches_sent <= 2, "{spent:?}");
+    core.shutdown().await;
+}
+
+fn general() -> String {
+    ProjectId::GENERAL.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_streams_then_lands_as_rows() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let list = ChatsMirror::new();
+    let _list = core.subscribe_chats(list.clone());
+
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Please tidy the notes")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    list.deliveries
+        .until(|| {
+            list.get(&chat)
+                .is_some_and(|s| s.state == ChatState::Running)
+        })
+        .await;
+    let summary = list.get(&chat).unwrap();
+    assert_eq!(summary.title, "Tidy the notes");
+    assert_eq!(summary.agent_title, "Claude Code");
+    assert_eq!(summary.project_id, general());
+
+    // The user's row first; accepted once the agent took it.
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().rows.first().is_some_and(|row| {
+                row.item
+                    == TranscriptItem::User {
+                        text: "Please tidy the notes".into(),
+                        accepted: true,
+                    }
+            })
+        })
+        .await;
+
+    // Streaming text is live state, not a row.
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "Tidying".into(),
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|live| live.streaming.as_deref() == Some("Tidying"))
+        })
+        .await;
+    assert_eq!(mirror.window().total, 1);
+
+    // The finished message replaces it, never both at once.
+    agent.emit(message("m1", "Tidying done."));
+    agent.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            let w = mirror.window();
+            w.live
+                .as_ref()
+                .is_some_and(|l| l.state == ChatState::Finished)
+                && w.total == 2
+        })
+        .await;
+    let w = mirror.window();
+    assert_eq!(w.live.unwrap().streaming, None);
+    assert_eq!(
+        w.rows[1].item,
+        TranscriptItem::Assistant {
+            text: "Tidying done.".into(),
+            commentary: false
+        }
+    );
+
+    // Finished and unseen, until the user looks.
+    list.deliveries
+        .until(|| {
+            list.get(&chat)
+                .is_some_and(|s| s.state == ChatState::Finished)
+        })
+        .await;
+    core.mark_chat_seen(&chat).await.unwrap();
+    list.deliveries
+        .until(|| list.get(&chat).is_some_and(|s| s.state == ChatState::Seen))
+        .await;
+    assert!(!list.get(&chat).unwrap().unseen);
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_rows_change_in_place() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "Run the tests")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({ "command": "make   test" }),
+    });
+    agent.emit(AgentEvent::ToolOutput {
+        call: "c1".into(),
+        text: "ok 1\n".into(),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "c1".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::json!("ok 1\nok 2\n"),
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().rows.get(1).is_some_and(|row| {
+                matches!(
+                    &row.item,
+                    TranscriptItem::Tool { state: ToolRowState::Succeeded, output, .. }
+                        if output == "ok 1\nok 2\n"
+                )
+            })
+        })
+        .await;
+    let TranscriptItem::Tool { summary, name, .. } = &mirror.window().rows[1].item else {
+        unreachable!()
+    };
+    assert_eq!((name.as_str(), summary.as_str()), ("Bash", "make test"));
+    // The row arrived once and then only changed in place.
+    let appends: usize = mirror
+        .patches()
+        .iter()
+        .map(|p| match p {
+            TranscriptPatch::Append { rows } => rows.iter().filter(|r| r.seq == 2).count(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(appends, 1);
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_buttons_follow_the_policy_card() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Run the tests")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+
+    agent.request("r1", "Bash");
+    let approval = |w: &common::chat::Transcript| {
+        w.rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Approval {
+                card_id,
+                actionable,
+                answered,
+                ..
+            } => Some((card_id.clone(), *actionable, *answered)),
+            _ => None,
+        })
+    };
+    mirror
+        .deliveries
+        .until(|| approval(&mirror.window()).is_some_and(|(_, actionable, _)| actionable))
+        .await;
+    let w = mirror.window();
+    assert_eq!(w.live.as_ref().unwrap().state, ChatState::NeedsYou);
+    let (card, _, _) = approval(&w).unwrap();
+    let card = card.unwrap();
+
+    core.approve(&card, false).await.unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            approval(&mirror.window())
+                .is_some_and(|(_, actionable, answered)| answered && !actionable)
+        })
+        .await;
+    assert_eq!(agent.answers().len(), 1);
+    // Answering again is refused; nothing changes.
+    assert!(matches!(
+        core.approve(&card, false).await,
+        Err(CoreError::AlreadyDecided { .. })
+    ));
+    assert_eq!(agent.answers().len(), 1);
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.state == ChatState::Running)
+        })
+        .await;
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plans_and_questions_are_answered_through_the_core() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Plan it")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+
+    agent.emit(AgentEvent::Request {
+        id: RequestId("plan-1".into()),
+        call: None,
+        kind: RequestKind::Plan {
+            text: "1. Read\n2. Write".into(),
+        },
+    });
+    let actionable_plan = |w: &common::chat::Transcript| {
+        w.rows.iter().any(|row| {
+            matches!(&row.item, TranscriptItem::Plan { actionable: true, request, .. } if request == "plan-1")
+        })
+    };
+    mirror
+        .deliveries
+        .until(|| actionable_plan(&mirror.window()))
+        .await;
+    // A request the agent isn't waiting on is refused.
+    assert!(matches!(
+        core.answer_plan(&chat, "plan-9", true, None).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    core.answer_plan(&chat, "plan-1", false, Some("  Shorter  ".into()))
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().rows.iter().any(|row| {
+                matches!(
+                    &row.item,
+                    TranscriptItem::Plan {
+                        answered: true,
+                        actionable: false,
+                        ..
+                    }
+                )
+            })
+        })
+        .await;
+    assert!(matches!(
+        &agent.answers()[0],
+        (id, aitvaras_agents::Answer::RejectPlan { feedback }) if id == "plan-1" && feedback == "Shorter"
+    ));
+
+    agent.emit(AgentEvent::Request {
+        id: RequestId("q-1".into()),
+        call: None,
+        kind: RequestKind::Questions {
+            questions: vec![aitvaras_agents::Question {
+                id: "color".into(),
+                prompt: "Which colour?".into(),
+                options: vec![aitvaras_agents::QuestionOption {
+                    label: "Blue".into(),
+                    description: String::new(),
+                }],
+                multiple: false,
+                free_text: true,
+            }],
+        },
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().rows.iter().any(|row| {
+                matches!(&row.item, TranscriptItem::Questions { actionable: true, questions, .. }
+                    if questions[0].prompt == "Which colour?" && questions[0].free_text)
+            })
+        })
+        .await;
+    core.answer_questions(
+        &chat,
+        "q-1",
+        vec![QuestionAnswer {
+            question: "color".into(),
+            values: vec!["Blue".into()],
+        }],
+    )
+    .await
+    .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .rows
+                .iter()
+                .any(|row| matches!(&row.item, TranscriptItem::Questions { answered: true, .. }))
+        })
+        .await;
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_ids_and_messages_are_refused() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let mirror = TranscriptMirror::new();
+    assert!(matches!(
+        core.subscribe_transcript("not-a-chat", TAIL, mirror.clone()),
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.start_chat("not-a-project", ChatAgent::Codex, "Hi")
+            .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.start_chat(NIL, ChatAgent::Codex, "Hi").await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.start_chat(&general(), ChatAgent::Codex, "   ").await,
+        Err(CoreError::Invalid { .. })
+    ));
+    assert!(matches!(
+        core.send_message("bogus", "Hi").await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.set_project_folder(&general(), Some("relative/path".into()))
+            .await,
+        Err(CoreError::Invalid { .. })
+    ));
+
+    // A well-formed ID of no chat shows an empty transcript.
+    let _sub = core
+        .subscribe_transcript(NIL, TAIL, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.deliveries.count() == 1)
+        .await;
+    let w = mirror.window();
+    assert!(w.rows.is_empty());
+    assert_eq!(w.live.unwrap().state, ChatState::Seen);
+
+    // Busy while a turn runs.
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "First")
+        .await
+        .unwrap();
+    assert!(matches!(
+        core.send_message(&chat, "Second").await,
+        Err(CoreError::Invalid { .. })
+    ));
+    core.stop_chat(&chat).await.unwrap();
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_damaged_row_shows_a_marker_instead_of_failing() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "Hi")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    agent.emit(message("m1", "Hello"));
+    agent.end_turn();
+    let mirror = TranscriptMirror::new();
+    let sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    mirror.deliveries.until(|| mirror.window().total == 2).await;
+    sub.close().await;
+    core.shutdown().await;
+
+    let conn = rusqlite::Connection::open(c.h.dir.path().join("core.sqlite")).unwrap();
+    conn.execute("UPDATE transcript SET row = 'garbage' WHERE seq = 2", [])
+        .unwrap();
+    drop(conn);
+
+    let fresh = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, fresh.clone())
+        .unwrap();
+    fresh
+        .deliveries
+        .until(|| fresh.deliveries.count() == 1)
+        .await;
+    let w = fresh.window();
+    assert_eq!(w.rows.len(), 2);
+    assert!(matches!(
+        &w.rows[1].item,
+        TranscriptItem::Marker {
+            tone: MarkerTone::Error,
+            ..
+        }
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scrolled_back_window_stays_put_while_the_agent_writes() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Go")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    for n in 1..=30 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
+    let mirror = TranscriptMirror::new();
+    let sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 10 }, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().total == 31)
+        .await;
+    assert_eq!(mirror.window().seqs(), (22..=31).collect::<Vec<_>>());
+
+    sub.set_window(WindowRequest::Around {
+        seq: 5,
+        before: 4,
+        after: 5,
+    });
+    mirror
+        .deliveries
+        .until(|| mirror.window().seqs() == (1..=10).collect::<Vec<_>>())
+        .await;
+    let seen = mirror.patches().len();
+    for n in 31..=35 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
+    mirror
+        .deliveries
+        .until(|| mirror.window().total == 36)
+        .await;
+    let w = mirror.window();
+    assert_eq!(w.seqs(), (1..=10).collect::<Vec<_>>());
+    assert_eq!(w.newer, 26);
+    // Only counts arrived: nothing moved the rows the user is reading.
+    assert!(
+        mirror.patches()[seen..].iter().all(|p| matches!(
+            p,
+            TranscriptPatch::Counts { .. } | TranscriptPatch::Live { .. }
+        )),
+        "{:?}",
+        &mirror.patches()[seen..]
+    );
+    core.shutdown().await;
+}

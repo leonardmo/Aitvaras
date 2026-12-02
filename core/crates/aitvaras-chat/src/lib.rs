@@ -21,7 +21,7 @@ mod launcher;
 mod service;
 mod title;
 
-pub use bridge::{agent_name, agent_title, invocation_for};
+pub use bridge::{agent_name, agent_title, invocation_for, summarize};
 pub use launcher::{CliLauncher, LaunchError, Launcher};
 pub use service::{ChatError, ChatService, Live, MAX_MESSAGE_BYTES, parse_agent};
 pub use title::placeholder_title;

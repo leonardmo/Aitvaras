@@ -17,7 +17,7 @@ final class SessionTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         session = try await AppSession.open(
             database: directory.appendingPathComponent("core.sqlite"),
-            notifier: MacNotifier(enabled: false))
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
         let loaded = await session.firstContent(within: .seconds(10))
         XCTAssertTrue(loaded, "every screen sends its first content")
         window = NSWindow(
@@ -54,9 +54,10 @@ final class SessionTests: XCTestCase {
 
     func testApprovalRoundTripShowsTheEntryLive() async throws {
         session.createProject(named: "Garden")
-        try await until("the project") { session.projects.rows.count == 1 }
+        try await until("the project") { session.projects.rows.count == 2 }
 
-        session.runDemo(.writeNote, project: session.projects.rows[0])
+        // General comes first.
+        session.runDemo(.writeNote, project: session.projects.rows[1])
         try await until("the card") { session.approvals.rows.count == 1 }
         let card = session.approvals.rows[0]
         XCTAssertEqual(card.projectName, "Garden")

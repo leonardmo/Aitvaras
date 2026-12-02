@@ -1,9 +1,10 @@
-//! The project list (the sidebar's folders).
+//! The project list (the sidebar's folders). General comes first; the
+//! others are sorted by name.
 
 use std::sync::Arc;
 
-use aitvaras_model::Project;
-use aitvaras_store::{Change, Store, StoreError, ops};
+use aitvaras_model::{Project, ProjectId};
+use aitvaras_store::{Change, Store, StoreError, chats, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
@@ -15,6 +16,10 @@ use crate::subscription::Screen;
 pub struct ProjectRow {
     pub id: String,
     pub name: String,
+    /// The built-in General project: it can't be deleted.
+    pub is_general: bool,
+    /// The folder its agents work in on this device, if one was chosen.
+    pub folder: Option<String>,
 }
 
 impl From<&Project> for ProjectRow {
@@ -22,6 +27,8 @@ impl From<&Project> for ProjectRow {
         ProjectRow {
             id: project.id.to_string(),
             name: project.name.clone(),
+            is_general: project.id == ProjectId::GENERAL,
+            folder: None,
         }
     }
 }
@@ -67,11 +74,19 @@ impl Screen for ProjectsScreen {
         previous: Option<&Vec<ProjectRow>>,
         _changes: &[Change],
     ) -> Result<(Vec<ProjectRow>, Vec<ProjectsPatch>), StoreError> {
-        let rows: Vec<ProjectRow> = store
-            .read(ops::list_projects)?
-            .iter()
-            .map(ProjectRow::from)
-            .collect();
+        let mut rows: Vec<ProjectRow> = store.read(|conn| {
+            ops::list_projects(conn)?
+                .iter()
+                .map(|project| {
+                    Ok(ProjectRow {
+                        folder: chats::folder(conn, project.id)?,
+                        ..ProjectRow::from(project)
+                    })
+                })
+                .collect::<Result<_, StoreError>>()
+        })?;
+        // Stable: the others keep their order by name.
+        rows.sort_by_key(|row| !row.is_general);
         let patches = match previous {
             None => vec![ProjectsPatch::Reset { rows: rows.clone() }],
             Some(previous) => keyed_diff(previous, &rows, |row| row.id.clone())

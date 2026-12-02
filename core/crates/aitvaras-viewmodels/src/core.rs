@@ -6,9 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use std::collections::BTreeMap;
+
+use aitvaras_chat::{ChatError, ChatService, CliLauncher, LaunchError, Launcher};
 use aitvaras_model::{
-    ApprovalScope, CardId, IdSource, InvocationId, Notifier, ProjectId, Provenance, RandomIds,
-    Trigger,
+    ApprovalScope, CardId, ChatId, IdSource, InvocationId, Notifier, ProjectId, Provenance,
+    RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::{SharedClock, Store, StoreConfig, activity};
@@ -18,11 +21,13 @@ use tokio::sync::watch;
 
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
+use crate::chats::{ChatAgent, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::{ProjectRow, ProjectsListener, ProjectsScreen};
-use crate::subscription::{ActivitySubscription, Subscription, spawn};
+use crate::subscription::{Subscription, WindowSubscription, spawn};
+use crate::transcript::{TranscriptListener, TranscriptScreen};
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 200;
@@ -41,6 +46,45 @@ pub struct CoreConfig {
     pub clock: Option<SharedClock>,
     /// ID source; random UUIDv7 when `None`. Tests inject a fake.
     pub ids: Option<Arc<dyn IdSource>>,
+    /// Folders for projects without one of their own (General):
+    /// `<workspace>/general`. `projects/` next to the database when `None`.
+    pub workspace: Option<PathBuf>,
+    /// How agents start.
+    pub agents: AgentSource,
+}
+
+/// Where chats get their agents.
+#[derive(Clone, Debug)]
+pub enum AgentSource {
+    /// The Claude Code and Codex CLIs installed on this device.
+    Installed,
+    /// None: every chat says agents are off. For isolated profiles that
+    /// must not start anything.
+    Disabled,
+    /// A test launcher, with the IDs its recordings expect for messages.
+    Custom {
+        launcher: Arc<dyn Launcher>,
+        input_ids: Arc<dyn IdSource>,
+    },
+}
+
+/// Starts nothing.
+#[derive(Debug)]
+struct DisabledLauncher;
+
+#[async_trait::async_trait]
+impl Launcher for DisabledLauncher {
+    async fn launch(
+        &self,
+        kind: aitvaras_agents::AgentKind,
+        _cwd: &std::path::Path,
+        _start: aitvaras_agents::SessionStart,
+    ) -> Result<Arc<dyn aitvaras_agents::Agent>, LaunchError> {
+        Err(LaunchError::Failed(format!(
+            "Agents are turned off in this profile, so {} didn't start.",
+            aitvaras_chat::agent_title(kind)
+        )))
+    }
 }
 
 impl CoreConfig {
@@ -50,6 +94,8 @@ impl CoreConfig {
             frame: Duration::from_millis(8),
             clock: None,
             ids: None,
+            workspace: None,
+            agents: AgentSource::Installed,
         }
     }
 }
@@ -67,6 +113,7 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    chats: Arc<ChatService>,
     runtime: Handle,
     frame: Duration,
     metrics: Arc<Metrics>,
@@ -87,6 +134,12 @@ impl Core {
         config: CoreConfig,
         notifier: Arc<dyn Notifier>,
     ) -> Result<Arc<Core>, CoreError> {
+        let workspace = config.workspace.clone().unwrap_or_else(|| {
+            config
+                .db_path
+                .parent()
+                .map_or_else(|| PathBuf::from("projects"), |dir| dir.join("projects"))
+        });
         let store_config = StoreConfig {
             path: config.db_path,
             clock: config.clock.unwrap_or_else(|| Arc::new(SystemClock)),
@@ -104,9 +157,29 @@ impl Core {
         }
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
+        let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
+            AgentSource::Installed => (
+                Arc::new(CliLauncher::from_environment()),
+                Arc::new(RandomIds),
+            ),
+            AgentSource::Disabled => (Arc::new(DisabledLauncher), Arc::new(RandomIds)),
+            AgentSource::Custom {
+                launcher,
+                input_ids,
+            } => (launcher, input_ids),
+        };
+        let chats = ChatService::new(
+            store.clone(),
+            engine.clone(),
+            launcher,
+            workspace,
+            input_ids,
+        );
+        chats.recover().await?;
         Ok(Arc::new(Core {
             store,
             engine,
+            chats,
             runtime: Handle::current(),
             frame: config.frame,
             metrics: Arc::new(Metrics::default()),
@@ -142,7 +215,7 @@ impl Core {
         &self,
         window: WindowRequest,
         listener: Arc<dyn ActivityListener>,
-    ) -> ActivitySubscription {
+    ) -> WindowSubscription {
         let (sender, request) = watch::channel(window);
         let subscription = spawn(
             &self.runtime,
@@ -155,10 +228,129 @@ impl Core {
             self.frame,
             self.metrics.clone(),
         );
-        ActivitySubscription {
+        WindowSubscription {
             subscription,
             window: sender,
         }
+    }
+
+    /// Every chat, newest activity first.
+    pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            ChatsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// One chat's transcript as a window. An unknown chat shows as empty.
+    pub fn subscribe_transcript(
+        &self,
+        chat: &str,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
+        let chat = chat_id(chat)?;
+        let (sender, request) = watch::channel(window);
+        let subscription = spawn(
+            &self.runtime,
+            TranscriptScreen {
+                chat,
+                service: self.chats.clone(),
+                listener,
+                metrics: self.metrics.clone(),
+            },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        );
+        Ok(WindowSubscription {
+            subscription,
+            window: sender,
+        })
+    }
+
+    /// Creates a chat in `project` and sends its first message. Returns
+    /// the chat's ID.
+    pub async fn start_chat(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+    ) -> Result<String, CoreError> {
+        let project = project_id(project)?;
+        let chat = self.chats.start_chat(project, agent.kind(), text).await?;
+        Ok(chat.to_string())
+    }
+
+    /// Sends a message. Refused while a turn runs.
+    pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        Ok(self.chats.send(chat_id(chat)?, text).await?)
+    }
+
+    /// Stops the running turn. Does nothing when none runs.
+    pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.stop(chat_id(chat)?).await?)
+    }
+
+    pub async fn answer_plan(
+        &self,
+        chat: &str,
+        request: &str,
+        approve: bool,
+        feedback: Option<String>,
+    ) -> Result<(), CoreError> {
+        let feedback = feedback
+            .map(|f| f.trim().to_owned())
+            .filter(|f| !f.is_empty());
+        Ok(self
+            .chats
+            .answer_plan(chat_id(chat)?, request, approve, feedback)
+            .await?)
+    }
+
+    /// Answers the agent's questions: the chosen labels (or typed text)
+    /// per question ID.
+    pub async fn answer_questions(
+        &self,
+        chat: &str,
+        request: &str,
+        answers: Vec<QuestionAnswer>,
+    ) -> Result<(), CoreError> {
+        let answers: BTreeMap<String, Vec<String>> = answers
+            .into_iter()
+            .map(|answer| (answer.question, answer.values))
+            .collect();
+        Ok(self
+            .chats
+            .answer_questions(chat_id(chat)?, request, answers)
+            .await?)
+    }
+
+    /// The user looked at the chat.
+    pub async fn mark_chat_seen(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.mark_seen(chat_id(chat)?).await?)
+    }
+
+    /// Sets (or with `None` removes) the folder a project's agents work in
+    /// on this device. It must be an existing folder.
+    pub async fn set_project_folder(
+        &self,
+        project: &str,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        Ok(self.chats.set_folder(project_id(project)?, folder).await?)
+    }
+
+    /// Ends every agent process. Call it when the app quits; turns that
+    /// were running show as stopped at the next start.
+    pub async fn shutdown(&self) {
+        self.chats.shutdown().await;
     }
 
     pub async fn create_project(&self, name: &str) -> Result<ProjectRow, CoreError> {
@@ -280,6 +472,32 @@ fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall
 fn card_id(id: &str) -> Result<CardId, CoreError> {
     id.parse()
         .map_err(|_| CoreError::not_found("approval card"))
+}
+
+fn chat_id(id: &str) -> Result<ChatId, CoreError> {
+    id.parse().map_err(|_| CoreError::not_found("chat"))
+}
+
+/// One question's answer.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    pub question: String,
+    pub values: Vec<String>,
+}
+
+impl From<ChatError> for CoreError {
+    fn from(error: ChatError) -> Self {
+        match error {
+            ChatError::NotFound(what) => CoreError::not_found(what),
+            ChatError::Busy => CoreError::Invalid {
+                message: "The agent is still working. Stop it or wait until it's done.".into(),
+            },
+            ChatError::Invalid(message) => CoreError::Invalid { message },
+            ChatError::Store(error) => error.into(),
+        }
+    }
 }
 
 fn project_id(id: &str) -> Result<ProjectId, CoreError> {

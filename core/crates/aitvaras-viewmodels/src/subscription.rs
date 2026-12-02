@@ -65,15 +65,15 @@ impl Drop for Subscription {
     }
 }
 
-/// The activity screen's subscription: a [`Subscription`] whose window can
-/// move.
+/// A windowed screen's subscription (the activity log, a transcript): a
+/// [`Subscription`] whose window can move.
 #[derive(Debug)]
-pub struct ActivitySubscription {
+pub struct WindowSubscription {
     pub(crate) subscription: Subscription,
     pub(crate) window: watch::Sender<WindowRequest>,
 }
 
-impl ActivitySubscription {
+impl WindowSubscription {
     /// Moves the window: follow the end, or show the rows around one entry.
     /// The core answers with patches that turn the current rows into the new
     /// window's rows (or a `Reset` when they don't overlap).

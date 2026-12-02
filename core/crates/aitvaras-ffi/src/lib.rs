@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, ActivitySubscription, ApprovalsListener, Core, CoreConfig,
-    CoreError, DemoAction, MetricsSnapshot, ProjectRow, ProjectsListener, Subscription,
-    WindowRequest,
+    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatsListener,
+    Core, CoreConfig, CoreError, DemoAction, MetricsSnapshot, ProjectRow, ProjectsListener,
+    QuestionAnswer, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -57,6 +57,9 @@ pub struct CoreOptions {
     /// Shortest gap between two batches to one screen, in milliseconds.
     /// 8 (one frame at 120 Hz) when `None`.
     pub frame_ms: Option<u32>,
+    /// Whether chats may start the installed agent CLIs. Off for isolated
+    /// profiles and tests: chats then say that agents are turned off.
+    pub agents_enabled: bool,
 }
 
 /// A notification the core asks the app to post.
@@ -146,6 +149,11 @@ impl AitvarasCore {
         if let Some(ms) = options.frame_ms {
             config.frame = Duration::from_millis(u64::from(ms));
         }
+        config.agents = if options.agents_enabled {
+            AgentSource::Installed
+        } else {
+            AgentSource::Disabled
+        };
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
@@ -173,12 +181,111 @@ impl AitvarasCore {
         &self,
         window: WindowRequest,
         listener: Arc<dyn ActivityListener>,
-    ) -> Arc<ActivityScreenSubscription> {
+    ) -> Arc<WindowScreenSubscription> {
         let _guard = self.runtime.enter();
-        Arc::new(ActivityScreenSubscription {
-            inner: Mutex::new(Some(self.core.subscribe_activity(window, listener))),
-            runtime: self.runtime.clone(),
+        WindowScreenSubscription::new(
+            self.core.subscribe_activity(window, listener),
+            &self.runtime,
+        )
+    }
+
+    /// Every chat, newest activity first.
+    pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_chats(listener), &self.runtime)
+    }
+
+    /// One chat's transcript as a window.
+    pub fn subscribe_transcript(
+        &self,
+        chat_id: String,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<Arc<WindowScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = self.core.subscribe_transcript(&chat_id, window, listener)?;
+        Ok(WindowScreenSubscription::new(subscription, &self.runtime))
+    }
+
+    /// Creates a chat with its first message; returns the chat's ID.
+    pub async fn start_chat(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.start_chat(&project_id, agent, &text).await })
+            .await
+    }
+
+    /// Sends a message. Refused while a turn runs.
+    pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.send_message(&chat_id, &text).await })
+            .await
+    }
+
+    /// Stops the running turn.
+    pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_chat(&chat_id).await })
+            .await
+    }
+
+    pub async fn answer_plan(
+        &self,
+        chat_id: String,
+        request: String,
+        approve: bool,
+        feedback: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.answer_plan(&chat_id, &request, approve, feedback)
+                .await
         })
+        .await
+    }
+
+    pub async fn answer_questions(
+        &self,
+        chat_id: String,
+        request: String,
+        answers: Vec<QuestionAnswer>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.answer_questions(&chat_id, &request, answers).await })
+            .await
+    }
+
+    /// The user looked at the chat.
+    pub async fn mark_chat_seen(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.mark_chat_seen(&chat_id).await })
+            .await
+    }
+
+    /// Sets or removes the folder a project's agents work in on this device.
+    pub async fn set_project_folder(
+        &self,
+        project_id: String,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_folder(&project_id, folder).await })
+            .await
+    }
+
+    /// Ends every agent process. Call it when the app quits.
+    pub async fn shutdown(&self) {
+        let core = self.core.clone();
+        let _ = self
+            .run(async move {
+                core.shutdown().await;
+                Ok(())
+            })
+            .await;
     }
 
     pub async fn create_project(&self, name: String) -> Result<ProjectRow, CoreError> {
@@ -260,15 +367,25 @@ impl ScreenSubscription {
     }
 }
 
-/// The activity screen's subscription; its window can move.
+/// A windowed screen's subscription (the activity log, a transcript); its
+/// window can move.
 #[derive(Debug, uniffi::Object)]
-pub struct ActivityScreenSubscription {
-    inner: Mutex<Option<ActivitySubscription>>,
+pub struct WindowScreenSubscription {
+    inner: Mutex<Option<WindowSubscription>>,
     runtime: Arc<CoreRuntime>,
 }
 
+impl WindowScreenSubscription {
+    fn new(subscription: WindowSubscription, runtime: &Arc<CoreRuntime>) -> Arc<Self> {
+        Arc::new(WindowScreenSubscription {
+            inner: Mutex::new(Some(subscription)),
+            runtime: runtime.clone(),
+        })
+    }
+}
+
 #[uniffi::export]
-impl ActivityScreenSubscription {
+impl WindowScreenSubscription {
     /// Follow the end (`Tail`) or show the rows around one entry
     /// (`Around`). Answered with patches; never blocks.
     pub fn set_window(&self, window: WindowRequest) {

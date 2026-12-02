@@ -16,18 +16,28 @@ public final class AppSession {
     public var lastError: String?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
-    @ObservationIgnored private var activitySubscription: ActivityScreenSubscription?
+    @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .activity])
     @ObservationIgnored private let notifier: MacNotifier
 
     private enum Screen { case projects, approvals, activity }
 
+    /// Whether this process may start agent CLIs: not when
+    /// `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` (isolated profiles).
+    public nonisolated static var agentsAllowed: Bool {
+        ProcessInfo.processInfo.environment["AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS"] != "1"
+    }
+
     /// Opens the core off the main thread and subscribes to every screen.
-    public static func open(database: URL, notifier: MacNotifier) async throws -> AppSession {
+    /// `agentsEnabled` false (isolated profiles, tests) means chats never start a CLI.
+    public static func open(
+        database: URL, notifier: MacNotifier, agentsEnabled: Bool = AppSession.agentsAllowed
+    ) async throws -> AppSession {
         let path = database.path
         let core = try await Task.detached(priority: .userInitiated) {
             try AitvarasCore.open(
-                options: CoreOptions(dbPath: path, frameMs: nil), notifications: notifier)
+                options: CoreOptions(dbPath: path, frameMs: nil, agentsEnabled: agentsEnabled),
+                notifications: notifier)
         }.value
         return AppSession(core: core, notifier: notifier)
     }

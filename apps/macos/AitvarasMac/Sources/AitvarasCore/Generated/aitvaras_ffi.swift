@@ -580,165 +580,13 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 /**
- * The activity screen's subscription; its window can move.
- */
-public protocol ActivityScreenSubscriptionProtocol: AnyObject, Sendable {
-    
-    /**
-     * Stops it. When this returns, the listener won't be called again.
-     */
-    func close() async 
-    
-    /**
-     * Follow the end (`Tail`) or show the rows around one entry
-     * (`Around`). Answered with patches; never blocks.
-     */
-    func setWindow(window: WindowRequest) 
-    
-}
-/**
- * The activity screen's subscription; its window can move.
- */
-open class ActivityScreenSubscription: ActivityScreenSubscriptionProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_activityscreensubscription(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_aitvaras_ffi_fn_free_activityscreensubscription(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * Stops it. When this returns, the listener won't be called again.
-     */
-open func close()async   {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_aitvaras_ffi_fn_method_activityscreensubscription_close(
-                        self.uniffiCloneHandle()
-                )
-            },
-            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
-            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
-            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: nil
-            
-        )
-}
-    
-    /**
-     * Follow the end (`Tail`) or show the rows around one entry
-     * (`Around`). Answered with patches; never blocks.
-     */
-open func setWindow(window: WindowRequest)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_aitvaras_ffi_fn_method_activityscreensubscription_set_window(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeWindowRequest_lower(window),uniffiCallStatus
-    )
-}
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeActivityScreenSubscription: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = ActivityScreenSubscription
-
-    public static func lift(_ handle: UInt64) throws -> ActivityScreenSubscription {
-        return ActivityScreenSubscription(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: ActivityScreenSubscription) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityScreenSubscription {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: ActivityScreenSubscription, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeActivityScreenSubscription_lift(_ handle: UInt64) throws -> ActivityScreenSubscription {
-    return try FfiConverterTypeActivityScreenSubscription.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeActivityScreenSubscription_lower(_ value: ActivityScreenSubscription) -> UInt64 {
-    return FfiConverterTypeActivityScreenSubscription.lower(value)
-}
-
-
-
-
-
-
-/**
  * One per app process.
  */
 public protocol AitvarasCoreProtocol: AnyObject, Sendable {
+    
+    func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
+    
+    func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
     
     /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
@@ -748,6 +596,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func createProject(name: String) async throws  -> ProjectRow
     
     func deny(cardId: String, reason: String?) async throws 
+    
+    /**
+     * The user looked at the chat.
+     */
+    func markChatSeen(chatId: String) async throws 
     
     func metrics()  -> MetricsSnapshot
     
@@ -763,11 +616,46 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func seedDemo(entries: UInt32) async throws 
     
-    func subscribeActivity(window: WindowRequest, listener: ActivityListener)  -> ActivityScreenSubscription
+    /**
+     * Sends a message. Refused while a turn runs.
+     */
+    func sendMessage(chatId: String, text: String) async throws 
+    
+    /**
+     * Sets or removes the folder a project's agents work in on this device.
+     */
+    func setProjectFolder(projectId: String, folder: String?) async throws 
+    
+    /**
+     * Ends every agent process. Call it when the app quits.
+     */
+    func shutdown() async 
+    
+    /**
+     * Creates a chat with its first message; returns the chat's ID.
+     */
+    func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
+    
+    /**
+     * Stops the running turn.
+     */
+    func stopChat(chatId: String) async throws 
+    
+    func subscribeActivity(window: WindowRequest, listener: ActivityListener)  -> WindowScreenSubscription
     
     func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
     
+    /**
+     * Every chat, newest activity first.
+     */
+    func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
+    
     func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
+    
+    /**
+     * One chat's transcript as a window.
+     */
+    func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) throws  -> WindowScreenSubscription
     
 }
 /**
@@ -840,6 +728,38 @@ public static func `open`(options: CoreOptions, notifications: NotificationSink)
     
 
     
+open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_plan(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(request),FfiConverterBool.lower(approve),FfiConverterOptionString.lower(feedback)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_questions(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(request),FfiConverterSequenceTypeQuestionAnswer.lower(answers)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
@@ -881,6 +801,25 @@ open func deny(cardId: String, reason: String?)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_deny(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterOptionString.lower(reason)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user looked at the chat.
+     */
+open func markChatSeen(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_mark_chat_seen(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -949,8 +888,104 @@ open func seedDemo(entries: UInt32)async throws   {
         )
 }
     
-open func subscribeActivity(window: WindowRequest, listener: ActivityListener) -> ActivityScreenSubscription  {
-    return try!  FfiConverterTypeActivityScreenSubscription_lift(try! rustCall() {
+    /**
+     * Sends a message. Refused while a turn runs.
+     */
+open func sendMessage(chatId: String, text: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets or removes the folder a project's agents work in on this device.
+     */
+open func setProjectFolder(projectId: String, folder: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_folder(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Ends every agent process. Call it when the app quits.
+     */
+open func shutdown()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_shutdown(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Creates a chat with its first message; returns the chat's ID.
+     */
+open func startChat(projectId: String, agent: ChatAgent, text: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stops the running turn.
+     */
+open func stopChat(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func subscribeActivity(window: WindowRequest, listener: ActivityListener) -> WindowScreenSubscription  {
+    return try!  FfiConverterTypeWindowScreenSubscription_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_activity(
             self.uniffiCloneHandle(),
@@ -970,12 +1005,40 @@ open func subscribeApprovals(listener: ApprovalsListener) -> ScreenSubscription 
 })
 }
     
+    /**
+     * Every chat, newest activity first.
+     */
+open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_chats(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeChatsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
 open func subscribeProjects(listener: ProjectsListener) -> ScreenSubscription  {
     return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_projects(
             self.uniffiCloneHandle(),
         FfiConverterTypeProjectsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * One chat's transcript as a window.
+     */
+open func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)throws  -> WindowScreenSubscription  {
+    return try  FfiConverterTypeWindowScreenSubscription_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(chatId),
+        FfiConverterTypeWindowRequest_lower(window),
+        FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -1377,6 +1440,164 @@ public func FfiConverterTypeScreenSubscription_lift(_ handle: UInt64) throws -> 
 
 
 
+
+
+/**
+ * A windowed screen's subscription (the activity log, a transcript); its
+ * window can move.
+ */
+public protocol WindowScreenSubscriptionProtocol: AnyObject, Sendable {
+    
+    /**
+     * Stops it. When this returns, the listener won't be called again.
+     */
+    func close() async 
+    
+    /**
+     * Follow the end (`Tail`) or show the rows around one entry
+     * (`Around`). Answered with patches; never blocks.
+     */
+    func setWindow(window: WindowRequest) 
+    
+}
+/**
+ * A windowed screen's subscription (the activity log, a transcript); its
+ * window can move.
+ */
+open class WindowScreenSubscription: WindowScreenSubscriptionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_windowscreensubscription(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_windowscreensubscription(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Stops it. When this returns, the listener won't be called again.
+     */
+open func close()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_windowscreensubscription_close(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Follow the end (`Tail`) or show the rows around one entry
+     * (`Around`). Answered with patches; never blocks.
+     */
+open func setWindow(window: WindowRequest)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWindowRequest_lower(window),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWindowScreenSubscription: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = WindowScreenSubscription
+
+    public static func lift(_ handle: UInt64) throws -> WindowScreenSubscription {
+        return WindowScreenSubscription(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: WindowScreenSubscription) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WindowScreenSubscription {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: WindowScreenSubscription, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWindowScreenSubscription_lift(_ handle: UInt64) throws -> WindowScreenSubscription {
+    return try FfiConverterTypeWindowScreenSubscription.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWindowScreenSubscription_lower(_ value: WindowScreenSubscription) -> UInt64 {
+    return FfiConverterTypeWindowScreenSubscription.lower(value)
+}
+
+
+
+
 /**
  * How the app opens the core.
  */
@@ -1390,6 +1611,11 @@ public struct CoreOptions: Equatable, Hashable {
      * 8 (one frame at 120 Hz) when `None`.
      */
     public var frameMs: UInt32?
+    /**
+     * Whether chats may start the installed agent CLIs. Off for isolated
+     * profiles and tests: chats then say that agents are turned off.
+     */
+    public var agentsEnabled: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1400,9 +1626,14 @@ public struct CoreOptions: Equatable, Hashable {
         /**
          * Shortest gap between two batches to one screen, in milliseconds.
          * 8 (one frame at 120 Hz) when `None`.
-         */frameMs: UInt32?) {
+         */frameMs: UInt32?, 
+        /**
+         * Whether chats may start the installed agent CLIs. Off for isolated
+         * profiles and tests: chats then say that agents are turned off.
+         */agentsEnabled: Bool) {
         self.dbPath = dbPath
         self.frameMs = frameMs
+        self.agentsEnabled = agentsEnabled
     }
 
     
@@ -1422,13 +1653,15 @@ public struct FfiConverterTypeCoreOptions: FfiConverterRustBuffer {
         return
             try CoreOptions(
                 dbPath: FfiConverterString.read(from: &buf), 
-                frameMs: FfiConverterOptionUInt32.read(from: &buf)
+                frameMs: FfiConverterOptionUInt32.read(from: &buf), 
+                agentsEnabled: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: CoreOptions, into buf: inout [UInt8]) {
         FfiConverterString.write(value.dbPath, into: &buf)
         FfiConverterOptionUInt32.write(value.frameMs, into: &buf)
+        FfiConverterBool.write(value.agentsEnabled, into: &buf)
     }
 }
 
@@ -1571,6 +1804,31 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         }
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeQuestionAnswer: FfiConverterRustBuffer {
+    typealias SwiftType = [QuestionAnswer]
+
+    public static func write(_ value: [QuestionAnswer], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeQuestionAnswer.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [QuestionAnswer] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [QuestionAnswer]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeQuestionAnswer.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -1635,10 +1893,10 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_activityscreensubscription_close() != 36227) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_activityscreensubscription_set_window() != 2809) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() != 52298) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 2409) {
@@ -1648,6 +1906,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny() != 38163) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics() != 62130) {
@@ -1662,19 +1923,46 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo() != 54520) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity() != 31208) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 58985) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 53822) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat() != 61883) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 61515) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity() != 7) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_approvals() != 33320) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() != 28959) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_projects() != 59626) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_close() != 42322) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window() != 30568) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() != 22303) {

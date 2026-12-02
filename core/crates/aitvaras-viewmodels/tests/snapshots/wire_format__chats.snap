@@ -1,0 +1,15 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: list.chats()
+---
+[
+  {
+    "id": "00000000-0000-0000-0000-000000000004",
+    "projectId": "00000000-0000-7000-8000-67656e657261",
+    "title": "Fix the build",
+    "agentTitle": "Claude Code",
+    "state": "needsYou",
+    "unseen": false,
+    "updatedMs": 1796083200000
+  }
+]

@@ -1,0 +1,81 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: fresh.patches()
+---
+[
+  {
+    "type": "reset",
+    "rows": [
+      {
+        "seq": 1,
+        "item": {
+          "type": "user",
+          "text": "Fix the build",
+          "accepted": true
+        }
+      },
+      {
+        "seq": 2,
+        "item": {
+          "type": "assistant",
+          "text": "Looking at the logs.",
+          "commentary": true
+        }
+      },
+      {
+        "seq": 3,
+        "item": {
+          "type": "tool",
+          "name": "Read",
+          "summary": "/tmp/project/build.log",
+          "state": "succeeded",
+          "reason": null,
+          "output": "error: missing semicolon",
+          "outputCut": false
+        }
+      },
+      {
+        "seq": 4,
+        "item": {
+          "type": "tool",
+          "name": "Bash",
+          "summary": "make test",
+          "state": "denied",
+          "reason": "Not that",
+          "output": "",
+          "outputCut": false
+        }
+      },
+      {
+        "seq": 5,
+        "item": {
+          "type": "approval",
+          "request": "r1",
+          "cardId": null,
+          "tool": "Bash",
+          "summary": "make test",
+          "detail": "{\n  \"command\": \"make test\"\n}",
+          "canAllowForProject": false,
+          "answered": true,
+          "actionable": false
+        }
+      },
+      {
+        "seq": 6,
+        "item": {
+          "type": "plan",
+          "request": "p1",
+          "text": "1. Add the semicolon",
+          "answered": false,
+          "actionable": true
+        }
+      }
+    ],
+    "total": 6,
+    "newer": 0,
+    "live": {
+      "state": "needsYou",
+      "streaming": null
+    }
+  }
+]

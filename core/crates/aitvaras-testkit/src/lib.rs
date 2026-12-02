@@ -13,6 +13,7 @@
 //! Simulated time is tokio's paused clock (`start_paused = true`): no test
 //! sleeps on wall-clock time, and a stuck wait fails at once.
 
+pub mod agent;
 pub mod fakes;
 pub mod fixture;
 pub mod record;
@@ -21,6 +22,7 @@ pub mod sanitize;
 pub mod scenario;
 pub mod sink;
 
+pub use agent::FakeAgent;
 pub use fakes::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 pub use fixture::{Entry, Fixture};
 pub use replay::{End, Replay};

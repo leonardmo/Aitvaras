@@ -59,7 +59,7 @@ pub(crate) fn definition(kind: AgentKind, tool: &str) -> ToolDefinition {
 
 /// One line for the card and the activity entry: the command or path when
 /// the input has one, otherwise the input itself, shortened.
-pub(crate) fn summarize(tool: &str, input: &Value) -> String {
+pub fn summarize(tool: &str, input: &Value) -> String {
     const MAX: usize = 200;
     let key = ["command", "cmd", "file_path", "path", "url", "pattern"]
         .iter()

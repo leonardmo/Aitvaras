@@ -4,7 +4,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,21 +12,19 @@ use aitvaras_agents::claude::ClaudeAdapter;
 use aitvaras_agents::codex::CodexAdapter;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_agents::transcript::Row;
-use aitvaras_agents::{
-    Agent, AgentError, AgentEvent, AgentKind, Answer, CapabilityTable, CatchUp, InputId,
-    PermissionPolicy, RequestId, SessionStart, TurnInput, TurnOutcome,
-};
+use aitvaras_agents::{Agent, AgentKind, InputId, PermissionPolicy, SessionStart};
 use aitvaras_chat::{ChatService, LaunchError, Launcher};
 use aitvaras_model::{ApprovalCard, ChatId, IdSource};
 use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::chats::{self, ChatRecord};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
+pub use aitvaras_testkit::FakeAgent;
+pub use aitvaras_testkit::agent::turn_ended;
 use aitvaras_testkit::record::CODEX_MODEL;
 use aitvaras_testkit::replay::Process;
 use aitvaras_testkit::scenario::{self, PROJECT, Step};
 use aitvaras_testkit::{End, Fixture, ManualClock, RecordingNotifier, Replay, SequentialIds};
 use async_trait::async_trait;
-use tokio::sync::mpsc;
 
 /// Input IDs as the recordings expect them: 1, 2, 3, …
 #[derive(Debug, Default)]
@@ -294,124 +292,6 @@ impl Launcher for FakeLauncher {
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
     }
-}
-
-#[derive(Debug)]
-pub struct FakeAgent {
-    tx: mpsc::UnboundedSender<AgentEvent>,
-    rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
-    pub answers: Mutex<Vec<(String, Answer)>>,
-    pub sent: Mutex<Vec<String>>,
-    ended: AtomicBool,
-    pub interrupted: AtomicBool,
-}
-
-impl FakeAgent {
-    fn new() -> Arc<Self> {
-        let (tx, rx) = mpsc::unbounded_channel();
-        Arc::new(FakeAgent {
-            tx,
-            rx: tokio::sync::Mutex::new(rx),
-            answers: Mutex::new(Vec::new()),
-            sent: Mutex::new(Vec::new()),
-            ended: AtomicBool::new(false),
-            interrupted: AtomicBool::new(false),
-        })
-    }
-
-    pub fn emit(&self, event: AgentEvent) {
-        self.tx.send(event).unwrap();
-    }
-
-    pub fn end_turn(&self) {
-        self.emit(turn_ended(TurnOutcome::Completed));
-    }
-
-    pub fn request(&self, id: &str, tool: &str) {
-        self.emit(AgentEvent::Request {
-            id: RequestId(id.into()),
-            call: Some(format!("call-{id}")),
-            kind: aitvaras_agents::RequestKind::Approval {
-                tool: tool.into(),
-                input: serde_json::json!({ "command": "make test" }),
-            },
-        });
-    }
-
-    pub fn answers(&self) -> Vec<(String, Answer)> {
-        self.answers.lock().unwrap().clone()
-    }
-}
-
-pub fn turn_ended(outcome: TurnOutcome) -> AgentEvent {
-    AgentEvent::TurnEnded {
-        inputs: vec![],
-        outcome,
-        without_answer: false,
-        fork_point: None,
-    }
-}
-
-#[async_trait]
-impl Agent for FakeAgent {
-    fn kind(&self) -> AgentKind {
-        AgentKind::Claude
-    }
-
-    fn capabilities(&self) -> &'static CapabilityTable {
-        &aitvaras_agents::claude::CAPABILITIES
-    }
-
-    async fn start(&self, _start: SessionStart) -> Result<(), AgentError> {
-        Ok(())
-    }
-
-    async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
-        self.sent.lock().unwrap().push(input.text);
-        let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
-        Ok(CatchUp::None)
-    }
-
-    async fn next_event(&self) -> Option<AgentEvent> {
-        if self.ended.load(Ordering::SeqCst) {
-            return None;
-        }
-        let event = self.rx.lock().await.recv().await?;
-        if matches!(event, AgentEvent::Exited { .. }) {
-            self.ended.store(true, Ordering::SeqCst);
-        }
-        Some(event)
-    }
-
-    async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
-        if self.ended.load(Ordering::SeqCst) {
-            return Err(AgentError::InvalidState("exited"));
-        }
-        self.answers
-            .lock()
-            .unwrap()
-            .push((request.0.clone(), answer));
-        let _ = self.tx.send(AgentEvent::RequestResolved {
-            id: request.clone(),
-        });
-        Ok(())
-    }
-
-    async fn interrupt(&self) -> Result<(), AgentError> {
-        self.interrupted.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(turn_ended(TurnOutcome::Interrupted));
-        Ok(())
-    }
-
-    async fn compact(&self) -> Result<(), AgentError> {
-        Ok(())
-    }
-
-    async fn set_policy(&self, _policy: PermissionPolicy) -> Result<(), AgentError> {
-        Ok(())
-    }
-
-    async fn shutdown(&self) {}
 }
 
 pub fn input(n: u8) -> InputId {
