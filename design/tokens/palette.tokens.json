@@ -23,7 +23,7 @@
       }
     },
     "ember": {
-      "$description": "Brand and warmth only (dragon, warm ends of ramps, empty states, recording). Nothing clickable is Ember.",
+      "$description": "Brand and warmth only (dragon, warm ends of ramps, empty states, recording). Never a control's color.",
       "amber": {
         "$value": "#FDB948"
       },

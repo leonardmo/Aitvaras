@@ -267,7 +267,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .chip.risk { background: var(--color-risk-fill); color: var(--color-risk-text); }
 .chip.risk .icon { color: var(--color-risk-text); }
 /* Placeholder until provider marks are decided (see the composer spec): neutral,
-   never Dusk, which means clickable. */
+   never Dusk, which is the primary-action accent. */
 .agent-mark { width: 16px; height: 16px; border-radius: calc(var(--radius-sm) / 2); background: var(--color-fill-pressed); display: grid; place-items: center; color: var(--color-text-primary); }
 .agent-mark .icon { width: 11px; height: 11px; }
 

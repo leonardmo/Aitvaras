@@ -58,7 +58,7 @@ const chatRow = (c, { selected = false } = {}) => h`<div class="chat-row ${c.sta
 const sections = [];
 const section = (id, title, lead, body) => sections.push({ id, title, lead, body });
 
-section('palette', 'Palette and gradients', 'Dusk is everything you click. Ember is brand and warmth only, never clickable. State colors mean one thing each. Hover a swatch for its value.', () => panes((mode) => {
+section('palette', 'Palette and gradients', 'Dusk is the accent for the primary action (Send, Approve, the primary button), focus, selection and links; other controls are neutral. Ember is brand and warmth only, never a control. State colors mean one thing each. Hover a swatch for its value.', () => panes((mode) => {
   const sw = (name, use, css, wide = false) => h`<div class="swatch"><div class="chip ${wide ? 'wide' : ''}" style="background:${css}" title="${css}"></div><div class="name">${name}</div><div class="use">${use}</div></div>`;
   return h`<div class="stack">
     <div class="grid-auto">
