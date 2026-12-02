@@ -78,7 +78,7 @@ enum Decision {
     Approved(ApprovalScope),
     /// Already logged by `deny`.
     Denied(Option<String>),
-    /// Already logged by `stop`.
+    /// Logged by `stop` if the card existed; otherwise by the call.
     Cancelled,
 }
 
@@ -178,6 +178,10 @@ impl Engine {
             },
             armed: true,
         };
+        // Stoppable from here until it runs: a stop that arrives before the
+        // card exists still reaches the call.
+        let (sender, mut receiver) = oneshot::channel();
+        self.lock_waiters().insert(id, sender);
 
         let hash = definition.hash();
         let granted = match (definition.risk, call.project) {
@@ -193,8 +197,19 @@ impl Engine {
             _ => false,
         };
 
+        // Stopped while the grant was read.
+        if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
+            return Ok(self.finish_stopped(guard).await);
+        }
         let decided_by = match decide(definition.risk, granted) {
-            Verdict::Run(by) => by,
+            Verdict::Run(by) => {
+                self.lock_waiters().remove(&id);
+                // A stop between the check above and the removal.
+                if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
+                    return Ok(self.finish_stopped(guard).await);
+                }
+                by
+            }
             Verdict::Ask => {
                 let card = ApprovalCard {
                     id: CardId::new(self.store.ids().as_ref()),
@@ -210,9 +225,8 @@ impl Engine {
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
                 };
-                // Waiting before the card is visible, so no answer is lost.
-                let (sender, receiver) = oneshot::channel();
-                self.lock_waiters().insert(id, sender);
+                // The call already waits (above), so no answer to the card
+                // is lost.
                 let notification = Notification {
                     id: card.id.to_string(),
                     title: "Approval needed".to_owned(),
@@ -237,11 +251,9 @@ impl Engine {
                         guard.disarm();
                         return Ok(CallResult::Denied { reason });
                     }
-                    // `stop` already wrote the entry.
-                    Ok(Decision::Cancelled) => {
-                        guard.disarm();
-                        return Ok(CallResult::Cancelled);
-                    }
+                    // `stop` wrote the entry, unless it came before the
+                    // card existed; then the card is cancelled here.
+                    Ok(Decision::Cancelled) => return Ok(self.finish_stopped(guard).await),
                     // The engine went away without an answer: the guard
                     // records the call as stopped.
                     Err(_) => return Ok(CallResult::Cancelled),
@@ -275,11 +287,47 @@ impl Engine {
             ),
         };
         let entry = guard.set_outcome(outcome, detail);
-        self.store
+        // The tool has run: the agent gets its result even if the entry
+        // can't be written now, or it might run the call again. A failed
+        // write leaves the guard armed, so it tries once more on drop.
+        if self
+            .store
             .write(move |ctx| log_once(ctx, entry).map(drop))
-            .await?;
-        guard.disarm();
+            .await
+            .is_ok()
+        {
+            guard.disarm();
+        }
         Ok(call_result)
+    }
+
+    /// Whether [`Engine::stop`] can still stop this call: it hasn't started
+    /// running and waits for its decision or its card's answer.
+    pub fn is_stoppable(&self, invocation: InvocationId) -> bool {
+        self.lock_waiters().contains_key(&invocation)
+    }
+
+    /// Ends a call that was stopped before it ran: cancels its card if one
+    /// is still pending and writes the entry once. If the write fails, the
+    /// guard tries again on drop.
+    async fn finish_stopped(&self, mut guard: EntryGuard) -> CallResult {
+        let entry = guard.set_outcome(Outcome::Cancelled, None);
+        let invocation = entry.invocation;
+        let written = self
+            .store
+            .write(move |ctx| {
+                if let Decide::Decided(card) =
+                    approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
+                {
+                    return log_once(ctx, entry_for_card(&card, Outcome::Cancelled));
+                }
+                log_once(ctx, entry)
+            })
+            .await;
+        if written.is_ok() {
+            guard.disarm();
+        }
+        CallResult::Cancelled
     }
 
     /// Answers a card with "Allow once" or "Always allow in this project".
@@ -347,9 +395,11 @@ impl Engine {
         Ok(())
     }
 
-    /// Stops a call that waits for its card. Races with an approval have one
-    /// winner: if the approval came first, this returns `AlreadyDecided` and
-    /// the call runs.
+    /// Stops a call that hasn't run yet: one waiting for its card, or one
+    /// still being decided (its card may not exist yet). Races with an
+    /// approval have one winner: if the approval came first, this returns
+    /// `AlreadyDecided` and the call runs. When the call had no card yet,
+    /// its entry is written by the call as it ends, right after this.
     pub async fn stop(&self, invocation: InvocationId) -> Result<(), DecisionError> {
         let cancelled = self
             .store
@@ -364,9 +414,24 @@ impl Engine {
                 }
             })
             .await?;
-        cancelled?;
-        self.deliver(invocation, Decision::Cancelled);
-        Ok(())
+        match cancelled {
+            Ok(()) => {
+                self.deliver(invocation, Decision::Cancelled);
+                Ok(())
+            }
+            // No card yet, but the call is being decided: stop it there.
+            Err(DecisionError::NotFound) => {
+                let waiter = self.lock_waiters().remove(&invocation);
+                match waiter {
+                    Some(waiter) => {
+                        let _ = waiter.send(Decision::Cancelled);
+                        Ok(())
+                    }
+                    None => Err(DecisionError::NotFound),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn deliver(&self, invocation: InvocationId, decision: Decision) {

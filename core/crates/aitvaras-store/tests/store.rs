@@ -4,7 +4,7 @@ mod common;
 
 use aitvaras_model::{
     ApprovalCard, ApprovalScope, CardId, CardState, DefinitionHash, Grant, IdSource, InvocationId,
-    Provenance, Risk,
+    ProjectId, Provenance, Risk,
 };
 use aitvaras_store::activity::{self, search_terms};
 use aitvaras_store::approvals::{self, Decide};
@@ -131,6 +131,43 @@ fn grants_are_exact() {
         .unwrap();
     assert!(!peer.store.read(|c| has_grant(c, &grant)).unwrap());
     assert!(peer.store.read(ops::active_grants).unwrap().is_empty());
+}
+
+#[test]
+fn a_deleted_projects_grants_stop_working() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("P"))
+        .unwrap();
+    let grant = Grant {
+        project: project.id,
+        tool: "files.write".into(),
+        definition_hash: DefinitionHash("v1".into()),
+    };
+    let g = grant.clone();
+    peer.store
+        .write_blocking(move |ctx| ctx.set_grant(&g, true))
+        .unwrap();
+    assert!(peer.store.read(|c| has_grant(c, &grant)).unwrap());
+
+    peer.store
+        .write_blocking(move |ctx| ctx.delete_project(project.id))
+        .unwrap();
+    assert!(!peer.store.read(|c| has_grant(c, &grant)).unwrap());
+    assert!(peer.store.read(ops::active_grants).unwrap().is_empty());
+
+    // A grant for a project this device doesn't know counts for nothing.
+    let unknown = Grant {
+        project: ProjectId::new(peer.ids.as_ref()),
+        ..grant
+    };
+    let g = unknown.clone();
+    peer.store
+        .write_blocking(move |ctx| ctx.set_grant(&g, true))
+        .unwrap();
+    assert!(!peer.store.read(|c| has_grant(c, &unknown)).unwrap());
 }
 
 #[test]

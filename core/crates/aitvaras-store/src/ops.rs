@@ -231,6 +231,9 @@ pub fn grant_entity(grant: &Grant) -> Uuid {
 }
 
 /// Whether an active grant covers exactly this project, tool and definition.
+/// A grant counts only while its project is live: deleting a project turns
+/// its grants off, also when the deletion and the grant were made on
+/// different devices.
 pub fn has_grant(conn: &Connection, grant: &Grant) -> Result<bool, StoreError> {
     let value: Option<String> = conn
         .query_row(
@@ -239,7 +242,32 @@ pub fn has_grant(conn: &Connection, grant: &Grant) -> Result<bool, StoreError> {
             |row| row.get(0),
         )
         .optional()?;
-    Ok(value.as_deref() == Some("true"))
+    Ok(value.as_deref() == Some("true") && project_is_live(conn, grant.project)?)
+}
+
+/// Whether the project exists here (has a name) and isn't deleted.
+fn project_is_live(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
+         AND field IN (?2, ?3)",
+    )?;
+    let mut rows = statement.query(params![
+        project.0.as_bytes().as_slice(),
+        field::NAME,
+        field::DELETED
+    ])?;
+    let mut named = false;
+    let mut deleted = false;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let value: String = row.get(1)?;
+        if name == field::NAME {
+            named = true;
+        } else if value == "true" {
+            deleted = true;
+        }
+    }
+    Ok(named && !deleted)
 }
 
 /// Every active grant, for settings screens and tests.
@@ -264,6 +292,9 @@ pub fn active_grants(conn: &Connection) -> Result<Vec<Grant>, StoreError> {
         let project = project
             .parse()
             .map_err(|_| StoreError::Corrupt("grant project id".into()))?;
+        if !project_is_live(conn, project)? {
+            continue;
+        }
         grants.push(Grant {
             project,
             tool,

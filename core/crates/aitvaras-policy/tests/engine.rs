@@ -584,3 +584,88 @@ async fn a_call_dropped_while_running_is_not_logged_as_never_run() {
         }
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_card_exists_still_stops_the_call() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    // Hold the writer, so the call can't write its card yet.
+    let (open_gate, gate) = std::sync::mpsc::channel::<()>();
+    s.store
+        .write_detached(move |_| {
+            let _ = gate.recv();
+            Ok::<(), aitvaras_store::StoreError>(())
+        })
+        .unwrap();
+    let id = s.invocation();
+    // The stop's write is queued before the card's, so it finds no card.
+    let mut stop = std::pin::pin!(s.engine.stop(id));
+    tokio::select! {
+        biased;
+        _ = &mut stop => panic!("the writer is held"),
+        () = std::future::ready(()) => {}
+    }
+    let call = s.spawn(id, s.call("files.write"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !s.engine.is_stoppable(id) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the call never started"
+        );
+        tokio::task::yield_now().await;
+    }
+    open_gate.send(()).unwrap();
+
+    stop.await.unwrap();
+    assert_eq!(call.await.unwrap().unwrap(), CallResult::Cancelled);
+    assert_eq!(tool.runs(), 0);
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    // No card is left waiting for an answer nobody can give.
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(!s.engine.is_stoppable(id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_refuses_calls_that_already_ran_or_are_unknown() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    s.engine.invoke(id, s.call("files.tidy")).await.unwrap();
+    assert!(matches!(
+        s.engine.stop(id).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert!(matches!(
+        s.engine.stop(s.invocation()).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert_eq!(s.entries().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_gets_the_result_even_if_the_entry_cant_be_written() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    // Every activity insert fails from now on, like a full disk.
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER no_entries BEFORE INSERT ON activity \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let result = s
+        .engine
+        .invoke(s.invocation(), s.call("files.tidy"))
+        .await
+        .unwrap();
+    // The tool ran: telling the agent it failed would invite a second run.
+    assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
+    assert_eq!(tool.runs(), 1);
+}
