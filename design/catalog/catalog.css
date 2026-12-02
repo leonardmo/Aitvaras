@@ -248,7 +248,8 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
   max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px);
   border-radius: var(--radius-lg); padding: 10px 8px 8px 14px;
 }
-.composer.focused { box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 -1px 0 var(--color-surface-glass-shade), inset 0 0 0 1px var(--color-line-focus), var(--shadow-floating); }
+/* Focus has no ring on the composer: the caret shows where you type. */
+.composer.focused { }
 .composer .grip { width: 36px; height: 4px; border-radius: var(--radius-full); background: var(--color-line-border); margin: -4px auto 6px; }
 .composer .editor { min-height: var(--composer-editor-min); font-size: var(--chat-size); line-height: round(calc(var(--chat-size) * var(--chat-ratio-line-height)), 1px); padding: 2px 0 6px; }
 .composer .editor .placeholder { color: var(--color-text-tertiary); }
