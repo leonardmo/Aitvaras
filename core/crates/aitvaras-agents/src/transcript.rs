@@ -144,7 +144,11 @@ impl Transcript {
                     output.push_str(text);
                 }
             }
-            AgentEvent::ToolFinished { call, status, .. } => {
+            AgentEvent::ToolFinished {
+                call,
+                status,
+                output,
+            } => {
                 let state = match status {
                     ToolStatus::Succeeded => ToolState::Succeeded,
                     ToolStatus::Failed => ToolState::Failed,
@@ -152,8 +156,18 @@ impl Transcript {
                         reason: reason.clone(),
                     },
                 };
-                if let Some(Row::Tool { state: current, .. }) = self.tool(call) {
+                if let Some(Row::Tool {
+                    state: current,
+                    output: shown,
+                    ..
+                }) = self.tool(call)
+                {
                     *current = state;
+                    // The final output is complete; live output can miss
+                    // chunks (Codex doesn't stream the first one).
+                    if let Some(text) = output_text(output) {
+                        *shown = text;
+                    }
                 }
             }
             AgentEvent::Request { id, call, kind } => {
@@ -280,5 +294,22 @@ impl Transcript {
             });
         }
         self.streaming.clear();
+    }
+}
+
+/// A tool's final output as text: a string, or the text blocks of a
+/// content array.
+fn output_text(output: &Value) -> Option<String> {
+    match output {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(blocks) => {
+            let texts: Vec<&str> = blocks
+                .iter()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            (!texts.is_empty()).then(|| texts.join("\n"))
+        }
+        _ => None,
     }
 }

@@ -1,0 +1,186 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "00000000-0000-4000-8000-000000000004",
+      "role": "user",
+      "text": "Reply with ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000005",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "context_tokens": 14922,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14917,
+      "output_tokens": 5
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000003",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "00000000-0000-4000-8000-000000000008",
+      "role": "user",
+      "text": "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.\n\nCreate notes.txt containing hi."
+    },
+    {
+      "event": "text_delta",
+      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000009",
+      "role": "assistant",
+      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+    },
+    {
+      "cache_read_tokens": 14720,
+      "cache_write_tokens": null,
+      "context_tokens": 15889,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 15863,
+      "output_tokens": 26
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "call": null,
+      "event": "request",
+      "id": "plan:00000000-0000-4000-8000-000000000007",
+      "kind": {
+        "plan": {
+          "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "plan:00000000-0000-4000-8000-000000000007"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": null,
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Reply with ok."
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000005",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "Create notes.txt containing hi."
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000009",
+      "row": "assistant",
+      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+    },
+    {
+      "answered": true,
+      "call": null,
+      "kind": {
+        "plan": {
+          "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+        }
+      },
+      "request": "plan:00000000-0000-4000-8000-000000000007",
+      "row": "card"
+    }
+  ]
+}

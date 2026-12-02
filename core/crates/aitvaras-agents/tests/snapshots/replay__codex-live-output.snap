@@ -1,0 +1,143 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "00000000-0000-4000-8000-000000000004",
+      "role": "user",
+      "text": "Run this shell command: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_started",
+      "input": {
+        "command": "/bin/zsh -lc 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+        "cwd": "/tmp/project"
+      },
+      "name": "shell"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_output",
+      "text": "tick 2\ntick 3\n"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_finished",
+      "output": "tick 1\ntick 2\ntick 3\n",
+      "status": "succeeded"
+    },
+    {
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "context_tokens": 14035,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 13979,
+      "output_tokens": 56
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "text_delta",
+      "text": "done"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000006",
+      "role": "assistant",
+      "text": "done"
+    },
+    {
+      "cache_read_tokens": 6784,
+      "cache_write_tokens": null,
+      "context_tokens": 14080,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14075,
+      "output_tokens": 5
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000003",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run this shell command: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "input": {
+        "command": "/bin/zsh -lc 'for i in 1 2 3; do echo tick $i; sleep 2; done'",
+        "cwd": "/tmp/project"
+      },
+      "name": "shell",
+      "output": "tick 1\ntick 2\ntick 3\n",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000006",
+      "row": "assistant",
+      "text": "done"
+    }
+  ]
+}

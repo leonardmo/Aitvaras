@@ -23,6 +23,7 @@ mod event;
 pub mod input;
 pub mod launch;
 mod link;
+pub mod probe;
 pub mod transcript;
 mod transport;
 

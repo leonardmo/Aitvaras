@@ -87,6 +87,7 @@ expression: snapshot(&run)
     },
     {
       "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000047",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -107,7 +108,7 @@ expression: snapshot(&run)
         "file_path": "/tmp/project/a.txt"
       },
       "name": "Read",
-      "output": "",
+      "output": "1\tapple\n2\t",
       "row": "tool",
       "state": "succeeded"
     },
@@ -117,7 +118,7 @@ expression: snapshot(&run)
         "file_path": "/tmp/project/b.txt"
       },
       "name": "Read",
-      "output": "",
+      "output": "1\tbanana\n2\t",
       "row": "tool",
       "state": "succeeded"
     },

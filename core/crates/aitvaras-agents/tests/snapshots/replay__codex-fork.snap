@@ -1,0 +1,241 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "00000000-0000-4000-8000-000000000004",
+      "role": "user",
+      "text": "Remember the word apple. Reply with ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000005",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": null,
+      "context_tokens": 14927,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14922,
+      "output_tokens": 5
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000003",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "00000000-0000-4000-8000-000000000008",
+      "role": "user",
+      "text": "Also remember the word pear. Reply with ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000009",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "cache_read_tokens": 14720,
+      "cache_write_tokens": null,
+      "context_tokens": 14948,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14943,
+      "output_tokens": 5
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000007",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000011"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000003"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000003",
+      "item": "00000000-0000-4000-8000-000000000013",
+      "role": "user",
+      "text": "List every word I asked you to remember, comma-separated, nothing else."
+    },
+    {
+      "event": "text_delta",
+      "text": "apple"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000014",
+      "role": "assistant",
+      "text": "apple"
+    },
+    {
+      "cache_read_tokens": 6784,
+      "cache_write_tokens": null,
+      "context_tokens": 14953,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14948,
+      "output_tokens": 5
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000012",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000003"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Remember the word apple. Reply with ok."
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000005",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "Also remember the word pear. Reply with ok."
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000009",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000003",
+      "row": "user",
+      "text": "List every word I asked you to remember, comma-separated, nothing else."
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000014",
+      "row": "assistant",
+      "text": "apple"
+    }
+  ]
+}

@@ -265,6 +265,10 @@ pub enum AgentEvent {
         /// The turn ended after a tool call without an answer. The chat shows
         /// "The agent stopped without answering" with Continue.
         without_answer: bool,
+        /// Where a fork can branch after this turn (Claude: the last
+        /// assistant message; Codex: the turn). Used for editing a later
+        /// message in place.
+        fork_point: Option<String>,
     },
     /// The CLI process ended. No more events follow.
     Exited {

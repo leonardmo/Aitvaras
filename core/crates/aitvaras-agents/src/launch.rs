@@ -28,6 +28,9 @@ impl Profile {
     }
 }
 
+/// The name of Aitvaras's own MCP gateway server in every CLI.
+pub const GATEWAY_SERVER: &str = "aitvaras";
+
 /// An MCP server passed to the CLI at launch. With Aitvaras owning MCP
 /// servers (strict by default), these are the only servers the CLI loads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

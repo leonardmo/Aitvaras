@@ -20,9 +20,9 @@ use crate::agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
 use crate::capability::{CapabilityTable, Feature, Support};
 use crate::error::AgentError;
 use crate::event::{
-    AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, Question,
-    QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, ToolStatus, TurnOrigin,
-    TurnOutcome, Usage, WakeReason,
+    AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
+    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{LaunchSpec, McpServer};
@@ -182,6 +182,15 @@ impl ClaudeAdapter {
             next_request: AtomicU64::new(1),
             is_file: Arc::new(Path::is_file),
         }
+    }
+
+    /// The policy the CLI was launched with (see [`arguments`]). Under
+    /// lockdown the adapter itself declines every tool outside Aitvaras's
+    /// MCP tools and web search.
+    pub fn with_policy(self, policy: PermissionPolicy) -> Self {
+        self.link
+            .with(|p| p.lockdown = policy == PermissionPolicy::Lockdown);
+        self
     }
 
     /// Replace the file check used for `@file` mentions and command files.
@@ -421,6 +430,10 @@ impl Agent for ClaudeAdapter {
                 json!({ "behavior": "allow", "updatedInput": pending.input })
             }
             (PendingKind::Plan, Answer::RejectPlan { feedback }) => {
+                if let Some(call) = &pending.call {
+                    let feedback = feedback.clone();
+                    self.link.with(|p| p.denied.insert(call.clone(), feedback));
+                }
                 json!({ "behavior": "deny", "message": feedback })
             }
             (PendingKind::Questions, Answer::Answers(answers)) => {
@@ -514,6 +527,8 @@ struct Turn {
     interrupted: bool,
     /// Context use from the last top-level assistant message.
     context: Option<(String, u64)>,
+    /// The last top-level assistant message, where a fork can branch.
+    last_assistant: Option<String>,
 }
 
 /// A local command that runs without the model, waiting for its output.
@@ -541,6 +556,7 @@ struct ClaudeProtocol {
     local_command: Option<LocalCommand>,
     last_wake: Option<WakeReason>,
     refused: bool,
+    lockdown: bool,
 }
 
 impl ClaudeProtocol {
@@ -701,6 +717,7 @@ impl ClaudeProtocol {
                 inputs,
                 outcome: TurnOutcome::Failed(FailureKind::ApiKey),
                 without_answer: false,
+                fork_point: None,
             });
         }
         out.events.push(AgentEvent::Exited {
@@ -785,6 +802,11 @@ impl ClaudeProtocol {
                 turn.context = Some((model.to_owned(), tokens));
             }
         }
+        if let (Some(uuid), Some(turn)) = (frame["uuid"].as_str(), &mut self.turn)
+            && message["model"] != "<synthetic>"
+        {
+            turn.last_assistant = Some(uuid.to_owned());
+        }
         let message_id = message["id"].as_str().map(String::from);
         let item = frame["uuid"]
             .as_str()
@@ -822,6 +844,12 @@ impl ClaudeProtocol {
                         }
                         _ => self.last_wake,
                     };
+                    // The todo list is the turn's step list.
+                    if name == "TodoWrite"
+                        && let Some(steps) = todo_steps(&block["input"]["todos"])
+                    {
+                        out.events.push(AgentEvent::PlanUpdated { steps });
+                    }
                     if self.started_tools.insert(call.to_owned()) {
                         out.events.push(AgentEvent::ToolStarted {
                             call: call.to_owned(),
@@ -1003,6 +1031,19 @@ impl ClaudeProtocol {
         };
         self.ensure_turn(None, out);
         let call = request["tool_use_id"].as_str().map(String::from);
+        // Lockdown (the Aitvaras chat): only Aitvaras's MCP tools and web
+        // search run. Anything else is declined here, before a card.
+        if self.lockdown && kind == PendingKind::Approval && !lockdown_allows(tool) {
+            if let Some(call) = &call {
+                self.denied.insert(call.clone(), LOCKDOWN_REASON.into());
+            }
+            out.frames.push(json!({
+                "type": "control_response",
+                "response": { "subtype": "success", "request_id": id,
+                    "response": { "behavior": "deny", "message": LOCKDOWN_REASON } }
+            }));
+            return;
+        }
         self.requests.insert(
             id.to_owned(),
             PendingRequest {
@@ -1080,6 +1121,7 @@ impl ClaudeProtocol {
             inputs,
             outcome,
             without_answer,
+            fork_point: turn.last_assistant,
         });
         // Inputs sent during this turn that the CLI hasn't answered yet get
         // a turn of their own.
@@ -1174,11 +1216,39 @@ impl Protocol for ClaudeProtocol {
                 inputs,
                 outcome: TurnOutcome::Failed(failure),
                 without_answer: false,
+                fork_point: turn.last_assistant.clone(),
             });
             failure
         });
         out.events.push(AgentEvent::Exited { failure });
     }
+}
+
+const LOCKDOWN_REASON: &str = "Not available in the Aitvaras chat.";
+
+/// Tools the lockdown lets through: Aitvaras's MCP tools (the gateway
+/// applies its own policy) and web search.
+fn lockdown_allows(tool: &str) -> bool {
+    tool.starts_with(&format!("mcp__{}__", crate::launch::GATEWAY_SERVER)) || tool == "WebSearch"
+}
+
+/// `TodoWrite` input: `[{content, status, activeForm}]`.
+fn todo_steps(todos: &Value) -> Option<Vec<PlanStep>> {
+    todos
+        .as_array()?
+        .iter()
+        .map(|todo| {
+            let status = match todo["status"].as_str()? {
+                "completed" => StepStatus::Completed,
+                "in_progress" => StepStatus::InProgress,
+                _ => StepStatus::Pending,
+            };
+            Some(PlanStep {
+                text: todo["content"].as_str()?.to_owned(),
+                status,
+            })
+        })
+        .collect()
 }
 
 fn strings(value: &Value) -> Vec<String> {

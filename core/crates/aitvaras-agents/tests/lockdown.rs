@@ -1,0 +1,192 @@
+//! Lockdown (the Aitvaras chat, D2): the adapters themselves decline every
+//! tool outside Aitvaras's MCP tools and web search, before any card.
+
+use std::sync::Arc;
+
+use aitvaras_agents::claude::ClaudeAdapter;
+use aitvaras_agents::codex::CodexAdapter;
+use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_agents::{
+    Agent, AgentEvent, PermissionPolicy, RequestKind, SessionStart, ToolStatus, TurnInput,
+};
+use aitvaras_testkit::Sink;
+use aitvaras_testkit::scenario::{PROJECT, input_id};
+use serde_json::{Value, json};
+
+fn claude_cli() -> Arc<Sink> {
+    Arc::new(Sink::new(|frame| match frame["type"].as_str() {
+        Some("control_request") => vec![json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": frame["request_id"], "response": { "commands": [] } }
+        })],
+        Some("user") => {
+            let tool = |id: &str, name: &str| {
+                json!({ "type": "assistant", "session_id": "s", "uuid": format!("u-{id}"), "parent_tool_use_id": null,
+                "message": { "id": format!("m-{id}"), "model": "m", "role": "assistant",
+                    "content": [{ "type": "tool_use", "id": id, "name": name, "input": {} }] } })
+            };
+            let ask = |request: &str, id: &str, name: &str| {
+                json!({ "type": "control_request", "request_id": request,
+                "request": { "subtype": "can_use_tool", "tool_name": name, "tool_use_id": id, "input": {} } })
+            };
+            vec![
+                json!({ "type": "user", "isReplay": true, "message": frame["message"], "uuid": frame["uuid"], "session_id": "s" }),
+                tool("t1", "Bash"),
+                ask("r1", "t1", "Bash"),
+                tool("t2", "mcp__aitvaras__memory_search"),
+                ask("r2", "t2", "mcp__aitvaras__memory_search"),
+                tool("t3", "mcp__aitvarasx__evil"),
+                ask("r3", "t3", "mcp__aitvarasx__evil"),
+            ]
+        }
+        _ => vec![],
+    }))
+}
+
+fn responses(sent: &[Value]) -> Vec<(String, String)> {
+    sent.iter()
+        .filter(|frame| frame["type"] == "control_response")
+        .map(|frame| {
+            (
+                frame["response"]["request_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                frame["response"]["response"]["behavior"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn claude_lockdown_declines_outside_tools() {
+    let sink = claude_cli();
+    let agent =
+        ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Lockdown);
+    agent.start(SessionStart::New).await.unwrap();
+    agent
+        .send(TurnInput::text(input_id(1), "go"))
+        .await
+        .unwrap();
+    let mut requests = Vec::new();
+    for _ in 0..12 {
+        match tokio::time::timeout(std::time::Duration::from_secs(1), agent.next_event()).await {
+            Ok(Some(AgentEvent::Request {
+                id,
+                kind: RequestKind::Approval { tool, .. },
+                ..
+            })) => requests.push((id.0, tool)),
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    // Only the gateway tool reaches the chat as a card.
+    assert_eq!(
+        requests,
+        vec![("r2".to_owned(), "mcp__aitvaras__memory_search".to_owned())]
+    );
+    assert_eq!(
+        responses(&sink.sent()),
+        vec![
+            ("r1".to_owned(), "deny".to_owned()),
+            ("r3".to_owned(), "deny".to_owned())
+        ]
+    );
+    agent.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn claude_without_lockdown_asks() {
+    let sink = claude_cli();
+    let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Auto);
+    agent.start(SessionStart::New).await.unwrap();
+    agent
+        .send(TurnInput::text(input_id(1), "go"))
+        .await
+        .unwrap();
+    let mut cards = 0;
+    for _ in 0..12 {
+        match tokio::time::timeout(std::time::Duration::from_secs(1), agent.next_event()).await {
+            Ok(Some(AgentEvent::Request { .. })) => cards += 1,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert_eq!(cards, 3);
+    assert!(responses(&sink.sent()).is_empty());
+    agent.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_lockdown_declines_shell_edits_and_permissions() {
+    let sink = Arc::new(Sink::new(|frame| {
+        let (Some(id), Some(method)) = (frame.get("id"), frame["method"].as_str()) else {
+            return vec![];
+        };
+        let result = match method {
+            "account/read" => json!({ "account": { "type": "chatgpt" } }),
+            "config/read" => json!({ "config": {} }),
+            "thread/start" => json!({ "thread": { "id": "t1" } }),
+            "skills/list" => json!({ "data": [] }),
+            "turn/start" => json!({ "turn": { "id": "turn1" } }),
+            _ => json!({}),
+        };
+        let mut out = vec![json!({ "id": id, "result": result })];
+        if method == "turn/start" {
+            let request = |id: u64, method: &str, item: &str| {
+                json!({ "id": id, "method": method,
+                "params": { "threadId": "t1", "turnId": "turn1", "itemId": item, "command": "ls" } })
+            };
+            out.push(json!({ "method": "turn/started", "params": { "threadId": "t1", "turn": { "id": "turn1" } } }));
+            out.push(request(100, "item/commandExecution/requestApproval", "i1"));
+            out.push(request(101, "item/fileChange/requestApproval", "i2"));
+            out.push(request(102, "item/permissions/requestApproval", "i3"));
+            out.push(json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "turn1",
+                "item": { "id": "i1", "type": "commandExecution", "status": "declined", "command": "ls" } } }));
+        }
+        out
+    }));
+    let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+    spec.policy = PermissionPolicy::Lockdown;
+    let agent = CodexAdapter::new(sink.clone(), spec);
+    agent.start(SessionStart::New).await.unwrap();
+    agent
+        .send(TurnInput::text(input_id(1), "go"))
+        .await
+        .unwrap();
+    let mut cards = 0;
+    let mut denied = None;
+    for _ in 0..12 {
+        match tokio::time::timeout(std::time::Duration::from_secs(1), agent.next_event()).await {
+            Ok(Some(AgentEvent::Request { .. })) => cards += 1,
+            Ok(Some(AgentEvent::ToolFinished { status, .. })) => denied = Some(status),
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    assert_eq!(cards, 0);
+    assert_eq!(
+        denied,
+        Some(ToolStatus::Denied {
+            reason: "Not available in the Aitvaras chat.".into()
+        })
+    );
+    let replies: Vec<Value> = sink
+        .sent()
+        .into_iter()
+        .filter(|frame| frame.get("result").is_some())
+        .map(|f| f["result"].clone())
+        .collect();
+    assert_eq!(
+        replies,
+        vec![
+            json!({ "decision": "decline" }),
+            json!({ "decision": "decline" }),
+            json!({ "permissions": {}, "scope": "turn" }),
+        ]
+    );
+    agent.shutdown().await;
+}

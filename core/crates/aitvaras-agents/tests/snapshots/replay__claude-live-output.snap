@@ -1,0 +1,110 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
+        "description": "Print three ticks with 2-second pauses"
+      },
+      "name": "Bash"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": "tick 1\ntick 2\ntick 3",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "Done."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000036",
+      "role": "assistant",
+      "text": "Done."
+    },
+    {
+      "cache_read_tokens": 32830,
+      "cache_write_tokens": 10990,
+      "context_tokens": 21986,
+      "context_window": 1000000,
+      "cost_usd": 0.0025817,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 110
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000036",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
+        "description": "Print three ticks with 2-second pauses"
+      },
+      "name": "Bash",
+      "output": "tick 1\ntick 2\ntick 3",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000036",
+      "row": "assistant",
+      "text": "Done."
+    }
+  ]
+}
