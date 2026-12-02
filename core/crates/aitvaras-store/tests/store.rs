@@ -1,0 +1,362 @@
+//! The store: writer, reads, approvals, the activity log and search.
+
+mod common;
+
+use aitvaras_model::{
+    ApprovalCard, ApprovalScope, CardId, CardState, DefinitionHash, Grant, IdSource, InvocationId,
+    Provenance, Risk,
+};
+use aitvaras_store::activity::{self, search_terms};
+use aitvaras_store::approvals::{self, Decide};
+use aitvaras_store::ops::{self, has_grant, list_projects};
+use aitvaras_store::{Change, StoreError};
+use common::{entry, open};
+
+fn card(ids: &dyn IdSource, summary: &str) -> ApprovalCard {
+    ApprovalCard {
+        id: CardId::new(ids),
+        invocation: InvocationId::new(ids),
+        project: None,
+        tool: "files.write".into(),
+        tool_title: "Write a file".into(),
+        definition_hash: DefinitionHash("abc".into()),
+        risk: Risk::Confirmable,
+        summary: summary.into(),
+        detail: "{}".into(),
+        provenance: Provenance::default(),
+        created_ms: 1,
+        state: CardState::Pending,
+    }
+}
+
+#[test]
+fn reopening_keeps_device_projects_and_a_monotonic_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let device = peer.store.device();
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("Website"))
+        .unwrap();
+    let before = peer.store.read(ops::all_ops).unwrap();
+    let newest = before.iter().map(|op| op.ts).max().unwrap();
+    drop(peer);
+
+    // The physical clock jumped backwards while the app was closed.
+    let peer = open(dir.path(), 2);
+    peer.clock.set_ms(1_000);
+    assert_eq!(peer.store.device(), device);
+    assert_eq!(
+        peer.store.read(list_projects).unwrap(),
+        vec![project.clone()]
+    );
+    peer.store
+        .write_blocking(move |ctx| ctx.rename_project(project.id, "Site"))
+        .unwrap();
+    let after = peer.store.read(ops::all_ops).unwrap();
+    assert!(after.iter().map(|op| op.ts).max().unwrap() > newest);
+    assert_eq!(peer.store.read(list_projects).unwrap()[0].name, "Site");
+}
+
+#[test]
+fn projects_sort_by_name_and_deleted_ones_disappear() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let (b, _a, c) = peer
+        .store
+        .write_blocking(|ctx| {
+            Ok((
+                ctx.create_project("beta")?,
+                ctx.create_project("Alpha")?,
+                ctx.create_project("gamma")?,
+            ))
+        })
+        .unwrap();
+    let names = |store: &aitvaras_store::Store| {
+        store
+            .read(list_projects)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&peer.store), ["Alpha", "beta", "gamma"]);
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.delete_project(b.id)?;
+            ctx.rename_project(c.id, "Aardvark")
+        })
+        .unwrap();
+    assert_eq!(names(&peer.store), ["Aardvark", "Alpha"]);
+}
+
+#[test]
+fn grants_are_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("P"))
+        .unwrap();
+    let grant = Grant {
+        project: project.id,
+        tool: "files.write".into(),
+        definition_hash: DefinitionHash("v1".into()),
+    };
+    let g = grant.clone();
+    peer.store
+        .write_blocking(move |ctx| ctx.set_grant(&g, true))
+        .unwrap();
+    assert!(peer.store.read(|c| has_grant(c, &grant)).unwrap());
+
+    let changed_definition = Grant {
+        definition_hash: DefinitionHash("v2".into()),
+        ..grant.clone()
+    };
+    assert!(
+        !peer
+            .store
+            .read(|c| has_grant(c, &changed_definition))
+            .unwrap()
+    );
+    let other_tool = Grant {
+        tool: "files.delete".into(),
+        ..grant.clone()
+    };
+    assert!(!peer.store.read(|c| has_grant(c, &other_tool)).unwrap());
+
+    let g = grant.clone();
+    peer.store
+        .write_blocking(move |ctx| ctx.set_grant(&g, false))
+        .unwrap();
+    assert!(!peer.store.read(|c| has_grant(c, &grant)).unwrap());
+    assert!(peer.store.read(ops::active_grants).unwrap().is_empty());
+}
+
+#[test]
+fn the_activity_log_is_append_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let invocation = InvocationId::new(peer.ids.as_ref());
+    peer.store
+        .write_blocking(move |ctx| activity::append(ctx, entry(invocation, "first")))
+        .unwrap();
+
+    for sql in [
+        "UPDATE activity SET summary = 'changed'",
+        "DELETE FROM activity",
+    ] {
+        let result = peer
+            .store
+            .write_blocking(move |ctx| Ok(ctx.conn().execute(sql, [])?));
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("append-only"), "{error}");
+    }
+    let entries = peer.store.read(|c| activity::range(c, 1, 10)).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].summary, "first");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_entry_per_invocation_and_a_failing_write_leaves_the_others_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let invocation = InvocationId::new(peer.ids.as_ref());
+    let other = InvocationId::new(peer.ids.as_ref());
+
+    // Queued together, so they likely share one transaction.
+    let store = peer.store.clone();
+    let (a, b, c, d) = tokio::join!(
+        store.write(move |ctx| activity::append(ctx, entry(invocation, "one"))),
+        store.write(move |ctx| activity::append(ctx, entry(invocation, "duplicate"))),
+        store.write(|_ctx| -> Result<(), StoreError> { panic!("boom") }),
+        store.write(move |ctx| activity::append(ctx, entry(other, "two"))),
+    );
+    assert!(a.is_ok());
+    assert!(matches!(b, Err(StoreError::Sqlite(_))));
+    assert!(matches!(c, Err(StoreError::WritePanicked(ref m)) if m == "boom"));
+    assert!(d.is_ok());
+
+    let summaries: Vec<_> = peer
+        .store
+        .read(|c| activity::range(c, 1, 10))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.summary)
+        .collect();
+    assert_eq!(summaries, ["one", "two"]);
+    // The writer survived the panic.
+    peer.store
+        .write(|ctx| ctx.create_project("still works"))
+        .await
+        .unwrap();
+}
+
+#[test]
+fn seq_has_no_gaps_so_count_is_the_greatest_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    for i in 0..50 {
+        let invocation = InvocationId::new(peer.ids.as_ref());
+        let duplicate = invocation;
+        let _ = peer.store.write_blocking(move |ctx| {
+            activity::append(ctx, entry(invocation, &format!("entry {i}")))
+        });
+        // A failed insert must not leave a gap.
+        let _ = peer
+            .store
+            .write_blocking(move |ctx| activity::append(ctx, entry(duplicate, "dup")));
+    }
+    let (count, rows, seqs) = peer
+        .store
+        .read(|c| {
+            let rows: i64 = c.query_row("SELECT count(*) FROM activity", [], |r| r.get(0))?;
+            let seqs: Vec<u64> = activity::range(c, 1, 100)?.iter().map(|e| e.seq).collect();
+            Ok((activity::count(c)?, rows, seqs))
+        })
+        .unwrap();
+    assert_eq!(count, 50);
+    assert_eq!(rows, 50);
+    assert_eq!(seqs, (1..=50).collect::<Vec<_>>());
+    assert!(
+        peer.store
+            .read(|c| activity::range(c, 60, 10))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn cards_are_decided_exactly_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let first = card(peer.ids.as_ref(), "write a.txt");
+    let second = card(peer.ids.as_ref(), "write b.txt");
+    let (f, s) = (first.clone(), second.clone());
+    peer.store
+        .write_blocking(move |ctx| {
+            approvals::insert(ctx, &f)?;
+            approvals::insert(ctx, &s)
+        })
+        .unwrap();
+    assert_eq!(peer.store.read(approvals::pending).unwrap().len(), 2);
+
+    let id = first.id;
+    let approve = CardState::Approved {
+        scope: ApprovalScope::Once,
+    };
+    let a = approve.clone();
+    let won = peer
+        .store
+        .write_blocking(move |ctx| approvals::decide(ctx, id, &a))
+        .unwrap();
+    assert!(matches!(won, Decide::Decided(ref c) if c.state == approve));
+    let lost = peer
+        .store
+        .write_blocking(move |ctx| approvals::decide(ctx, id, &CardState::Denied { reason: None }))
+        .unwrap();
+    assert_eq!(lost, Decide::AlreadyDecided(approve));
+
+    let bogus = CardId::new(peer.ids.as_ref());
+    let missing = peer
+        .store
+        .write_blocking(move |ctx| approvals::decide(ctx, bogus, &CardState::Cancelled))
+        .unwrap();
+    assert_eq!(missing, Decide::NotFound);
+
+    let pending_state = peer
+        .store
+        .write_blocking(move |ctx| approvals::decide(ctx, id, &CardState::Pending));
+    assert!(pending_state.is_err());
+
+    let interrupted = peer
+        .store
+        .write_blocking(approvals::interrupt_all_pending)
+        .unwrap();
+    assert_eq!(interrupted.len(), 1);
+    assert_eq!(interrupted[0].id, second.id);
+    assert_eq!(interrupted[0].state, CardState::Interrupted);
+    assert!(peer.store.read(approvals::pending).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_are_broadcast_after_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let mut changes = peer.store.subscribe();
+    let invocation = InvocationId::new(peer.ids.as_ref());
+    peer.store
+        .write(move |ctx| {
+            ctx.create_project("P")?;
+            activity::append(ctx, entry(invocation, "x"))
+        })
+        .await
+        .unwrap();
+    let mut seen = vec![changes.recv().await.unwrap(), changes.recv().await.unwrap()];
+    seen.sort_by_key(|c| format!("{c:?}"));
+    assert_eq!(seen, [Change::Activity, Change::Projects]);
+
+    // A failed write broadcasts nothing.
+    let _ = peer
+        .store
+        .write(move |ctx| activity::append(ctx, entry(invocation, "dup")))
+        .await;
+    assert!(changes.try_recv().is_err());
+}
+
+#[test]
+fn search_matches_words_as_prefixes_ignoring_case_and_diacritics() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let rows = [
+        "Wrote the Café menu",
+        "Deleted old branches",
+        "Sent nothing; drafted a reply",
+        "Wrote release notes",
+    ];
+    for summary in rows {
+        let invocation = InvocationId::new(peer.ids.as_ref());
+        peer.store
+            .write_blocking(move |ctx| activity::append(ctx, entry(invocation, summary)))
+            .unwrap();
+    }
+    let search = |q: &str| peer.store.read(|c| activity::search(c, q, 10)).unwrap();
+
+    let hits = search("cafe");
+    assert_eq!(hits.total, 1);
+    assert_eq!(hits.hits[0].summary, rows[0]);
+
+    let hits = search("WRO");
+    assert_eq!(hits.total, 2);
+    // Newest first.
+    assert_eq!(hits.hits.iter().map(|h| h.seq).collect::<Vec<_>>(), [4, 1]);
+
+    assert_eq!(search("wrote notes").total, 1);
+    assert_eq!(search("files.write").total, 4); // the tool name
+
+    // FTS syntax in user text is just text.
+    for hostile in [
+        "\"",
+        "*",
+        "AND",
+        "NOT wrote",
+        "(",
+        "a OR",
+        "-x",
+        "^",
+        "NEAR(a b)",
+        ":",
+    ] {
+        let result = peer.store.read(|c| activity::search(c, hostile, 10));
+        assert!(result.is_ok(), "{hostile:?}: {result:?}");
+    }
+    assert_eq!(search("   ").total, 0);
+    assert_eq!(search_terms("Café, menu!"), ["Café", "menu"]);
+
+    let limited = peer
+        .store
+        .read(|c| activity::search(c, "files", 2))
+        .unwrap();
+    assert_eq!(limited.total, 4);
+    assert_eq!(limited.hits.len(), 2);
+}

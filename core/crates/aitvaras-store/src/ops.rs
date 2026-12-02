@@ -1,0 +1,425 @@
+//! The replicated op log (D8) and what it materializes: projects and grants.
+//!
+//! Every change is an [`Op`] that sets one field of one entity, stamped with
+//! a hybrid-logical-clock timestamp. A field's value is the one from the op
+//! with the greatest timestamp (per-field last-writer-wins), so applying the
+//! same ops in any order, any number of times, gives the same registers.
+//! Deleting an entity sets its `deleted` field to `true`: a tombstone that
+//! merges like any other field.
+
+use aitvaras_model::{DefinitionHash, Grant, Project, ProjectId};
+use aitvaras_sync::{DeviceId, Timestamp};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::error::StoreError;
+use crate::store::{Change, WriteCtx};
+
+/// The kinds of replicated entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum EntityKind {
+    Project,
+    Grant,
+}
+
+impl EntityKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EntityKind::Project => "project",
+            EntityKind::Grant => "grant",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, StoreError> {
+        match text {
+            "project" => Ok(EntityKind::Project),
+            "grant" => Ok(EntityKind::Grant),
+            other => Err(StoreError::Corrupt(format!(
+                "unknown entity kind {other:?}"
+            ))),
+        }
+    }
+
+    fn change(self) -> Change {
+        match self {
+            EntityKind::Project => Change::Projects,
+            EntityKind::Grant => Change::Grants,
+        }
+    }
+}
+
+/// One immutable change to one field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Op {
+    pub id: Uuid,
+    pub ts: Timestamp,
+    pub kind: EntityKind,
+    pub entity: Uuid,
+    pub field: String,
+    pub value: Value,
+}
+
+/// Field names. Kept in one place so a typo can't create a second field.
+mod field {
+    pub const DELETED: &str = "deleted";
+    pub const NAME: &str = "name";
+    pub const CREATED_MS: &str = "createdMs";
+    pub const PROJECT: &str = "project";
+    pub const TOOL: &str = "tool";
+    pub const DEFINITION_HASH: &str = "definitionHash";
+    pub const ACTIVE: &str = "active";
+}
+
+/// Stores `op` and updates its register if it's the newest write to that
+/// field. Idempotent: applying an op twice changes nothing the second time.
+/// Returns whether the register changed.
+pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
+    let value = serde_json::to_string(&op.value)?;
+    let device = device_bytes(op.ts.device);
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO ops (id, wall, counter, device, kind, entity, field, value)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            op.id.as_bytes().as_slice(),
+            wall(op.ts)?,
+            op.ts.counter,
+            device.as_slice(),
+            op.kind.as_str(),
+            op.entity.as_bytes().as_slice(),
+            op.field,
+            value,
+        ],
+    )?;
+    if inserted == 0 {
+        return Ok(false);
+    }
+    // Row-value comparison orders by (wall, counter, device), the same
+    // order as `Timestamp`; the device blob is big-endian so memcmp agrees.
+    let updated = conn.execute(
+        "INSERT INTO registers (kind, entity, field, value, wall, counter, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (kind, entity, field) DO UPDATE SET
+             value = excluded.value, wall = excluded.wall,
+             counter = excluded.counter, device = excluded.device
+         WHERE (excluded.wall, excluded.counter, excluded.device)
+             > (registers.wall, registers.counter, registers.device)",
+        params![
+            op.kind.as_str(),
+            op.entity.as_bytes().as_slice(),
+            op.field,
+            value,
+            wall(op.ts)?,
+            op.ts.counter,
+            device.as_slice(),
+        ],
+    )?;
+    Ok(updated > 0)
+}
+
+impl WriteCtx<'_> {
+    /// Creates, stores and applies a local op.
+    pub fn local_op(
+        &mut self,
+        kind: EntityKind,
+        entity: Uuid,
+        field: &str,
+        value: Value,
+    ) -> Result<Op, StoreError> {
+        let op = Op {
+            id: self.ids().new_uuid(),
+            ts: self.next_timestamp()?,
+            kind,
+            entity,
+            field: field.to_owned(),
+            value,
+        };
+        if apply_op(self.conn(), &op)? {
+            self.changed(kind.change());
+        }
+        Ok(op)
+    }
+
+    /// Applies ops received from another peer, advancing this device's
+    /// clock past them. Returns how many changed a register.
+    pub fn merge_remote(&mut self, ops: &[Op]) -> Result<usize, StoreError> {
+        let mut changed = 0;
+        for op in ops {
+            self.observe_timestamp(op.ts)?;
+            if apply_op(self.conn(), op)? {
+                changed += 1;
+                self.changed(op.kind.change());
+            }
+        }
+        Ok(changed)
+    }
+
+    pub fn create_project(&mut self, name: &str) -> Result<Project, StoreError> {
+        let id = ProjectId::new(self.ids());
+        let created_ms = self.now_ms();
+        self.local_op(EntityKind::Project, id.0, field::NAME, Value::from(name))?;
+        self.local_op(
+            EntityKind::Project,
+            id.0,
+            field::CREATED_MS,
+            Value::from(created_ms),
+        )?;
+        Ok(Project {
+            id,
+            name: name.to_owned(),
+            created_ms,
+        })
+    }
+
+    pub fn rename_project(&mut self, id: ProjectId, name: &str) -> Result<(), StoreError> {
+        self.local_op(EntityKind::Project, id.0, field::NAME, Value::from(name))?;
+        Ok(())
+    }
+
+    pub fn delete_project(&mut self, id: ProjectId) -> Result<(), StoreError> {
+        self.local_op(EntityKind::Project, id.0, field::DELETED, Value::Bool(true))?;
+        Ok(())
+    }
+
+    /// Turns an exact grant on or off.
+    pub fn set_grant(&mut self, grant: &Grant, active: bool) -> Result<(), StoreError> {
+        let entity = grant_entity(grant);
+        // The identifying fields are written each time; they never differ
+        // for one entity, so merging them is harmless.
+        self.local_op(
+            EntityKind::Grant,
+            entity,
+            field::PROJECT,
+            Value::from(grant.project.to_string()),
+        )?;
+        self.local_op(
+            EntityKind::Grant,
+            entity,
+            field::TOOL,
+            Value::from(grant.tool.clone()),
+        )?;
+        self.local_op(
+            EntityKind::Grant,
+            entity,
+            field::DEFINITION_HASH,
+            Value::from(grant.definition_hash.0.clone()),
+        )?;
+        self.local_op(
+            EntityKind::Grant,
+            entity,
+            field::ACTIVE,
+            Value::Bool(active),
+        )?;
+        Ok(())
+    }
+}
+
+/// A grant's entity ID is derived from what it grants, so the same grant
+/// made on two devices is one entity and merges.
+pub fn grant_entity(grant: &Grant) -> Uuid {
+    let mut hasher = Sha256::new();
+    hasher.update(grant.project.as_bytes());
+    hasher.update([0]);
+    hasher.update(grant.tool.as_bytes());
+    hasher.update([0]);
+    hasher.update(grant.definition_hash.0.as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// Whether an active grant covers exactly this project, tool and definition.
+pub fn has_grant(conn: &Connection, grant: &Grant) -> Result<bool, StoreError> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'grant' AND entity = ?1 AND field = ?2",
+            params![grant_entity(grant).as_bytes().as_slice(), field::ACTIVE],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.as_deref() == Some("true"))
+}
+
+/// Every active grant, for settings screens and tests.
+pub fn active_grants(conn: &Connection) -> Result<Vec<Grant>, StoreError> {
+    let mut grants = Vec::new();
+    for (_, fields) in entities(conn, EntityKind::Grant)? {
+        if field_value(&fields, field::ACTIVE) != Some(&Value::Bool(true)) {
+            continue;
+        }
+        let text = |name| {
+            field_value(&fields, name)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let (Some(project), Some(tool), Some(hash)) = (
+            text(field::PROJECT),
+            text(field::TOOL),
+            text(field::DEFINITION_HASH),
+        ) else {
+            continue;
+        };
+        let project = project
+            .parse()
+            .map_err(|_| StoreError::Corrupt("grant project id".into()))?;
+        grants.push(Grant {
+            project,
+            tool,
+            definition_hash: DefinitionHash(hash),
+        });
+    }
+    grants.sort_by(|a, b| {
+        (a.project, &a.tool, &a.definition_hash).cmp(&(b.project, &b.tool, &b.definition_hash))
+    });
+    Ok(grants)
+}
+
+/// Live projects, sorted by name (case-insensitive), then ID.
+pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, StoreError> {
+    let mut projects = Vec::new();
+    for (entity, fields) in entities(conn, EntityKind::Project)? {
+        if field_value(&fields, field::DELETED) == Some(&Value::Bool(true)) {
+            continue;
+        }
+        // A project whose name hasn't arrived yet (partial sync) is skipped
+        // until it has one.
+        let Some(name) = field_value(&fields, field::NAME).and_then(Value::as_str) else {
+            continue;
+        };
+        let created_ms = field_value(&fields, field::CREATED_MS)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        projects.push(Project {
+            id: ProjectId(entity),
+            name: name.to_owned(),
+            created_ms,
+        });
+    }
+    projects.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    Ok(projects)
+}
+
+pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, StoreError> {
+    Ok(list_projects(conn)?.into_iter().find(|p| p.id == id))
+}
+
+/// All stored ops in timestamp order (for sync and tests).
+pub fn all_ops(conn: &Connection) -> Result<Vec<Op>, StoreError> {
+    let mut statement = conn.prepare(
+        "SELECT id, wall, counter, device, kind, entity, field, value FROM ops
+         ORDER BY wall, counter, device",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, u32>(2)?,
+            row.get::<_, Vec<u8>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Vec<u8>>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut ops = Vec::new();
+    for row in rows {
+        let (id, wall_ms, counter, device, kind, entity, field, value) = row?;
+        ops.push(Op {
+            id: uuid_from(&id)?,
+            ts: Timestamp {
+                wall_ms: u64::try_from(wall_ms)
+                    .map_err(|_| StoreError::Corrupt("negative wall time".into()))?,
+                counter,
+                device: DeviceId(device_from(&device)?),
+            },
+            kind: EntityKind::parse(&kind)?,
+            entity: uuid_from(&entity)?,
+            field,
+            value: serde_json::from_str(&value)?,
+        });
+    }
+    Ok(ops)
+}
+
+/// Every register as (kind, entity, field, value), sorted: two peers with
+/// the same ops have equal digests.
+pub fn registers_digest(
+    conn: &Connection,
+) -> Result<Vec<(String, Uuid, String, String)>, StoreError> {
+    let mut statement = conn
+        .prepare("SELECT kind, entity, field, value FROM registers ORDER BY kind, entity, field")?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Vec<u8>>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut digest = Vec::new();
+    for row in rows {
+        let (kind, entity, field, value) = row?;
+        digest.push((kind, uuid_from(&entity)?, field, value));
+    }
+    Ok(digest)
+}
+
+type Fields = Vec<(String, Value)>;
+
+/// The current fields of every entity of `kind`, in entity order.
+fn entities(conn: &Connection, kind: EntityKind) -> Result<Vec<(Uuid, Fields)>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT entity, field, value FROM registers WHERE kind = ?1 ORDER BY entity, field",
+    )?;
+    let rows = statement.query_map([kind.as_str()], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut entities: Vec<(Uuid, Fields)> = Vec::new();
+    for row in rows {
+        let (entity, field, value) = row?;
+        let entity = uuid_from(&entity)?;
+        let value: Value = serde_json::from_str(&value)?;
+        match entities.last_mut() {
+            Some((last, fields)) if *last == entity => fields.push((field, value)),
+            _ => entities.push((entity, vec![(field, value)])),
+        }
+    }
+    Ok(entities)
+}
+
+fn field_value<'a>(fields: &'a Fields, name: &str) -> Option<&'a Value> {
+    fields
+        .iter()
+        .find(|(field, _)| field == name)
+        .map(|(_, value)| value)
+}
+
+fn wall(ts: Timestamp) -> Result<i64, StoreError> {
+    i64::try_from(ts.wall_ms).map_err(|_| StoreError::Corrupt("wall time out of range".into()))
+}
+
+fn device_bytes(device: DeviceId) -> [u8; 16] {
+    device.0.to_be_bytes()
+}
+
+fn device_from(bytes: &[u8]) -> Result<u128, StoreError> {
+    let bytes: [u8; 16] = bytes
+        .try_into()
+        .map_err(|_| StoreError::Corrupt("device is not 16 bytes".into()))?;
+    Ok(u128::from_be_bytes(bytes))
+}
+
+pub(crate) fn uuid_from(bytes: &[u8]) -> Result<Uuid, StoreError> {
+    Uuid::from_slice(bytes).map_err(|_| StoreError::Corrupt("id is not 16 bytes".into()))
+}
