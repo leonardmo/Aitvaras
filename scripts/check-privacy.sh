@@ -19,6 +19,11 @@
 #   hits print only file and line, never the matched text, so CI logs stay
 #   clean;
 # - the local account name (`whoami`) outside CI.
+#
+# Binary files (images) are checked by path only, in every mode: compressed
+# bytes match patterns by chance. What an image shows is checked where it is
+# made; the design references, for example, are read back with text
+# recognition and run through --text (design/scripts/references.mjs).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -54,7 +59,7 @@ scan_input() {
             git grep -I -n -e '' -- . ;;
         staged)
             git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRT | sed 's/^/path:0:/'
-            git diff --cached --no-color -U0 --no-ext-diff --text | added_lines ;;
+            git diff --cached --no-color -U0 --no-ext-diff | added_lines ;;
         commits)
             local sha
             for sha in $(git rev-list "$@"); do

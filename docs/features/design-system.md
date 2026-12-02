@@ -53,5 +53,7 @@ motion spec is `design/motion/README.md`; each component has a spec in
 - An 800 pt prose column at 13 pt, sized in em so ⌘+ scales it.
 - Two motion speeds: snappy for what the user clicked, calm for the agent's
   work. Motion is defined once as springs and choreography data.
-- The reference screenshots are generated from the catalog
-  (`design/scripts/references.mjs`) and not checked in yet.
+- The reference screenshots are rendered from the catalog
+  (`design/scripts/references.mjs`) into `design/catalog/references/`; their
+  text is read back with macOS text recognition and must pass the privacy
+  check.
