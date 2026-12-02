@@ -3,7 +3,7 @@
 // through scripts/catalog-server.mjs. Sample content is fictional.
 import { icon, dotGlyph } from './icons.js';
 import { useTokens, animate, animateHeight } from './motion.js';
-import { panelHtml, play, toggleHistory } from './activity.js';
+import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
 
 const state = {
@@ -255,7 +255,7 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
   </div>`));
 
-section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The panel sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
+section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The collapse button in the header turns the panel into the working pill, which keeps showing the current sentence and the time; click the pill to open the panel again. The panel opens by default whenever a run has one. It sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
   ${panes(() => h`<div class="act-frame">
     <div class="transcript"><div class="scroller"><div class="column">
       <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
@@ -263,6 +263,8 @@ section('activity', 'Activity panel', 'The run plays live (Replay restarts it). 
       <div class="after-panel"></div>
     </div></div>${composer({ running: true, text: '' })}</div>
   </div>`)}
+  <div class="label" style="margin-top:10px">A task too small for a panel (one action) shows only the pill, without the expand icon:</div>
+  ${panes(() => h`<div class="column" style="margin:0">${workingPill('Renaming the chat to “Sync test fix”', 3)}</div>`)}
   <div class="label" style="margin-top:10px">A step that failed:</div>
   ${panes(() => h`<div class="activity">
     <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
@@ -531,7 +533,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -648,6 +650,8 @@ function bind() {
   document.getElementById('sections').addEventListener('click', (e) => {
     const replay = e.target.closest('.replay');
     if (replay) play(replay.closest('.live-panel'));
+    const compact = e.target.closest('.activity-slot .collapse, .activity-slot .compact-pill');
+    if (compact) toggleCompact(compact);
     const hist = e.target.closest('.history-toggle');
     if (hist) toggleHistory(hist);
     if (e.target.closest('#composer-grow')) growComposer(e.target.closest('#composer-grow'));
@@ -655,7 +659,7 @@ function bind() {
   // Working timers tick once a second.
   const t0 = performance.now();
   setInterval(() => {
-    for (const el of document.querySelectorAll('.working')) {
+    for (const el of document.querySelectorAll('.working[data-start]')) {
       const s = Number(el.dataset.start) + Math.floor((performance.now() - t0) / 1000);
       el.querySelector('.w-timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     }

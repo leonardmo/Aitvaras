@@ -19,6 +19,22 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
   run on the compositor at the display's full refresh rate (120 Hz on ProMotion)
   even while text streams in. See "Frame rate" in `../motion/README.md`.
 
+## Open and compact
+
+- Whenever a run has a panel, it **opens by default**.
+- The collapse button at the right of the header turns it into the **working
+  pill** (the compact form): running dot, **Working** (later **Finished**), the
+  current narration sentence, the time, and an expand icon. The pill keeps
+  updating while collapsed. Clicking the pill opens the panel again.
+- A task too small for a panel (a single action) shows only the pill, without
+  the expand icon.
+- The change is `activity.compact` / `activity.expand`: the panel's outline
+  closes in on the pill's (or opens out from it) evenly, with the corners
+  growing to the pill's capsule; the panel's content fades out first (or in
+  last); the slot's height follows with the same spring, so the transcript
+  below moves once. Nothing is scaled. The pill's text parts have fixed widths,
+  so it doesn't jitter as the sentence and timer change.
+
 ## Structure, top to bottom
 
 1. **Header.** Activity tile, "Working" (later "Finished"), `<done> of <total>`
@@ -165,14 +181,16 @@ shows the icon the agent proposes, with the alternatives to pick from, and
 Settings > Services lets the user change it later. Tool bubbles, live views and
 history lines for that service use its icon. Built-in tools have fixed icons.
 
-## Working pill (transcript)
+## Working pill
 
-The working pill stays in the transcript for when the panel is collapsed or out
-of view: a 36 pt capsule with the running gradient flowing behind it at
+The pill is the panel's compact form (above) and the whole indicator for tasks
+without a panel: a 36 pt capsule with the running gradient flowing behind it at
 `color.workingWash`, the running dot, **Working**, the current narration
 sentence (truncated), and the active-time timer. The timer counts the time the
 agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
-for the user. Text on it is in the contrast check at every stop of the gradient.
+for the user. When the run finishes, the pill turns green: a static finished
+dot, the finished tint, **Finished** and the final sentence. Text on it is in
+the contrast check at every stop of the gradient.
 
 ## Glyphs in shapes
 

@@ -464,7 +464,6 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .act-frame { position: relative; height: 720px; border-radius: var(--radius-lg); overflow: hidden; background: var(--color-surface-content); box-shadow: inset 0 0 0 .5px var(--color-line-separator); }
 .act-frame .transcript { position: absolute; inset: 0; }
 .act-frame .scroller { padding-bottom: 130px; }
-.act-frame .live-panel { margin: 0 0 16px; }
 .act-frame .after-panel:empty { display: none; }
 .dock { position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto; max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px); display: flex; flex-direction: column; gap: 8px; }
 .dock .composer { position: relative; left: auto; right: auto; bottom: auto; max-width: none; margin: 0; width: 100%; }
@@ -596,3 +595,21 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .ghost-tint { position: absolute; inset: 0; opacity: 0; background: linear-gradient(180deg, var(--color-surface-gloss), transparent 60%), var(--color-surface-card); }
 .ghost .live-content { will-change: opacity; }
 .after-panel { will-change: transform, opacity; }
+
+/* Activity slot: the panel (open) or the working pill (closed). */
+.activity-slot { position: relative; margin: 0 0 16px; }
+.activity-slot .live-panel { margin: 0; will-change: clip-path; }
+.activity-slot .compact-pill { position: absolute; left: 0; top: 0; margin: 0; border: 0; cursor: pointer; color: var(--color-text-primary); font: inherit; }
+.activity-slot[data-state="closed"]:not([data-busy]) .compact-pill { position: relative; }
+.activity-slot[data-busy] { overflow: hidden; }
+.activity-slot > [hidden] { display: none !important; }
+.compact-pill .w-expand { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -6px; border-radius: var(--radius-full); color: var(--color-text-secondary); background: var(--color-fill-secondary); }
+.compact-pill:hover .w-expand { color: var(--color-text-primary); background: var(--color-fill-pressed); }
+.compact-pill.finished::before { animation: none; background: var(--color-state-finished-tint); opacity: 1; }
+.compact-pill.finished .spin-dot { animation: none; background: linear-gradient(135deg, var(--gradient-finished)); }
+.live-panel .head .collapse { margin-left: 2px; }
+/* The collapsed pill's text changes while it runs; fixed whole-point widths
+   keep its expand icon on the pixel grid and stop the pill from jittering. */
+.compact-pill .w-label { width: 62px; }
+.compact-pill .w-doing { width: 300px; max-width: none; text-align: left; }
+.compact-pill .w-timer { width: 32px; text-align: right; }

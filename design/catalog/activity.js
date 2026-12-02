@@ -80,9 +80,14 @@ function liveHtml(kind, beat) {
   }
 }
 
+// The panel and its compact form, the working pill, share one slot in the
+// chat. The panel is open by default; the collapse button turns it into the
+// pill, and clicking the pill opens it again.
 export const panelHtml = () => `
+  <div class="activity-slot" data-state="open">
+  <button class="working compact-pill" hidden title="Show the activity"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing"></span><span class="w-timer">0:00</span><span class="w-expand">${icon('expand', { size: 12, stroke: 2 })}</span></button>
   <div class="live-panel glass">
-    <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span><span class="head-title">Working</span><span class="meta"><span class="step-count">0 of ${steps.length}</span> · <span class="elapsed">0:00</span></span><button class="btn plain sm replay" title="Play the run again">${icon('undo', { size: 13 })}Replay</button></div>
+    <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span><span class="head-title">Working</span><span class="meta"><span class="step-count">0 of ${steps.length}</span> · <span class="elapsed">0:00</span></span><button class="btn plain sm replay" title="Play the run again">${icon('undo', { size: 13 })}Replay</button><button class="btn plain icon-only sm collapse" title="Show less">${icon('collapse', { size: 13 })}</button></div>
     <div class="progress"><span class="bar"><i class="fill"></i><i class="done"></i></span></div>
     <ul class="steps">${steps.map((s) => `<li class="pending"><span class="mark"></span>${s}</li>`).join('')}</ul>
     <div class="toolbar"><div class="slots"></div><span class="toolbar-empty">Tool calls land here</span></div>
@@ -92,6 +97,7 @@ export const panelHtml = () => `
       <ol class="stage-history" hidden></ol>
     </div>
     <div class="narration"><div class="lines"></div><button class="btn plain sm history-toggle" aria-pressed="false">History</button></div>
+  </div>
   </div>`;
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -103,6 +109,9 @@ export async function play(panel) {
   runs.set(panel, token);
   const alive = () => runs.get(panel) === token && panel.isConnected;
   panel.classList.remove('finished');
+  const pill = panel.closest('.activity-slot')?.querySelector('.compact-pill');
+  pill?.classList.remove('finished');
+  if (pill) { pill.querySelector('.w-label').textContent = 'Working'; pill.querySelector('.w-doing').textContent = ''; }
   panel.querySelector('.head-title').textContent = 'Working';
   panel.querySelector('.slots').innerHTML = '';
   panel.querySelector('.stage-live').innerHTML = '';
@@ -127,6 +136,7 @@ export async function play(panel) {
   const clock = setInterval(() => {
     if (!alive()) { clearInterval(clock); return; }
     panel.querySelector('.elapsed').textContent = fmt(elapsed());
+    if (pill) pill.querySelector('.w-timer').textContent = fmt(elapsed());
     panel.querySelector('.idle-time').textContent = fmt((performance.now() - idleSince) / 1000);
   }, 250);
   const log = (html) => {
@@ -172,6 +182,7 @@ export async function play(panel) {
       clearInterval(clock);
       panel.querySelector('.head-title').textContent = 'Finished';
       panel.classList.add('finished');
+      if (pill) { pill.classList.add('finished'); pill.querySelector('.w-label').textContent = 'Finished'; }
       say(panel, 'Finished: the test now waits for the merged event, and all 20 runs passed.');
       panel.querySelector('.stage-idle').hidden = true;
       const below = panel.closest('.column')?.querySelector('.after-panel');
@@ -194,6 +205,8 @@ export async function play(panel) {
 }
 
 function say(panel, text) {
+  const pillText = panel.closest('.activity-slot')?.querySelector('.compact-pill .w-doing');
+  if (pillText) pillText.textContent = text.replace(/^Finished:\s*/, ''); // the label already says Finished
   const box = panel.querySelector('.narration .lines');
   // The old sentence leaves quickly before the new one arrives, so the two
   // never overlap as text.
@@ -356,4 +369,50 @@ export function toggleHistory(button) {
   animate(show, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
   animate(hide, [{ opacity: 1 }, { opacity: 0 }], { duration: 'standard', easing: 'out' }).then(() => { if (button.getAttribute('aria-pressed') === String(open)) hide.hidden = true; });
   if (open) hist.scrollTop = hist.scrollHeight;
+}
+
+// Collapse and expand: the same outline morph as a live view into its
+// bubble. The panel's outline closes in on the pill's (or opens out from it)
+// with the corners growing to the pill's capsule; the panel's content fades
+// out first (or in last); the slot's height follows, so the transcript below
+// moves once, with the same spring. Nothing is scaled.
+export async function toggleCompact(el) {
+  const slot = el.closest('.activity-slot');
+  const panel = slot.querySelector('.live-panel');
+  const pill = slot.querySelector('.compact-pill');
+  const collapsing = slot.dataset.state === 'open';
+  if (slot.dataset.busy) return;
+  const fromH = slot.getBoundingClientRect().height;
+  slot.dataset.busy = '1'; // while busy, the pill floats over the panel's top-left corner
+  pill.hidden = false;
+  panel.hidden = false;
+  const P = panel.getBoundingClientRect();
+  const Q = pill.getBoundingClientRect();
+  const r0 = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
+  const full = `inset(0px 0px 0px 0px round ${r0}px)`;
+  const small = `inset(${Q.top - P.top}px ${P.right - Q.right}px ${P.bottom - Q.bottom}px ${Q.left - P.left}px round ${Q.height / 2}px)`;
+  const kids = [...panel.children];
+  const off = motionOff();
+  const t = timing({ spring: 'smooth' });
+  slot.style.height = `${fromH}px`;
+  const toH = collapsing ? Q.height : P.height;
+  const height = animate(slot, [{ height: `${fromH}px` }, { height: `${toH}px` }], { spring: 'smooth' });
+  if (collapsing) {
+    kids.forEach((k) => k.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.25, easing: 'ease-out', fill: 'both' }));
+    pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.35, delay: off ? 0 : t.duration * 0.4, easing: 'ease-out', fill: 'both' });
+    await animate(panel, [{ clipPath: full }, { clipPath: small }], { spring: 'smooth' });
+    panel.hidden = true;
+  } else {
+    pill.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.2, easing: 'ease-out', fill: 'both' });
+    kids.forEach((k) => k.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.4, delay: off ? 0 : t.duration * 0.35, easing: 'ease-out', fill: 'both' }));
+    await animate(panel, [{ clipPath: small }, { clipPath: full }], { spring: 'smooth' });
+    pill.hidden = true;
+  }
+  await height;
+  [panel, pill, ...kids].forEach((x) => x.getAnimations().forEach((a) => a.cancel()));
+  slot.getAnimations().forEach((a) => a.cancel());
+  slot.style.height = '';
+  slot.dataset.state = collapsing ? 'closed' : 'open';
+  delete slot.dataset.busy;
+  window.checkCentering?.();
 }

@@ -322,5 +322,88 @@
         "spring": "smooth"
       }
     ]
+  },
+  "activity.compact": {
+    "description": "The panel collapses into the working pill: its outline closes in on the pill's evenly (never scaled), corners growing to the capsule, content fading first; the slot's height follows.",
+    "tracks": [
+      {
+        "target": "panel.content",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out",
+        "note": "over the first 25% of smooth"
+      },
+      {
+        "target": "panel",
+        "property": "frame",
+        "to": "pill",
+        "spring": "smooth",
+        "note": "outline, not scale"
+      },
+      {
+        "target": "panel",
+        "property": "cornerRadius",
+        "to": "full",
+        "spring": "smooth"
+      },
+      {
+        "target": "slot",
+        "property": "height",
+        "to": "pill",
+        "spring": "smooth"
+      },
+      {
+        "target": "pill",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.4 × smooth"
+      }
+    ]
+  },
+  "activity.expand": {
+    "description": "The pill opens into the panel: the reverse of activity.compact.",
+    "tracks": [
+      {
+        "target": "pill",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "panel",
+        "property": "frame",
+        "from": "pill",
+        "to": "panel",
+        "spring": "smooth",
+        "note": "outline, not scale"
+      },
+      {
+        "target": "panel",
+        "property": "cornerRadius",
+        "from": "full",
+        "to": "radius.lg",
+        "spring": "smooth"
+      },
+      {
+        "target": "slot",
+        "property": "height",
+        "to": "panel",
+        "spring": "smooth"
+      },
+      {
+        "target": "panel.content",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "out",
+        "delay": "0.35 × smooth"
+      }
+    ]
   }
 }
