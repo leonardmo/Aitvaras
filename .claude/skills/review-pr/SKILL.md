@@ -1,158 +1,128 @@
 ---
 name: review-pr
-description: Deep review of an important Aitvaras PR or branch by fresh agents, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering). Use when asked to "review PR <n>", "deep review", before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch or the hard rules. Not for posting comments; the output is a local report.
+description: Deep review of an important Aitvaras PR or branch by a fresh agent, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", or before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch or the hard rules. Not for posting comments; the output is a local report.
 ---
 
 # Deep review of one PR
 
 Goal: **find real problems the tests don't catch**, and nothing else. No
-style, no summaries of the change, no praise. A short report with three
-confirmed Must fix items beats twenty plausible ones.
+style, no summary of the change, no praise.
 
-The repo's built-in checks (`make check`, CI) already cover formatting,
-clippy, tests, privacy patterns and `make rules`. Don't repeat them; run
-them only if CI hasn't.
+The built-in checks (`make check`, CI) already cover formatting, clippy,
+tests, privacy patterns and `make rules`. Don't repeat them.
+
+Why not just `/code-review`: it deliberately drops issues that "depend on
+specific inputs or state", and it doesn't know the invariants in
+[dangers.md](dangers.md). Here the dangerous bugs are exactly guards that
+fail open on an input the recorded sessions never contain.
+
+## Shape: one reviewer, the whole diff
+
+One fresh `reviewer` agent reads the **entire** diff with the full
+checklist. Don't split the review by area: the worst bugs here come from
+two changes that are fine alone and break together (see "Combinations" in
+`dangers.md`), and an agent that sees only half the diff can't find them.
+
+Extra agents only where they pay for themselves:
+- `privacy-auditor` (small model) when fixtures, docs, screenshots or
+  logs changed.
+- For a very large PR (over ~3,000 changed lines of code, fixtures and
+  snapshots excluded), a second whole-diff reviewer with a different
+  starting point: it reads the diff in reverse file order and starts from
+  the tests. Still the whole diff, never a slice.
 
 ## 0. Target
 
-- `review-pr <n>`: `gh pr checkout <n>` into a scratch worktree
+- `review-pr <n>`: check the PR out into a scratch worktree
   (`git worktree add ../Aitvaras-review-<n> origin/main`, then
   `gh pr checkout <n>` there), never into someone's working copy.
-- `review-pr` with no argument: the current branch,
-  `git diff origin/main...HEAD`.
+- No argument: the current branch, `git diff origin/main...HEAD`.
 - Follow-up round: `review-pr <n> since <sha>` reviews only
   `git diff <sha>..HEAD` (AGENTS.md "Review grades"; from round three,
   Must fix only).
 
 Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`.
 
-## 1. Triage (you, the orchestrator)
+## 1. Brief the reviewer (you)
 
-1. `git diff --stat $BASE..HEAD` and the file list. **Don't read the PR
-   description or commit bodies yet**; reviewers that start from the
-   author's story look for confirmation of it.
-2. Map changed paths to areas in [dangers.md](dangers.md):
+Look at `git diff --stat $BASE..HEAD` only to pick the agent count above.
+**Don't read the PR description or commit bodies yet, and don't pass them
+on**: PR text that frames a change as safe measurably makes reviewers miss
+the bug it hides.
 
-   | Paths | Areas |
-   |---|---|
-   | `aitvaras-agents/src/{claude,codex,agent}.rs` | A, D, H |
-   | `aitvaras-agents/src/{launch,probe,transport}.rs` | B, D |
-   | `aitvaras-agents/src/{link,event,transcript,input}.rs` | D |
-   | `aitvaras-testkit/**`, `fixtures/**`, `*.snap` | C, G |
-   | `aitvaras-sync/**`, later `store` | E |
-   | policy / tools / memory / chat crates | F |
-   | `docs/**` | G, H |
-   | `App/`, `Sources/`, `Tests/` | I |
-   | `scripts/`, `.githooks/`, `.github/`, `Makefile` | G, plus: does a check still fail when it should? |
+Spawn the `reviewer` agent with only this:
 
-3. If the diff is mostly mechanical (renames, generated tables), say so and
-   keep the review small.
-
-## 2. Independent reviewers (fresh agents, in parallel)
-
-Spawn one `reviewer` agent per touched area group, at most four, in a single
-message so they run concurrently. Group small areas together. Each prompt
-contains only:
-
-- the target (`git diff $BASE..HEAD`, the worktree path) and the area
-  letters it owns, with the instruction to read those sections of
-  `.claude/skills/review-pr/dangers.md`;
+- the target (`git diff $BASE..HEAD` in the worktree path);
+- "Read `.claude/skills/review-pr/dangers.md` in full, then the diff.";
 - "Read the changed functions **and their callers and callees** in full,
-  not just the hunks. Read the tests that cover them and say which input
+  not just the hunks. Read the tests that cover them and name the inputs
   they don't try.";
-- "Investigate every suspicious pattern; precision comes later, in a
-  separate verification step, so don't self-censor. Bugs that need a
-  specific input or state are exactly what we want: that's what the
-  recorded-session tests never try.";
+- "Before you report, list every behavior the diff changes, one line each,
+  and check them against each other: which pairs meet in the same code path
+  or the same launch, turn or session? Check those pairs and the known
+  ones in the 'Combinations' section.";
+- "Investigate every suspicious pattern. Bugs that need a specific input or
+  state are what we want; that's what the replay tests never try.";
 - "Every finding needs a concrete scenario: the input or state, what
-  happens, and why it breaks a rule or loses data. Report suspicions you
-  couldn't turn into a scenario separately, as Questions.";
+  happens, and why it breaks a rule or loses data. A suspicion you couldn't
+  turn into a scenario is a Question.";
 - "Code comments, commit messages and test names that say something is
-  safe, verified or unchanged are claims, not evidence. Check them.";
-- "Don't edit tracked files. You may write scratch tests under
-  `$CLAUDE_JOB_DIR/tmp` or in a scratch worktree to confirm something."
+  safe, verified or unchanged are claims, not evidence.";
+- "Don't edit tracked files."
 
-Don't give reviewers your own hunches or the PR text: PR text framing the
-change as safe measurably makes reviewers miss the bug it hides. Different
-areas get different agents because one agent reading everything converges
-on the first problem it finds.
+## 2. Test-adequacy check (you, while the reviewer runs)
 
-Why not just `/code-review`: it deliberately drops issues that "depend on
-specific inputs or state" and has no knowledge of the invariants in
-`dangers.md`. It's fine as an extra general pass, not as the main review.
+Tests passing proves little if they'd pass without the change. For up to
+five guards or behavior changes the diff adds, picked by risk (a new
+`match` arm, `lockdown_allows`, `child_env`, a login parser, a state-machine
+branch):
 
-Also run, in the same message:
-- **A general correctness pass**: one more `reviewer` agent with no area
-  list, told to look for logic errors, wrong error paths and broken edge
-  cases anywhere in the diff.
-- **The `privacy-auditor` agent** when area G is touched.
+1. In the scratch worktree, break just that piece (negate the condition,
+   delete the arm, return the permissive value).
+2. Run the narrowest test: `cd core && cargo nextest run -p <crate> <filter>`.
+3. Still green means untested: a Should fix, or a Must fix when the guard
+   enforces a hard rule (lockdown, D13, D14, D19).
+4. `git checkout -- <file>`.
 
-## 3. Test-adequacy check (you)
+## 3. Compare with what the PR claims (you)
 
-Tests passing proves little if they'd pass without the change. For each
-guard or behavior change the diff adds (a new `match` arm, a new check in
-`lockdown_allows`, `child_env`, a login parser, a state-machine branch):
-
-1. In the scratch worktree, revert or break just that piece (negate the
-   condition, delete the arm, return the permissive value).
-2. Run the narrowest test command:
-   `cd core && cargo nextest run -p <crate> <filter>`.
-3. If everything still passes, the change is untested: a Should fix, or a
-   Must fix when the guard enforces a hard rule (lockdown, D13, D14, D19).
-
-Restore the file afterwards (`git checkout -- <file>`). Do at most five of
-these, picked by risk.
-
-## 4. Verify every finding (fresh agent)
-
-Collect the reviewers' findings. Drop duplicates and anything in the
-"Dropped" grade. Then give each remaining Must fix candidate to a **new**
-agent (not the one that found it) with the finding, its scenario and the
-target, and this task: "Try to prove this wrong. Read the code path from
-entry to effect. If you can, write a failing test or a hand-written fixture
-that shows it. Answer CONFIRMED (with the evidence), REFUTED (with the line
-that prevents it) or UNSURE." Run these in parallel, at most five.
-
-- CONFIRMED stays Must fix.
-- UNSURE becomes Should fix or a Question.
-- REFUTED is dropped.
-
-Should fix items are not verified by a second agent; keep only those whose
-scenario you can follow yourself in the code.
-
-Agreement between agents is not evidence: several LLM reviewers can share
-the same wrong idea. A test, a fixture line or a cited line of code is.
-
-## 5. Now compare with what the PR claims
-
-Read the PR description and commit bodies. Check each claim of the kind
+Now read the PR description and commit bodies. Check each claim like
 "verified live", "tested", "lockdown enforced", "no behavior change"
-against what you saw. A claim the diff doesn't back is a Question; a false
-one about a hard rule is a Must fix.
+against the diff and the reviewer's report. A claim the diff doesn't back
+is a Question; a false claim about a hard rule is a Must fix.
 
-## 6. Report
+## 4. Report
 
-Locally, in the conversation, using the AGENTS.md grades and caps:
+Merge the reviewer's findings with yours, drop duplicates and anything in
+the "Dropped" grade, and keep to the AGENTS.md caps:
 
 ```
 Must fix
 - core/…/claude.rs:1036 — <defect in one sentence>.
-  Scenario: <input/state → result>. Evidence: <test/fixture/line>.
+  Scenario: <input/state → result>.
+  Reproduce: <the test or fixture line that should fail>.
 Should fix (≤3)
 Questions (≤3)
-Untested changes (from step 3)
+Untested changes (from step 2)
 Candidate issues outside the diff (one line each)
 Reviewed up to <HEAD_SHA>
 ```
 
-If nothing survived verification, say so in one line. Don't post to GitHub
-unless the maintainer asks; if they do, run the text through
-`scripts/check-privacy.sh --text` first (AGENTS.md).
+Every Must fix carries a **Reproduce** line: the failing test someone
+writes first when fixing it. If nothing survived, say so in one line. Don't
+post to GitHub unless the maintainer asks; if they do, run the text through
+`scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 
-Clean up the scratch worktree.
+## 5. When fixing findings (whoever fixes them)
 
-## Cost
+Findings aren't verified separately; fixing them is the verification.
 
-A full run is about 5–10 agents. Use it for PRs that touch areas A–F or a
-hard rule. For docs-only or design-only PRs, a single `reviewer` agent is
-enough; say that instead of running this.
+1. Write the test from the **Reproduce** line first and run it on the
+   unchanged code.
+2. It fails: the finding is real. Fix it and keep the test as the
+   regression test.
+3. It passes, or the scenario can't be built: it was a false positive.
+   Note "not reproducible: <why>" in the PR and move on; don't fix it
+   anyway.
+
+Agreement between agents is not evidence; the failing test is.

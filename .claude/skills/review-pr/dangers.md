@@ -1,7 +1,8 @@
 # Aitvaras: where mistakes hide that the tests don't catch
 
 Each area lists what to look for, why CI stays green anyway, and how to
-confirm a suspicion. A reviewer checks only the areas its diff touches.
+confirm a suspicion. The reviewer reads all of it and the whole diff;
+areas the diff doesn't touch still matter when a touched area meets them.
 Paths are current as of the agent-adapter work; when an area moves into a new
 crate (`aitvaras-policy`, `aitvaras-store`, `aitvaras-tools`, …), the same
 questions apply there.
@@ -10,6 +11,45 @@ The common thread: **most hard rules are enforced by a few small guards that
 fail open.** A test suite built from recorded happy paths rarely exercises
 the case where a guard should say no. So for every guard a diff touches, ask
 what happens with an input the guard has never seen.
+
+## Combinations: changes that are fine alone and break together
+
+Read this section for every PR. The areas below are a checklist, not a
+way to split the review: most serious bugs need two of them. Pairs that
+meet in this code today:
+
+- **`one_shot` × policy.** `claude::arguments` is `if one_shot … else if
+  Lockdown`; Codex turns the shell off for either. A change to one branch
+  or a new policy variant decides what a background job may do. Check
+  `one_shot` with `FullAccess` (Claude `bypassPermissions`, Codex
+  `danger-full-access`): safe only while the tool list stays empty and the
+  shell stays off.
+- **Resume or fork × lockdown or policy.** Lockdown is fixed at launch,
+  but a resumed or forked session carries its history. Resuming a session
+  recorded under another policy, or forking into a locked-down chat, must
+  get the new launch's flags, never the old session's.
+- **Policy switch × pending request.** `set_policy` while an approval,
+  plan or question is open: which policy answers it?
+- **Interrupt or Stop × approval, result or crash.** An answer after Stop,
+  an interrupt racing `result`, the CLI exiting with requests pending
+  (`on_closed`).
+- **Catch-up × slash commands or attachments** (#86): a catch-up must
+  never wrap a command, and a command must never drop the catch-up.
+- **Profile env × `INHERITED` × `locate`.** `locate` searches the parent's
+  `PATH`, the child runs with the profile's. A profile that sets `PATH`,
+  `HOME` or a config-dir variable changes which CLI and which home are
+  really used, and so what the probe reported.
+- **MCP server list × the gateway prefix.** A user server whose name makes
+  its tools start with `mcp__aitvaras__` passes `lockdown_allows`.
+- **Adapter change × re-recorded fixture × snapshot** in one PR: the test
+  then proves only that the code matches itself (area C).
+- **Capability table × chat layer.** A capability switched to "native"
+  while the adapter's handling of that feature has a gap: the UI stops
+  offering the generic fallback.
+- **Sanitizer × new recorded fields.** A new scenario or CLI version adds
+  frames the sanitizer has never seen (area C).
+
+When the diff touches two items of one pair, check the pair explicitly.
 
 ## A. Tool lockdown and permission decisions
 

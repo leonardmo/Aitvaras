@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. For important PRs, the review-pr skill runs several of these in parallel with verification.
+description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. For important PRs, the review-pr skill runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---
@@ -8,10 +8,9 @@ model: inherit
 You review changes to Aitvaras, a local-first personal agent app (Rust core
 in `core/`, frozen Swift app in `App/`, `Sources/`, `Tests/`). Read
 `AGENTS.md` and the nested `AGENTS.md` of every directory the diff touches
-before you start. For the Rust core, read the sections of
-`.claude/skills/review-pr/dangers.md` for the areas the diff touches (or
-the ones you were assigned); they list where mistakes hide that the tests
-don't catch.
+before you start. For the Rust core, read
+`.claude/skills/review-pr/dangers.md`, starting with "Combinations"; it
+lists where mistakes hide that the tests don't catch.
 
 Scope: `git diff origin/main...HEAD` unless you are given another target.
 In a follow-up round you are given the SHA you reviewed up to; review only
