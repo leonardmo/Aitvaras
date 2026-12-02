@@ -30,6 +30,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 | #110 | Spike: CLI agents inside the Android app |
 | #111 | Self-hosted runner for the weekly suites |
 | #118 | Core skeleton: store, policy, screen protocol, FFI and the new Mac app |
+| #123 | MCP gateway for every agent, profile and device (from #97, #53, #48, #72, #89) |
 
 ## Chat ([features/chat.md](features/chat.md))
 
@@ -93,9 +94,10 @@ marked `→ #n` moved into a new issue for the rewrite.
 - ✅ #115 **One capability table per agent** (#94): no scattered per-provider
   checks for attachments, native history, fork/resend, wake/cron, usage, PDF
   rules, follow-ups, icons and colors.
-- [ ] **MCP gateway for every agent** (#97): it's the default path for
-  Aitvaras's own servers. Agent-own servers stay where they are, and "use for
-  all" is a one-time import. Reach overview per agent.
+- → #123 **MCP gateway for every agent** (#97): the only MCP path for every
+  agent and profile, strict by default; agent-own servers come over through a
+  one-time card or "use for all". Reach view per server, agent, profile and
+  device.
 - [ ] **Copilot gaps** (#97): approvals, plan mode and token usage as far as
   ACP allows. Anything it can't do is marked unsupported in the table.
 - [ ] **Background jobs as one-shot isolated runs** (#98): no tools, a temp
@@ -115,13 +117,13 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **Quiet background work** (#13): on by default. Duty-cycled decoding,
   prefill in chunks, one background job at a time, back off on thermal
   pressure and Low Power Mode, yield immediately to chat and voice.
-- [ ] **Gateway "Always allow in this project"** (#53): exact grant per tool
-  revision, dropped when the definition changes. Per-server approval modes.
-  Changes are logged.
-- [ ] **Agents propose MCP servers** (#48): name and URL or catalog entry,
-  scope; always a card; OAuth after approval; new tools reach a running
-  session without a restart. Open question: free-form URLs or a curated
-  catalog.
+- → #123 **Gateway "Always allow in this project"** (#53): exact grant per
+  tool revision, dropped when the definition changes. Per-server approval
+  modes. Changes are logged.
+- → #123 **Agents propose MCP servers** (#48, #72): the complete definition,
+  stdio included, as one card; OAuth after approval; new tools reach a
+  running session without a restart. Decided: free-form URLs and commands,
+  no curated catalog.
 - [ ] **Chat safety by capability, not word filters** (#104). Grill first;
   the issue lists the questions.
   - **What to enforce:** a chat is limited by what it can reach (processes,

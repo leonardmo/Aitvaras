@@ -287,6 +287,18 @@ grade, and review ends when nothing graded Must fix is left:
 - Docs that describe the changed behavior are updated in the same PR,
   including `DECISIONS.md` when a decision changed.
 - The PR description states what was verified and what wasn't.
+- **Security-relevant changes** (pairing, transport, device keys and crypto,
+  the MCP gateway's launch tokens and socket, policy, remote capability
+  calls, servers shared over the mesh):
+  - Tell the maintainer in chat before opening the PR.
+  - The PR description starts with `Security-relevant: <what>` and the PR
+    carries the `security` label.
+  - Attack what the PR touches before merge: an unpaired or revoked key,
+    replay, downgrade, a token from a launch that has ended, a call outside
+    what the device or launch was granted, and a traffic capture checked for
+    plaintext. Each attack tried becomes a regression test, and the PR lists
+    them. Only what the PR touches, but when unsure, test more.
+  - Run `review-pr` (`.claude/skills/review-pr`), which covers this area.
 
 ### Supervised Codex runs
 

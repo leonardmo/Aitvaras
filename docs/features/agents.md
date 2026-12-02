@@ -83,40 +83,73 @@ title generation, routine review, drafting a proposal, and the like.
 
 ## MCP gateway
 
-- **Set once, reaches every agent and every account.** Aitvaras owns the
-  MCP servers: HTTPS servers go through the gateway, stdio servers into each
-  launch's config, secrets into the secret store. A server signs in once, at
-  the gateway, not once per CLI home.
-- **Strict by default.** Every account profile launches with only
-  Aitvaras's MCP servers (`--strict-mcp-config` for Claude; for Codex, the
-  home's own servers and its built-in apps server are switched off per
-  thread). Servers found only in a CLI's own config get a one-time "Bring
-  these servers over?" card. Each adapter reports the servers its CLI
-  actually loaded, so differences between accounts are visible.
-- **One gateway per peer** serves every agent it launches. The gateway
-  exposes:
+- **Set once, reaches every agent and every account profile.** Aitvaras owns
+  the MCP servers. Every launch gets exactly one MCP entry, `aitvaras`, and
+  every server, stdio included, runs behind it. Secrets stay in the secret
+  store, and an OAuth server signs in once per device, at the gateway, not
+  once per CLI home.
+- **One gateway per peer** serves every agent it launches, the built-in agent
+  too. It exposes:
   - **Aitvaras tools**, scoped per project: memory, knowledge, calendar/tasks,
     mail read, activity, settings proposals, mesh capabilities.
-  - **The user's MCP servers** (stdio and HTTPS), with secrets in the secret
-    store.
-- **Policy sits in front of every call.**
-  - Tools without read-only annotations need approval.
+  - **The user's MCP servers**, namespaced as `<server>__<tool>`. The gateway
+    starts stdio servers itself (working folder = the project, secrets put
+    into their environment) and calls HTTP servers. Plain HTTP only for
+    loopback and private-network addresses, labelled unencrypted.
+- **How a launch connects.** The CLI starts a small stdio helper,
+  `aitvaras-mcp`, which talks to the gateway over a socket only the user can
+  open. A random token, passed in the environment (never on the command
+  line), binds the launch to its chat, project, agent and profile, and dies
+  with the launch.
+- **New tools reach running sessions.** The gateway sends
+  `tools/list_changed`. Where an agent doesn't refresh (Codex by default),
+  two gateway tools find and call any current tool, and the adapter adds a
+  one-line note about new tools to the next turn.
+- **Policy sits in front of every call** (D14), and everything a server
+  returns is data (D19).
+  - A new server starts in "Ask for everything". Per server and project the
+    user can switch to "Ask for writes", "Auto-allow reads" (the user's own
+    per-tool marks) or "Full auto".
   - "Always allow in this project" creates an exact grant for that tool
     revision, which drops when the definition changes.
-  - Per server and project, an approval mode can make a trusted server
-    hands-free.
-- **MCP servers an agent already has** in its own config don't load while
-  strict (the default). "Use for all agents" copies one into Aitvaras once,
-  and Aitvaras shows the command that removes the agent-side copy.
+- **Aitvaras answers MCP's other requests itself.** A form a server asks for
+  becomes an Aitvaras card, built from the design system's components for
+  MCP's fixed field types; the values go to the server, never to the agent.
+  A server's request for a model completion goes through the model router
+  (local-only and memory scopes apply). Roots are the project's folders.
+- **Strict by default.** Every account profile launches with only
+  Aitvaras's servers (`--strict-mcp-config` for Claude; for Codex the home's
+  own servers are disabled per launch). Each adapter reports what its CLI
+  actually loaded.
+  - **Servers the user added to a CLI** don't load. A one-time "Bring these
+    servers over?" card and "Use for all agents" import them, with a choice on
+    name collisions. Aitvaras never edits or removes the CLI's own copy.
+  - **Agent built-ins** (IDE and browser servers, Copilot's GitHub server,
+    Codex's apps) stay on, each with a per-profile switch.
+  - **Account connectors** (configured on the provider's website) are off by
+    default and can be switched on per profile, labelled "outside Aitvaras
+    policy, only this account".
+  - A per-profile Sensitive setting also loads the CLI's own servers, with
+    the same label.
+- **Across devices.** Server definitions replicate; secrets don't. A server
+  runs on **every device** (each with its own secrets) or on **one device,
+  shared** with the others over the mesh, like a local app's server on the
+  Mac or a home-network server on the server. Devices that can't run a
+  server (phones and stdio) reach it through a peer. The server peer's
+  OAuth sign-in runs in the browser of the device the user is at, and the
+  token is handed over once through the encrypted pairing channel.
+- **Local-only mode** turns off every HTTP server and every stdio server not
+  marked "runs locally only".
 - **Agents set servers up.** From a name, a URL or a README, an agent drafts
-  the complete definition: transport (stdio or HTTPS), command, arguments,
-  environment, headers, which values are secrets, and scope. That's one
-  proposal card (D16). Secrets go into secure fields or an OAuth sign-in,
-  never to the agent, and a connection test shows the tools found.
-- **Agents can propose new MCP servers** (name, URL or catalog entry, scope).
-  After approval, the OAuth sign-in runs in the browser, and the agent never
-  sees credentials.
-- **A reach overview** shows which agents and accounts get which servers.
+  the complete definition: transport, command, arguments, environment,
+  headers, which values are secrets, scope, where it runs and proposed tool
+  approvals. That's one proposal card (D16); stdio servers and Full auto are
+  Sensitive. Secrets go into secure fields or an OAuth sign-in, never to the
+  agent, and a connection test shows the tools found. Agents can propose
+  removing or re-scoping a server the same way.
+- **A reach view** shows, per server, which agents, profiles and devices get
+  it and their status (connected, needs sign-in, off, via another device,
+  not installed), with its source named.
 
 ## Icons for agents, services and MCP servers
 

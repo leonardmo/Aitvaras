@@ -46,6 +46,7 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
 | End-to-end mesh | server container + two headless peers in Docker Compose: pair, sync, Move, approvals across devices | `deploy/compose.test.yaml` | weekly; PRs touching `mesh`/`sync` |
 | Upgrade | open a database from every earlier released schema version and the Swift-app import fixture | fixtures | every PR touching `store` |
+| Security | attacks on what the PR touches: unpaired or revoked keys, replay, downgrade, tokens from ended launches, calls outside a grant, plaintext in a traffic capture; each attack stays as a regression test | in-memory mesh, real two-process runs, packet capture | PRs touching pairing, transport, keys, gateway auth, policy or remote calls (AGENTS.md, "Definition of done") |
 
 ## PR gate (target ≤ 10 minutes)
 
@@ -80,6 +81,14 @@ Jobs run in parallel and each is required:
 ## Weekly suites (scheduled, on `main`)
 
 - **When:** a scheduled workflow, plus manual dispatch.
+- **Quiet weeks are skipped.** A scheduled run does nothing and reports
+  "skipped, no changes" when `main` hasn't changed since the last successful
+  weekly run. Each live suite also runs only when its own area changed (for
+  example the MCP live check: gateway, adapters or MCP fixtures). A manual
+  dispatch always runs everything.
+- **Bounded cost.** Live suites use a dedicated test profile (its own CLI
+  home on the maintainer's existing subscriptions), the smallest models
+  only, and a turn cap per run that aborts the run when exceeded.
 - **Runner:** live-agent and on-device suites run on a **self-hosted runner**
   that only runs scheduled and manual jobs on `main`. It never runs PRs,
   because forks could run code there.
