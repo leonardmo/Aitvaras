@@ -336,34 +336,42 @@
     "class": "agent"
   },
   "activity.compact": {
-    "description": "The panel collapses into the working pill: its outline closes in on the pill's evenly (never scaled), corners growing to the capsule, content fading first; the slot's height follows.",
+    "description": "The panel collapses into the working pill: one shape changes width, height and corner radius together (one diagonal movement) and carries the shadow, which fades with it; the panel's content fades first, the pill fades in.",
+    "class": "interface",
     "tracks": [
       {
-        "target": "panel.content",
-        "property": "opacity",
-        "to": 0,
-        "duration": "standard",
-        "easing": "out",
-        "note": "over the first 25% of smooth"
-      },
-      {
-        "target": "panel",
-        "property": "frame",
+        "target": "shape",
+        "property": "size",
         "to": "pill",
         "spring": "snappy",
-        "note": "outline, not scale"
+        "note": "width and height together, from the same spring: one diagonal movement"
       },
       {
-        "target": "panel",
+        "target": "shape",
         "property": "cornerRadius",
         "to": "full",
         "spring": "snappy"
       },
       {
-        "target": "slot",
-        "property": "height",
-        "to": "pill",
+        "target": "shape",
+        "property": "shadow",
+        "to": "none",
         "spring": "snappy"
+      },
+      {
+        "target": "panel.content",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "panel",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.3 × snappy"
       },
       {
         "target": "pill",
@@ -372,14 +380,36 @@
         "to": 1,
         "duration": "standard",
         "easing": "out",
-        "delay": "0.4 × snappy"
+        "delay": "0.3 × snappy"
       }
-    ],
-    "class": "interface"
+    ]
   },
   "activity.expand": {
     "description": "The pill opens into the panel: the reverse of activity.compact.",
+    "class": "interface",
     "tracks": [
+      {
+        "target": "shape",
+        "property": "size",
+        "from": "pill",
+        "to": "panel",
+        "spring": "snappy",
+        "note": "width and height together: one diagonal movement"
+      },
+      {
+        "target": "shape",
+        "property": "cornerRadius",
+        "from": "full",
+        "to": "radius.lg",
+        "spring": "snappy"
+      },
+      {
+        "target": "shape",
+        "property": "shadow",
+        "from": "none",
+        "to": "shadow.floating",
+        "spring": "snappy"
+      },
       {
         "target": "pill",
         "property": "opacity",
@@ -389,24 +419,11 @@
       },
       {
         "target": "panel",
-        "property": "frame",
-        "from": "pill",
-        "to": "panel",
-        "spring": "snappy",
-        "note": "outline, not scale"
-      },
-      {
-        "target": "panel",
-        "property": "cornerRadius",
-        "from": "full",
-        "to": "radius.lg",
-        "spring": "snappy"
-      },
-      {
-        "target": "slot",
-        "property": "height",
-        "to": "panel",
-        "spring": "snappy"
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
       },
       {
         "target": "panel.content",
@@ -417,7 +434,6 @@
         "easing": "out",
         "delay": "0.35 × snappy"
       }
-    ],
-    "class": "interface"
+    ]
   }
 }

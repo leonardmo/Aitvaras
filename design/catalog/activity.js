@@ -84,7 +84,7 @@ function liveHtml(kind, beat) {
 // chat. The panel is open by default; the collapse button turns it into the
 // pill, and clicking the pill opens it again.
 export const panelHtml = () => `
-  <div class="activity-slot" data-state="open">
+  <div class="activity-slot" data-state="open"><div class="act-shape">
   <button class="working compact-pill" hidden title="Show the activity"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing"></span><span class="w-timer">0:00</span><span class="w-expand">${icon('expand', { size: 12, stroke: 2 })}</span></button>
   <div class="live-panel glass">
     <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span><span class="head-title">Working</span><span class="meta"><span class="step-count">0 of ${steps.length}</span> · <span class="elapsed">0:00</span></span><button class="btn plain sm replay" title="Play the run again">${icon('undo', { size: 13 })}Replay</button><button class="btn plain icon-only sm collapse" title="Show less">${icon('collapse', { size: 13 })}</button></div>
@@ -98,7 +98,7 @@ export const panelHtml = () => `
     </div>
     <div class="narration"><div class="lines"></div><button class="btn plain sm history-toggle" aria-pressed="false">History</button></div>
   </div>
-  </div>`;
+  </div></div>`;
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const runs = new WeakMap();
@@ -371,54 +371,52 @@ export function toggleHistory(button) {
   if (open) hist.scrollTop = hist.scrollHeight;
 }
 
-// Collapse and expand: the same outline morph as a live view into its
-// bubble. The panel's outline closes in on the pill's (or opens out from it)
-// with the corners growing to the pill's capsule; the panel's content fades
-// out first (or in last); the slot's height follows, so the transcript below
-// moves once, with the same spring. Nothing is scaled.
+// Collapse and expand: one shape changes width, height and corner radius
+// together, so its corner travels in a single diagonal, and it carries the
+// shadow, which shrinks and fades with it. The panel inside keeps its size
+// and is clipped by the shape; its content fades out first (or in last) and
+// the pill fades in (or out). Everything is one layout animation on one
+// thread, so it can't split into two movements, running or finished; the
+// chat below follows the shape. Interface motion: spring.snappy.
 export async function toggleCompact(el) {
   const slot = el.closest('.activity-slot');
+  if (slot.dataset.busy) return;
+  const shape = slot.querySelector('.act-shape');
   const panel = slot.querySelector('.live-panel');
   const pill = slot.querySelector('.compact-pill');
   const collapsing = slot.dataset.state === 'open';
-  if (slot.dataset.busy) return;
-  const fromH = slot.getBoundingClientRect().height;
-  slot.dataset.busy = '1'; // while busy, the pill floats over the panel's top-left corner
-  // Start fully clipped and transparent before anything shows, so the panel
-  // can't flash at full size for a frame before the animation takes over.
-  if (!collapsing) { panel.style.clipPath = 'inset(50%)'; [...panel.children].forEach((k) => { k.style.opacity = '0'; }); }
+  const from = shape.getBoundingClientRect(); // measured at rest, before anything changes
+  slot.dataset.busy = '1';
+  const fullW = slot.getBoundingClientRect().width;
   pill.hidden = false;
   panel.hidden = false;
-  const P = panel.getBoundingClientRect();
-  const Q = pill.getBoundingClientRect();
-  const r0 = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
-  const full = `inset(0px 0px 0px 0px round ${r0}px)`;
-  const small = `inset(${Q.top - P.top}px ${P.right - Q.right}px ${P.bottom - Q.bottom}px ${Q.left - P.left}px round ${Q.height / 2}px)`;
+  panel.style.width = `${fullW}px`; // the panel never reflows while the shape changes
+  const pillR = pill.getBoundingClientRect();
+  const to = collapsing ? { width: pillR.width, height: pillR.height } : { width: fullW, height: panel.getBoundingClientRect().height };
+  const rPanel = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
+  const rPill = pillR.height / 2;
+  const shadow = getComputedStyle(document.documentElement).getPropertyValue('--shadow-floating').trim();
+  const noShadow = '0px 0px 0px 0px rgba(0, 0, 0, 0)';
   const kids = [...panel.children];
   const off = motionOff();
   const t = timing({ spring: 'snappy' });
-  slot.style.height = `${fromH}px`;
-  const toH = collapsing ? Q.height : P.height;
-  const height = animate(slot, [{ height: `${fromH}px` }, { height: `${toH}px` }], { spring: 'snappy' });
+  const a = { width: `${from.width}px`, height: `${from.height}px`, borderRadius: `${collapsing ? rPanel : rPill}px`, boxShadow: collapsing ? shadow : noShadow };
+  const b = { width: `${to.width}px`, height: `${to.height}px`, borderRadius: `${collapsing ? rPill : rPanel}px`, boxShadow: collapsing ? noShadow : shadow };
+  const fade = (node, from0, to1, start, len) => node.animate([{ opacity: from0 }, { opacity: to1 }], { duration: off ? 1 : t.duration * len, delay: off ? 0 : t.duration * start, easing: 'ease-out', fill: 'both' });
   if (collapsing) {
-    kids.forEach((k) => k.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.25, easing: 'ease-out', fill: 'both' }));
-    pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.35, delay: off ? 0 : t.duration * 0.4, easing: 'ease-out', fill: 'both' });
-    await animate(panel, [{ clipPath: full }, { clipPath: small }], { spring: 'snappy' });
-    panel.hidden = true;
+    kids.forEach((k) => fade(k, 1, 0, 0, 0.25));
+    fade(panel, 1, 0, 0.3, 0.5); // the panel's own glass fades as the pill arrives
+    fade(pill, 0, 1, 0.3, 0.45);
   } else {
-    panel.style.clipPath = small;
-    pill.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.2, easing: 'ease-out', fill: 'both' });
-    kids.forEach((k) => k.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.4, delay: off ? 0 : t.duration * 0.35, easing: 'ease-out', fill: 'both' }));
-    await animate(panel, [{ clipPath: small }, { clipPath: full }], { spring: 'snappy' });
-    pill.hidden = true;
+    fade(pill, 1, 0, 0, 0.25);
+    fade(panel, 0, 1, 0, 0.4);
+    kids.forEach((k) => fade(k, 0, 1, 0.35, 0.45));
   }
-  await height;
-  [panel, pill, ...kids].forEach((x) => x.getAnimations().forEach((a) => a.cancel()));
-  panel.style.clipPath = '';
-  kids.forEach((k) => { k.style.opacity = ''; });
-  slot.getAnimations().forEach((a) => a.cancel());
-  slot.style.height = '';
+  await animate(shape, [a, b], { spring: 'snappy' });
+  [shape, panel, pill, ...kids].forEach((x) => x.getAnimations().forEach((an) => an.cancel()));
+  panel.style.width = '';
   slot.dataset.state = collapsing ? 'closed' : 'open';
+  if (collapsing) panel.hidden = true; else pill.hidden = true;
   delete slot.dataset.busy;
   window.checkCentering?.();
 }

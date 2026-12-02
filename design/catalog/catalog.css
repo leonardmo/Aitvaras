@@ -599,11 +599,14 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* Activity slot: the panel (open) or the working pill (closed). */
 .activity-slot { position: relative; margin: 0 0 16px; }
-.activity-slot .live-panel { margin: 0; will-change: clip-path; }
-.activity-slot .compact-pill { position: absolute; left: 0; top: 0; margin: 0; border: 0; cursor: pointer; color: var(--color-text-primary); font: inherit; background: transparent; }
+/* The shape carries the clip (overflow), the corner radius and the floating
+   shadow; while open it is the panel's size, while closed the pill's. */
+.act-shape { position: relative; overflow: hidden; border-radius: var(--radius-lg); box-shadow: var(--shadow-floating); }
+.activity-slot[data-state="closed"]:not([data-busy]) .act-shape { width: max-content; border-radius: var(--radius-full); box-shadow: none; }
+.activity-slot .live-panel { margin: 0; box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 -1px 0 var(--color-surface-glass-shade), inset 0 0 0 .5px var(--color-line-separator); }
+.activity-slot .compact-pill { position: absolute; left: 0; top: 0; z-index: 1; margin: 0; border: 0; cursor: pointer; color: var(--color-text-primary); font: inherit; background: transparent; }
 .activity-slot[data-state="closed"]:not([data-busy]) .compact-pill { position: relative; }
-.activity-slot[data-busy] { overflow: hidden; }
-.activity-slot > [hidden] { display: none !important; }
+.act-shape > [hidden] { display: none !important; }
 .compact-pill .w-expand { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -6px; border-radius: var(--radius-full); color: var(--color-text-secondary); background: var(--color-fill-secondary); }
 .compact-pill:hover .w-expand { color: var(--color-text-primary); background: var(--color-fill-pressed); }
 /* Finished: the finished gradient at the same strength as the working wash. */

@@ -29,12 +29,15 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
 - A task too small for a panel (a single action) shows only the pill, without
   the expand icon.
 - The change is `activity.compact` / `activity.expand`, interface motion
-  (`spring.snappy`, about 0.2 s to most of the way): the panel's outline
-  closes in on the pill's (or opens out from it) evenly, with the corners
-  growing to the pill's capsule; the panel's content fades out first (or in
-  last); the slot's height follows with the same spring, so the transcript
-  below moves once. Nothing is scaled. The pill's text parts have fixed widths,
-  so it doesn't jitter as the sentence and timer change.
+  (`spring.snappy`, most of the way in about 0.2 s): **one shape** changes width,
+  height and corner radius together, so its corner travels in a single diagonal
+  line, never vertically first and then horizontally. The shape carries the
+  floating shadow, which shrinks and fades with it (no popping). The panel
+  inside keeps its size and is clipped by the shape; its content fades out
+  first (or in last) and the pill fades in (or out). It is the same whether the
+  run is still going or finished. The chat below follows the shape's height.
+  The pill's text parts have fixed widths, so it doesn't jitter as the sentence
+  and timer change.
 
 ## Structure, top to bottom
 

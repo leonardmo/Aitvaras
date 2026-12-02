@@ -68,6 +68,8 @@ moves where. The interface's motion is quick on purpose: it answers a click.
 | `offsetY` | small vertical travel, in pt | `.offset(y:)` | `offset` | `transform: translateY` |
 | `scale` | only while moving; never at rest (no scaled icons) | `.scaleEffect` | `scale` | `transform: scale` |
 | `frame` | the element's outline travels and resizes to another element's frame; never by scaling, so rounded shapes don't distort | `matchedGeometryEffect` (frame) | `SharedTransitionLayout` / `animateBounds` | an animated `clip-path: inset(… round r)` over the area spanning both frames |
+| `size` | width and height of one shape together, from one spring, so its corner moves in a straight diagonal | frame change in one `withAnimation` | `animateContentSize` / `animateDpAsState` on both | one animation of `width` + `height` |
+| `shadow` | the shape's shadow shrinks and fades with it; never pops | `.shadow` with animated radius and opacity | `shadow` elevation animation | `box-shadow` interpolation |
 | `cornerRadius` | `"full"` = capsule or circle | `.clipShape` animatable radius | `RoundedCornerShape` | `border-radius` |
 | `fill`, `highlight` | color changes | color animation | `animateColorAsState` | color transition |
 
@@ -90,6 +92,10 @@ critical path, so:
 - **Keep the transcript still.** An element that animates a lot inside the
   transcript (the activity panel) has a fixed size for as long as it animates,
   so the long text of a chat around it is never re-laid out by it.
+- **One movement, one animation.** When a shape changes width and height, both
+  come from the same animation on the same thread, so they can't drift apart
+  into two movements. Don't split one visual change across a clip on the
+  compositor and a layout change on the main thread.
 - **Shapes change outline, not scale.** Scaling a rounded rectangle unevenly
   turns it into an oval. A shape that changes size and corner radius (a live
   view shrinking into a bubble) animates its outline instead; keep that surface
