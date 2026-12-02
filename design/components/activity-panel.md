@@ -22,10 +22,14 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
 ## Open and compact
 
 - Whenever a run has a panel, it **opens by default**.
-- The collapse button at the right of the header turns it into the **working
-  pill** (the compact form): running dot, **Working** (later **Finished**), the
+- **The whole header is the toggle** (a collapse glyph at its right marks it):
+  pressing it turns the panel into the **working pill** (the compact form): running dot, **Working** (later **Finished**), the
   current narration sentence, the time, and an expand icon. The pill keeps
-  updating while collapsed. Clicking the pill opens the panel again.
+  updating while collapsed. Pressing the pill opens the panel again.
+- Both react on **press**, not on release, so the panel answers the moment the
+  mouse button goes down (on touch: on touch down). Controls inside the header
+  keep their own action. Keyboard: the header and the pill are focusable, Enter
+  or Space toggles, and both carry `aria-expanded`.
 - A task too small for a panel (a single action) shows only the pill, without
   the expand icon.
 - The change is `activity.compact` / `activity.expand`, interface motion

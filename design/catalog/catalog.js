@@ -533,7 +533,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -650,11 +650,27 @@ function bind() {
   document.getElementById('sections').addEventListener('click', (e) => {
     const replay = e.target.closest('.replay');
     if (replay) play(replay.closest('.live-panel'));
-    const compact = e.target.closest('.activity-slot .collapse, .activity-slot .compact-pill');
-    if (compact) toggleCompact(compact);
     const hist = e.target.closest('.history-toggle');
     if (hist) toggleHistory(hist);
     if (e.target.closest('#composer-grow')) growComposer(e.target.closest('#composer-grow'));
+  });
+  // The panel's whole header and the pill toggle on press, not on release:
+  // pressing the mouse opens or closes it at once. Replay keeps its own click.
+  // Keyboard: the header and the pill are focusable; Enter or Space toggles.
+  const sections = document.getElementById('sections');
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('.replay')) return;
+    const target = e.target.closest('.activity-slot .live-panel .head, .activity-slot .compact-pill');
+    if (!target) return;
+    e.preventDefault();
+    toggleCompact(target);
+  });
+  sections.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = e.target.closest?.('.activity-slot .live-panel .head, .activity-slot .compact-pill');
+    if (!target || e.target.closest('.replay')) return;
+    e.preventDefault();
+    toggleCompact(target);
   });
   // Working timers tick once a second.
   const t0 = performance.now();

@@ -85,9 +85,9 @@ function liveHtml(kind, beat) {
 // pill, and clicking the pill opens it again.
 export const panelHtml = () => `
   <div class="activity-slot" data-state="open"><div class="act-shape">
-  <button class="working compact-pill" hidden title="Show the activity"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing"></span><span class="w-timer">0:00</span><span class="w-expand">${icon('expand', { size: 12, stroke: 2 })}</span></button>
+  <button class="working compact-pill" hidden aria-expanded="false" title="Show the activity"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing"></span><span class="w-timer">0:00</span><span class="w-expand">${icon('expand', { size: 12, stroke: 2 })}</span></button>
   <div class="live-panel glass">
-    <div class="head"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span><span class="head-title">Working</span><span class="meta"><span class="step-count">0 of ${steps.length}</span> · <span class="elapsed">0:00</span></span><button class="btn plain sm replay" title="Play the run again">${icon('undo', { size: 13 })}Replay</button><button class="btn plain icon-only sm collapse" title="Show less">${icon('collapse', { size: 13 })}</button></div>
+    <div class="head" role="button" tabindex="0" aria-expanded="true" title="Show less"><span class="tile">${icon('activity', { size: 13, stroke: 2.25 })}</span><span class="head-title">Working</span><span class="meta"><span class="step-count">0 of ${steps.length}</span> · <span class="elapsed">0:00</span></span><button class="btn plain sm replay" title="Play the run again">${icon('undo', { size: 13 })}Replay</button><span class="collapse" aria-hidden="true">${icon('collapse', { size: 13 })}</span></div>
     <div class="progress"><span class="bar"><i class="fill"></i><i class="done"></i></span></div>
     <ul class="steps">${steps.map((s) => `<li class="pending"><span class="mark"></span>${s}</li>`).join('')}</ul>
     <div class="toolbar"><div class="slots"></div><span class="toolbar-empty">Tool calls land here</span></div>
@@ -416,6 +416,8 @@ export async function toggleCompact(el) {
   [shape, panel, pill, ...kids].forEach((x) => x.getAnimations().forEach((an) => an.cancel()));
   panel.style.width = '';
   slot.dataset.state = collapsing ? 'closed' : 'open';
+  panel.querySelector('.head').setAttribute('aria-expanded', String(!collapsing));
+  pill.setAttribute('aria-expanded', String(!collapsing));
   if (collapsing) panel.hidden = true; else pill.hidden = true;
   delete slot.dataset.busy;
   window.checkCentering?.();

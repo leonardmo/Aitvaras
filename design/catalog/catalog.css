@@ -612,7 +612,12 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* Finished: the finished gradient at the same strength as the working wash. */
 .compact-pill.finished::before { animation: none; background: linear-gradient(90deg in oklab, var(--gradient-finished)); opacity: var(--color-working-wash); }
 .compact-pill.finished .spin-dot { animation: none; background: linear-gradient(135deg, var(--gradient-finished)); }
-.live-panel .head .collapse { margin-left: 2px; }
+/* The whole header is the toggle; the collapse glyph only marks it. */
+.live-panel .head { cursor: pointer; user-select: none; border-radius: var(--radius-lg) var(--radius-lg) 0 0; transition: background var(--duration-fast) var(--easing-standard); }
+.live-panel .head:hover { background: var(--color-fill-hover); }
+.live-panel .head:focus-visible { outline: 2px solid var(--color-line-focus); outline-offset: -2px; }
+.live-panel .head .collapse { margin-left: 2px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-full); color: var(--color-text-secondary); }
+.live-panel .head:hover .collapse { color: var(--color-text-primary); background: var(--color-fill-secondary); }
 /* The collapsed pill's text changes while it runs; fixed whole-point widths
    keep its expand icon on the pixel grid and stop the pill from jittering. */
 .compact-pill .w-label { width: 62px; }
