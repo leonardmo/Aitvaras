@@ -46,7 +46,8 @@ core/                     Rust workspace
   bins/
     aitvarasd/            headless peer (server, Docker)
 apps/
-  macos/                  SwiftUI app (arm64) + Apple capability implementations
+  macos/                  Mac app (arm64): AitvarasMac package (bindings, screens,
+                          Apple capability implementations) + XcodeGen entry point
   android/                Kotlin/Compose app + Android capability implementations
   desktop/                Tauri app + the shared web UI
   ios/                    later

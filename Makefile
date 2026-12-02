@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core design tokens catalog project app e2e ui live record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e ui live record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -86,6 +86,30 @@ core: ## Rust core: format, lint, tests, licenses/advisories
 	cd core && if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked; else cargo test --workspace --locked; fi
 	cd core && if command -v cargo-deny >/dev/null; then cargo deny --locked check; else echo "cargo-deny not installed; skipped (CI runs it)"; fi
 
+# The new Mac app (apps/macos). The core is linked as an arm64 static
+# library; its Swift bindings are checked in and must match the core.
+MAC_DIR := apps/macos
+MAC_FLAGS := -project $(MAC_DIR)/AitvarasNext.xcodeproj -scheme AitvarasNext \
+	-destination 'platform=macOS,arch=arm64' -skipMacroValidation -skipPackagePluginValidation
+
+bindings: ## Build the core library for the Mac app and regenerate its Swift bindings
+	scripts/core-bindings.sh
+
+bindings-check: ## Fail if the checked-in Swift bindings differ from the core
+	scripts/core-bindings.sh --check
+
+test-mac: bindings ## Mac app package tests (screen adapters, follow rule, real core)
+	cd $(MAC_DIR)/AitvarasMac && swift test
+
+app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
+	cd $(MAC_DIR) && xcodegen generate --quiet
+	@mkdir -p $(MAC_DIR)/.build-xcode; xcodebuild $(MAC_FLAGS) -configuration Debug \
+		-derivedDataPath $(MAC_DIR)/.build-xcode build > $(MAC_DIR)/.build-xcode/build.log 2>&1 \
+		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-xcode/build.log \
+		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-xcode/build.log | sort -u | head -40; \
+		     echo "Full log: $(MAC_DIR)/.build-xcode/build.log"; exit 1; }
+	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras Next.app"'
+
 # The design system (design/README.md): tokens, generated code, contrast,
 # motion choreography and the composer sizing tests. npm ci runs only when
 # design/node_modules is missing.
@@ -100,7 +124,7 @@ tokens: ## Regenerate design/generated from design/tokens
 catalog: ## Serve the design catalog with save-back at http://127.0.0.1:4600/catalog/
 	$(DESIGN_DEPS) && node scripts/catalog-server.mjs
 
-check: privacy rules core design test ## Everything except the app build (before every commit)
+check: privacy rules core bindings-check design test ## Everything except the app builds (before every commit)
 
 smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 

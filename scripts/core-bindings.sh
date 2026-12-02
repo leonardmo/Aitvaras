@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Builds the core for the Mac app and generates its Swift bindings.
+#
+#   scripts/core-bindings.sh            build the static library (release,
+#                                       arm64) and write the bindings
+#   scripts/core-bindings.sh --debug    the same with a debug library
+#   scripts/core-bindings.sh --check    fail if the checked-in bindings
+#                                       differ from what the core generates
+#
+# The bindings are checked in (apps/macos/AitvarasMac/Sources), so the app builds
+# and reviews show API changes without running this. The library goes to
+# apps/macos/.build-rust/ (ignored), where the Swift package links it.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+core="$root/core"
+package="$root/apps/macos/AitvarasMac"
+target="aarch64-apple-darwin"
+profile="release"
+mode="write"
+
+for arg in "$@"; do
+    case "$arg" in
+        --debug) profile="debug" ;;
+        --check) mode="check" ;;
+        *) echo "unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+cargo_profile=()
+[[ "$profile" == "release" ]] && cargo_profile=(--release)
+
+cd "$core"
+# The app's deployment target, so the linker sees matching objects.
+export MACOSX_DEPLOYMENT_TARGET=26.0
+cargo build --quiet -p aitvaras-ffi --target "$target" "${cargo_profile[@]}"
+library="$core/target/$target/$profile/libaitvaras_ffi.dylib"
+
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+cargo run --quiet -p aitvaras-ffi --features bindgen --bin uniffi-bindgen -- \
+    generate --library "$library" --language swift --no-format --out-dir "$out"
+
+# Lay the output out as the Swift package expects: one Swift target with
+# both generated files, one module per C header.
+staged="$out/staged"
+mkdir -p "$staged/AitvarasCore/Generated"
+cp "$out"/*.swift "$staged/AitvarasCore/Generated/"
+for header in "$out"/*FFI.h; do
+    name="$(basename "$header" .h)"
+    mkdir -p "$staged/$name"
+    cp "$header" "$staged/$name/"
+    cp "$out/$name.modulemap" "$staged/$name/module.modulemap"
+done
+
+compare() {
+    diff -r "$staged/AitvarasCore/Generated" "$package/Sources/AitvarasCore/Generated" &&
+        for dir in "$staged"/*FFI; do
+            diff -r "$dir" "$package/Sources/$(basename "$dir")"
+        done
+}
+
+if [[ "$mode" == "check" ]]; then
+    if ! compare >/dev/null 2>&1; then
+        compare || true
+        echo "The Swift bindings are out of date: run scripts/core-bindings.sh and commit apps/macos/AitvarasMac/Sources." >&2
+        exit 1
+    fi
+    echo "Swift bindings are current."
+    exit 0
+fi
+
+rm -rf "$package/Sources/AitvarasCore/Generated"
+mkdir -p "$package/Sources/AitvarasCore"
+cp -R "$staged/AitvarasCore/Generated" "$package/Sources/AitvarasCore/Generated"
+for dir in "$staged"/*FFI; do
+    rm -rf "$package/Sources/$(basename "$dir")"
+    cp -R "$dir" "$package/Sources/$(basename "$dir")"
+done
+
+mkdir -p "$root/apps/macos/.build-rust"
+cp "$core/target/$target/$profile/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
+echo "Bindings written; library ($profile) in apps/macos/.build-rust/."

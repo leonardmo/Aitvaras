@@ -1,0 +1,671 @@
+//! The policy engine end to end against a real store.
+
+// Test helpers unwrap like the tests do (clippy.toml only covers #[test] fns).
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_model::{
+    ApprovalCard, ApprovalScope, CardState, DecidedBy, IdSource, InvocationId, NotificationKind,
+    Outcome, ProjectId, Provenance, Risk, Tool,
+};
+use aitvaras_policy::{CallResult, DecisionError, Engine, PolicyError, ToolCall, ToolRegistry};
+use aitvaras_store::activity;
+use aitvaras_store::approvals;
+use aitvaras_store::{Store, StoreConfig};
+use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
+use serde_json::json;
+
+struct Setup {
+    engine: Arc<Engine>,
+    store: Store,
+    notifier: Arc<RecordingNotifier>,
+    ids: Arc<SequentialIds>,
+    project: ProjectId,
+    _dir: tempfile::TempDir,
+}
+
+async fn setup(tools: &[Arc<FakeTool>]) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = SequentialIds::new();
+    let store = Store::open(StoreConfig {
+        path: dir.path().join("aitvaras.db"),
+        clock: ManualClock::new(),
+        ids: ids.clone(),
+        readers: 2,
+    })
+    .unwrap();
+    let mut registry = ToolRegistry::new();
+    for tool in tools {
+        registry.register(tool.clone());
+    }
+    let notifier = RecordingNotifier::new();
+    let engine = Engine::new(store.clone(), registry, notifier.clone());
+    engine.recover().await.unwrap();
+    let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
+    Setup {
+        engine,
+        store,
+        notifier,
+        ids,
+        project,
+        _dir: dir,
+    }
+}
+
+impl Setup {
+    fn call(&self, tool: &str) -> ToolCall {
+        ToolCall {
+            tool: tool.into(),
+            input: json!({"path": "notes.md"}),
+            project: Some(self.project),
+            provenance: Provenance::default(),
+        }
+    }
+
+    fn invocation(&self) -> InvocationId {
+        InvocationId::new(self.ids.as_ref() as &dyn IdSource)
+    }
+
+    fn entries(&self) -> Vec<aitvaras_model::ActivityEntry> {
+        self.store
+            .read(|c| activity::range(c, 1, u64::MAX >> 2))
+            .unwrap()
+    }
+
+    /// Waits until a card is pending and returns the newest one.
+    async fn pending_card(&self) -> ApprovalCard {
+        self.wait_until(|s| s.store.read(approvals::pending).unwrap().pop())
+            .await
+    }
+
+    /// Re-checks `f` after every commit until it returns something.
+    async fn wait_until<T>(&self, f: impl Fn(&Self) -> Option<T>) -> T {
+        // Subscribe before the first check, so no commit is missed.
+        let mut changes = self.store.subscribe();
+        loop {
+            if let Some(value) = f(self) {
+                return value;
+            }
+            tokio::time::timeout(Duration::from_secs(10), changes.recv())
+                .await
+                .expect("nothing changed")
+                .expect("store closed");
+        }
+    }
+
+    /// Starts `call` in the background; it waits for its card.
+    fn spawn(
+        &self,
+        id: InvocationId,
+        call: ToolCall,
+    ) -> tokio::task::JoinHandle<Result<CallResult, PolicyError>> {
+        let engine = self.engine.clone();
+        tokio::spawn(async move { engine.invoke(id, call).await })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_run_without_an_entry_and_reversible_writes_run_with_one() {
+    let read = FakeTool::new("files.read", Risk::Read);
+    let write = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(&[read.clone(), write.clone()]).await;
+
+    let r = s
+        .engine
+        .invoke(s.invocation(), s.call("files.read"))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    assert!(s.entries().is_empty());
+
+    let id = s.invocation();
+    let r = s.engine.invoke(id, s.call("files.tidy")).await.unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].invocation, id);
+    assert_eq!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Policy
+        }
+    );
+    assert!(
+        entries[0].provenance.device.is_some(),
+        "the executing device is recorded"
+    );
+    assert_eq!((read.runs(), write.runs()), (1, 1));
+    assert!(s.notifier.posted().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_tools_are_refused_without_an_effect() {
+    let s = setup(&[]).await;
+    let error = s
+        .engine
+        .invoke(s.invocation(), s.call("nope"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, PolicyError::UnknownTool(ref name) if name == "nope"));
+    assert!(s.entries().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn confirmable_waits_for_approval_and_allow_once_runs_it_once() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    let call = s.spawn(id, s.call("files.write"));
+
+    let card = s.pending_card().await;
+    assert_eq!(card.invocation, id);
+    assert_eq!(tool.runs(), 0, "nothing runs before the answer");
+
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert!(matches!(
+        call.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    assert_eq!(tool.runs(), 1);
+    // Posted once the card was stored (the card can be visible a moment
+    // before the notification).
+    let posted = s.notifier.posted();
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].kind, NotificationKind::NeedsYou);
+    assert_eq!(posted[0].id, card.id.to_string());
+    assert_eq!(
+        s.entries()[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User {
+                scope: ApprovalScope::Once
+            }
+        }
+    );
+
+    // Allow once grants nothing: the next call asks again.
+    let next = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    next.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_grants_exactly_this_definition_in_this_project() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+
+    let first = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+
+    // Covered by the grant now: runs without a card.
+    let r = s
+        .engine
+        .invoke(s.invocation(), s.call("files.write"))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    assert_eq!(
+        s.entries().last().unwrap().outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    );
+
+    // Another project isn't covered.
+    let other = s
+        .store
+        .write(|ctx| ctx.create_project("Q"))
+        .await
+        .unwrap()
+        .id;
+    let mut call = s.call("files.write");
+    call.project = Some(other);
+    let pending = s.spawn(s.invocation(), call);
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap().unwrap();
+    assert_eq!(tool.runs(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_definition_drops_the_grant() {
+    #[derive(Debug)]
+    struct Versioned(aitvaras_model::ToolDefinition);
+    #[async_trait::async_trait]
+    impl Tool for Versioned {
+        fn definition(&self) -> &aitvaras_model::ToolDefinition {
+            &self.0
+        }
+        fn describe(&self, _: &serde_json::Value) -> String {
+            "write".into()
+        }
+        async fn run(
+            &self,
+            _: serde_json::Value,
+        ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+            Ok(aitvaras_model::ToolOutput {
+                summary: "ok".into(),
+                detail: None,
+            })
+        }
+    }
+    let v1 = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&v1)).await;
+    let first = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+
+    let mut definition = v1.definition().clone();
+    definition.input_schema =
+        json!({"type": "object", "properties": {"delete": {"type": "boolean"}}});
+    s.engine.register_tool(Arc::new(Versioned(definition)));
+    let again = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    assert_ne!(card.definition_hash, v1.definition().hash());
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    again.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deny_gives_the_agent_the_reason_and_runs_nothing() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let call = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .deny(card.id, Some("not in this folder".into()))
+        .await
+        .unwrap();
+    let result = call.await.unwrap().unwrap();
+    assert_eq!(
+        result.message_for_agent(),
+        "Blocked by Aitvaras: not in this folder"
+    );
+    assert_eq!(tool.runs(), 0);
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].outcome,
+        Outcome::Denied {
+            reason: Some("not in this folder".into())
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicate_and_bogus_answers_are_refused() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let call = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    let again = s.engine.approve(card.id, ApprovalScope::Once).await;
+    assert!(matches!(
+        again,
+        Err(DecisionError::AlreadyDecided(CardState::Approved { .. }))
+    ));
+    let deny_after = s.engine.deny(card.id, None).await;
+    assert!(matches!(deny_after, Err(DecisionError::AlreadyDecided(_))));
+    call.await.unwrap().unwrap();
+    assert_eq!(tool.runs(), 1, "the second approval ran nothing");
+
+    let bogus = aitvaras_model::CardId::new(s.ids.as_ref() as &dyn IdSource);
+    assert!(matches!(
+        s.engine.approve(bogus, ApprovalScope::Once).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert!(matches!(
+        s.engine.stop(s.invocation()).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert_eq!(s.entries().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn allow_for_project_needs_a_project() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let mut call = s.call("files.write");
+    call.project = None;
+    let pending = s.spawn(s.invocation(), call);
+    let card = s.pending_card().await;
+    assert!(matches!(
+        s.engine.approve(card.id, ApprovalScope::Project).await,
+        Err(DecisionError::NoProjectForGrant)
+    ));
+    // The card is still pending and can be answered.
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    pending.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approval_racing_stop_has_exactly_one_winner() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let mut approvals_won = 0;
+    for round in 0..40 {
+        let id = s.invocation();
+        let call = s.spawn(id, s.call("files.write"));
+        let card = s.pending_card().await;
+        // Both are in flight at once; which reaches the writer first
+        // alternates, so both outcomes are exercised.
+        let (approve, stop) = if round % 2 == 0 {
+            tokio::join!(
+                s.engine.approve(card.id, ApprovalScope::Once),
+                s.engine.stop(id)
+            )
+        } else {
+            let (stop, approve) = tokio::join!(
+                s.engine.stop(id),
+                s.engine.approve(card.id, ApprovalScope::Once)
+            );
+            (approve, stop)
+        };
+        assert!(
+            approve.is_ok() != stop.is_ok(),
+            "round {round}: exactly one wins"
+        );
+        let result = call.await.unwrap().unwrap();
+        if approve.is_ok() {
+            approvals_won += 1;
+            assert!(matches!(result, CallResult::Succeeded(_)));
+        } else {
+            assert_eq!(result, CallResult::Cancelled);
+        }
+        assert_eq!(
+            tool.runs(),
+            approvals_won,
+            "round {round}: ran iff approved"
+        );
+        assert_eq!(
+            s.entries().len(),
+            round + 1,
+            "round {round}: one entry per call"
+        );
+    }
+    assert!(
+        approvals_won > 0 && approvals_won < 40,
+        "both winners occurred: {approvals_won}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_call_is_recorded_as_stopped_once() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    let call = s.spawn(id, s.call("files.write"));
+    let card = s.pending_card().await;
+    call.abort();
+    let _ = call.await;
+
+    // The guard's write is queued; wait for it.
+    let entries = s
+        .wait_until(|s| Some(s.entries()).filter(|e| !e.is_empty()))
+        .await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    assert_eq!(
+        s.store
+            .read(|c| approvals::get(c, card.id))
+            .unwrap()
+            .unwrap()
+            .state,
+        CardState::Cancelled
+    );
+    // Answering it now changes nothing.
+    assert!(
+        s.engine
+            .approve(card.id, ApprovalScope::Once)
+            .await
+            .is_err()
+    );
+    assert_eq!(tool.runs(), 0);
+    assert_eq!(s.entries().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_tool_is_logged_as_failed() {
+    let tool = FakeTool::failing("files.tidy", Risk::ReversibleWrite);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let result = s
+        .engine
+        .invoke(s.invocation(), s.call("files.tidy"))
+        .await
+        .unwrap();
+    assert!(matches!(result, CallResult::Failed(_)));
+    assert!(matches!(s.entries()[0].outcome, Outcome::Failed { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cards_pending_at_restart_become_interrupted_with_one_entry() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let pending = s.spawn(s.invocation(), s.call("files.write"));
+    let card = s.pending_card().await;
+    // The app ends: the waiting call is gone without a guard (process exit).
+    std::mem::forget(pending);
+
+    let notifier = RecordingNotifier::new();
+    let mut registry = ToolRegistry::new();
+    registry.register(tool.clone());
+    let restarted = Engine::new(s.store.clone(), registry, notifier);
+    assert_eq!(restarted.recover().await.unwrap(), 1);
+    assert_eq!(
+        s.store
+            .read(|c| approvals::get(c, card.id))
+            .unwrap()
+            .unwrap()
+            .state,
+        CardState::Interrupted
+    );
+    assert!(matches!(
+        restarted.approve(card.id, ApprovalScope::Once).await,
+        Err(DecisionError::AlreadyDecided(CardState::Interrupted))
+    ));
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Interrupted);
+    assert_eq!(restarted.recover().await.unwrap(), 0, "only once");
+    assert_eq!(tool.runs(), 0);
+}
+
+/// Carry-over regression (#104): nothing is decided by a tool's name.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_word_filter_false_positives() {
+    let names = [
+        "send_mail_draft",
+        "post_query",
+        "mail.search",
+        "osascript",
+        "calendar.sync",
+    ];
+    let tools: Vec<_> = names
+        .iter()
+        .map(|name| FakeTool::new(name, Risk::ReversibleWrite))
+        .collect();
+    let harmless_sounding = FakeTool::new("read_file", Risk::Confirmable);
+    let mut all = tools.clone();
+    all.push(harmless_sounding.clone());
+    let s = setup(&all).await;
+
+    for (name, tool) in names.iter().zip(&tools) {
+        let result = s.engine.invoke(s.invocation(), s.call(name)).await.unwrap();
+        assert!(matches!(result, CallResult::Succeeded(_)), "{name}");
+        assert_eq!(tool.runs(), 1, "{name}");
+    }
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+
+    // And a harmless-sounding name doesn't skip the card.
+    let call = s.spawn(s.invocation(), s.call("read_file"));
+    let card = s.pending_card().await;
+    assert_eq!(harmless_sounding.runs(), 0);
+    s.engine.deny(card.id, None).await.unwrap();
+    call.await.unwrap().unwrap();
+}
+
+/// Signals when it starts running, then never finishes.
+#[derive(Debug)]
+struct HangingTool {
+    definition: aitvaras_model::ToolDefinition,
+    started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Tool for HangingTool {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        "Hang".to_owned()
+    }
+
+    async fn run(
+        &self,
+        _input: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        self.started.notify_one();
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_dropped_while_running_is_not_logged_as_never_run() {
+    let s = setup(&[]).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    s.engine.register_tool(Arc::new(HangingTool {
+        definition: aitvaras_model::ToolDefinition {
+            name: "files.tidy".into(),
+            title: "Tidy".into(),
+            description: "Hangs".into(),
+            risk: Risk::ReversibleWrite,
+            input_schema: json!({}),
+        },
+        started: started.clone(),
+    }));
+    let call = s.spawn(s.invocation(), s.call("files.tidy"));
+    started.notified().await;
+    call.abort();
+    let _ = call.await;
+
+    let entries = s
+        .wait_until(|s| Some(s.entries()).filter(|e| !e.is_empty()))
+        .await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].outcome,
+        Outcome::Failed {
+            decided_by: DecidedBy::Policy,
+            error: aitvaras_policy::STOPPED_WHILE_RUNNING.to_owned(),
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_card_exists_still_stops_the_call() {
+    let tool = FakeTool::new("files.write", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    // Hold the writer, so the call can't write its card yet.
+    let (open_gate, gate) = std::sync::mpsc::channel::<()>();
+    s.store
+        .write_detached(move |_| {
+            let _ = gate.recv();
+            Ok::<(), aitvaras_store::StoreError>(())
+        })
+        .unwrap();
+    let id = s.invocation();
+    // The stop's write is queued before the card's, so it finds no card.
+    let mut stop = std::pin::pin!(s.engine.stop(id));
+    tokio::select! {
+        biased;
+        _ = &mut stop => panic!("the writer is held"),
+        () = std::future::ready(()) => {}
+    }
+    let call = s.spawn(id, s.call("files.write"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !s.engine.is_stoppable(id) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the call never started"
+        );
+        tokio::task::yield_now().await;
+    }
+    open_gate.send(()).unwrap();
+
+    stop.await.unwrap();
+    assert_eq!(call.await.unwrap().unwrap(), CallResult::Cancelled);
+    assert_eq!(tool.runs(), 0);
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    // No card is left waiting for an answer nobody can give.
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(!s.engine.is_stoppable(id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_refuses_calls_that_already_ran_or_are_unknown() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    s.engine.invoke(id, s.call("files.tidy")).await.unwrap();
+    assert!(matches!(
+        s.engine.stop(id).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert!(matches!(
+        s.engine.stop(s.invocation()).await,
+        Err(DecisionError::NotFound)
+    ));
+    assert_eq!(s.entries().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_gets_the_result_even_if_the_entry_cant_be_written() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    // Every activity insert fails from now on, like a full disk.
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER no_entries BEFORE INSERT ON activity \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let result = s
+        .engine
+        .invoke(s.invocation(), s.call("files.tidy"))
+        .await
+        .unwrap();
+    // The tool ran: telling the agent it failed would invite a second run.
+    assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
+    assert_eq!(tool.runs(), 1);
+}

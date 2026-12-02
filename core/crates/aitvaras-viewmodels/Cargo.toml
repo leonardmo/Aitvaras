@@ -1,0 +1,36 @@
+[package]
+name = "aitvaras-viewmodels"
+description = "Screen state for every app: subscriptions with snapshots and patches, windowed lists, actions (D6)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# UniFFI derives on the screen types, for aitvaras-ffi. The types stay plain
+# data either way; serde serves the remote path (D6).
+ffi = ["dep:uniffi"]
+
+[dependencies]
+aitvaras-model.workspace = true
+aitvaras-policy.workspace = true
+aitvaras-store.workspace = true
+aitvaras-sync.workspace = true
+async-trait.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+uniffi = { workspace = true, optional = true }
+
+[dev-dependencies]
+aitvaras-testkit.workspace = true
+insta.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

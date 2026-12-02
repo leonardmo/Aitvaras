@@ -32,6 +32,13 @@ issues from that app that are still wanted.
 - **Long chats stay fast.** The transcript is paged and the UI only lays out
   what's visible. Send never re-reads native history. Find and search run on
   stored entries, not on views.
+- **Following** (D29). At the bottom of a transcript or list, the app always
+  follows: after every update, and through every resize, the newest content
+  is fully visible. Scrolled anywhere else, nothing moves on its own, even
+  while the agent keeps writing: the content on screen stays on the same
+  pixel, and new content only raises a "Jump to latest (N new)" count. Only
+  the user leaves or rejoins the bottom (trackpad, wheel, scroller,
+  keyboard, or Jump to latest); a resize or an app-made scroll never does.
 
 ## Projects, sidebar and states
 

@@ -1,0 +1,38 @@
+# Core (Rust) rules
+
+The core is the product (D5): everything an app shows or does goes through
+it. `make core` runs what CI runs (fmt, clippy `-D warnings`, nextest,
+cargo-deny).
+
+## Layers
+
+Dependencies point one way: `model` → `store`/`sync` → `policy` and the other
+domain crates → `viewmodels` → `ffi` (and later `aitvarasd`). A lower crate
+never depends on a higher one.
+
+- **model:** plain types and traits (tools, capabilities, records). No I/O.
+- **store:** SQLite through one writer thread; reads on a reader pool.
+  Every side effect's activity entry, every approval card and every synced
+  op lives here. Migrations are files in `migrations/`; never edit one that
+  is on `main` (`make rules` checks it), add the next number instead.
+- **policy:** every side effect passes `Engine::invoke` (D14). Decide by
+  risk level and grants only, never by tool names or input text (#104).
+- **viewmodels:** screen state for every app (D29). A screen is a
+  subscription: `Reset` first, then patches, coalesced per frame. Long
+  lists are windows. Screen types are plain records and enums with serde
+  and, behind the `ffi` feature, UniFFI derives. A new screen needs a
+  property test that a mirror built from its patches equals a fresh load.
+- **ffi:** thin UniFFI objects over the view models. No logic here.
+
+## Rules
+
+- No blocking work on an app's thread: store reads run on the blocking
+  pool, writes on the writer thread.
+- Counted budgets over timing: assert rows read, patches and batches sent
+  (`Core::metrics`) instead of durations.
+- Tests wait on store changes or deliveries, never on fixed sleeps.
+- Changing a screen type changes the protocol: update the insta snapshots
+  in `aitvaras-viewmodels/tests/snapshots` on purpose, then regenerate the
+  Swift bindings (`make bindings`) and commit both.
+- New dependencies must pass `cargo deny`. Don't widen `deny.toml`; add a
+  named exception with its reason if a license needs one.

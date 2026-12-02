@@ -1,0 +1,41 @@
+# Mac app (new) rules
+
+The rewrite's Mac app (D3). It runs next to the frozen Swift app as
+"Aitvaras Next" (`app.aitvaras.next`, state in
+`~/Library/Application Support/Aitvaras Next`).
+
+## Layout
+
+- `AitvarasMac/` is a Swift package with all the code:
+  - `Sources/AitvarasCore/Generated/`: Swift bindings generated from the
+    core. Never edit; run `make bindings` and commit the result. CI fails
+    when they don't match the core (`make bindings-check`).
+  - `Sources/AitvarasCore/Screens/`: the Swift half of the screen protocol
+    (D29), written once: `KeyedList`, `ActivityWindow`, `PatchFeed`.
+  - `Sources/AitvarasMacUI/`: screens, the session and Apple capability
+    implementations.
+  - `Sources/AitvarasTokens/`: a symlink to `design/generated/swift`.
+- `App/` is only the entry point; `project.yml` generates the Xcode project
+  (gitignored).
+
+## Commands
+
+- `make test-mac`: builds the core library and runs the package tests.
+- `make app-mac`: generates the project and builds the app.
+- Run it in an isolated profile, never the default one:
+  `AITVARAS_STATE_DIR=$(mktemp -d) AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1 open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras Next.app"`
+
+## Rules
+
+- State lives in the core. The app keeps only pixels: scroll position,
+  focus, selection. A new screen is a Rust view model plus a SwiftUI view
+  and a one-line `KeyedListPatch` or `PatchFeed` conformance.
+- No database or file access on the main thread. Core calls are async or
+  return at once; listener batches arrive through `PatchFeed`.
+- The window opens only with content (`AppSession.firstContent`), never with
+  a spinner, or after 3 seconds at the latest, so a slow or failing screen
+  never hides the app; that screen fills in when it arrives.
+- Long lists are `NSTableView`s with fixed row heights, so resizing measures
+  nothing. They follow the scroll rule (`docs/features/chat.md`,
+  "Following"); `ScrollRuleTests` checks it pixel-exact. Keep it green.
+- Approval cards are never auto-accepted and never time out (D14).

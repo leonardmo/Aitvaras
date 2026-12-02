@@ -1,0 +1,42 @@
+# The new Mac app (D3). `make app-mac` generates the project and builds it.
+# Everything but the entry point lives in the AitvarasMac package, which
+# also builds and tests on its own (`swift test` in AitvarasMac/).
+name: AitvarasNext
+options:
+  bundleIdPrefix: app.aitvaras
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "27.0"
+packages:
+  AitvarasMac:
+    path: AitvarasMac
+targets:
+  AitvarasNext:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: AitvarasMac
+        product: AitvarasMacUI
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Aitvaras Next
+        CFBundleName: Aitvaras Next
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: "26.0"
+        NSHumanReadableCopyright: ""
+    settings:
+      base:
+        # Runs next to the frozen app with its own identity and data.
+        PRODUCT_BUNDLE_IDENTIFIER: app.aitvaras.next
+        PRODUCT_NAME: Aitvaras Next
+        SWIFT_VERSION: "6.0"
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"

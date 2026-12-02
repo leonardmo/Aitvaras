@@ -1,0 +1,28 @@
+//! The shared vocabulary of the core (docs/ARCHITECTURE.md).
+//!
+//! Plain data and traits only: no storage, no I/O, no async runtime. Every
+//! other core crate depends on this one, never the other way round.
+//!
+//! - [`id`]: UUIDv7 identifiers, one newtype per kind (D10).
+//! - [`risk`]: the three risk levels every side effect is judged by (D14).
+//! - [`provenance`]: who and what caused an action.
+//! - [`tool`]: typed tools with a risk level and a definition hash (D17).
+//! - [`capability`]: what the app implements for the core, such as
+//!   notifications (D5).
+//! - [`record`]: projects, grants, approval cards and activity entries.
+
+pub mod capability;
+pub mod id;
+pub mod provenance;
+pub mod record;
+pub mod risk;
+pub mod tool;
+
+pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
+pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
+pub use provenance::{Provenance, Trigger};
+pub use record::{
+    ActivityEntry, ApprovalCard, ApprovalScope, CardState, DecidedBy, Grant, Outcome, Project,
+};
+pub use risk::Risk;
+pub use tool::{DefinitionHash, Tool, ToolDefinition, ToolError, ToolOutput};

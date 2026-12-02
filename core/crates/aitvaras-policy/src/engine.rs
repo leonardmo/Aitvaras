@@ -1,0 +1,531 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, RwLock};
+
+use aitvaras_model::{
+    ApprovalCard, ApprovalScope, CardId, CardState, DecidedBy, Grant, InvocationId, Notification,
+    NotificationKind, Notifier, Outcome, ProjectId, Provenance, Risk, Tool, ToolOutput,
+};
+use aitvaras_store::activity::{self, NewActivity};
+use aitvaras_store::approvals::{self, Decide};
+use aitvaras_store::ops::has_grant;
+use aitvaras_store::{Store, StoreError, WriteCtx};
+use serde_json::Value;
+use tokio::sync::oneshot;
+
+use crate::registry::ToolRegistry;
+use crate::rule::{Verdict, decide};
+
+/// A tool call as an agent (or the user) makes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub tool: String,
+    pub input: Value,
+    pub project: Option<ProjectId>,
+    pub provenance: Provenance,
+}
+
+/// What the caller gets back. A denial is a real answer the agent sees, not
+/// an error and not a silent end of the turn (#104).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallResult {
+    Succeeded(ToolOutput),
+    Failed(String),
+    Denied { reason: Option<String> },
+    Cancelled,
+}
+
+impl CallResult {
+    /// The text an agent gets as the tool result.
+    pub fn message_for_agent(&self) -> String {
+        match self {
+            CallResult::Succeeded(output) => output.summary.clone(),
+            CallResult::Failed(error) => format!("The tool failed: {error}"),
+            CallResult::Denied {
+                reason: Some(reason),
+            } => format!("Blocked by Aitvaras: {reason}"),
+            CallResult::Denied { reason: None } => {
+                "Blocked by Aitvaras: the user denied this action.".to_owned()
+            }
+            CallResult::Cancelled => "Stopped before it ran.".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PolicyError {
+    #[error("no tool named {0:?}")]
+    UnknownTool(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DecisionError {
+    #[error("no such approval card")]
+    NotFound,
+    #[error("already decided")]
+    AlreadyDecided(CardState),
+    #[error("this card has no project, so it can't be allowed for the project")]
+    NoProjectForGrant,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// How a pending card was answered, sent to the waiting call.
+#[derive(Debug)]
+enum Decision {
+    Approved(ApprovalScope),
+    /// Already logged by `deny`.
+    Denied(Option<String>),
+    /// Logged by `stop` if the card existed; otherwise by the call.
+    Cancelled,
+}
+
+/// The error of an entry whose call was dropped while its tool ran: the
+/// effect may or may not have happened, and the log says so.
+pub const STOPPED_WHILE_RUNNING: &str = "stopped while it was running; it may have taken effect";
+
+type Waiters = Arc<Mutex<HashMap<InvocationId, oneshot::Sender<Decision>>>>;
+
+/// Runs tool calls through the policy. One per peer.
+pub struct Engine {
+    store: Store,
+    tools: RwLock<ToolRegistry>,
+    notifier: Arc<dyn Notifier>,
+    waiters: Waiters,
+}
+
+impl fmt::Debug for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Engine").finish_non_exhaustive()
+    }
+}
+
+impl Engine {
+    pub fn new(store: Store, tools: ToolRegistry, notifier: Arc<dyn Notifier>) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            tools: RwLock::new(tools),
+            notifier,
+            waiters: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    /// Adds or replaces a tool at runtime.
+    pub fn register_tool(&self, tool: Arc<dyn Tool>) {
+        if let Ok(mut tools) = self.tools.write() {
+            tools.register(tool);
+        }
+    }
+
+    /// Call once at startup, before anything else: cards left pending by the
+    /// previous run can't be answered any more (the calls that waited for
+    /// them are gone), so they become "interrupted", each with its entry.
+    pub async fn recover(&self) -> Result<usize, StoreError> {
+        self.store
+            .write(|ctx| {
+                let cards = approvals::interrupt_all_pending(ctx)?;
+                for card in &cards {
+                    log_once(ctx, entry_for_card(card, Outcome::Interrupted))?;
+                }
+                Ok(cards.len())
+            })
+            .await
+    }
+
+    /// Runs one call through the policy. `id` identifies it for [`Engine::stop`].
+    ///
+    /// If the returned future is dropped before it finishes, the call counts
+    /// as stopped: a pending card is cancelled and the entry is written.
+    pub async fn invoke(
+        &self,
+        id: InvocationId,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        let tool = self
+            .tools
+            .read()
+            .ok()
+            .and_then(|tools| tools.get(&call.tool).cloned())
+            .ok_or_else(|| PolicyError::UnknownTool(call.tool.clone()))?;
+        let definition = tool.definition().clone();
+        let mut provenance = call.provenance;
+        provenance.device = Some(self.store.device_hex());
+        let summary = tool.describe(&call.input);
+
+        if !definition.risk.is_effect() {
+            // Reads run and aren't logged as effects.
+            return Ok(match tool.run(call.input).await {
+                Ok(output) => CallResult::Succeeded(output),
+                Err(error) => CallResult::Failed(error.to_string()),
+            });
+        }
+
+        let mut guard = EntryGuard {
+            store: self.store.clone(),
+            waiters: self.waiters.clone(),
+            entry: NewActivity {
+                invocation: id,
+                project: call.project,
+                tool: definition.name.clone(),
+                risk: definition.risk,
+                summary: summary.clone(),
+                detail: None,
+                // Until the call ends otherwise, it counts as stopped.
+                outcome: Outcome::Cancelled,
+                provenance: provenance.clone(),
+            },
+            armed: true,
+        };
+        // Stoppable from here until it runs: a stop that arrives before the
+        // card exists still reaches the call.
+        let (sender, mut receiver) = oneshot::channel();
+        self.lock_waiters().insert(id, sender);
+
+        let hash = definition.hash();
+        let granted = match (definition.risk, call.project) {
+            (Risk::Confirmable, Some(project)) => {
+                let grant = Grant {
+                    project,
+                    tool: definition.name.clone(),
+                    definition_hash: hash.clone(),
+                };
+                self.read(move |store| store.read(|conn| has_grant(conn, &grant)))
+                    .await?
+            }
+            _ => false,
+        };
+
+        // Stopped while the grant was read.
+        if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
+            return Ok(self.finish_stopped(guard).await);
+        }
+        let decided_by = match decide(definition.risk, granted) {
+            Verdict::Run(by) => {
+                self.lock_waiters().remove(&id);
+                // A stop between the check above and the removal.
+                if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
+                    return Ok(self.finish_stopped(guard).await);
+                }
+                by
+            }
+            Verdict::Ask => {
+                let card = ApprovalCard {
+                    id: CardId::new(self.store.ids().as_ref()),
+                    invocation: id,
+                    project: call.project,
+                    tool: definition.name.clone(),
+                    tool_title: definition.title.clone(),
+                    definition_hash: hash,
+                    risk: definition.risk,
+                    summary: summary.clone(),
+                    detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
+                    provenance,
+                    created_ms: self.store.now_ms(),
+                    state: CardState::Pending,
+                };
+                // The call already waits (above), so no answer to the card
+                // is lost.
+                let notification = Notification {
+                    id: card.id.to_string(),
+                    title: "Approval needed".to_owned(),
+                    body: format!("{}: {}", card.tool_title, card.summary),
+                    kind: NotificationKind::NeedsYou,
+                };
+                let stored = card.clone();
+                if let Err(error) = self
+                    .store
+                    .write(move |ctx| approvals::insert(ctx, &stored))
+                    .await
+                {
+                    self.lock_waiters().remove(&id);
+                    guard.disarm();
+                    return Err(error.into());
+                }
+                self.notifier.notify(notification);
+
+                match receiver.await {
+                    Ok(Decision::Approved(scope)) => DecidedBy::User { scope },
+                    Ok(Decision::Denied(reason)) => {
+                        guard.disarm();
+                        return Ok(CallResult::Denied { reason });
+                    }
+                    // `stop` wrote the entry, unless it came before the
+                    // card existed; then the card is cancelled here.
+                    Ok(Decision::Cancelled) => return Ok(self.finish_stopped(guard).await),
+                    // The engine went away without an answer: the guard
+                    // records the call as stopped.
+                    Err(_) => return Ok(CallResult::Cancelled),
+                }
+            }
+        };
+
+        // From here the effect may happen. If the call is dropped while the
+        // tool runs, the entry must not claim it never ran.
+        guard.set_outcome(
+            Outcome::Failed {
+                decided_by: decided_by.clone(),
+                error: STOPPED_WHILE_RUNNING.to_owned(),
+            },
+            None,
+        );
+        let result = tool.run(call.input).await;
+        let (outcome, detail, call_result) = match result {
+            Ok(output) => (
+                Outcome::Succeeded { decided_by },
+                output.detail.clone(),
+                CallResult::Succeeded(output),
+            ),
+            Err(error) => (
+                Outcome::Failed {
+                    decided_by,
+                    error: error.to_string(),
+                },
+                None,
+                CallResult::Failed(error.to_string()),
+            ),
+        };
+        let entry = guard.set_outcome(outcome, detail);
+        // The tool has run: the agent gets its result even if the entry
+        // can't be written now, or it might run the call again. A failed
+        // write leaves the guard armed, so it tries once more on drop.
+        if self
+            .store
+            .write(move |ctx| log_once(ctx, entry).map(drop))
+            .await
+            .is_ok()
+        {
+            guard.disarm();
+        }
+        Ok(call_result)
+    }
+
+    /// Whether [`Engine::stop`] can still stop this call: it hasn't started
+    /// running and waits for its decision or its card's answer.
+    pub fn is_stoppable(&self, invocation: InvocationId) -> bool {
+        self.lock_waiters().contains_key(&invocation)
+    }
+
+    /// Ends a call that was stopped before it ran: cancels its card if one
+    /// is still pending and writes the entry once. If the write fails, the
+    /// guard tries again on drop.
+    async fn finish_stopped(&self, mut guard: EntryGuard) -> CallResult {
+        let entry = guard.set_outcome(Outcome::Cancelled, None);
+        let invocation = entry.invocation;
+        let written = self
+            .store
+            .write(move |ctx| {
+                if let Decide::Decided(card) =
+                    approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
+                {
+                    return log_once(ctx, entry_for_card(&card, Outcome::Cancelled));
+                }
+                log_once(ctx, entry)
+            })
+            .await;
+        if written.is_ok() {
+            guard.disarm();
+        }
+        CallResult::Cancelled
+    }
+
+    /// Answers a card with "Allow once" or "Always allow in this project".
+    pub async fn approve(&self, card: CardId, scope: ApprovalScope) -> Result<(), DecisionError> {
+        let outcome = self
+            .store
+            .write(move |ctx| {
+                let Some(current) = approvals::get(ctx.conn(), card)? else {
+                    return Ok(Err(DecisionError::NotFound));
+                };
+                if scope == ApprovalScope::Project && current.project.is_none() {
+                    return Ok(Err(DecisionError::NoProjectForGrant));
+                }
+                match approvals::decide(ctx, card, &CardState::Approved { scope })? {
+                    Decide::Decided(card) => {
+                        if let (ApprovalScope::Project, Some(project)) = (scope, card.project) {
+                            ctx.set_grant(
+                                &Grant {
+                                    project,
+                                    tool: card.tool.clone(),
+                                    definition_hash: card.definition_hash.clone(),
+                                },
+                                true,
+                            )?;
+                        }
+                        Ok(Ok(card.invocation))
+                    }
+                    Decide::AlreadyDecided(state) => Ok(Err(DecisionError::AlreadyDecided(state))),
+                    Decide::NotFound => Ok(Err(DecisionError::NotFound)),
+                }
+            })
+            .await?;
+        let invocation = outcome?;
+        self.deliver(invocation, Decision::Approved(scope));
+        Ok(())
+    }
+
+    /// Answers a card with Deny. The call doesn't run; the agent gets the
+    /// reason.
+    pub async fn deny(&self, card: CardId, reason: Option<String>) -> Result<(), DecisionError> {
+        let state = CardState::Denied {
+            reason: reason.clone(),
+        };
+        let logged_reason = reason.clone();
+        let invocation = self
+            .store
+            .write(move |ctx| match approvals::decide(ctx, card, &state)? {
+                Decide::Decided(card) => {
+                    log_once(
+                        ctx,
+                        entry_for_card(
+                            &card,
+                            Outcome::Denied {
+                                reason: logged_reason,
+                            },
+                        ),
+                    )?;
+                    Ok(Ok(card.invocation))
+                }
+                Decide::AlreadyDecided(state) => Ok(Err(DecisionError::AlreadyDecided(state))),
+                Decide::NotFound => Ok(Err(DecisionError::NotFound)),
+            })
+            .await??;
+        self.deliver(invocation, Decision::Denied(reason));
+        Ok(())
+    }
+
+    /// Stops a call that hasn't run yet: one waiting for its card, or one
+    /// still being decided (its card may not exist yet). Races with an
+    /// approval have one winner: if the approval came first, this returns
+    /// `AlreadyDecided` and the call runs. When the call had no card yet,
+    /// its entry is written by the call as it ends, right after this.
+    pub async fn stop(&self, invocation: InvocationId) -> Result<(), DecisionError> {
+        let cancelled = self
+            .store
+            .write(move |ctx| {
+                match approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)? {
+                    Decide::Decided(card) => {
+                        log_once(ctx, entry_for_card(&card, Outcome::Cancelled))?;
+                        Ok(Ok(()))
+                    }
+                    Decide::AlreadyDecided(state) => Ok(Err(DecisionError::AlreadyDecided(state))),
+                    Decide::NotFound => Ok(Err(DecisionError::NotFound)),
+                }
+            })
+            .await?;
+        match cancelled {
+            Ok(()) => {
+                self.deliver(invocation, Decision::Cancelled);
+                Ok(())
+            }
+            // No card yet, but the call is being decided: stop it there.
+            Err(DecisionError::NotFound) => {
+                let waiter = self.lock_waiters().remove(&invocation);
+                match waiter {
+                    Some(waiter) => {
+                        let _ = waiter.send(Decision::Cancelled);
+                        Ok(())
+                    }
+                    None => Err(DecisionError::NotFound),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn deliver(&self, invocation: InvocationId, decision: Decision) {
+        if let Some(waiter) = self.lock_waiters().remove(&invocation) {
+            // A dropped receiver means the call was dropped; its guard
+            // writes the entry.
+            let _ = waiter.send(decision);
+        }
+    }
+
+    fn lock_waiters(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<InvocationId, oneshot::Sender<Decision>>> {
+        self.waiters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || f(&store))
+            .await
+            .map_err(|_| StoreError::Closed)?
+    }
+}
+
+/// Writes the call's entry if the call ends without writing it (dropped
+/// future, failed write). Every non-read call thus ends with exactly one
+/// entry: `log_once` never writes a second.
+struct EntryGuard {
+    store: Store,
+    waiters: Waiters,
+    entry: NewActivity,
+    armed: bool,
+}
+
+impl EntryGuard {
+    /// Records how the call ended and returns the entry to write.
+    fn set_outcome(&mut self, outcome: Outcome, detail: Option<String>) -> NewActivity {
+        self.entry.outcome = outcome;
+        self.entry.detail = detail;
+        self.entry.clone()
+    }
+
+    /// The entry is written (or the call needs none).
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for EntryGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let entry = self.entry.clone();
+        let invocation = entry.invocation;
+        if let Ok(mut waiters) = self.waiters.lock() {
+            waiters.remove(&invocation);
+        }
+        // Queued after every write this call made, so it sees them.
+        let _ = self.store.write_detached(move |ctx| {
+            if let Decide::Decided(card) =
+                approvals::decide_by_invocation(ctx, invocation, &CardState::Cancelled)?
+            {
+                return log_once(ctx, entry_for_card(&card, Outcome::Cancelled));
+            }
+            log_once(ctx, entry)
+        });
+    }
+}
+
+/// Appends `entry` unless its invocation already has one. Returns whether it
+/// wrote.
+fn log_once(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<bool, StoreError> {
+    if activity::by_invocation(ctx.conn(), entry.invocation)?.is_some() {
+        return Ok(false);
+    }
+    activity::append(ctx, entry)?;
+    Ok(true)
+}
+
+fn entry_for_card(card: &ApprovalCard, outcome: Outcome) -> NewActivity {
+    NewActivity {
+        invocation: card.invocation,
+        project: card.project,
+        tool: card.tool.clone(),
+        risk: card.risk,
+        summary: card.summary.clone(),
+        detail: None,
+        outcome,
+        provenance: card.provenance.clone(),
+    }
+}

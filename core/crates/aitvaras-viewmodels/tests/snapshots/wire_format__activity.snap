@@ -1,0 +1,33 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: log.patches()
+---
+[
+  {
+    "type": "reset",
+    "rows": [],
+    "total": 0,
+    "newer": 0
+  },
+  {
+    "type": "append",
+    "rows": [
+      {
+        "seq": 1,
+        "id": "00000000-0000-0000-0000-000000000007",
+        "tool": "demo.write_note",
+        "summary": "Write the note “Note 1”",
+        "detail": null,
+        "outcome": "denied",
+        "outcomeText": "You denied it: Not today",
+        "projectName": "Garden",
+        "createdMs": 1796083200000
+      }
+    ]
+  },
+  {
+    "type": "counts",
+    "total": 1,
+    "newer": 0
+  }
+]

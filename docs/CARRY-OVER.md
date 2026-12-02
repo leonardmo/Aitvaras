@@ -29,6 +29,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 | #109 | One-time import from the Swift app (D3) |
 | #110 | Spike: CLI agents inside the Android app |
 | #111 | Self-hosted runner for the weekly suites |
+| #118 | Core skeleton: store, policy, screen protocol, FFI and the new Mac app |
 
 ## Chat ([features/chat.md](features/chat.md))
 
@@ -216,9 +217,15 @@ Each becomes a test in the matching feature's PR:
   reason and next step.
 - [ ] **Undo can't crash** (#83): undo and redo in every text surface,
   including after edits made by the app itself.
-- [ ] **No word-filter false positives** (#104): a command or tool whose
+- ✅ #118 **No word-filter false positives** (#104): a command or tool whose
   text merely contains words like "mail" or "post" runs normally. A real
-  denial never lets the tool run and never ends a turn silently.
+  denial never lets the tool run and never ends a turn silently. (Policy
+  level; the agent-turn half comes with chats.)
+- ✅ #118 **Following never jumps** (old app's autoscroll bug): at the bottom,
+  the newest content is always fully visible, through updates and resizes;
+  scrolled anywhere else, nothing on screen moves while new content
+  arrives (chat.md, "Following"). Tested pixel-exact on the activity list;
+  the transcript gets the same test when it exists.
 - [ ] **Full access keeps project setup** (#91): no permission preset may
   drop project instructions, skills, commands, subagents or MCP servers. Only
   confirmations are skipped.

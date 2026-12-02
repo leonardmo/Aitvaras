@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 aitvaras-agents.workspace = true
+aitvaras-model.workspace = true
+aitvaras-sync.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

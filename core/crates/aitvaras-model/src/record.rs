@@ -1,0 +1,136 @@
+//! Records: the state the store keeps and the view models show.
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::{ActivityId, CardId, InvocationId, ProjectId};
+use crate::provenance::Provenance;
+use crate::risk::Risk;
+use crate::tool::DefinitionHash;
+
+/// A project (replicated through the op log, D8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: ProjectId,
+    pub name: String,
+    /// Milliseconds since the Unix epoch.
+    pub created_ms: u64,
+}
+
+/// "Always allow in this project": an exact grant for one tool definition in
+/// one project (D14). It stops applying when the definition hash changes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Grant {
+    pub project: ProjectId,
+    pub tool: String,
+    pub definition_hash: DefinitionHash,
+}
+
+/// An approval card: a `confirmable` effect waiting for the user. Cards wait
+/// until answered; there is no timeout (D14).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalCard {
+    pub id: CardId,
+    pub invocation: InvocationId,
+    pub project: Option<ProjectId>,
+    pub tool: String,
+    pub tool_title: String,
+    pub definition_hash: DefinitionHash,
+    pub risk: Risk,
+    /// What runs, in one line ("Write notes.md").
+    pub summary: String,
+    /// The exact input, shown in the card's detail block.
+    pub detail: String,
+    pub provenance: Provenance,
+    pub created_ms: u64,
+    pub state: CardState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum CardState {
+    Pending,
+    Approved {
+        scope: ApprovalScope,
+    },
+    Denied {
+        reason: Option<String>,
+    },
+    /// The invocation was stopped before anyone decided.
+    Cancelled,
+    /// The app ended while the card was pending; the call that waited for it
+    /// no longer exists.
+    Interrupted,
+}
+
+impl CardState {
+    pub fn is_pending(&self) -> bool {
+        matches!(self, CardState::Pending)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovalScope {
+    /// Allow once.
+    Once,
+    /// Always allow this exact tool definition in this project.
+    Project,
+}
+
+/// How an effect came to run, or why it didn't.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "by")]
+pub enum DecidedBy {
+    /// Its risk level allows it without asking (`reversibleWrite`).
+    Policy,
+    /// An existing grant for this exact definition in this project.
+    Grant,
+    /// The user approved the card.
+    User { scope: ApprovalScope },
+}
+
+/// The result of one non-read invocation, as the activity log records it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "outcome")]
+pub enum Outcome {
+    Succeeded {
+        decided_by: DecidedBy,
+    },
+    Failed {
+        decided_by: DecidedBy,
+        error: String,
+    },
+    /// The user denied it; the tool didn't run.
+    Denied {
+        reason: Option<String>,
+    },
+    /// Stopped while waiting for a decision; the tool didn't run.
+    Cancelled,
+    /// The app ended while it waited for a decision; the tool didn't run.
+    Interrupted,
+}
+
+impl Outcome {
+    /// Whether the tool actually ran.
+    pub fn ran(&self) -> bool {
+        matches!(self, Outcome::Succeeded { .. } | Outcome::Failed { .. })
+    }
+}
+
+/// One entry in the append-only activity log (D14).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    pub id: ActivityId,
+    /// Position in this device's log; strictly increasing, assigned by the
+    /// store.
+    pub seq: u64,
+    pub invocation: InvocationId,
+    pub project: Option<ProjectId>,
+    pub tool: String,
+    pub risk: Risk,
+    pub summary: String,
+    pub detail: Option<String>,
+    pub outcome: Outcome,
+    pub provenance: Provenance,
+    pub created_ms: u64,
+}

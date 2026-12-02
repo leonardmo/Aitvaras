@@ -60,12 +60,14 @@ jobs:
     timeout-minutes: 5
     # `code` means the Swift app or its build inputs changed (macOS jobs);
     # `core` means the Rust workspace changed (Linux job); `design` means the
-    # design system changed (Linux job). A change to this workflow counts as
-    # all three.
+    # design system changed (Linux job); `mac` means the new Mac app, its
+    # FFI surface or its generated tokens changed (macOS job). A change to
+    # this workflow counts as all of them.
     outputs:
       code: ${{ steps.diff.outputs.code }}
       core: ${{ steps.diff.outputs.core }}
       design: ${{ steps.diff.outputs.design }}
+      mac: ${{ steps.diff.outputs.mac }}
       package: ${{ steps.diff.outputs.code == 'true' && steps.diff.outputs.package != 'false' && (github.event_name != 'pull_request' || vars.PR_PACKAGE_TESTS != 'off') }}
     steps:
       - uses: actions/checkout@v7
@@ -82,21 +84,27 @@ jobs:
           case "$EVENT" in
             pull_request) range="$PR_BASE...$PR_HEAD" ;;
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
-            *) printf 'code=true\ncore=true\ndesign=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) printf 'code=true\ncore=true\ndesign=true\nmac=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
           if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
-            printf 'code=true\ncore=true\ndesign=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\ncore=true\ndesign=true\nmac=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           code=false
           core=false
           design=false
+          mac=false
           while IFS= read -r file; do
             case "$file" in
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
-              .github/workflows/ci.yml) code=true; core=true; design=true ;;
-              core/*) core=true ;;
+              .github/workflows/ci.yml) code=true; core=true; design=true; mac=true ;;
+              # The Mac app links the core and its tests run against it, so
+              # any core change can break them (store, policy, bindings).
+              core/*) core=true; mac=true ;;
+              apps/macos/* | scripts/core-bindings.sh) mac=true ;;
+              design/generated/swift/*) design=true; mac=true ;;
               design/*) design=true ;;
+              Makefile) code=true; mac=true ;;
               *) code=true ;;
             esac
           done <<< "$files"
@@ -104,6 +112,8 @@ jobs:
           echo "Core changed: $core"
           echo "design=$design" >> "$GITHUB_OUTPUT"
           echo "Design changed: $design"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Mac app changed: $mac"
           if [[ "$code" == true && "$EVENT" == pull_request ]]; then
             skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
             all='^skip([[:space:]]|[(]|$)'
@@ -216,6 +226,61 @@ jobs:
         if: env.DESIGN == 'true'
         working-directory: design
         run: node --test test/*.test.mjs
+
+  # The new Mac app (apps/macos): binding drift, its package tests against
+  # the real core, and the app build. Success without work when neither the
+  # app nor the FFI surface changed.
+  mac:
+    name: Mac app (new)
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.changes.outputs.mac == 'true' && 'xcode-27' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      MAC: ${{ needs.changes.outputs.mac }}
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Require change detection
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting the Mac app as passed."
+          exit 1
+      - name: Not needed
+        if: env.MAC != 'true'
+        run: echo "Mac app and FFI surface unchanged; skipped."
+      - uses: actions/checkout@v7
+        if: env.MAC == 'true'
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.MAC == 'true'
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        if: env.MAC == 'true'
+        with:
+          workspaces: core
+          key: mac
+          save-if: ${{ github.event_name != 'pull_request' }}
+      - name: Tools
+        if: env.MAC == 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen
+      - name: Bindings match the core
+        if: env.MAC == 'true'
+        run: make bindings-check
+      - name: Package tests
+        if: env.MAC == 'true'
+        run: make test-mac
+      - name: App build
+        if: env.MAC == 'true'
+        run: make app-mac
+      - name: Upload build log
+        if: failure() && env.MAC == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-app-build-log
+          path: apps/macos/.build-xcode/build.log
 
   package:
     name: Package tests

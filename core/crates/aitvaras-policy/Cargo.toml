@@ -1,0 +1,25 @@
+[package]
+name = "aitvaras-policy"
+description = "Risk-based policy, approval cards, grants and the activity log for every side effect (D14)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aitvaras-model.workspace = true
+aitvaras-store.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+aitvaras-testkit.workspace = true
+async-trait.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

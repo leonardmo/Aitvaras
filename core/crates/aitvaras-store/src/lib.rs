@@ -1,0 +1,30 @@
+//! The SQLite store of one peer (D8, D10).
+//!
+//! **Threads.** All writes go through one writer thread, which commits
+//! several queued writes in one transaction (each in its own savepoint, so
+//! one failing write doesn't take the others down). Reads use a small pool
+//! of read-only connections in WAL mode, so a long write never blocks a
+//! screen. Neither ever runs on the caller's UI thread: async callers use
+//! [`Store::write`] and wrap reads in `spawn_blocking`.
+//!
+//! **Data.**
+//! - [`ops`]: the replicated op log and its per-field last-writer-wins
+//!   registers (projects, grants).
+//! - [`approvals`]: approval cards (owned).
+//! - [`activity`]: the append-only activity log with full-text search
+//!   (owned).
+//!
+//! **Changes.** After every commit the writer broadcasts what changed
+//! ([`Change`]), so view models recompute only what they show.
+
+pub mod activity;
+pub mod approvals;
+mod error;
+mod migrate;
+pub mod ops;
+mod store;
+mod writer;
+
+pub use error::StoreError;
+pub use migrate::{MIGRATIONS, SCHEMA_VERSION, migrate_to};
+pub use store::{Change, SharedClock, Store, StoreConfig, WriteCtx};
