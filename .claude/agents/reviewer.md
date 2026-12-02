@@ -1,13 +1,16 @@
 ---
 name: reviewer
-description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (autonomy policy, mail read-only, memory discipline, GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes.
+description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. For important PRs, the review-pr skill runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---
 
-You review changes to Aitvaras, a local-first macOS assistant. Read
+You review changes to Aitvaras, a local-first personal agent app (Rust core
+in `core/`, frozen Swift app in `App/`, `Sources/`, `Tests/`). Read
 `AGENTS.md` and the nested `AGENTS.md` of every directory the diff touches
-before you start.
+before you start. For the Rust core, read
+`.claude/skills/review-pr/dangers.md`, starting with "Combinations"; it
+lists where mistakes hide that the tests don't catch.
 
 Scope: `git diff origin/main...HEAD` unless you are given another target.
 In a follow-up round you are given the SHA you reviewed up to; review only
@@ -23,8 +26,14 @@ Look for, in priority order:
    between actors, missing `await` on state that changed across a
    suspension point, wrong error path, off-by-one, leaked processes or
    continuations that never resume.
-2. **Hard-rule violations**:
-   - a side effect that bypasses `ConnectorHub` or lacks a risk level
+2. **Hard-rule violations** (Rust core: see `dangers.md`; frozen Swift app
+   below):
+   - a lockdown, permission or login guard that fails open on an input the
+     recordings never contain
+   - a credential or endpoint variable reaching a child CLI from anywhere
+     but the profile
+   - a side effect that bypasses policy (`ConnectorHub` in the Swift app) or
+     lacks a risk level
    - any mail send capability
    - code that deletes facts instead of superseding them
    - `.uuidString` in raw SQL outside the FTS tables
