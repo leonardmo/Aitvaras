@@ -202,22 +202,87 @@ function catalog(tokens) {
   }, null, 2) + '\n';
 }
 
+// ---------- glyphs ----------
+
+// design/glyphs.json is the fixed glyph set. Problems found here fail the
+// build; SF Symbol names are checked on macOS by scripts/check-glyphs.swift.
+export async function loadGlyphs() {
+  const src = JSON.parse(await readFile(join(root, 'glyphs.json'), 'utf8'));
+  const problems = [];
+  const names = new Set();
+  const categories = new Set(src.categories.map((c) => c.id));
+  for (const g of src.glyphs) {
+    if (!/^[a-z][A-Za-z]*$/.test(g.name)) problems.push(`${g.name}: names are lowerCamelCase letters`);
+    if (names.has(g.name)) problems.push(`${g.name}: duplicate name`);
+    names.add(g.name);
+    if (!categories.has(g.category)) problems.push(`${g.name}: unknown category ${g.category}`);
+    for (const field of ['use', 'sf', 'material', 'web']) if (!g[field]) problems.push(`${g.name}: no ${field}`);
+    if (g.material && !/^[a-z0-9_]+$/.test(g.material)) problems.push(`${g.name}: Material Symbol names are snake_case`);
+    g.body = await readFile(join(root, `node_modules/lucide-static/icons/${g.web}.svg`), 'utf8')
+      .then((svg) => svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>[\s\S]*$/, '').trim().replace(/\s*\n\s*/g, ''))
+      .catch(() => { problems.push(`${g.name}: no Lucide icon ${g.web}`); return ''; });
+  }
+  if (!names.has(src.fallback)) problems.push(`fallback ${src.fallback} is not in the set`);
+  for (const c of categories) if (!src.glyphs.some((g) => g.category === c)) problems.push(`category ${c} is empty`);
+  return { ...src, problems };
+}
+
+function swiftGlyphs(set) {
+  const cases = set.glyphs.map((g) => `    /// ${g.use}\n    case ${g.name}`).join('\n');
+  const sf = set.glyphs.map((g) => `        case .${g.name}: "${g.sf}"`).join('\n');
+  return `// ${header.replace('change the tokens', 'change design/glyphs.json')}
+// swiftlint:disable all
+
+/// The fixed glyph set for chats, services and MCP servers
+/// (design/components/shell-and-sidebar.md, "Chat glyph").
+public enum AitvarasGlyph: String, CaseIterable, Sendable {
+${cases}
+
+    /// Shown before a glyph is picked and for any name outside the set.
+    public static let fallback: AitvarasGlyph = .${set.fallback}
+
+    /// The SF Symbol to draw, outlined and monochrome.
+    public var sfSymbol: String {
+        switch self {
+${sf}
+        }
+    }
+}
+`;
+}
+
+function catalogGlyphs(set) {
+  return JSON.stringify({
+    $comment: header.replace('change the tokens', 'change design/glyphs.json'),
+    $license: 'The drawings in "body" are Lucide icons (https://lucide.dev), ISC license; see design/catalog/LUCIDE-LICENSE.txt.',
+    fallback: set.fallback,
+    categories: set.categories,
+    glyphs: set.glyphs.map(({ name, category, use, sf, material, web, body }) => ({ name, category, use, sf, material, web, body })),
+  }, null, 2) + '\n';
+}
+
 export async function generate() {
   const tokens = await loadTokens();
+  const glyphs = await loadGlyphs();
   return {
     tokens,
+    glyphs,
     files: {
       'generated/css/tokens.css': css(tokens),
       'generated/swift/AitvarasTokens.swift': swift(tokens),
+      'generated/swift/AitvarasGlyphs.swift': swiftGlyphs(glyphs),
       'generated/catalog/tokens.json': catalog(tokens),
+      'generated/catalog/glyphs.json': catalogGlyphs(glyphs),
     },
   };
 }
 
 async function main() {
   const check = process.argv.includes('--check');
-  const { tokens, files } = await generate();
+  const { tokens, glyphs, files } = await generate();
   let failed = false;
+  for (const p of glyphs.problems) { console.error(`design/glyphs.json: ${p}`); failed = true; }
+  if (failed) process.exit(1);
   for (const [path, content] of Object.entries(files)) {
     const full = join(root, path);
     if (check) {
@@ -235,7 +300,7 @@ async function main() {
   // Sources stay in the exact form the catalog writes back (two-space JSON,
   // no integer-like keys, which JavaScript would reorder), so a save from the
   // catalog changes only the edited values.
-  for (const file of [...shared, 'tokens/color.light.tokens.json', 'tokens/color.dark.tokens.json']) {
+  for (const file of [...shared, 'tokens/color.light.tokens.json', 'tokens/color.dark.tokens.json', 'glyphs.json']) {
     const text = await readFile(join(root, file), 'utf8');
     if (JSON.stringify(JSON.parse(text), null, 2) + '\n' !== text) {
       console.error(`design/${file} is not in canonical form (2-space JSON, no integer-like keys).`);

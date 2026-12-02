@@ -1,0 +1,560 @@
+{
+  "$comment": "The fixed glyph set for chats, services and MCP servers (design/components/shell-and-sidebar.md, \"Chat glyph\"). Each platform draws its own symbol: sf = SF Symbols (Apple platforms only), material = Material Symbols Outlined (Android, web/desktop), web = the Lucide icon the catalog uses (lucide-static). Outlined, monochrome. Edit here; make tokens regenerates the code.",
+  "fallback": "chat",
+  "categories": [
+    {
+      "id": "code",
+      "title": "Code"
+    },
+    {
+      "id": "git",
+      "title": "Git and GitHub"
+    },
+    {
+      "id": "writing",
+      "title": "Writing"
+    },
+    {
+      "id": "planning",
+      "title": "Planning"
+    },
+    {
+      "id": "research",
+      "title": "Research and data"
+    },
+    {
+      "id": "learning",
+      "title": "Learning"
+    },
+    {
+      "id": "home",
+      "title": "Home and devices"
+    },
+    {
+      "id": "people",
+      "title": "People"
+    },
+    {
+      "id": "money",
+      "title": "Money"
+    },
+    {
+      "id": "travel",
+      "title": "Travel"
+    },
+    {
+      "id": "outdoor",
+      "title": "Outdoor"
+    },
+    {
+      "id": "health",
+      "title": "Health and food"
+    },
+    {
+      "id": "media",
+      "title": "Media"
+    },
+    {
+      "id": "general",
+      "title": "General"
+    }
+  ],
+  "glyphs": [
+    {
+      "name": "bug",
+      "category": "code",
+      "use": "A bug or a failing test",
+      "sf": "ladybug",
+      "material": "bug_report",
+      "web": "bug"
+    },
+    {
+      "name": "code",
+      "category": "code",
+      "use": "Writing or changing code",
+      "sf": "chevron.left.forwardslash.chevron.right",
+      "material": "code",
+      "web": "code"
+    },
+    {
+      "name": "terminal",
+      "category": "code",
+      "use": "Commands, scripts, the shell",
+      "sf": "terminal",
+      "material": "terminal",
+      "web": "terminal"
+    },
+    {
+      "name": "database",
+      "category": "code",
+      "use": "Databases, queries, schemas",
+      "sf": "cylinder",
+      "material": "database",
+      "web": "database"
+    },
+    {
+      "name": "package",
+      "category": "code",
+      "use": "Dependencies, packages, builds",
+      "sf": "shippingbox",
+      "material": "package_2",
+      "web": "package"
+    },
+    {
+      "name": "test",
+      "category": "code",
+      "use": "Experiments and test runs",
+      "sf": "flask",
+      "material": "science",
+      "web": "flask-conical"
+    },
+    {
+      "name": "branch",
+      "category": "git",
+      "use": "Branches",
+      "sf": "arrow.triangle.branch",
+      "material": "fork_right",
+      "web": "git-branch"
+    },
+    {
+      "name": "commit",
+      "category": "git",
+      "use": "Commits and history",
+      "sf": "smallcircle.filled.circle",
+      "material": "commit",
+      "web": "git-commit-horizontal"
+    },
+    {
+      "name": "pullRequest",
+      "category": "git",
+      "use": "Pull requests",
+      "sf": "point.topleft.down.to.point.bottomright.curvepath",
+      "material": "merge_type",
+      "web": "git-pull-request"
+    },
+    {
+      "name": "merge",
+      "category": "git",
+      "use": "Merging and conflicts",
+      "sf": "arrow.triangle.merge",
+      "material": "merge",
+      "web": "git-merge"
+    },
+    {
+      "name": "issue",
+      "category": "git",
+      "use": "Issues and tickets",
+      "sf": "exclamationmark.circle",
+      "material": "error",
+      "web": "circle-dot"
+    },
+    {
+      "name": "review",
+      "category": "git",
+      "use": "Code review and diffs",
+      "sf": "text.magnifyingglass",
+      "material": "difference",
+      "web": "git-compare"
+    },
+    {
+      "name": "release",
+      "category": "git",
+      "use": "Releases, tags, versions",
+      "sf": "tag",
+      "material": "sell",
+      "web": "tag"
+    },
+    {
+      "name": "ci",
+      "category": "git",
+      "use": "CI checks and workflows",
+      "sf": "checkmark.seal",
+      "material": "verified",
+      "web": "badge-check"
+    },
+    {
+      "name": "document",
+      "category": "writing",
+      "use": "Documents, reports, drafts",
+      "sf": "doc.text",
+      "material": "description",
+      "web": "file-text"
+    },
+    {
+      "name": "note",
+      "category": "writing",
+      "use": "Notes and quick thoughts",
+      "sf": "note.text",
+      "material": "sticky_note_2",
+      "web": "sticky-note"
+    },
+    {
+      "name": "pen",
+      "category": "writing",
+      "use": "Writing and editing text",
+      "sf": "pencil",
+      "material": "edit",
+      "web": "pencil"
+    },
+    {
+      "name": "book",
+      "category": "writing",
+      "use": "Reading, books, manuals",
+      "sf": "book",
+      "material": "menu_book",
+      "web": "book-open"
+    },
+    {
+      "name": "translate",
+      "category": "writing",
+      "use": "Languages and translation",
+      "sf": "character.bubble",
+      "material": "translate",
+      "web": "languages"
+    },
+    {
+      "name": "calendar",
+      "category": "planning",
+      "use": "Dates, events, scheduling",
+      "sf": "calendar",
+      "material": "calendar_today",
+      "web": "calendar"
+    },
+    {
+      "name": "checklist",
+      "category": "planning",
+      "use": "To-dos and checklists",
+      "sf": "checklist",
+      "material": "checklist",
+      "web": "list-checks"
+    },
+    {
+      "name": "clock",
+      "category": "planning",
+      "use": "Time, reminders, deadlines",
+      "sf": "clock",
+      "material": "schedule",
+      "web": "clock"
+    },
+    {
+      "name": "flag",
+      "category": "planning",
+      "use": "Milestones and priorities",
+      "sf": "flag",
+      "material": "flag",
+      "web": "flag"
+    },
+    {
+      "name": "target",
+      "category": "planning",
+      "use": "Goals",
+      "sf": "scope",
+      "material": "target",
+      "web": "target"
+    },
+    {
+      "name": "search",
+      "category": "research",
+      "use": "Looking something up",
+      "sf": "magnifyingglass",
+      "material": "search",
+      "web": "search"
+    },
+    {
+      "name": "chart",
+      "category": "research",
+      "use": "Charts, numbers, analysis",
+      "sf": "chart.bar",
+      "material": "bar_chart",
+      "web": "chart-column"
+    },
+    {
+      "name": "table",
+      "category": "research",
+      "use": "Tables and spreadsheets",
+      "sf": "tablecells",
+      "material": "table",
+      "web": "table"
+    },
+    {
+      "name": "globe",
+      "category": "research",
+      "use": "The web, websites",
+      "sf": "globe",
+      "material": "language",
+      "web": "globe"
+    },
+    {
+      "name": "school",
+      "category": "learning",
+      "use": "Courses, studying, exams",
+      "sf": "graduationcap",
+      "material": "school",
+      "web": "graduation-cap"
+    },
+    {
+      "name": "idea",
+      "category": "learning",
+      "use": "Ideas and explanations",
+      "sf": "lightbulb",
+      "material": "lightbulb",
+      "web": "lightbulb"
+    },
+    {
+      "name": "flashcards",
+      "category": "learning",
+      "use": "Flashcards and practice",
+      "sf": "rectangle.on.rectangle",
+      "material": "style",
+      "web": "copy"
+    },
+    {
+      "name": "math",
+      "category": "learning",
+      "use": "Math and formulas",
+      "sf": "function",
+      "material": "functions",
+      "web": "sigma"
+    },
+    {
+      "name": "house",
+      "category": "home",
+      "use": "Home and household",
+      "sf": "house",
+      "material": "home",
+      "web": "house"
+    },
+    {
+      "name": "server",
+      "category": "home",
+      "use": "Servers and self-hosting",
+      "sf": "externaldrive",
+      "material": "hard_drive",
+      "web": "hard-drive"
+    },
+    {
+      "name": "network",
+      "category": "home",
+      "use": "Networks and Wi-Fi",
+      "sf": "wifi",
+      "material": "wifi",
+      "web": "wifi"
+    },
+    {
+      "name": "laptop",
+      "category": "home",
+      "use": "Computers and setup",
+      "sf": "laptopcomputer",
+      "material": "laptop_mac",
+      "web": "laptop"
+    },
+    {
+      "name": "phone",
+      "category": "home",
+      "use": "Phones and mobile apps",
+      "sf": "iphone.gen3",
+      "material": "mobile",
+      "web": "smartphone"
+    },
+    {
+      "name": "key",
+      "category": "home",
+      "use": "Keys, passwords, access",
+      "sf": "key",
+      "material": "key",
+      "web": "key-round"
+    },
+    {
+      "name": "chat",
+      "category": "people",
+      "use": "Conversation (the fallback)",
+      "sf": "bubble.left",
+      "material": "chat_bubble",
+      "web": "message-circle"
+    },
+    {
+      "name": "person",
+      "category": "people",
+      "use": "A person, a contact",
+      "sf": "person",
+      "material": "person",
+      "web": "user"
+    },
+    {
+      "name": "group",
+      "category": "people",
+      "use": "A group, a team, a family",
+      "sf": "person.2",
+      "material": "group",
+      "web": "users"
+    },
+    {
+      "name": "mail",
+      "category": "people",
+      "use": "Mail and messages",
+      "sf": "envelope",
+      "material": "mail",
+      "web": "mail"
+    },
+    {
+      "name": "wallet",
+      "category": "money",
+      "use": "Money, budget, bills",
+      "sf": "wallet.bifold",
+      "material": "account_balance_wallet",
+      "web": "wallet"
+    },
+    {
+      "name": "cart",
+      "category": "money",
+      "use": "Shopping",
+      "sf": "cart",
+      "material": "shopping_cart",
+      "web": "shopping-cart"
+    },
+    {
+      "name": "gift",
+      "category": "money",
+      "use": "Gifts and occasions",
+      "sf": "gift",
+      "material": "redeem",
+      "web": "gift"
+    },
+    {
+      "name": "trip",
+      "category": "travel",
+      "use": "Trips and travel",
+      "sf": "suitcase",
+      "material": "luggage",
+      "web": "luggage"
+    },
+    {
+      "name": "map",
+      "category": "travel",
+      "use": "Maps and routes",
+      "sf": "map",
+      "material": "map",
+      "web": "map"
+    },
+    {
+      "name": "pin",
+      "category": "travel",
+      "use": "Places and addresses",
+      "sf": "mappin.and.ellipse",
+      "material": "location_on",
+      "web": "map-pin"
+    },
+    {
+      "name": "hiking",
+      "category": "outdoor",
+      "use": "Hiking and the outdoors",
+      "sf": "figure.hiking",
+      "material": "hiking",
+      "web": "mountain-snow"
+    },
+    {
+      "name": "bike",
+      "category": "outdoor",
+      "use": "Cycling",
+      "sf": "bicycle",
+      "material": "directions_bike",
+      "web": "bike"
+    },
+    {
+      "name": "running",
+      "category": "outdoor",
+      "use": "Running and sport",
+      "sf": "figure.run",
+      "material": "directions_run",
+      "web": "footprints"
+    },
+    {
+      "name": "heart",
+      "category": "health",
+      "use": "Health and wellbeing",
+      "sf": "heart",
+      "material": "favorite",
+      "web": "heart"
+    },
+    {
+      "name": "food",
+      "category": "health",
+      "use": "Food, cooking, recipes",
+      "sf": "frying.pan",
+      "material": "skillet",
+      "web": "cooking-pot"
+    },
+    {
+      "name": "fitness",
+      "category": "health",
+      "use": "Training",
+      "sf": "dumbbell",
+      "material": "fitness_center",
+      "web": "dumbbell"
+    },
+    {
+      "name": "photo",
+      "category": "media",
+      "use": "Photos and images",
+      "sf": "camera",
+      "material": "photo_camera",
+      "web": "camera"
+    },
+    {
+      "name": "music",
+      "category": "media",
+      "use": "Music and audio",
+      "sf": "headphones",
+      "material": "headphones",
+      "web": "headphones"
+    },
+    {
+      "name": "video",
+      "category": "media",
+      "use": "Video",
+      "sf": "video",
+      "material": "videocam",
+      "web": "video"
+    },
+    {
+      "name": "palette",
+      "category": "media",
+      "use": "Design and art",
+      "sf": "paintbrush.pointed",
+      "material": "brush",
+      "web": "paintbrush"
+    },
+    {
+      "name": "star",
+      "category": "general",
+      "use": "Favorites, anything important",
+      "sf": "star",
+      "material": "star",
+      "web": "star"
+    },
+    {
+      "name": "folder",
+      "category": "general",
+      "use": "Files and folders",
+      "sf": "folder",
+      "material": "folder",
+      "web": "folder"
+    },
+    {
+      "name": "gear",
+      "category": "general",
+      "use": "Settings and configuration",
+      "sf": "gearshape",
+      "material": "settings",
+      "web": "settings"
+    },
+    {
+      "name": "puzzle",
+      "category": "general",
+      "use": "Extensions and plugins",
+      "sf": "puzzlepiece",
+      "material": "extension",
+      "web": "puzzle"
+    }
+  ]
+}

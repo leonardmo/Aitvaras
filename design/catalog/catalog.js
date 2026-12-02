@@ -1,7 +1,7 @@
 // Design catalog: renders every component state in light and dark from the
 // generated tokens, with live token controls that save back to design/tokens
 // through scripts/catalog-server.mjs. Sample content is fictional.
-import { icon, dotGlyph } from './icons.js';
+import { icon, dotGlyph, addGlyphs } from './icons.js';
 import { useTokens, animate, animateHeight } from './motion.js';
 import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
@@ -127,6 +127,27 @@ section('states', 'Chat states', 'Motion only while something happens, and every
     ${chatRow({ ...chats[3], title: 'Selected row' }, { selected: true })}
     <div class="row" style="gap:10px;flex-wrap:nowrap;margin-top:6px"><div style="flex:1;min-width:0"><div class="chat-row needs-row entry-loop">${glyph('doc', 'needs')}<span class="title">Entry flashes, on repeat</span></div></div><span class="label" style="width:84px">First seconds</span></div>
   </div></div></div>`)}`);
+
+// ---------- chat glyphs ----------
+const glyphIcon = (name, size = 15) => icon(`glyph:${name}`, { size });
+
+// Picker search: every typed word must start a word of the glyph's name, use
+// or category; a word of 4+ letters may drop its last letter ("hike" finds
+// "hiking"), and camelCase names count as separate words ("request").
+function glyphMatches(text, tokens) {
+  const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens.every((t) => words.some((w) => w.startsWith(t) || (t.length >= 4 && w.startsWith(t.slice(0, -1)))));
+}
+
+section('glyphs', 'Chat glyphs', 'The fixed set of 62 outlined, monochrome glyphs (design/glyphs.json) for chats, services and MCP servers. The Mac draws the SF Symbol, Android and the web the Material Symbol; the catalog shows the Lucide stand-in. The agent picks one after the first exchange; it never changes on its own afterwards, only when you pick another or ask the agent. The chat bubble is the fallback. Below the grid: the picker, with search.', () => h`
+  ${panes(() => h`<div class="glyph-grid">${glyphSet.categories.map((c) => h`
+    <div class="glyph-cat"><div class="label">${c.title}</div><div class="glyph-cells">${glyphSet.glyphs.filter((g) => g.category === c.id).map((g) => `<div class="glyph-cell" title="${g.use} · SF: ${g.sf} · Material: ${g.material}"><span class="gl">${glyphIcon(g.name, 15)}</span><span class="gname">${g.name}</span></div>`)}</div></div>`)}</div>`)}
+  <div class="label" style="margin:14px 0 6px">Picker (press a glyph; type to filter). The sample row shows the choice.</div>
+  ${panes(() => h`<div class="row" style="align-items:flex-start;gap:24px">
+    <div class="glyph-picker glass"><input class="gp-search" type="search" placeholder="Search glyphs" aria-label="Search glyphs">
+      <div class="gp-list">${glyphSet.categories.map((c) => h`<div class="gp-cat" data-cat="${c.id}"><div class="label">${c.title}</div><div class="gp-cells">${glyphSet.glyphs.filter((g) => g.category === c.id).map((g) => `<button class="gp-cell ${g.name === 'hiking' ? 'on' : ''}" data-glyph="${g.name}" data-search="${g.name} ${g.use} ${c.title}" title="${g.use}">${glyphIcon(g.name, 16)}</button>`)}</div></div>`)}</div></div>
+    <div class="gp-sample"><div class="chat-row selected"><span class="glyph gp-sample-glyph">${glyphIcon('hiking')}</span><span class="title">Weekend hike</span></div><div class="label gp-sample-name">hiking: Hiking and the outdoors</div></div>
+  </div>`)}`);
 
 // The working pill: the running gradient flows behind it, and the timer
 // counts the time the agent has been working on this turn (it pauses while
@@ -621,7 +642,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -698,6 +719,12 @@ function render() {
   scheduleCheck();
   document.querySelectorAll('.live-panel').forEach((p) => play(p));
   renderPixelChecks();
+}
+
+let glyphSet = { glyphs: [], categories: [], fallback: 'chat' };
+async function loadGlyphs() {
+  glyphSet = await (await fetch(`../generated/catalog/glyphs.json?${Date.now()}`)).json();
+  addGlyphs(glyphSet.glyphs);
 }
 
 async function loadTokens() {
@@ -782,6 +809,25 @@ function bind() {
     if (!target || e.target.closest('.replay')) return;
     e.preventDefault();
     toggleCompact(target);
+  });
+  // Glyph picker: press to choose, type to filter.
+  sections.addEventListener('pointerdown', (e) => {
+    const cell = e.target.closest('.gp-cell');
+    if (!cell) return;
+    const pane = cell.closest('.pane');
+    pane.querySelectorAll('.gp-cell.on').forEach((c) => c.classList.remove('on'));
+    cell.classList.add('on');
+    const g = glyphSet.glyphs.find((x) => x.name === cell.dataset.glyph);
+    pane.querySelector('.gp-sample-glyph').innerHTML = glyphIcon(g.name);
+    pane.querySelector('.gp-sample-name').textContent = `${g.name}: ${g.use}`;
+    centerIcons(pane);
+  });
+  sections.addEventListener('input', (e) => {
+    if (!e.target.matches('.gp-search')) return;
+    const picker = e.target.closest('.glyph-picker');
+    const tokens = e.target.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    picker.querySelectorAll('.gp-cell').forEach((c) => { c.hidden = !glyphMatches(c.dataset.search, tokens); });
+    picker.querySelectorAll('.gp-cat').forEach((cat) => { cat.hidden = ![...cat.querySelectorAll('.gp-cell')].some((c) => !c.hidden); });
   });
   // Working timers tick once a second.
   const t0 = performance.now();
@@ -892,6 +938,7 @@ function renderReference(params) {
 
 async function main() {
   await loadTokens();
+  await loadGlyphs();
   useTokens((k) => state.byKey.get(k)?.light);
   const params = new URLSearchParams(location.search);
   if (params.has('ref')) { renderReference(params); return; }
