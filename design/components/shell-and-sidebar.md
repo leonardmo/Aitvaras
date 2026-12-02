@@ -44,10 +44,39 @@ Titles keep full contrast in every state, including on the amber row.
 
 ## Chat glyph
 
-A monochrome symbol from a fixed set of about 60 symbols (bug, document,
-calendar, branch, chart, terminal, …), each mapped to an SF Symbol on Apple
-platforms and a Material Symbol on Android. The agent proposes one from the
-chat's content; the user can change it. No emoji in the interface.
+A glyph from the fixed set in `design/glyphs.json`: 62 symbols in 14
+categories (code; Git and GitHub; writing; planning; research and data;
+learning; home and devices; people; money; travel; outdoor; health and food;
+media; general). Chats, services and MCP servers share the set and the picker.
+Catalog: section "Chat glyphs". No emoji in the interface.
+
+- **Look:** outlined and monochrome in the primary text color, 15 pt in a
+  20 pt frame, centered on its drawing. Never a filled variant, so the state
+  dot stays the only color on a row. A few symbols are drawn solid by their
+  platform (figures, device screens); they stay as the platform draws them.
+- **Each platform draws its own symbol:** `sf` (SF Symbols, Apple platforms
+  only), `material` (Material Symbols Outlined, Android and the web/desktop
+  UI), `web` (the Lucide icon the catalog shows). Nothing is drawn by us.
+  Generated: `AitvarasGlyph` (Swift, with `sfSymbol`), the catalog data.
+- **Fallback:** `chat` (a plain chat bubble), shown before a glyph is picked
+  and for any name outside the set.
+- **Picking** (`scripts/glyph-pick.mjs`, tested): after the first exchange the
+  agent picks one name from the list (`pickInstruction`: every name with its
+  use; it answers with the name only). Names outside the set become the
+  fallback. **Once set, a glyph never changes on its own**, even when the
+  topic drifts, so a chat stays recognizable. It changes only when the user
+  picks another or asks the agent for one.
+- **Picker:** a glass popover with a search field and the set as a grid grouped
+  by category (34 pt cells, selected: selection tint and focus ring). Search
+  matches the beginnings of words in the name, use and category ("hike" finds
+  hiking, "git" the Git category).
+- **Checks:** `make design` fails on a duplicate or malformed name, an unknown
+  category, a missing mapping, a missing Lucide icon or a fallback outside the
+  set; on macOS it also checks every SF Symbol exists. Material names were
+  checked against Google's Material Symbols metadata when the set was made;
+  re-check when adding one.
+- **Adding a glyph:** only when a real topic has no fitting one. Check it at
+  sidebar size on Retina and at 1× before adding (busy symbols turn to noise).
 
 ## Appearance switch
 

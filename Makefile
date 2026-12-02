@@ -115,8 +115,10 @@ app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 # design/node_modules is missing.
 DESIGN_DEPS := cd design && { [ -d node_modules ] || npm ci --silent --no-audit --no-fund; }
 
-design: ## Design system: generated code up to date, contrast, motion, tests
+design: ## Design system: generated code up to date, contrast, motion, glyphs, tests
 	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs
+	@# SF Symbols exist only on Apple platforms; CI on Linux skips this one.
+	@if [ "$$(uname)" = Darwin ]; then cd design && swift scripts/check-glyphs.swift glyphs.json; fi
 
 tokens: ## Regenerate design/generated from design/tokens
 	$(DESIGN_DEPS) && node scripts/build.mjs

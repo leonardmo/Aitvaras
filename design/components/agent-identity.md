@@ -15,7 +15,7 @@ text. The name is always there; the mark never stands alone.
 | Cloud agent | cloud | Claude · Opus · Medium |
 | Local model on this device | chip | Local · Qwen 3 · 8B |
 | Model on the user's server peer | server | Server · Llama |
-| Service, MCP server | proposed when added (see the activity panel spec) | Calendar |
+| Service, MCP server | from the shared glyph set (`../glyphs.json`), proposed when added | Calendar |
 
 - **Default color: neutral** (`fill.pressed` tile, primary-text glyph). Dusk is
   never used: it is the accent for primary actions, focus and selection.

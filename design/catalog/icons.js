@@ -65,6 +65,12 @@ export function icon(name, { size = 16, stroke = 1.75, cls = '' } = {}) {
 
 export const iconNames = Object.keys(paths);
 
+// The chat glyph set (design/glyphs.json, drawn with Lucide in the catalog),
+// registered at load as "glyph:<name>".
+export function addGlyphs(glyphs) {
+  for (const g of glyphs) paths[`glyph:${g.name}`] = g.body;
+}
+
 // Glyphs inside state dots and step marks. They are drawn in the dot's own
 // 12 x 12 box, symmetric about its center (6, 6), and fill the dot through
 // the SVG's own scaling, so they are centered by construction at every size.
