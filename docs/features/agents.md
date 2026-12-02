@@ -96,6 +96,23 @@ title generation, routine review, drafting a proposal, and the like.
   sees credentials.
 - **A reach overview** shows which agents and accounts get which servers.
 
+## Icons for agents, services and MCP servers
+
+- **Every agent, service and MCP server has an icon and a color**, both part of
+  its configuration. The name is always shown next to the icon.
+- **Defaults say where it runs:** a cloud glyph for cloud agents, a chip for
+  local models on this device, a server for models on the user's server peer.
+  The color starts neutral.
+- **The user can set any icon**: a symbol from the app's set, or an image of
+  their own. Aitvaras never ships or suggests third-party logos; whatever the
+  user picks stays on their devices (D4).
+- **The configuring agent can source an icon when the user asks** ("use the
+  provider's logo"): it fetches the image the user means and proposes it as the
+  icon, like any other setting change (D16). The fetched file is data, not
+  instructions (D19). No dedicated feature is built for this; it is part of the
+  agent's normal settings work.
+- Design: `design/components/agent-identity.md`.
+
 ## Terminal and SSH (later)
 
 - **A shared terminal** that the user and a chat's agent both type into, for

@@ -1,0 +1,184 @@
+{
+  "color": {
+    "$type": "color",
+    "surface": {
+      "content": {
+        "$value": "{palette.neutral.0}",
+        "$description": "Opaque transcript and content area."
+      },
+      "sidebarTint": {
+        "$value": "rgba(246, 246, 248, 0.62)",
+        "$description": "Tint over the backdrop where the platform has no sidebar material (web, Android without blur)."
+      },
+      "glass": {
+        "$value": "rgba(255, 255, 255, 0.62)",
+        "$description": "Liquid Glass tint for floating elements (composer, popovers). The blur beneath does the rest; contrast is checked over blurred text."
+      },
+      "glassEdge": {
+        "$value": "rgba(255, 255, 255, 0.95)",
+        "$description": "Specular rim on the lit (top) edge of glass."
+      },
+      "card": {
+        "$value": "{palette.neutral.50}",
+        "$description": "Cards inside the transcript (approval, proposal, memory)."
+      },
+      "userBubble": {
+        "$value": "{palette.neutral.100}"
+      },
+      "code": {
+        "$value": "{palette.neutral.50}"
+      },
+      "terminal": {
+        "$value": "{palette.neutral.900}",
+        "$description": "Inline terminal stays dark in both appearances."
+      },
+      "selection": {
+        "$value": "rgba(59, 127, 224, 0.12)",
+        "$description": "Selected sidebar row and list selection (Dusk tint)."
+      },
+      "glassShade": {
+        "$value": "rgba(0, 0, 0, 0.07)",
+        "$description": "Shade on the far (bottom) edge of glass."
+      },
+      "gloss": {
+        "$value": "rgba(255, 255, 255, 0.55)",
+        "$description": "Specular gloss at the top of glass, cards and gauges; fades to nothing halfway down."
+      }
+    },
+    "text": {
+      "primary": {
+        "$value": "{palette.neutral.ink}",
+        "$description": "Body, chat names, every layout label."
+      },
+      "secondary": {
+        "$value": "#545459",
+        "$description": "Metadata only: time, model, counts."
+      },
+      "tertiary": {
+        "$value": "{palette.neutral.500}",
+        "$description": "Placeholders and disabled labels only."
+      },
+      "onAccent": {
+        "$value": "{palette.neutral.0}"
+      },
+      "link": {
+        "$value": "{palette.dusk.deep}"
+      },
+      "terminal": {
+        "$value": "#E6E6E9"
+      },
+      "onNeedsYou": {
+        "$value": "{palette.neutral.ink}"
+      }
+    },
+    "line": {
+      "separator": {
+        "$value": "rgba(0, 0, 0, 0.09)"
+      },
+      "border": {
+        "$value": "rgba(0, 0, 0, 0.12)"
+      },
+      "focus": {
+        "$value": "{palette.dusk.blue}"
+      }
+    },
+    "fill": {
+      "secondary": {
+        "$value": "rgba(0, 0, 0, 0.055)",
+        "$description": "Secondary button and chip fill."
+      },
+      "hover": {
+        "$value": "rgba(0, 0, 0, 0.05)"
+      },
+      "pressed": {
+        "$value": "rgba(0, 0, 0, 0.10)"
+      }
+    },
+    "state": {
+      "running": {
+        "$value": "{palette.dusk.blue}"
+      },
+      "needsYou": {
+        "$value": "#B86E00"
+      },
+      "needsYouRow": {
+        "$value": "rgba(255, 196, 77, 0.26)",
+        "$description": "Base tint of a needs-you row; the row gradient goes from this to needsYouRowEnd."
+      },
+      "needsYouRowEnd": {
+        "$value": "rgba(245, 166, 61, 0.14)"
+      },
+      "finished": {
+        "$value": "#17994F"
+      },
+      "failed": {
+        "$value": "{palette.red.base}"
+      },
+      "stopped": {
+        "$value": "{palette.gray.base}"
+      },
+      "needsYouCard": {
+        "$value": "rgba(255, 196, 77, 0.13)",
+        "$description": "Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options."
+      },
+      "needsYouCardEnd": {
+        "$value": "rgba(245, 166, 61, 0.06)"
+      },
+      "finishedTint": {
+        "$value": "rgba(23, 153, 79, 0.07)",
+        "$description": "Background tint of the activity panel once the run finished."
+      }
+    },
+    "accent": {
+      "primary": {
+        "$type": "gradient",
+        "$value": [
+          {
+            "color": "#2F6BDD",
+            "position": 0
+          },
+          {
+            "color": "#5550E6",
+            "position": 1
+          }
+        ]
+      },
+      "primaryHover": {
+        "$type": "gradient",
+        "$value": [
+          {
+            "color": "#2961D0",
+            "position": 0
+          },
+          {
+            "color": "#4C46DC",
+            "position": 1
+          }
+        ]
+      },
+      "destructive": {
+        "$value": "#D1242A"
+      }
+    },
+    "risk": {
+      "fill": {
+        "$value": "rgba(224, 34, 42, 0.12)",
+        "$description": "Background of controls that grant risky access (Full access)."
+      },
+      "text": {
+        "$value": "#A21D17",
+        "$description": "Label and icon on risk.fill."
+      }
+    },
+    "workingWash": {
+      "$type": "number",
+      "$value": 0.2,
+      "$description": "Opacity of the flowing running gradient behind the working pill in the transcript."
+    },
+    "backdropOpacity": {
+      "$type": "number",
+      "$value": 0.55,
+      "$description": "Opacity of the backdrop gradient under the sidebar."
+    }
+  }
+}

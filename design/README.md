@@ -1,0 +1,16 @@
+# Design system
+
+Source of truth for how Aitvaras looks and moves (D23, D24;
+`docs/features/design-system.md`). Start with `PRINCIPLES.md`.
+
+| Path | What |
+|---|---|
+| `tokens/` | W3C design tokens; `make tokens` regenerates `generated/` (CSS, SwiftUI, catalog data) |
+| `motion/` | springs and choreography, the motion spec |
+| `components/` | one spec per component |
+| `catalog/` | the web catalog (`make catalog`, http://127.0.0.1:4600/catalog/) with live token controls that save back, and reference screenshots generated into `references/` (`node scripts/references.mjs`, not checked in) |
+| `scripts/`, `test/` | generator, contrast and pixel checks, composer sizing rule and its tests |
+
+`make design` (part of `make check`, and the CI "Design system" job) fails when
+generated code drifts from the tokens, a contrast pair fails, a choreography
+breaks its motion class, or a test fails.

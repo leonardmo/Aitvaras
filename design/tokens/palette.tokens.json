@@ -1,0 +1,351 @@
+{
+  "palette": {
+    "$type": "color",
+    "dusk": {
+      "$description": "Interaction family: Send, Approve, links, focus, selection.",
+      "blue": {
+        "$value": "#3B7FE0"
+      },
+      "indigo": {
+        "$value": "#5A62F0"
+      },
+      "violet": {
+        "$value": "#9C63E0"
+      },
+      "deep": {
+        "$value": "#2D66D2"
+      },
+      "deepIndigo": {
+        "$value": "#5048DF"
+      },
+      "light": {
+        "$value": "#82AAFF"
+      }
+    },
+    "ember": {
+      "$description": "Brand and warmth only (dragon, warm ends of ramps, empty states, recording). Never a control's color.",
+      "amber": {
+        "$value": "#FDB948"
+      },
+      "orange": {
+        "$value": "#FB7418"
+      },
+      "red": {
+        "$value": "#E0222A"
+      }
+    },
+    "coral": {
+      "$value": "#F47954"
+    },
+    "attention": {
+      "yellow": {
+        "$value": "#FFD36A"
+      },
+      "amber": {
+        "$value": "#F5A63D"
+      },
+      "ink": {
+        "$value": "#8A5300"
+      }
+    },
+    "green": {
+      "light": {
+        "$value": "#3DD68C"
+      },
+      "base": {
+        "$value": "#1FAF5C"
+      },
+      "lime": {
+        "$value": "#97DC48"
+      }
+    },
+    "red": {
+      "base": {
+        "$value": "#E5484D"
+      },
+      "light": {
+        "$value": "#FF6B6F"
+      }
+    },
+    "gray": {
+      "base": {
+        "$value": "#8E8E93"
+      }
+    },
+    "neutral": {
+      "0": {
+        "$value": "#FFFFFF"
+      },
+      "50": {
+        "$value": "#F7F7F8"
+      },
+      "100": {
+        "$value": "#EFEFF1"
+      },
+      "200": {
+        "$value": "#E3E3E6"
+      },
+      "500": {
+        "$value": "#8A8A8E"
+      },
+      "600": {
+        "$value": "#5E5E63"
+      },
+      "700": {
+        "$value": "#3A3A3E"
+      },
+      "750": {
+        "$value": "#303034"
+      },
+      "800": {
+        "$value": "#2A2A2D"
+      },
+      "850": {
+        "$value": "#232325"
+      },
+      "875": {
+        "$value": "#1F1F22"
+      },
+      "900": {
+        "$value": "#1C1C1E"
+      },
+      "925": {
+        "$value": "#161618"
+      },
+      "950": {
+        "$value": "#141415"
+      },
+      "975": {
+        "$value": "#0E0E0F"
+      },
+      "ink": {
+        "$value": "#1D1D1F"
+      },
+      "paper": {
+        "$value": "#F5F5F7"
+      },
+      "inkDim": {
+        "$value": "#A8A8AD"
+      }
+    },
+    "brand": {
+      "night": {
+        "$value": "#19243C",
+        "$description": "Dragon navy; app icon background option."
+      },
+      "paper": {
+        "$value": "#FBF6EE",
+        "$description": "Warm paper; app icon background option."
+      }
+    }
+  },
+  "gradient": {
+    "$type": "gradient",
+    "dusk": {
+      "$value": [
+        {
+          "color": "{palette.dusk.blue}",
+          "position": 0
+        },
+        {
+          "color": "{palette.dusk.indigo}",
+          "position": 0.5
+        },
+        {
+          "color": "{palette.dusk.violet}",
+          "position": 1
+        }
+      ]
+    },
+    "ember": {
+      "$value": [
+        {
+          "color": "{palette.ember.amber}",
+          "position": 0
+        },
+        {
+          "color": "{palette.ember.orange}",
+          "position": 0.5
+        },
+        {
+          "color": "{palette.ember.red}",
+          "position": 1
+        }
+      ]
+    },
+    "running": {
+      "$description": "The running dot cycles through these stops.",
+      "$value": [
+        {
+          "color": "{palette.dusk.blue}",
+          "position": 0
+        },
+        {
+          "color": "{palette.dusk.violet}",
+          "position": 0.5
+        },
+        {
+          "color": "{palette.coral}",
+          "position": 1
+        }
+      ]
+    },
+    "needsYou": {
+      "$value": [
+        {
+          "color": "{palette.attention.yellow}",
+          "position": 0
+        },
+        {
+          "color": "{palette.attention.amber}",
+          "position": 1
+        }
+      ]
+    },
+    "finished": {
+      "$value": [
+        {
+          "color": "{palette.green.light}",
+          "position": 0
+        },
+        {
+          "color": "{palette.green.base}",
+          "position": 1
+        }
+      ]
+    },
+    "gaugeLow": {
+      "$value": [
+        {
+          "color": "#24C991",
+          "position": 0
+        },
+        {
+          "color": "#22BE65",
+          "position": 0.5
+        },
+        {
+          "color": "{palette.green.lime}",
+          "position": 1
+        }
+      ]
+    },
+    "gaugeElevated": {
+      "$value": [
+        {
+          "color": "#FFD14E",
+          "position": 0
+        },
+        {
+          "color": "#FFA53C",
+          "position": 0.5
+        },
+        {
+          "color": "#F38742",
+          "position": 1
+        }
+      ]
+    },
+    "gaugeHigh": {
+      "$value": [
+        {
+          "color": "#F062A6",
+          "position": 0
+        },
+        {
+          "color": "#E42E77",
+          "position": 0.5
+        },
+        {
+          "color": "#F46A50",
+          "position": 1
+        }
+      ]
+    },
+    "runningLoop": {
+      "$description": "Repeating gradient that flows through the running and thinking dots: starts and ends on the same color, so the loop has no seam.",
+      "$value": [
+        {
+          "color": "{palette.dusk.blue}",
+          "position": 0
+        },
+        {
+          "color": "{palette.dusk.violet}",
+          "position": 0.33
+        },
+        {
+          "color": "{palette.coral}",
+          "position": 0.66
+        },
+        {
+          "color": "{palette.dusk.blue}",
+          "position": 1
+        }
+      ]
+    }
+  },
+  "backdrop": {
+    "$description": "Presets for the one app-wide backdrop behind the translucent sidebar. The user picks one or two custom colors in Settings > Appearance.",
+    "$type": "gradient",
+    "dusk": {
+      "$value": [
+        {
+          "color": "#7B93FF",
+          "position": 0
+        },
+        {
+          "color": "#C1A2FF",
+          "position": 1
+        }
+      ]
+    },
+    "ember": {
+      "$value": [
+        {
+          "color": "#FFC27A",
+          "position": 0
+        },
+        {
+          "color": "#FF8A80",
+          "position": 1
+        }
+      ]
+    },
+    "sea": {
+      "$value": [
+        {
+          "color": "#5CCFE0",
+          "position": 0
+        },
+        {
+          "color": "#6C96FF",
+          "position": 1
+        }
+      ]
+    },
+    "moss": {
+      "$value": [
+        {
+          "color": "#8ACB8F",
+          "position": 0
+        },
+        {
+          "color": "#D3DD78",
+          "position": 1
+        }
+      ]
+    },
+    "graphite": {
+      "$value": [
+        {
+          "color": "#A3A8B0",
+          "position": 0
+        },
+        {
+          "color": "#61666E",
+          "position": 1
+        }
+      ]
+    }
+  }
+}

@@ -59,11 +59,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # `code` means the Swift app or its build inputs changed (macOS jobs);
-    # `core` means the Rust workspace changed (Linux job). A change to this
-    # workflow counts as both.
+    # `core` means the Rust workspace changed (Linux job); `design` means the
+    # design system changed (Linux job). A change to this workflow counts as
+    # all three.
     outputs:
       code: ${{ steps.diff.outputs.code }}
       core: ${{ steps.diff.outputs.core }}
+      design: ${{ steps.diff.outputs.design }}
       package: ${{ steps.diff.outputs.code == 'true' && steps.diff.outputs.package != 'false' && (github.event_name != 'pull_request' || vars.PR_PACKAGE_TESTS != 'off') }}
     steps:
       - uses: actions/checkout@v7
@@ -80,24 +82,28 @@ jobs:
           case "$EVENT" in
             pull_request) range="$PR_BASE...$PR_HEAD" ;;
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
-            *) printf 'code=true\ncore=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            *) printf 'code=true\ncore=true\ndesign=true\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
           # Unknown ranges (new branch, force push) count as code changes.
           if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
-            printf 'code=true\ncore=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\ncore=true\ndesign=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           code=false
           core=false
+          design=false
           while IFS= read -r file; do
             case "$file" in
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
-              .github/workflows/ci.yml) code=true; core=true ;;
+              .github/workflows/ci.yml) code=true; core=true; design=true ;;
               core/*) core=true ;;
+              design/*) design=true ;;
               *) code=true ;;
             esac
           done <<< "$files"
           echo "core=$core" >> "$GITHUB_OUTPUT"
           echo "Core changed: $core"
+          echo "design=$design" >> "$GITHUB_OUTPUT"
+          echo "Design changed: $design"
           if [[ "$code" == true && "$EVENT" == pull_request ]]; then
             skip="$(git log -1 --format='%(trailers:key=CI-Build,valueonly)' "$PR_HEAD" | head -1)"
             all='^skip([[:space:]]|[(]|$)'
@@ -169,6 +175,47 @@ jobs:
       - name: Licenses, advisories, sources
         if: env.CORE == 'true'
         run: cargo deny --locked check
+
+  # The design system (design/README.md): generated token code must match the
+  # tokens (drift), contrast pairs, motion choreography and the composer
+  # sizing tests. Linux; success without work when design/ is unchanged.
+  design:
+    name: Design system
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DESIGN: ${{ needs.changes.outputs.design }}
+    steps:
+      - name: Require change detection
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::Detect code changes ended with '${{ needs.changes.result }}'; not reporting design checks as passed."
+          exit 1
+      - name: Not needed
+        if: env.DESIGN != 'true'
+        run: echo "Design system unchanged; checks skipped."
+      - uses: actions/checkout@v7
+        if: env.DESIGN == 'true'
+      - uses: actions/setup-node@v6
+        if: env.DESIGN == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: design/package-lock.json
+      - name: Install
+        if: env.DESIGN == 'true'
+        working-directory: design
+        run: npm ci --no-audit --no-fund
+      - name: Generated code, contrast, motion
+        if: env.DESIGN == 'true'
+        working-directory: design
+        run: node scripts/build.mjs --check
+      - name: Tests
+        if: env.DESIGN == 'true'
+        working-directory: design
+        run: node --test test/*.test.mjs
 
   package:
     name: Package tests

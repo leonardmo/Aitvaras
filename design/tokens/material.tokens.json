@@ -1,0 +1,57 @@
+{
+  "material": {
+    "sidebar": {
+      "$type": "dimension",
+      "$description": "Translucent sidebar over the backdrop. macOS: NSVisualEffectView .sidebar / glass. Android: solid surfaceContainer unless blur is available.",
+      "blur": {
+        "$value": "30px"
+      }
+    },
+    "glass": {
+      "$type": "dimension",
+      "$description": "Floating elements (composer, popovers, chips on the composer). macOS 26+: glassEffect with a strong tint; older: .regularMaterial.",
+      "blur": {
+        "$value": "22px"
+      }
+    },
+    "saturation": {
+      "$type": "number",
+      "sidebar": {
+        "$value": 1.6
+      },
+      "glass": {
+        "$value": 1.8
+      }
+    }
+  },
+  "shadow": {
+    "$type": "shadow",
+    "card": {
+      "$value": {
+        "color": "rgba(0, 0, 0, 0.06)",
+        "offsetX": "0px",
+        "offsetY": "1px",
+        "blur": "2px",
+        "spread": "0px"
+      }
+    },
+    "floating": {
+      "$value": {
+        "color": "rgba(0, 0, 0, 0.14)",
+        "offsetX": "0px",
+        "offsetY": "8px",
+        "blur": "28px",
+        "spread": "0px"
+      }
+    },
+    "popover": {
+      "$value": {
+        "color": "rgba(0, 0, 0, 0.18)",
+        "offsetX": "0px",
+        "offsetY": "10px",
+        "blur": "36px",
+        "spread": "0px"
+      }
+    }
+  }
+}

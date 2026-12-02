@@ -1,0 +1,121 @@
+{
+  "duration": {
+    "$type": "duration",
+    "fast": {
+      "$value": "120ms"
+    },
+    "standard": {
+      "$value": "200ms"
+    },
+    "slow": {
+      "$value": "320ms"
+    },
+    "runningCycle": {
+      "$value": "2400ms",
+      "$description": "One loop of the running dot through gradient.running."
+    },
+    "needsYouPulse": {
+      "$value": "500ms",
+      "$description": "One of the three entry pulses of a needs-you row."
+    },
+    "needsYouBreath": {
+      "$value": "3000ms",
+      "$description": "Slow breathing sweep after the pulses, until the chat is opened."
+    },
+    "narrationFade": {
+      "$value": "600ms",
+      "$description": "A narration line fading in."
+    },
+    "workingTick": {
+      "$value": "1000ms",
+      "$description": "The working timer counts whole seconds."
+    },
+    "liveMinDwell": {
+      "$value": "1200ms",
+      "$description": "A live view stays at least this long; tool calls that arrive meanwhile are batched."
+    },
+    "iconOnlyBelow": {
+      "$value": "400ms",
+      "$description": "A tool call shorter than this with nothing worth showing skips the live view and only lands its icon."
+    }
+  },
+  "count": {
+    "$type": "number",
+    "needsYouPulses": {
+      "$value": 3
+    }
+  },
+  "easing": {
+    "$type": "cubicBezier",
+    "standard": {
+      "$value": [
+        0.2,
+        0,
+        0,
+        1
+      ]
+    },
+    "inOut": {
+      "$value": [
+        0.45,
+        0,
+        0.55,
+        1
+      ]
+    },
+    "out": {
+      "$value": [
+        0,
+        0,
+        0.2,
+        1
+      ]
+    }
+  },
+  "spring": {
+    "$type": "spring",
+    "$description": "Two classes. Interface motion (the user clicked and waits): spring.snappy and duration.fast / standard, never longer. Agent motion (the user watches the agent work): quick, pop, smooth, glide, calm. Durations and cubic easings stay for color and opacity only.",
+    "quick": {
+      "$value": {
+        "response": 0.35,
+        "dampingFraction": 0.86
+      },
+      "$description": "Small things appearing: a tool icon landing, a chip, a badge."
+    },
+    "pop": {
+      "$value": {
+        "response": 0.45,
+        "dampingFraction": 0.62
+      },
+      "$description": "A satisfying arrival with a little bounce: a new tool icon in the tool bar."
+    },
+    "smooth": {
+      "$value": {
+        "response": 0.6,
+        "dampingFraction": 1
+      },
+      "$description": "Layout changes you follow with your eyes: composer resize, cards expanding, history opening."
+    },
+    "calm": {
+      "$value": {
+        "response": 1.1,
+        "dampingFraction": 1
+      },
+      "$description": "Big elements entering or leaving the activity panel: the terminal opening, closing, and moving into the tool bar. Slow on purpose, so it is easy to follow."
+    },
+    "glide": {
+      "$value": {
+        "response": 0.5,
+        "dampingFraction": 1
+      },
+      "$description": "A live view shrinking into its tool bubble: one quick continuous move."
+    },
+    "snappy": {
+      "$value": {
+        "response": 0.3,
+        "dampingFraction": 1
+      },
+      "$description": "Interface motion: anything the user triggers and waits on (collapse, expand, resize, panels, menus). Most of the way there in about 0.2 s."
+    }
+  }
+}

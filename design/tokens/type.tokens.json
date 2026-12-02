@@ -1,0 +1,108 @@
+{
+  "font": {
+    "$type": "fontFamily",
+    "ui": {
+      "$value": [
+        "-apple-system",
+        "BlinkMacSystemFont",
+        "SF Pro Text",
+        "Roboto",
+        "Segoe UI",
+        "system-ui",
+        "sans-serif"
+      ]
+    },
+    "mono": {
+      "$value": [
+        "SF Mono",
+        "ui-monospace",
+        "Menlo",
+        "Roboto Mono",
+        "monospace"
+      ]
+    }
+  },
+  "fontWeight": {
+    "$type": "fontWeight",
+    "regular": {
+      "$value": 400
+    },
+    "medium": {
+      "$value": 500
+    },
+    "semibold": {
+      "$value": 600
+    },
+    "bold": {
+      "$value": 700
+    }
+  },
+  "text": {
+    "$type": "dimension",
+    "$description": "UI sizes at the default system text size (macOS points).",
+    "caption": {
+      "$value": "11px"
+    },
+    "footnote": {
+      "$value": "12px"
+    },
+    "body": {
+      "$value": "13px"
+    },
+    "headline": {
+      "$value": "13px"
+    },
+    "title3": {
+      "$value": "15px"
+    },
+    "title2": {
+      "$value": "17px"
+    },
+    "title1": {
+      "$value": "22px"
+    }
+  },
+  "chat": {
+    "$type": "dimension",
+    "size": {
+      "$value": "13px",
+      "$description": "Default chat text size (Actual Size, Cmd 0)."
+    },
+    "sizeMin": {
+      "$value": "11px"
+    },
+    "sizeMax": {
+      "$value": "22px"
+    },
+    "sizeStep": {
+      "$value": "1px"
+    }
+  },
+  "chatRatio": {
+    "$type": "number",
+    "$description": "Relative to the chat text size, so everything scales with Cmd +/-.",
+    "lineHeight": {
+      "$value": 1.45
+    },
+    "paragraphSpacing": {
+      "$value": 0.8,
+      "$description": "em"
+    },
+    "headingSpacing": {
+      "$value": 1.2,
+      "$description": "em above a heading"
+    },
+    "columnWidth": {
+      "$value": 61.5,
+      "$description": "Prose column width in em of the chat text (61.5 em = 800 pt at 13 pt)."
+    },
+    "codeSize": {
+      "$value": 0.92,
+      "$description": "Code relative to the chat text."
+    },
+    "composerWidth": {
+      "$value": 54,
+      "$description": "Composer maximum width in em of the chat text (54 em = 702 pt at 13 pt); narrower than the column."
+    }
+  }
+}

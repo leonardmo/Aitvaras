@@ -1,0 +1,508 @@
+{
+  "$comment": "Platform-neutral choreography: what moves, how and in which order. Values name tokens (spring.*, duration.*, easing.*). Each platform implements the tracks with its own primitives (docs: design/motion/README.md); the catalog plays this file directly.",
+  "activity.toolLand": {
+    "description": "A quick call (or one that needs no view) lands its icon directly at the right end of the tool bar.",
+    "tracks": [
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "scale",
+        "from": 0.5,
+        "to": 1,
+        "spring": "pop"
+      },
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "pop"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.liveOpen": {
+    "description": "A live view enters its fixed stage: the thinking layer steps back, then the view fades in and rises. Nothing resizes.",
+    "tracks": [
+      {
+        "target": "stage.idle",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "live",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "out",
+        "delay": "80ms"
+      },
+      {
+        "target": "live",
+        "property": "offsetY",
+        "from": 14,
+        "to": 0,
+        "spring": "calm"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.liveToToolbar": {
+    "description": "One continuous move: the live view's outline shrinks evenly into its new bubble (never scaled) while its content fades, its color cross-fades into the bubble's and its corners grow until it is the bubble's circle; the bubble's icon fades in under it and the thinking layer returns at once.",
+    "tracks": [
+      {
+        "target": "live",
+        "property": "frame",
+        "to": "toolbar.slot.bubble",
+        "spring": "glide",
+        "note": "the outline itself shrinks and moves: no scale, so no oval. Web: an animated clip over the area spanning both frames; SwiftUI and Compose: the shape's frame"
+      },
+      {
+        "target": "live",
+        "property": "cornerRadius",
+        "to": "full",
+        "spring": "glide",
+        "note": "in real points, from the view's radius to half the bubble's height"
+      },
+      {
+        "target": "live.content",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out",
+        "note": "over the first 30% of glide"
+      },
+      {
+        "target": "live.tint",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "inOut",
+        "delay": "0.1 × glide",
+        "note": "the bubble's color over the view's own color"
+      },
+      {
+        "target": "toolbar.slot.bubble",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "fast",
+        "easing": "out",
+        "delay": "0.45 × glide"
+      },
+      {
+        "target": "live",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out",
+        "delay": "glide"
+      },
+      {
+        "target": "stage.idle",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.narrationLine": {
+    "description": "A new narration sentence replaces the old one; they never overlap as text.",
+    "tracks": [
+      {
+        "target": "narration.old",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "narration.old",
+        "property": "offsetY",
+        "to": -6,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "narration.new",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "narrationFade",
+        "easing": "out",
+        "delay": "120ms"
+      },
+      {
+        "target": "narration.new",
+        "property": "offsetY",
+        "from": 6,
+        "to": 0,
+        "spring": "smooth",
+        "delay": "120ms"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.historyToggle": {
+    "description": "History and the live view swap in the same fixed stage.",
+    "tracks": [
+      {
+        "target": "stage.incoming",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "stage.outgoing",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ],
+    "class": "interface"
+  },
+  "activity.stepAdvance": {
+    "description": "A step finishes and the next one starts.",
+    "tracks": [
+      {
+        "target": "step.done.mark",
+        "property": "fill",
+        "to": "state.finished",
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "step.next",
+        "property": "highlight",
+        "to": "surface.selection",
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "progress.fill",
+        "property": "scaleX",
+        "to": "doneFraction",
+        "spring": "smooth"
+      }
+    ],
+    "class": "agent"
+  },
+  "composer.resize": {
+    "description": "Between the compact composer (one line) and the expanded one. The controls row stays attached to the bottom; only the editor height moves.",
+    "tracks": [
+      {
+        "target": "composer.editor",
+        "property": "height",
+        "to": "auto",
+        "spring": "snappy"
+      },
+      {
+        "target": "composer.grip",
+        "property": "opacity",
+        "to": 1,
+        "duration": "fast",
+        "easing": "standard"
+      }
+    ],
+    "class": "interface"
+  },
+  "working.appear": {
+    "description": "The working pill in the transcript appears when a turn starts and leaves when it ends.",
+    "tracks": [
+      {
+        "target": "working",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "working",
+        "property": "offsetY",
+        "from": 4,
+        "to": 0,
+        "spring": "smooth"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.batchItem": {
+    "description": "In a batch view, each item appears in turn, 120 ms apart.",
+    "tracks": [
+      {
+        "target": "batch.item",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "quick"
+      },
+      {
+        "target": "batch.item",
+        "property": "offsetX",
+        "from": -6,
+        "to": 0,
+        "spring": "quick"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.terminalLine": {
+    "description": "A new terminal line: the block slides up by one line (no reflow), the line fades in.",
+    "tracks": [
+      {
+        "target": "terminal.lines",
+        "property": "offsetY",
+        "from": "lineHeight",
+        "to": 0,
+        "spring": "quick"
+      },
+      {
+        "target": "terminal.newLine",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.finish": {
+    "description": "The run finished: tint, green bar and summary.",
+    "tracks": [
+      {
+        "target": "panel.tint",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "progress.done",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "standard"
+      },
+      {
+        "target": "stage.summary",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "slow",
+        "easing": "out"
+      },
+      {
+        "target": "transcript.summary",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "smooth",
+        "note": "the agent's summary below the panel, rising 6 pt"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.thinkingLine": {
+    "description": "A reasoning summary line appears on the thinking stage.",
+    "tracks": [
+      {
+        "target": "idle.line",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "spring": "smooth"
+      },
+      {
+        "target": "idle.line",
+        "property": "offsetY",
+        "from": 4,
+        "to": 0,
+        "spring": "smooth"
+      }
+    ],
+    "class": "agent"
+  },
+  "activity.compact": {
+    "description": "The panel collapses into the working pill: one shape changes width, height and corner radius together (one diagonal movement) and carries the shadow, which fades with it; the panel's content fades first, the pill fades in.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "shape",
+        "property": "size",
+        "to": "pill",
+        "spring": "snappy",
+        "note": "width and height together, from the same spring: one diagonal movement"
+      },
+      {
+        "target": "shape",
+        "property": "cornerRadius",
+        "to": "full",
+        "spring": "snappy"
+      },
+      {
+        "target": "shape",
+        "property": "shadow",
+        "to": "none",
+        "spring": "snappy"
+      },
+      {
+        "target": "panel.content",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "panel",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.3 × snappy"
+      },
+      {
+        "target": "pill",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.3 × snappy"
+      }
+    ]
+  },
+  "activity.expand": {
+    "description": "The pill opens into the panel: the reverse of activity.compact.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "shape",
+        "property": "size",
+        "from": "pill",
+        "to": "panel",
+        "spring": "snappy",
+        "note": "width and height together: one diagonal movement"
+      },
+      {
+        "target": "shape",
+        "property": "cornerRadius",
+        "from": "full",
+        "to": "radius.lg",
+        "spring": "snappy"
+      },
+      {
+        "target": "shape",
+        "property": "shadow",
+        "from": "none",
+        "to": "shadow.floating",
+        "spring": "snappy"
+      },
+      {
+        "target": "pill",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "panel",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "panel.content",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out",
+        "delay": "0.35 × snappy"
+      }
+    ]
+  },
+  "aitvaras.open": {
+    "description": "Opening the Aitvaras view from the sidebar (and back to a chat): the old view steps back, the new one fades in and rises.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "view.outgoing",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "view.incoming",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "view.incoming",
+        "property": "offsetY",
+        "from": 8,
+        "to": 0,
+        "spring": "snappy"
+      }
+    ]
+  },
+  "aitvaras.queuedDelivered": {
+    "description": "A queued message is delivered: the outlined bubble fills in and the queued note fades.",
+    "class": "agent",
+    "tracks": [
+      {
+        "target": "bubble",
+        "property": "fill",
+        "to": "surface.userBubble",
+        "duration": "standard",
+        "easing": "standard"
+      },
+      {
+        "target": "queued.note",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ]
+  },
+  "aitvaras.popover": {
+    "description": "A header count opens its list (waiting or inbox) under the header; pressing it again or anywhere else closes it.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "popover",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "popover",
+        "property": "offsetY",
+        "from": -4,
+        "to": 0,
+        "spring": "snappy"
+      }
+    ]
+  }
+}

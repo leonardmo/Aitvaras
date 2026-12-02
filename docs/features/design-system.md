@@ -37,10 +37,21 @@ activity panel with step list and inline terminal, approval/plan/question
 card, proposal card, memory card, stopped row, result card, empty states,
 settings page layout, device and service rows.
 
-## Direction to settle in the first design session
+## Direction (settled in #106)
 
-- Palette and background (including how translucency is used on Mac).
-- Corner radii and button styles: one consistent set.
-- Sidebar layout and customizable background gradients. Arc is a reference.
-- Recognizing a chat at a glance, for example a content-matched icon.
-- Readable prose width and spacing (text size stays).
+The rules from the first design session are in `design/PRINCIPLES.md`; the
+motion spec is `design/motion/README.md`; each component has a spec in
+`design/components/`. In short:
+
+- A translucent sidebar over one app-wide backdrop gradient (presets or custom
+  colors); an opaque transcript; glass for floating surfaces and cards.
+- Dusk (blue to violet) is the accent for the primary action, focus, selection
+  and links; Ember (amber to red) is brand only; state colors mean one thing
+  each.
+- Radii 8 and 16 plus capsules; four button kinds.
+- A chat is recognized by a monochrome glyph with a state dot; no emoji.
+- An 800 pt prose column at 13 pt, sized in em so ⌘+ scales it.
+- Two motion speeds: snappy for what the user clicked, calm for the agent's
+  work. Motion is defined once as springs and choreography data.
+- The reference screenshots are generated from the catalog
+  (`design/scripts/references.mjs`) and not checked in yet.

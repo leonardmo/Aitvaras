@@ -1,0 +1,148 @@
+{
+  "radius": {
+    "$type": "dimension",
+    "sm": {
+      "$value": "8px",
+      "$description": "Buttons, fields, sidebar rows, square chips. Inline code uses half of it."
+    },
+    "lg": {
+      "$value": "16px",
+      "$description": "Cards, code blocks, composer, panels, popovers, windows."
+    },
+    "full": {
+      "$value": "999px",
+      "$description": "Capsules: chips, gauges, Send, state dots."
+    }
+  },
+  "space": {
+    "$type": "dimension",
+    "xxs": {
+      "$value": "2px"
+    },
+    "xs": {
+      "$value": "4px"
+    },
+    "s": {
+      "$value": "6px"
+    },
+    "sm": {
+      "$value": "8px"
+    },
+    "md": {
+      "$value": "12px"
+    },
+    "lg": {
+      "$value": "16px"
+    },
+    "xl": {
+      "$value": "20px"
+    },
+    "2xl": {
+      "$value": "24px"
+    },
+    "3xl": {
+      "$value": "32px"
+    },
+    "4xl": {
+      "$value": "40px"
+    }
+  },
+  "icon": {
+    "$type": "dimension",
+    "$description": "Icons sit centered in square frames on whole points and are never scaled with a transform.",
+    "frameSm": {
+      "$value": "16px"
+    },
+    "frameMd": {
+      "$value": "20px"
+    },
+    "frameLg": {
+      "$value": "28px"
+    },
+    "glyph": {
+      "$value": "13px",
+      "$description": "Symbol point size inside a 20 pt frame."
+    },
+    "badge": {
+      "$value": "9px",
+      "$description": "State dot on device and service rows and in the activity step list."
+    },
+    "badgeSm": {
+      "$value": "7px",
+      "$description": "State dot on chat glyphs in the sidebar and the chat header."
+    },
+    "stepMark": {
+      "$value": "12px",
+      "$description": "Every mark in the activity step list (done, running, failed, pending) has this size."
+    }
+  },
+  "control": {
+    "$type": "dimension",
+    "heightSm": {
+      "$value": "22px"
+    },
+    "heightMd": {
+      "$value": "28px"
+    },
+    "heightLg": {
+      "$value": "36px"
+    },
+    "paddingSm": {
+      "$value": "8px"
+    },
+    "paddingMd": {
+      "$value": "12px"
+    },
+    "paddingLg": {
+      "$value": "16px"
+    }
+  },
+  "layout": {
+    "$type": "dimension",
+    "sidebarWidth": {
+      "$value": "260px"
+    },
+    "sidebarWidthMin": {
+      "$value": "220px"
+    },
+    "rowHeight": {
+      "$value": "30px",
+      "$description": "Sidebar chat row."
+    },
+    "windowMinWidth": {
+      "$value": "800px"
+    },
+    "windowMinHeight": {
+      "$value": "500px"
+    },
+    "settingsWidth": {
+      "$value": "680px"
+    }
+  },
+  "composer": {
+    "$type": "dimension",
+    "$description": "Editor height rules; see design/components/composer.md.",
+    "editorMin": {
+      "$value": "38px"
+    },
+    "autoGrowMin": {
+      "$value": "94px",
+      "$description": "Lower bound of the auto-grow limit (small windows)."
+    },
+    "autoGrowMax": {
+      "$value": "320px",
+      "$description": "Upper bound of the auto-grow limit (tall windows)."
+    },
+    "transcriptReserve": {
+      "$value": "168px",
+      "$description": "Transcript height always left visible above a manually enlarged composer."
+    }
+  },
+  "composerRatio": {
+    "$type": "number",
+    "autoGrow": {
+      "$value": 0.3,
+      "$description": "Auto-grow limit as a share of the transcript height, clamped to autoGrowMin...autoGrowMax."
+    }
+  }
+}

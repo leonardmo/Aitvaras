@@ -4,8 +4,24 @@
     {
       "name": "character-preview",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8642", "--directory", "docs/character"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8642",
+        "--directory",
+        "docs/character"
+      ],
       "port": 8642
+    },
+    {
+      "name": "design-catalog",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "design/scripts/catalog-server.mjs",
+        "--port",
+        "4600"
+      ],
+      "port": 4600
     }
   ]
 }

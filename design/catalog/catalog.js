@@ -1,0 +1,904 @@
+// Design catalog: renders every component state in light and dark from the
+// generated tokens, with live token controls that save back to design/tokens
+// through scripts/catalog-server.mjs. Sample content is fictional.
+import { icon, dotGlyph } from './icons.js';
+import { useTokens, animate, animateHeight } from './motion.js';
+import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
+import { cssLinear, settle } from '../scripts/spring.mjs';
+
+const state = {
+  appearance: 'both',
+  tokens: [],
+  byKey: new Map(),
+  edits: new Map(), // key -> { light?, dark? } source values
+  editMode: 'light',
+  writable: false,
+  chatSize: null, // runtime Cmd +/- size in px; not a token edit
+  backdrop: 'dusk',
+  aitvarasDemo: 'clean',
+};
+
+// ---------- helpers ----------
+
+const h = (strings, ...values) => strings.reduce((out, s, i) => out + s + (i < values.length ? (Array.isArray(values[i]) ? values[i].join('') : values[i] ?? '') : ''), '');
+
+function panes(render, { single = false } = {}) {
+  const modes = state.appearance === 'both' ? ['light', 'dark'] : [state.appearance];
+  return h`<div class="duo ${single || modes.length === 1 ? 'single' : ''}">${modes.map((m) => h`<div class="pane" data-theme="${m}"><div class="pane-label">${m}</div>${render(m)}</div>`)}</div>`;
+}
+
+// Chat glyphs carry the small dot (icon.badgeSm); device and service rows the
+// regular one (icon.badge).
+const glyph = (name, badge, size = 'sm') => h`<span class="glyph">${icon(name, { size: 15 })}${badge ? badgeHtml(badge, size) : ''}</span>`;
+function badgeHtml(kind, size = '') {
+  const c = `badge ${size}`;
+  switch (kind) {
+    case 'running': return `<span class="${c} running" aria-label="Running"></span>`;
+    case 'needs': return `<span class="${c} needs" aria-label="Needs you"></span>`;
+    case 'finished': return `<span class="${c} finished" aria-label="Finished, new"></span>`;
+    // Dots that carry a glyph always use the regular size: a glyph needs room.
+    case 'failed': return `<span class="badge failed" aria-label="Failed">${dotGlyph('exclamation')}</span>`;
+    case 'stopped': return `<span class="badge stopped" aria-label="Stopped">${dotGlyph('pause')}</span>`;
+    default: return '';
+  }
+}
+
+const chats = [
+  { title: 'Fix flaky sync test', glyph: 'bug', state: 'running', meta: '' },
+  { title: 'Draft release notes', glyph: 'doc', state: 'needs', meta: '' },
+  { title: 'Plan the week', glyph: 'calendar', state: 'finished', meta: '' },
+  { title: 'Branch cleanup', glyph: 'branch', state: 'seen', meta: '2d' },
+  { title: 'Usage chart for the dashboard', glyph: 'chart', state: 'failed', meta: '' },
+  { title: 'Migrate build script', glyph: 'terminal', state: 'stopped', meta: '' },
+];
+
+const chatRow = (c, { selected = false } = {}) => h`<div class="chat-row ${c.state === 'needs' ? 'needs-row' : ''} ${selected ? 'selected' : ''}" title="${c.title}">${glyph(c.glyph, c.state === 'seen' ? null : c.state)}<span class="title">${c.title}</span>${c.meta ? `<span class="meta">${c.meta}</span>` : ''}</div>`;
+
+// ---------- sections ----------
+
+const sections = [];
+const section = (id, title, lead, body) => sections.push({ id, title, lead, body });
+
+section('palette', 'Palette and gradients', 'Dusk is the accent for the primary action (Send, Approve, the primary button), focus, selection and links; other controls are neutral. Ember is brand and warmth only, never a control. State colors mean one thing each. Hover a swatch for its value.', () => panes((mode) => {
+  const sw = (name, use, css, wide = false) => h`<div class="swatch"><div class="chip ${wide ? 'wide' : ''}" style="background:${css}" title="${css}"></div><div class="name">${name}</div><div class="use">${use}</div></div>`;
+  return h`<div class="stack">
+    <div class="grid-auto">
+      ${sw('Dusk', 'Send, Approve, links, focus, selection', 'linear-gradient(100deg, var(--gradient-dusk))')}
+      ${sw('Primary button', 'Two-stop Dusk, subtle', 'linear-gradient(100deg, var(--color-accent-primary))')}
+      ${sw('Ember', 'Dragon, empty states, warm ends', 'linear-gradient(100deg, var(--gradient-ember))')}
+      ${sw('Running', 'Flows through the dot, looping', 'linear-gradient(90deg in oklab, var(--gradient-running-loop))')}
+      ${sw('Needs you', 'Row background, badge', 'linear-gradient(100deg, var(--gradient-needs-you))')}
+      ${sw('Finished', 'Static dot, slight gradient', 'linear-gradient(135deg, var(--gradient-finished))')}
+      ${sw('Gauge low', 'Usage and context pills', 'linear-gradient(90deg, var(--gradient-gauge-low))')}
+      ${sw('Gauge elevated', '', 'linear-gradient(90deg, var(--gradient-gauge-elevated))')}
+      ${sw('Gauge high', '', 'linear-gradient(90deg, var(--gradient-gauge-high))')}
+    </div>
+    <div class="grid-auto">
+      ${sw('Content', 'Opaque transcript', 'var(--color-surface-content)')}
+      ${sw('Card', 'Cards in the transcript', 'var(--color-surface-card)')}
+      ${sw('User bubble', '', 'var(--color-surface-user-bubble)')}
+      ${sw('Glass', 'Composer, popovers (fallback tint)', 'var(--color-surface-glass)')}
+      ${sw('Text', 'Body, chat names, labels', 'var(--color-text-primary)')}
+      ${sw('Secondary text', 'Metadata only', 'var(--color-text-secondary)')}
+      ${sw('Link', '', 'var(--color-text-link)')}
+      ${sw('Failed', '', 'var(--color-state-failed)')}
+      ${sw('Risk', 'Full access and other risky grants', 'var(--color-risk-fill)')}
+      ${sw('Stopped', '', 'var(--color-state-stopped)')}
+    </div>
+  </div>`;
+}));
+
+section('radii', 'Corner radii', 'Two radii plus capsules. Anything smaller is derived, never a new step: inline code uses half of sm, and nested shapes are concentric (the inner radius is the outer radius minus the padding between them).', () => panes(() => h`
+  <div class="radius-demo">
+    ${[['sm', '8 pt', 'buttons, fields, rows, square chips'], ['lg', '16 pt', 'cards, code blocks, composer, panels, popovers'], ['full', 'capsule', 'chips, gauges, Send, dots']].map(([k, v, u]) => h`
+      <div class="swatch"><div class="shape" style="border-radius:var(--radius-${k})">${k}</div><div class="name">${v}</div><div class="use">${u}</div></div>`)}
+  </div>
+  <div style="margin-top:20px" class="row">
+    <div class="concentric"><div class="inner"><button class="btn primary">Concentric</button></div></div>
+    <span class="label">lg panel → padding → inner → button: each radius shrinks by the padding</span>
+    <span class="label">Inline: <code style="font-family:var(--font-mono);background:var(--color-surface-code);padding:.1em .35em;border-radius:calc(var(--radius-sm) / 2)">sync.until(.merged)</code> uses sm ÷ 2</span>
+  </div>`));
+
+section('buttons', 'Buttons', 'Exactly four kinds. One primary per surface. Icon-only buttons are plain or secondary and always have a tooltip.', () => panes(() => {
+  const states = [['', 'Normal'], ['is-hover', 'Hover'], ['is-pressed', 'Pressed'], ['is-focus', 'Focus'], ['is-disabled', 'Disabled']];
+  const kinds = [['primary', 'Approve'], ['secondary', 'Revise'], ['plain', 'Details'], ['destructive', 'Delete']];
+  return h`<div class="btn-table">
+      <span></span>${states.map(([, l]) => `<span class="label">${l}</span>`)}
+      ${kinds.map(([k, label]) => h`<span class="label">${k}</span>${states.map(([s]) => `<button class="btn ${k} ${s}" ${s === 'is-disabled' ? 'disabled' : ''}>${label}</button>`)}`)}
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button class="btn primary sm">Small</button><button class="btn primary">Regular</button><button class="btn primary lg">Large</button>
+      <button class="btn secondary sm">Small</button><button class="btn secondary">Regular</button><button class="btn secondary lg">Large</button>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn primary send" title="Send">${icon('arrowUp', { size: 16, stroke: 2.25 })}</button>
+      <button class="btn secondary send" title="Stop">${icon('stop', { size: 14 })}</button>
+      <button class="btn plain icon-only" title="Attach files">${icon('paperclip')}</button>
+      <button class="btn secondary icon-only" title="New chat">${icon('compose')}</button>
+      <button class="btn destructive confirm">Delete chat</button>
+      <span class="label">Send, Stop, icon-only, destructive confirmation</span>
+    </div>`;
+}));
+
+section('states', 'Chat states', 'Motion only while something happens, and every animation loops without a seam. Running: colors flow through the dot in a seamless loop. Needs you: three strong flashes when it starts, then a slow drift and breathing until you open it. Titles stay full contrast in every state. Chat dots are the small size; device rows keep the regular size.', () => h`
+  <div class="row" style="margin-bottom:10px"><button class="btn secondary sm" id="replay">Replay needs-you entry</button><span class="label">Use the top bar to simulate Reduce Motion and the opt-in setting.</span></div>
+  ${panes(() => h`<div class="window" style="height:auto;grid-template-columns:1fr;box-shadow:none"><div class="backdrop"></div><div class="sidebar-area" style="width:auto"><div class="sidebar" style="padding:8px">
+    ${chats.map((c) => h`<div class="row" style="gap:10px;flex-wrap:nowrap"><div style="flex:1;min-width:0">${chatRow(c)}</div><span class="label" style="width:84px">${{ running: 'Running', needs: 'Needs you', finished: 'Finished, new', seen: 'Seen', failed: 'Failed', stopped: 'Stopped' }[c.state]}</span></div>`)}
+    ${chatRow({ ...chats[3], title: 'Selected row' }, { selected: true })}
+    <div class="row" style="gap:10px;flex-wrap:nowrap;margin-top:6px"><div style="flex:1;min-width:0"><div class="chat-row needs-row entry-loop">${glyph('doc', 'needs')}<span class="title">Entry flashes, on repeat</span></div></div><span class="label" style="width:84px">First seconds</span></div>
+  </div></div></div>`)}`);
+
+// The working pill: the running gradient flows behind it, and the timer
+// counts the time the agent has been working on this turn (it pauses while
+// the turn waits for you).
+const workingPill = (doing, seconds) => `<div class="working" data-start="${seconds}"><span class="spin-dot"></span><span class="w-label">Working</span><span class="w-doing">${doing}</span><span class="w-timer">0:${String(seconds).padStart(2, '0')}</span></div>`;
+
+const transcriptBody = ({ working = true } = {}) => h`
+  <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
+  <p>The test waits for a fixed 200 ms before checking the merged log. On the CI runners the merge sometimes takes longer, so the assertion runs too early.</p>
+  <h3>What I changed</h3>
+  <ul><li>The test now waits for the <code>merged</code> event instead of sleeping.</li><li>A 5 s timeout fails the test with a clear message if the event never comes.</li></ul>
+  <pre>await sync.until(.merged, timeout: .seconds(5))
+#expect(log.entries.count == 3)</pre>
+  <table><tr><th>Run</th><th>Before</th><th>After</th></tr><tr><td>Local</td><td>passed</td><td>passed</td></tr><tr><td>CI, 20 runs</td><td>3 failed</td><td>all passed</td></tr></table>
+  <p>Nothing is committed yet. See the <a href="#">test file</a> for the full change.</p>
+  ${working ? workingPill('Running the sync test 20 times', 38) : ''}`;
+
+const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
+const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span>${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
+const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
+const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
+
+const composer = ({ text = '', focused = false, running = false, narrow = false, access = 'full', five = 64, week = 13, placeholder = 'Message' } = {}) => h`
+  <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px"' : ''}>
+    <div class="grip"></div>
+    <div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
+    <div class="controls-row">
+      <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}Full access</span>`
+        : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}Ask first</span>`}
+      <span class="grow"></span>
+      ${contextPill(35)}${usage(five, week)}${usageMini(five, week, 35)}
+      ${running ? `<button class="btn secondary send" title="Stop">${icon('stop', { size: 15 })}</button>` : `<button class="btn primary send" title="Send" ${text ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>`}
+    </div>
+  </div>`;
+
+const sidebar = ({ aitvaras = false } = {}) => h`
+  <div class="sidebar">
+    <div class="traffic"><span></span><span></span><span></span></div>
+    <button class="aitvaras-row ${aitvaras ? 'selected' : ''}" title="Aitvaras: one chat above all projects">${dragon('headCut', 16, { fill: 'ember' })}<span class="name">Aitvaras</span><span class="wait-count" title="2 waiting for you">2</span></button>
+    <button class="btn plain new-chat">${icon('compose')}New chat</button>
+    <div class="scroll">
+      <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Website</span></div>
+      ${chatRow(chats[0], { selected: !aitvaras })}${chatRow(chats[1])}${chatRow(chats[3])}
+      <div class="show-more">Show more</div>
+      <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Garden planner</span></div>
+      ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}
+      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Recipes app</span><span class="agg glyph" style="width:16px;height:16px">${badgeHtml('needs', 'sm').replace('class="badge', 'style="position:static;border:0" class="badge')}</span></div>
+      <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Travel 2027</span></div>
+    </div>
+    <div class="bottom-row">
+      <button class="btn plain" title="Memory">${icon('memory')}</button>
+      <button class="btn plain" title="Activity">${icon('activity')}</button>
+      <span class="grow"></span>
+      <button class="btn plain appearance-toggle" title="Switch appearance (⇧⌘L)"><span class="show-light">${icon('moon')}</span><span class="show-dark">${icon('sun')}</span></button>
+      <button class="btn plain" title="New project">${icon('folderPlus')}</button>
+      <button class="btn plain" title="Settings (⌘,)">${icon('settings')}</button></div>
+  </div>`;
+
+const appWindow = () => h`
+  <div class="window" style="--backdrop: var(--backdrop-${state.backdrop})">
+    <div class="backdrop"></div>
+    <div class="sidebar-area">${sidebar()}</div>
+    <div class="content">
+      <div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
+      <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div>
+    </div>
+  </div>`;
+
+section('shell', 'App shell and sidebar', 'Translucent sidebar over one app-wide backdrop gradient (picked in Settings > Appearance). The sun/moon button in the bottom row switches light and dark in one click (also ⇧⌘L); try it here. Projects are folders; several can be open; a collapsed folder shows the loudest state inside it. The other sections (Memory, Activity, Settings) sit in a plain icon row at the bottom of the sidebar.', () => h`
+  <div class="row" style="margin-bottom:10px"><span class="label">Backdrop</span><div class="presets" id="backdrops">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${state.backdrop === b ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`)}</div></div>
+  ${panes(() => appWindow(), { single: true })}`);
+
+section('transcript', 'Message and prose column', 'One centered column for prose, tables and code: 800 pt at 13 pt text, sized in em so it grows with ⌘+. The composer stays narrower (about 700 pt). Press ⌘+ / ⌘− / ⌘0 on this page to try the chat text size.', () => h`
+  <div class="row" style="margin-bottom:10px">
+    <span class="label" id="col-now"></span>
+    <span class="label" id="size-now"></span>
+  </div>
+  ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
+
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
+  <div class="stack">
+    <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
+    <div class="row" style="gap:8px">
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus</span>
+      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Codex · GPT</span>
+      <span class="chip"><span class="agent-mark">${icon('chip', { stroke: 2.25 })}</span>Local · Qwen 3</span>
+      <span class="chip"><span class="agent-mark">${icon('server', { stroke: 2.25 })}</span>Server · Llama</span>
+      <span class="chip"><span class="agent-mark user-color" style="--mark:#2E8B8B">${icon('cloud', { stroke: 2.25 })}</span>Claude · user color</span>
+      <span class="chip"><span class="agent-mark user-image"></span>User's own image</span>
+    </div>
+    <div class="row"><button class="btn secondary sm" id="composer-grow">Expand</button><span class="label">Compact ↔ expanded: only the editor height moves (spring.smooth); the controls stay attached to the bottom.</span></div>
+    <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
+    <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
+    <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
+    ${[{}, { text: 'Summarize the open review comments', focused: true, access: 'ask', five: 22, week: 58 }, { running: true, text: '', five: 91, week: 40 }, { narrow: true, text: 'Short window' }].map((o) => h`
+      <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
+  </div>`));
+
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you gets a lighter amber than its chat row and only the slow drift and breathing, no entry flashes; its text is in the contrast check. Once decided it becomes a quiet resolved line.', () => panes(() => h`
+  <div class="stack">
+    <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <div class="detail">npm run build &amp;&amp; npm test</div>
+      <div class="actions"><button class="btn plain">Always for this project</button><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>
+    <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Approved: npm run build &amp;&amp; npm test</div></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <ul class="steps" style="padding:0 0 8px"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>
+      <div class="actions"><button class="btn secondary">Revise</button><button class="btn primary">Start</button></div></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <p>Which timeout should the test use?</p>
+      <div class="option picked">${icon('check', { size: 14 })}<div><b>5 seconds</b><div class="label">Fails fast on CI</div></div></div>
+      <div class="option"><span style="width:14px"></span><div><b>30 seconds</b><div class="label">Tolerates slow runners</div></div></div>
+      <div class="actions"><button class="btn primary">Answer</button></div></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
+      <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Apply</button></div></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('server', { size: 15 })}Proposal: add an MCP server<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+      <div class="diff"><span class="label">Name</span><span></span><span>Calendar</span><span class="label">Command</span><span></span><span style="font-family:var(--font-mono)">calendar-mcp --read-only</span></div>
+      <div class="icon-pick"><span class="label">Icon in the tool bar</span>${['calendar', 'clock', 'mail', 'globe', 'server', 'doc'].map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="${n}">${icon(n, { size: 15 })}</button>`).join('')}<span class="label">proposed by the agent; pick another</span></div>
+      <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Add server</button></div></div>
+    <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
+      <p>Prefers short answers with the result first.</p>
+      <div class="row" style="gap:8px"><span class="label">From the chat “Plan the week”, 2 days ago</span><span class="grow" style="flex:1"></span><button class="btn plain sm">Forget</button><button class="btn secondary sm">Edit</button></div></div>
+    <div class="card"><div class="card-head">${icon('check', { size: 15 })}Result<span class="kind">2 files changed</span></div>
+      <p>The sync test waits for the merged event. All 20 CI runs passed.</p>
+      <div class="row" style="gap:6px"><span class="chip" style="height:22px">sync_test.rs</span><span class="chip" style="height:22px">ci.yml</span></div></div>
+    <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
+  </div>`));
+
+section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The collapse button in the header turns the panel into the working pill, which keeps showing the current sentence and the time; click the pill to open the panel again. The panel opens by default whenever a run has one. It sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
+  ${panes(() => h`<div class="act-frame">
+    <div class="transcript"><div class="scroller"><div class="column">
+      <div class="user-msg"><div>Can you find out why the sync test fails on CI only?</div></div>
+      ${panelHtml()}
+      <div class="after-panel"></div>
+    </div></div>${composer({ running: true, text: '' })}</div>
+  </div>`)}
+  <div class="label" style="margin-top:10px">A task too small for a panel (one action) shows only the pill, without the expand icon:</div>
+  ${panes(() => h`<div class="column" style="margin:0">${workingPill('Renaming the chat to “Sync test fix”', 3)}</div>`)}
+  <div class="label" style="margin-top:10px">A step that failed:</div>
+  ${panes(() => h`<div class="activity">
+    <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
+  </div>`)}`);
+
+// ---------- Aitvaras (the dispatcher): one chat above all projects ----------
+// Feature: docs/features/dispatcher.md ("A clean chat, cards on request",
+// "Inputs from the app"). Spec: design/components/aitvaras-chat.md.
+// Nothing is pushed into the transcript: two counts in the header open the
+// waiting list and the inbox on demand, and cards appear only in answers.
+
+const waitItem = (project, chat, what, glyphName) => `<div class="wait-item">${glyph(glyphName, 'needs')}<div class="wait-text"><span class="where">${project} › ${chat}</span><span class="what">${what}</span></div><button class="btn secondary sm">Deny</button><button class="btn primary sm">Approve</button></div>`;
+const inboxItem = (ic, kind, text, when, tone = '') => `<div class="inbox-item ${tone}"><span class="em-icon">${icon(ic, { size: 12 })}</span><div class="wait-text"><span class="what"><b>${kind}</b> ${text}</span><span class="where">${when}</span></div></div>`;
+
+const headerCounts = () => `<span class="ai-counts">
+  <button class="count-chip waiting" data-pop="waiting" aria-expanded="false" title="Waiting for you"><span class="needs-dot"></span>2 waiting</button>
+  <button class="count-chip inbox" data-pop="inbox" aria-expanded="false" title="Inbox">${icon('inbox', { size: 12 })}1 new</button>
+</span>`;
+const popovers = () => `
+  <div class="ai-popover glass" data-pop="waiting" hidden><div class="pop-head">Waiting for you</div>
+    ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
+    ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Garden”', 'calendar')}</div>
+  <div class="ai-popover glass" data-pop="inbox" hidden><div class="pop-head">Inbox<span class="pop-sub">read when you ask or open it</span></div>
+    ${inboxItem('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items', 'today, 11:30')}
+    ${inboxItem('exclamation', 'Automation failed', 'Nightly backup · exit code 1', 'today, 02:14', 'failed')}</div>`;
+
+const field = (label, value) => `<div class="dl-field"><span class="label">${label}</span>${value}</div>`;
+const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => h`
+  <div class="card needs needs-row delegation">
+    <div class="card-head">${icon('send', { size: 15 })}Delegate to ${project}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="dl-grid">
+      ${field('Project', `<span class="chip">${icon('folder', { size: 13, cls: 'dim' })}${project}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Chat', `<div class="seg dl-seg"><button aria-pressed="${mode === 'new'}">New chat</button><button aria-pressed="${mode === 'continue'}">${mode === 'continue' ? `Continue in “${chatName}”` : 'Continue in…'}</button></div>`)}
+      ${field('Agent', `<span class="chip"><span class="agent-mark">${icon(agentGlyph, { stroke: 2.25 })}</span>${agent}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Device', `<span class="chip">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Permissions', `<span class="chip ${risky ? 'risk' : ''} static">${icon(risky ? 'shieldAlert' : 'shield', { size: 13, cls: risky ? '' : 'dim' })}${policy}</span><span class="label">the project’s policy; changing it is a separate proposal</span>`)}
+    </div>
+    <div class="label" style="margin:10px 0 4px">Brief, the first message in the chat (editable)</div>
+    <div class="brief" contenteditable="true" spellcheck="false">${brief}</div>
+    <div class="actions"><button class="btn plain">Dismiss</button><button class="btn primary">Start</button></div>
+  </div>`;
+// An approval from another chat, shown inside an answer: the same card as in
+// its own chat, with where it comes from.
+const approvalInAnswer = (where, title, detail) => `<div class="card needs needs-row">
+  <div class="card-head">${icon('shield', { size: 15 })}${title}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+  <div class="label" style="margin:-2px 0 8px">${where}</div>
+  <div class="detail">${detail}</div>
+  <div class="actions"><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>`;
+
+const queuedMsg = (text, device) => `<div class="user-msg queued"><div>${text}</div><span class="queued-note">${icon('clock', { size: 12 })}Queued, delivers when ${device} is online</span></div>`;
+const sharedMsg = () => `<div class="user-msg shared"><div><span class="shared-from">${icon('shareOut', { size: 12 })}Shared from Safari</span><span class="shared-card"><b>Spring planting calendar for small gardens</b><span>example.org</span></span>Add this to the garden project’s reading list.</div></div>`;
+
+const aitvarasTranscript = (demo) => demo === 'clean' ? h`
+    <div class="user-msg"><div>I want to start learning Spanish before the trip. What would a realistic plan for 8 weeks look like?</div></div>
+    <p>Three short sessions a week works better than one long one. A plan that fits evenings:</p>
+    <ul><li>Weeks 1 to 3: pronunciation and the 300 most common words, 20 minutes a day.</li><li>Weeks 4 to 6: travel situations (directions, food, tickets) as short dialogues.</li><li>Weeks 7 and 8: speaking practice, one conversation a week.</li></ul>
+    <p>Should I set this up as a project, so an agent can keep the plan and the vocabulary lists?</p>`
+  : h`
+    <div class="user-msg"><div>What needs me right now?</div></div>
+    <p>Two approvals are waiting, both small:</p>
+    ${approvalInAnswer('Website › Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test')}
+    ${approvalInAnswer('Garden planner › Plan the week', 'Add 3 calendar events', 'Calendar “Garden”: Mon, Wed, Fri 18:00, “Sow tomatoes”')}
+    <div class="user-msg"><div>And what came out of the planning meeting?</div></div>
+    <p>Three action items. Two belong to the garden project, so I’d hand them over there:</p>
+    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 2 garden action items from the weekly planning meeting (summary attached) into tasks, each with an owner and a due date if the summary names one.' })}
+    ${sharedMsg()}
+    <p>Added to the reading list of Garden planner.</p>
+    ${queuedMsg('Remind me what’s left on the garden plan tonight.', 'Home server')}`;
+
+const aitvarasView = () => h`
+  <div class="header ai-header">${dragon('headCut', 16, { fill: 'ember' })}Aitvaras <span class="sub">All projects</span><span class="grow"></span>${headerCounts()}</div>
+  ${popovers()}
+  <div class="transcript"><div class="scroller"><div class="column">${aitvarasTranscript(state.aitvarasDemo)}</div></div>${composer({ text: '', placeholder: 'Ask Aitvaras' })}</div>`;
+
+const dispatcherWindow = () => h`
+  <div class="window aitvaras-demo" data-view="aitvaras" style="--backdrop: var(--backdrop-${state.backdrop})">
+    <div class="backdrop"></div>
+    <div class="sidebar-area">${sidebar({ aitvaras: true })}</div>
+    <div class="content views">
+      <div class="view view-aitvaras">${aitvarasView()}</div>
+      <div class="view view-chat" hidden><div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
+        <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div></div>
+    </div>
+  </div>`;
+
+section('aitvaras', 'Aitvaras chat (one chat above all projects)', 'A clean chat: nothing is pushed into it. Two small counts in the header, “2 waiting” (also on the sidebar button) and the inbox, open their lists on press. Cards (approvals, proposals, delegations) appear only inside an answer, for example when you ask what needs you. App events (a finished meeting, a failed automation) wait in the inbox until you ask or open it; something you share counts as your own message. Press the Aitvaras button or a chat row to switch views (interface motion). On Android this view is the start screen.', () => h`
+  <div class="row" style="margin-bottom:10px"><div class="seg" id="ai-demo">${[['clean', 'A new topic'], ['answer', 'Asked what needs me']].map(([v, l]) => `<button data-ai="${v}" aria-pressed="${state.aitvarasDemo === v}">${l}</button>`).join('')}</div><span class="label">Press “2 waiting” or “1 new” in the header for the lists.</span></div>
+  ${panes(() => dispatcherWindow(), { single: true })}
+  <div class="label" style="margin:14px 0 6px">Quick input from the overlay shortcut: a floating glass field that sends to Aitvaras.</div>
+  ${panes(() => h`<div class="overlay-stage"><div class="quick-input glass">${dragon('headCut', 18, { fill: 'ember' })}<span class="qi-text">Remind me what’s left on the garden plan</span><span class="qi-hint">Return to send · Esc to close</span></div></div>`)}`);
+
+section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
+  <div class="row" style="align-items:stretch">
+    <div class="empty" style="flex:1"><div class="dragon-mark"></div><h3>No chats in this project yet</h3><p>Start one and it shows up in the sidebar.</p><button class="btn primary">New chat</button></div>
+    <div class="empty" style="flex:1"><div class="dragon-mark" style="filter:grayscale(1);opacity:.5"></div><h3>Nothing remembered yet</h3><p>Facts appear here as you chat. You can edit or forget each one.</p></div>
+  </div>`));
+
+const dragon = (variant, px, { mirror = false, fill = '' } = {}) => `<span class="dmask ${fill}" style="--src:url(assets/dragon/${variant}${mirror ? '-mirrored' : ''}.svg);width:${px}px;height:${px}px" title="${variant}${mirror ? ', mirrored' : ''} at ${px} pt"></span>`;
+
+// Retina sizes in pt: the master from 40 pt up, the head cut below.
+const pickVariant = (px) => (px >= 40 ? 'mark' : 'headCut');
+
+section('brand', 'Dragon mark', 'Chosen: the master from 40 pt up, and below that the head cut, the master cut to a circle around the head. It is cut from the master, not redrawn; a crisp 16 pt version may still get hand work on the vector. The pixel check shows how each one really rasterizes.', () => panes(() => {
+  const sizes = [64, 32, 24, 20, 16];
+  const row = (label, variant, opts = {}) => h`<span class="label">${label}</span>${sizes.map((px) => `<div class="cell">${dragon(variant === 'auto' ? pickVariant(px) : variant, px, opts)}</div>`)}`;
+  return h`<div class="stack">
+    <div class="ladder" style="grid-template-columns:140px repeat(5, 72px)"><span></span>${sizes.map((px) => `<span class="label" style="text-align:center">${px} pt</span>`)}
+      ${row('Master', 'mark')}
+      ${row('Head cut', 'headCut')}
+      ${row('By size (proposal)', 'auto')}
+      ${row('By size, ember', 'auto', { fill: 'ember' })}
+      ${row('By size, mirrored', 'auto', { mirror: true })}
+    </div>
+    <div class="row" style="gap:18px;margin-top:6px">
+      <div class="row" style="gap:8px">${dragon('headCut', 16)}<span>Menu bar idle (template)</span></div>
+      <div class="row" style="gap:8px">${dragon('headCut', 16, { fill: 'running' })}<span>Menu bar running</span></div>
+      <div class="row" style="gap:8px">${dragon('headCut', 24, { fill: 'ember' })}<span class="title" style="font-weight:600">Aitvaras</span><span class="label">sidebar or About header</span></div>
+    </div>
+    <div class="label" style="margin-top:6px">Pixel check: each one rasterized at its real pixel size and enlarged without smoothing (16 pt on Retina is 32 px).</div>
+    <div class="pxcheck row" style="align-items:flex-end"></div>
+  </div>`;
+}));
+
+section('appicon', 'App icon', 'Chosen: the head zoomed 1.3×, ember gradient on night, facing right, on the macOS icon grid (824 of 1024, continuous corners). The face keeps a margin; the mane runs off the tile.', () => panes(() => {
+  const tile = (px) => {
+    const sq = Math.round(px * 0.805);
+    const shift = Math.round(sq * 0.1);
+    return `<div class="appicon" style="width:${px}px;height:${px}px"><div class="sq" style="width:${sq}px;height:${sq}px;background:var(--palette-brand-night);overflow:hidden;place-items:center start"><span style="display:block;margin-left:-${shift}px">${dragon('head', sq, { fill: 'ember' })}</span></div></div>`;
+  };
+  return h`<div class="appicons"><div class="appicon-set"><div class="sizes">${tile(256)}${tile(128)}${tile(64)}${tile(32)}${tile(16)}</div><span class="label">256, 128, 64, 32 and 16 pt</span></div></div>`;
+}));
+
+section('settings', 'Settings page layout', 'Settings is its own window (⌘,) with the same translucent sidebar over the same backdrop as the main window. Every setting has one home and menus stay flat. Device and service rows use the regular dot size.', () => panes(() => h`
+  <div class="settings" style="--backdrop: var(--backdrop-${state.backdrop})">
+    <nav><div class="traffic"><span></span><span></span><span></span></div>${[['settings', 'General'], ['sidebar', 'Appearance'], ['laptop', 'Devices'], ['memory', 'Memory'], ['sparkle', 'Agents']].map(([i, l], n) => `<div class="item ${n === 1 ? 'active' : ''}">${icon(i, { size: 15 })}${l}</div>`)}</nav>
+    <div class="page-body">
+      <h3>Appearance</h3>
+      <div class="group-title">Sidebar backdrop</div>
+      <div class="group"><div class="setting"><div class="text">Gradient<div class="hint">Shows through the translucent sidebar.</div></div><div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b, i) => `<span class="p ${i === 0 ? 'on' : ''}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></span>`)}</div></div>
+        <div class="setting"><div class="text">Custom colors</div><button class="btn secondary sm">Choose…</button></div></div>
+      <div class="group-title">Appearance</div>
+      <div class="group"><div class="setting"><div class="text">Light or dark<div class="hint">Switch any time with the sun/moon button in the sidebar or ⇧⌘L (View &gt; Switch Appearance). Match system goes back to automatic.</div></div><div class="seg"><button aria-pressed="false">Match system</button><button aria-pressed="true">Light</button><button aria-pressed="false">Dark</button></div></div></div>
+      <div class="group-title">Motion and text</div>
+      <div class="group"><div class="setting"><div class="text">Play animations even with Reduce Motion<div class="hint">Running and needs-you animations stay on.</div></div><span class="switch on"></span></div>
+        <div class="setting"><div class="text">Chat text size<div class="hint">View &gt; Make Text Bigger / Smaller (⌘+ / ⌘−)</div></div><span class="label">13 pt</span></div></div>
+      <div class="group-title">Services</div>
+      <div class="group">
+        <div class="setting device-row"><span class="svc-icon">${icon('calendar', { size: 15 })}</span><div class="text">Calendar<div class="hint">MCP server · read only</div></div><button class="btn plain sm">Change icon</button></div>
+        <div class="setting device-row"><span class="svc-icon">${icon('globe', { size: 15 })}</span><div class="text">Web search<div class="hint">Built in</div></div><button class="btn plain sm">Change icon</button></div>
+      </div>
+      <div class="group-title">Devices</div>
+      <div class="group">
+        <div class="setting device-row"><span class="glyph">${icon('laptop', { size: 15 })}${badgeHtml('finished')}</span><div class="text">This Mac<div class="hint">Connected</div></div></div>
+        <div class="setting device-row"><span class="glyph">${icon('server', { size: 15 })}${badgeHtml('running')}</span><div class="text">Home server<div class="hint">Running 2 chats</div></div></div>
+        <div class="setting device-row"><span class="glyph">${icon('phone', { size: 15 })}${badgeHtml('stopped')}</span><div class="text">Phone<div class="hint">Offline since yesterday</div></div><button class="btn plain sm">Remove</button></div>
+      </div>
+    </div>
+  </div>`));
+
+// ---------- token resolution (live edits) ----------
+
+const refRe = /^\{([\w.]+)\}$/;
+function sourceOf(t, mode) {
+  const e = state.edits.get(t.key);
+  if (e && e[t.modal ? mode : 'light'] !== undefined) return e[t.modal ? mode : 'light'];
+  return mode === 'dark' ? t.sourceDark : t.sourceLight;
+}
+function resolve(value, mode, depth = 0) {
+  if (depth > 10) return value;
+  if (typeof value === 'string') {
+    const m = value.match(refRe);
+    if (!m) return value;
+    const t = state.byKey.get(m[1]);
+    return t ? resolve(sourceOf(t, mode), mode, depth + 1) : value;
+  }
+  if (Array.isArray(value)) return value.map((v) => resolve(v, mode, depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolve(v, mode, depth + 1)]));
+  return value;
+}
+function cssValue(t, v) {
+  switch (t.type) {
+    case 'gradient': return v.map((s) => `${s.color} ${Math.round(s.position * 1000) / 10}%`).join(', ');
+    case 'fontFamily': return v.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(', ');
+    case 'cubicBezier': return `cubic-bezier(${v.join(', ')})`;
+    case 'shadow': return `${v.offsetX} ${v.offsetY} ${v.blur} ${v.spread} ${v.color}`;
+    case 'spring': return cssLinear(v);
+    default: return String(v);
+  }
+}
+function applyLive() {
+  const decl = (mode, onlyModal) => state.tokens.filter((t) => !onlyModal || t.modal).map((t) => `--${t.name}: ${cssValue(t, resolve(sourceOf(t, mode), mode))};${t.type === 'spring' ? `--${t.name}-duration: ${Math.round(settle(resolve(sourceOf(t, mode), mode)) * 1000)}ms;` : ''}`).join('');
+  const chat = state.chatSize ? `.column, .composer { --chat-size: ${state.chatSize}px; }` : '';
+  document.getElementById('live-tokens').textContent = state.edits.size
+    ? `:root, [data-theme="light"] {${decl('light', false)}} [data-theme="dark"] {${decl('dark', true)}} ${chat}` : chat;
+  updateReadouts();
+  scheduleCheck();
+}
+
+// ---------- controls ----------
+
+const toHex = (c) => {
+  const s = String(c);
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  const m = s.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/);
+  return m ? `#${[m[1], m[2], m[3]].map((n) => Math.round(+n).toString(16).padStart(2, '0')).join('')}` : '#000000';
+};
+const groupOf = (t) => (t.key.startsWith('color.') ? `color.${t.path[1]}` : t.path[0]);
+
+function renderControls() {
+  const el = document.getElementById('controls');
+  const groups = new Map();
+  for (const t of state.tokens) {
+    if (t.type === 'fontFamily' || t.type === 'fontWeight' || t.type === 'cubicBezier' || t.type === 'shadow' || t.type === 'spring') continue;
+    if (!groups.has(groupOf(t))) groups.set(groupOf(t), []);
+    groups.get(groupOf(t)).push(t);
+  }
+  const mode = state.editMode;
+  const field = (t) => {
+    const src = sourceOf(t, mode);
+    const val = resolve(src, mode);
+    const id = `tok-${t.name}`;
+    let input;
+    if (t.type === 'color') {
+      input = /^#[0-9a-f]{6}$/i.test(val) ? `<input type="color" id="${id}" data-key="${t.key}" value="${val}">`
+        : `<input type="text" id="${id}" data-key="${t.key}" value="${val}">`;
+    } else if (t.type === 'gradient') {
+      input = `<span class="stops">${val.map((s, i) => `<input type="color" data-key="${t.key}" data-stop="${i}" value="${toHex(s.color)}" title="stop ${i + 1}">`).join('')}</span>`;
+    } else if (t.type === 'dimension' || t.type === 'duration' || t.type === 'number') {
+      input = `<input type="number" id="${id}" data-key="${t.key}" step="${t.type === 'number' ? 0.01 : 1}" value="${parseFloat(val)}">`;
+    }
+    return `<div class="tok ${state.edits.has(t.key) ? 'edited' : ''}"><label class="k" for="${id}">${t.key}${t.modal ? '' : ''}</label>${input ?? ''}${t.description ? `<div class="d">${t.description}</div>` : ''}</div>`;
+  };
+  el.innerHTML = h`
+    <h2>Token controls</h2>
+    <div class="status" id="save-status">${state.writable ? 'Edits apply live. Save writes design/tokens and regenerates the code.' : 'Read-only: run <code>make catalog</code> to save edits.'}</div>
+    <div class="row" style="margin-bottom:8px">
+      <div class="seg" id="edit-mode"><button data-v="light" aria-pressed="${mode === 'light'}">Edit light</button><button data-v="dark" aria-pressed="${mode === 'dark'}">Edit dark</button></div>
+      <button class="btn primary sm" id="save" ${state.writable && state.edits.size ? '' : 'disabled'}>Save ${state.edits.size || ''}</button>
+      <button class="btn plain sm" id="reset" ${state.edits.size ? '' : 'disabled'}>Reset</button>
+    </div>
+    ${[...groups].map(([g, list]) => `<details ${['color.state', 'radius', 'chatRatio'].includes(g) ? 'open' : ''}><summary>${g}</summary>${list.map(field).join('')}</details>`)}`;
+}
+
+function onControlInput(e) {
+  const input = e.target;
+  const t = state.byKey.get(input.dataset.key);
+  if (!t) return;
+  const slot = t.modal ? state.editMode : 'light';
+  const edit = state.edits.get(t.key) ?? {};
+  let value;
+  if (t.type === 'gradient') {
+    value = structuredClone(resolve(sourceOf(t, slot), slot));
+    value[+input.dataset.stop].color = input.value.toUpperCase();
+  } else if (t.type === 'color') value = input.type === 'color' ? input.value.toUpperCase() : input.value;
+  else if (t.type === 'dimension') value = `${input.value}px`;
+  else if (t.type === 'duration') value = `${input.value}ms`;
+  else value = Number(input.value);
+  edit[slot] = value;
+  state.edits.set(t.key, edit);
+  input.closest('.tok')?.classList.add('edited');
+  const save = document.getElementById('save');
+  if (save) { save.disabled = !state.writable; save.textContent = `Save ${state.edits.size}`; }
+  document.getElementById('reset').disabled = false;
+  applyLive();
+}
+
+async function save() {
+  const edits = [...state.edits].flatMap(([key, e]) => Object.entries(e).map(([mode, value]) => ({ key, mode, value })));
+  const status = document.getElementById('save-status');
+  status.textContent = 'Saving…';
+  const res = await fetch('/api/tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ edits }) });
+  const body = await res.json();
+  if (!res.ok) { status.textContent = `Not saved: ${body.error}`; return; }
+  await loadTokens();
+  state.edits.clear();
+  document.querySelector('link[href*="tokens.css"]').href = `../generated/css/tokens.css?${Date.now()}`;
+  applyLive();
+  renderControls();
+  document.getElementById('save-status').textContent = `Saved to ${body.saved.join(', ')} and regenerated.`;
+}
+
+// ---------- page ----------
+
+function updateReadouts() {
+  const size = state.chatSize ?? parseFloat(resolve(sourceOf(state.byKey.get('chat.size'), 'light'), 'light'));
+  const em = Number(resolve(sourceOf(state.byKey.get('chatRatio.columnWidth'), 'light'), 'light'));
+  const col = document.getElementById('col-now');
+  if (col) col.textContent = `Now: ${em} em = ${Math.round(em * 13)} pt at 13 pt`;
+  const sz = document.getElementById('size-now');
+  if (sz) sz.textContent = `· chat text ${size} pt`;
+}
+
+const loadImage = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = src; });
+async function renderPixelChecks() {
+  for (const box of document.querySelectorAll('.pxcheck')) {
+    const color = getComputedStyle(box).color;
+    for (const [v, px] of [['mark', 32], ['headCut', 32], ['mark', 16], ['headCut', 16]]) {
+      const svg = await (await fetch(`assets/dragon/${v}.svg`)).text();
+      const img = await loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll('currentColor', color))}`);
+      const c = document.createElement('canvas'); c.width = px; c.height = px; c.getContext('2d').drawImage(img, 0, 0, px, px);
+      const k = Math.round(96 / px); const big = document.createElement('canvas'); big.width = big.height = px * k;
+      const b = big.getContext('2d'); b.imageSmoothingEnabled = false; b.drawImage(c, 0, 0, px * k, px * k);
+      const cell = document.createElement('div'); cell.className = 'stack'; cell.style.gap = '4px';
+      const label = document.createElement('span'); label.className = 'label'; label.textContent = `${v}, ${px} px`;
+      cell.append(big, label); box.append(cell);
+    }
+  }
+}
+
+// Composer controls never shrink. When the row does not fit, step down:
+// 1. usage and context fold into the 2 x 2 mini capsule;
+// 2. the model and access chips drop their labels (icon only, tooltip).
+// This is "pick the first layout that fits" (SwiftUI ViewThatFits, a
+// measure-and-choose row on Android), not fixed breakpoints, so it follows
+// longer model names and bigger text.
+const fitSteps = ['compact-usage', 'compact-labels'];
+function fitComposer(c) {
+  const row = c.querySelector('.controls-row');
+  c.querySelectorAll('[style*="min-width"]').forEach((el) => { el.style.minWidth = ''; });
+  c.classList.remove(...fitSteps);
+  for (const step of fitSteps) {
+    if (row.scrollWidth <= row.clientWidth) break;
+    c.classList.add(step);
+  }
+  snapWidths(c);
+}
+const composerObserver = new ResizeObserver((entries) => { for (const e of entries) fitComposer(e.target); scheduleCheck(); });
+function fitComposers(root) {
+  composerObserver.disconnect();
+  for (const c of root.querySelectorAll('.composer')) { fitComposer(c); composerObserver.observe(c); }
+}
+
+// Icons are centered on what they draw, not on their 24 pt design box:
+// many symbol paths sit off center in that box (an exclamation mark is drawn
+// high, a paperclip leans). Every icon's viewBox is shifted so the drawing's
+// bounding box is centered; native apps get the same from SF Symbols /
+// Material Symbols alignment and from dotGlyph-style shapes.
+function centerIcons(root) {
+  for (const svg of root.querySelectorAll('svg.icon')) {
+    const b = svg.getBBox();
+    if (!b.width && !b.height) continue;
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    svg.setAttribute('viewBox', `${cx - 12} ${cy - 12} 24 24`);
+  }
+}
+
+// The guard: every glyph that sits in a shape (dot, mark, round or square
+// button, tile, chip) must have its drawing centered in that shape to within
+// a quarter point. Failures are listed in a red bar at the top of the page
+// and in the console, so an off-center icon cannot go unnoticed.
+const CENTER_TOLERANCE = 0.25;
+function checkCentering(root) {
+  const bad = [];
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon';
+  for (const box of root.querySelectorAll(containers)) {
+    const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
+    if (!svg || !svg.getBoundingClientRect().width) continue;
+    const r = svg.getBoundingClientRect();
+    const b = svg.getBBox();
+    const vb = svg.viewBox.baseVal;
+    const k = r.width / vb.width;
+    const gx = r.left + (b.x + b.width / 2 - vb.x) * k;
+    const gy = r.top + (b.y + b.height / 2 - vb.y) * k;
+    const c = box.getBoundingClientRect();
+    const isPill = box.matches('.context-pill');
+    const dx = isPill ? 0 : gx - (c.left + c.width / 2);
+    const dy = gy - (c.top + c.height / 2);
+    if (Math.abs(dx) > CENTER_TOLERANCE || Math.abs(dy) > CENTER_TOLERANCE) {
+      bad.push(`${box.className.trim()} in #${box.closest('section')?.id}: off by ${dx.toFixed(2)}, ${dy.toFixed(2)} pt`);
+    }
+    // Small shapes must sit on whole device pixels, or the glyph is smeared
+    // unevenly across pixels and looks off center even when the math is right.
+    if (c.width <= 40) {
+      const dpr = window.devicePixelRatio || 1;
+      const off = (v) => Math.abs(v * dpr - Math.round(v * dpr)) > 0.02;
+      if (off(c.left) || off(c.top) || off(c.width) || off(c.height) || off(r.left) || off(r.top)) {
+        bad.push(`${box.className.trim()} in #${box.closest('section')?.id}: not on the pixel grid (${c.left.toFixed(2)}, ${c.top.toFixed(2)}, ${c.width.toFixed(2)} × ${c.height.toFixed(2)} at ${dpr}x)`);
+      }
+    }
+  }
+  let bar = document.getElementById('centering-failures');
+  if (bad.length) {
+    console.error('Off-center glyphs:\n' + bad.join('\n'));
+    if (!bar) { bar = document.createElement('div'); bar.id = 'centering-failures'; document.querySelector('main').prepend(bar); }
+    bar.textContent = `${bad.length} glyph(s) off center: ${bad.slice(0, 5).join(' · ')}${bad.length > 5 ? ' …' : ''}`;
+  } else bar?.remove();
+  return bad;
+}
+window.checkCentering = () => checkCentering(document.getElementById('sections'));
+let checkTimer;
+// Layout is checked at rest: springs pass through fractional sizes while
+// they move, so wait until no finite animation is running.
+const moving = () => document.getAnimations().some((x) => x.playState === 'running' && x.effect?.getComputedTiming().iterations !== Infinity);
+const scheduleCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(() => (moving() ? scheduleCheck() : window.checkCentering()), 150); };
+window.addEventListener('resize', scheduleCheck);
+
+// Text-sized controls (chips, pills, text buttons) take whole device pixels:
+// text widths are fractional, and every control after one in a row would
+// otherwise sit between pixels. Native layout rounds the same way.
+function snapWidths(root) {
+  const dpr = window.devicePixelRatio || 1;
+  for (const el of root.querySelectorAll('.chip, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
+    el.style.minWidth = '';
+    const w = el.getBoundingClientRect().width;
+    if (w) el.style.minWidth = `${Math.ceil(w * dpr) / dpr}px`;
+  }
+}
+
+// Wrap bare text in chips, pills and buttons so CSS can center it on the
+// capitals (see .t in catalog.css).
+function wrapLabels(root) {
+  for (const el of root.querySelectorAll('.chip, .btn, .usage .k, .usage .v')) {
+    for (const n of [...el.childNodes]) {
+      if (n.nodeType === 3 && n.textContent.trim()) { const t = document.createElement('span'); t.className = 't'; t.textContent = n.textContent; n.replaceWith(t); }
+    }
+    if (el.matches('.usage .k, .usage .v')) el.classList.add('t');
+  }
+}
+
+function render() {
+  document.getElementById('nav').innerHTML = sections.map((s) => `<a href="#${s.id}">${s.title}</a>`).join('');
+  document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
+  updateReadouts();
+  wrapLabels(document.getElementById('sections'));
+  snapWidths(document.getElementById('sections'));
+  fitComposers(document.getElementById('sections'));
+  centerIcons(document);
+  scheduleCheck();
+  document.querySelectorAll('.live-panel').forEach((p) => play(p));
+  renderPixelChecks();
+}
+
+async function loadTokens() {
+  const data = await (await fetch(`../generated/catalog/tokens.json?${Date.now()}`)).json();
+  state.tokens = data.tokens;
+  state.byKey = new Map(data.tokens.map((t) => [t.key, t]));
+}
+
+function setColumnWidth(pt) {
+  const t = state.byKey.get('chatRatio.columnWidth');
+  state.edits.set(t.key, { light: Math.round((pt / 13) * 100) / 100 });
+  renderControls();
+  applyLive();
+}
+
+function bind() {
+  document.getElementById('appearance').addEventListener('click', (e) => {
+    const v = e.target.dataset.v; if (!v) return;
+    state.appearance = v;
+    document.documentElement.dataset.theme = v === 'dark' ? 'dark' : 'light';
+    for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', String(b.dataset.v === v));
+    render();
+  });
+  const rm = document.getElementById('reduce-motion');
+  const pa = document.getElementById('play-anyway');
+  rm.addEventListener('change', () => document.body.classList.toggle('reduce-motion', rm.checked));
+  pa.addEventListener('change', () => document.body.classList.toggle('play-anyway', pa.checked));
+  document.getElementById('toggle-controls').addEventListener('click', () => document.getElementById('page').classList.toggle('controls-hidden'));
+  document.getElementById('sections').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-b]');
+    if (b) { state.backdrop = b.dataset.b; render(); return; }
+    const c = e.target.closest('[data-col]');
+    if (c) { setColumnWidth(+c.dataset.col); return; }
+    if (e.target.id === 'replay') {
+      for (const row of document.querySelectorAll('.needs-row')) { row.classList.remove('needs-row'); void row.offsetWidth; row.classList.add('needs-row'); }
+    }
+  });
+  document.getElementById('sections').addEventListener('click', (e) => {
+    const replay = e.target.closest('.replay');
+    if (replay) play(replay.closest('.live-panel'));
+    const hist = e.target.closest('.history-toggle');
+    if (hist) toggleHistory(hist);
+    if (e.target.closest('#composer-grow')) growComposer(e.target.closest('#composer-grow'));
+  });
+  // The panel's whole header and the pill toggle on press, not on release:
+  // pressing the mouse opens or closes it at once. Replay keeps its own click.
+  // Keyboard: the header and the pill are focusable; Enter or Space toggles.
+  const sections = document.getElementById('sections');
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('.replay')) return;
+    const target = e.target.closest('.activity-slot .live-panel .head, .activity-slot .compact-pill');
+    if (!target) return;
+    e.preventDefault();
+    toggleCompact(target);
+  });
+  // Aitvaras view: the sidebar's Aitvaras button and the chat rows switch the
+  // content view on press (interface motion, spring.snappy).
+  // The header counts open their list on press; pressing elsewhere closes it.
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const chip = e.target.closest('.count-chip');
+    const view = e.target.closest('.view-aitvaras');
+    if (!view) return;
+    if (e.target.closest('.ai-popover')) return;
+    togglePopover(view, chip ? chip.dataset.pop : null);
+  });
+  sections.addEventListener('click', (e) => {
+    const b = e.target.closest('#ai-demo [data-ai]');
+    if (b) { state.aitvarasDemo = b.dataset.ai; render(); }
+  });
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const win = e.target.closest('.aitvaras-demo');
+    if (!win) return;
+    const row = e.target.closest('.aitvaras-row, .chat-row');
+    if (!row) return;
+    switchView(win, row.classList.contains('aitvaras-row') ? 'aitvaras' : 'chat', row);
+  });
+  sections.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = e.target.closest?.('.activity-slot .live-panel .head, .activity-slot .compact-pill');
+    if (!target || e.target.closest('.replay')) return;
+    e.preventDefault();
+    toggleCompact(target);
+  });
+  // Working timers tick once a second.
+  const t0 = performance.now();
+  setInterval(() => {
+    for (const el of document.querySelectorAll('.working[data-start]')) {
+      const s = Number(el.dataset.start) + Math.floor((performance.now() - t0) / 1000);
+      el.querySelector('.w-timer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+  }, 1000);
+  const controls = document.getElementById('controls');
+  controls.addEventListener('input', onControlInput);
+  controls.addEventListener('click', (e) => {
+    if (e.target.closest('#edit-mode button')) { state.editMode = e.target.dataset.v; renderControls(); }
+    if (e.target.id === 'save') save();
+    if (e.target.id === 'reset') { state.edits.clear(); applyLive(); renderControls(); }
+  });
+  // Chat text size: Cmd +/- /0 like View > Make Text Bigger / Smaller / Actual Size.
+  // Appearance switch: one button and ⇧⌘L flip between light and dark. On
+  // this page it flips the catalog itself (both panes view becomes the
+  // opposite single appearance of the page's current one).
+  const flipAppearance = () => {
+    const now = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    document.querySelector(`#appearance [data-v="${now === 'dark' ? 'light' : 'dark'}"]`).click();
+  };
+  document.addEventListener('click', (e) => { if (e.target.closest('.appearance-toggle')) flipAppearance(); });
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); flipAppearance(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey)) return;
+    const def = parseFloat(state.byKey.get('chat.size').light);
+    const min = parseFloat(state.byKey.get('chat.sizeMin').light);
+    const max = parseFloat(state.byKey.get('chat.sizeMax').light);
+    const now = state.chatSize ?? def;
+    let next = null;
+    if (e.key === '=' || e.key === '+') next = Math.min(max, now + 1);
+    else if (e.key === '-') next = Math.max(min, now - 1);
+    else if (e.key === '0') next = def;
+    if (next === null) return;
+    e.preventDefault();
+    state.chatSize = next === def ? null : next;
+    applyLive();
+  });
+}
+
+// A count's list opens under the header (interface motion): it fades in and
+// drops 4 pt into place; pressing the same count, or anywhere else, closes it.
+function togglePopover(view, name) {
+  for (const pop of view.querySelectorAll('.ai-popover')) {
+    const open = pop.dataset.pop === name && pop.hidden;
+    const chip = view.querySelector(`.count-chip[data-pop="${pop.dataset.pop}"]`);
+    if (open) {
+      pop.hidden = false;
+      chip.setAttribute('aria-expanded', 'true');
+      animate(pop, [{ opacity: 0 }, { opacity: 1 }], { duration: 'fast', easing: 'out' });
+      animate(pop, [{ transform: 'translateY(-4px)' }, { transform: 'none' }], { spring: 'snappy' });
+      window.checkCentering?.();
+    } else if (!pop.hidden) {
+      chip.setAttribute('aria-expanded', 'false');
+      animate(pop, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' }).then(() => { if (chip.getAttribute('aria-expanded') === 'false') pop.hidden = true; });
+    }
+  }
+}
+
+// The old view steps back quickly, the new one fades in and rises 8 pt.
+function switchView(win, to, row) {
+  if (win.dataset.view === to) return;
+  const incoming = win.querySelector(`.view-${to}`);
+  const outgoing = win.querySelector(`.view-${win.dataset.view}`);
+  win.dataset.view = to;
+  win.querySelectorAll('.aitvaras-row, .chat-row').forEach((r) => r.classList.toggle('selected', r === row));
+  incoming.hidden = false;
+  animate(outgoing, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' }).then(() => { if (win.dataset.view === to) outgoing.hidden = true; });
+  animate(incoming, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
+  animate(incoming, [{ transform: 'translateY(8px)' }, { transform: 'none' }], { spring: 'snappy' });
+}
+
+const longDraft = 'Also check the other timing tests in the sync module. Several of them still sleep for a fixed time before asserting, which is the same pattern that made this one flaky.<br><br>For each one: switch it to wait for the event it actually depends on, add a timeout with a clear failure message, and run it 20 times on CI before you call it done.';
+async function growComposer(button) {
+  const editor = document.querySelector('#composer-anim .editor');
+  const expand = button.textContent.trim() === 'Expand';
+  const from = editor.getBoundingClientRect().height;
+  editor.innerHTML = expand ? longDraft : 'Also check the other timing tests';
+  editor.style.height = '';
+  const to = editor.getBoundingClientRect().height;
+  button.querySelector('.t') ? (button.querySelector('.t').textContent = expand ? 'Collapse' : 'Expand') : (button.textContent = expand ? 'Collapse' : 'Expand');
+  await animate(editor, [{ height: `${from}px` }, { height: `${to}px` }], { spring: 'snappy' });
+  editor.getAnimations().forEach((a) => a.cancel());
+}
+
+// Reference mode renders one app window filling the browser window, for the
+// reference screenshots (scripts/references.mjs):
+//   ?ref=chat|aitvaras&theme=light|dark
+function renderReference(params) {
+  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  document.body.classList.add('reference');
+  if (params.get('ref') === 'aitvaras') state.aitvarasDemo = 'answer';
+  const html = params.get('ref') === 'aitvaras' ? dispatcherWindow() : appWindow();
+  document.body.innerHTML = `<div id="sections" class="ref-root" data-theme="${theme}">${html}</div>`;
+  const root = document.getElementById('sections');
+  wrapLabels(root);
+  snapWidths(root);
+  fitComposers(root);
+  centerIcons(document);
+  document.body.dataset.ready = String(checkCentering(root).length === 0);
+}
+
+async function main() {
+  await loadTokens();
+  useTokens((k) => state.byKey.get(k)?.light);
+  const params = new URLSearchParams(location.search);
+  if (params.has('ref')) { renderReference(params); return; }
+  try { state.writable = (await (await fetch('/api/status')).json()).writable; } catch { state.writable = false; }
+  bind();
+  render();
+  renderControls();
+}
+
+main();
