@@ -43,8 +43,8 @@ Decisions: D5, D15, D25.
   - decisions, action items, open questions and notes per topic;
   - action items become task suggestions under normal policy;
   - useful findings can be saved to the project's knowledge;
-  - the finished meeting is handed to the Aitvaras chat, which can propose
-    follow-up work in other projects ([dispatcher.md](dispatcher.md)).
+  - the finished meeting goes into the Aitvaras chat's inbox, where it can
+    propose follow-up work in other projects when asked ([dispatcher.md](dispatcher.md)).
 - **Consent.** In many places, recording people without their consent is
   illegal. The summary records whether participants knew, and the docs and UI
   say: announce it or don't use it.

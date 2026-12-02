@@ -23,7 +23,7 @@ Replaces the Swift app. In scope:
   stop/continue, usage limits, wake-ups, compaction, find and search, titles.
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
-  delegation cards, project and settings proposals, the Waiting for you strip,
+  delegation cards, project and settings proposals, the waiting count,
   share sheet and overlay entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Memory and knowledge:** the new model, search UI, chat cards, review
   digest, markdown export.

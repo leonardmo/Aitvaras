@@ -86,24 +86,37 @@ by the model:
   - Approval by text or voice is a later step. When it comes, Aitvaras
     checks the user's reply itself; the model never decides it was approved.
 
-## Waiting for you
+## A clean chat, cards on request
 
-Every approval waiting in any chat appears in a **Waiting for you** strip at
-the top of the view (the same list as Home), not in the transcript. The user
-answers there with the same buttons, which counts exactly as answering in the
-chat. The dispatcher model can never answer an approval.
+The chat stays a calm conversation. Starting a new topic there must never
+feel cluttered, so nothing is pushed into the transcript by default.
+
+- **Cards appear only as part of an answer.** When the user asks "what needs
+  me?" or "what should I do next?", Aitvaras answers and shows the cards that
+  apply right there: waiting approvals, proposals, delegation cards.
+  Answering such a card counts exactly as answering it in its own chat. The
+  dispatcher model can never answer an approval.
+- **A small "N waiting" count** in the view's header and on the sidebar
+  button opens the list of waiting approvals on demand (the same list as
+  Home). There is no permanent strip.
+- **Delegation and proposal cards** appear when the user's input leads to
+  them, as part of that answer.
 
 ## Inputs from the app
 
-- **Events from other parts of the app** arrive as compact markers:
+- **Events from other parts of the app** go into a quiet inbox, not into
+  the transcript:
   - a finished meeting (its summary and action items);
   - a failing automation;
-  - an item shared from another app.
-- **It processes them right away**, but only by reading and preparing answers,
-  proposals and delegation cards. Anything with an effect still needs a click.
-- **Example.** A meeting ends. The dispatcher reads the summary and proposes
-  a delegation into the right project, where an agent with write access
-  turns it into proper notes and follow-up material.
+  - an item shared from another app with "Share to Aitvaras" (shared items
+    count as the user's own input and do start a turn).
+- **The inbox shows as a count** next to the waiting count. Aitvaras reads
+  events when the user asks ("what's new?", "what came out of the meeting?")
+  or opens the inbox, then answers and offers the cards that fit.
+- **Example.** A meeting ends; the inbox count goes up. Later the user asks
+  what came out of it. Aitvaras summarizes and offers a delegation into the
+  right project, where an agent with write access turns it into proper notes
+  and follow-up material.
 - **The live meeting assistant** isn't here. It runs in the meeting's own
   project chat (General if the user picked none), because answering may need
   commands in a project folder. Only the handoff after the meeting comes here
@@ -156,10 +169,10 @@ chat. The dispatcher model can never answer an approval.
 ## Scope
 
 - **M1:** everything above that rests on M1 features: the view, the read
-  tools, delegation cards, proposals, the Waiting for you strip, the share
-  sheet and the overlay.
+  tools, delegation cards, proposals, the waiting count, the share sheet
+  and the overlay.
 - **Later:**
-  - meeting handoff (M2);
-  - automation events (with services);
+  - the event inbox: meeting handoff (M2), automation events (with
+    services);
   - approval by text and voice;
   - automatic model choice.
