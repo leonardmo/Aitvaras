@@ -1,0 +1,38 @@
+//! Agents behind one trait (D12).
+//!
+//! Every external agent (Claude Code, Codex, later Copilot, opencode and the
+//! built-in agent) is an [`Agent`]. An adapter turns its CLI's native protocol
+//! into [`AgentEvent`]s and turns Aitvaras's actions (send, answer, interrupt,
+//! compact, policy) into native frames. What an adapter can do natively is
+//! declared in its [`CapabilityTable`]; everything else uses the generic
+//! version of the feature, which works with every agent.
+//!
+//! Adapters talk to their CLI through a line-based [`Transport`], so tests
+//! replay recorded CLI sessions instead of running the real CLIs
+//! (`aitvaras-testkit`, docs/TESTING.md).
+//!
+//! Aitvaras's transcript is built only from the live event stream (D11). No
+//! adapter reads native session files.
+
+mod agent;
+pub mod capability;
+pub mod claude;
+pub mod codex;
+mod error;
+mod event;
+pub mod input;
+pub mod launch;
+mod link;
+pub mod transcript;
+mod transport;
+
+pub use agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
+pub use capability::{CapabilityTable, Feature, Generic, Support};
+pub use error::AgentError;
+pub use event::{
+    AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
+    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+};
+pub use input::{Attachment, CatchUp, TurnInput};
+pub use transport::{MAX_LINE_BYTES, ProcessSpec, ProcessTransport, Transport, TransportError};

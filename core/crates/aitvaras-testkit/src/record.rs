@@ -1,0 +1,281 @@
+//! Recording fixtures from the installed CLIs (docs/TESTING.md,
+//! "Re-recording agent fixtures").
+//!
+//! Recording runs only in the dedicated recording profile: separate CLI
+//! homes the maintainer signs into once, with no MCP servers, plugins,
+//! skills or instructions. The recorder refuses to run when a home has any
+//! of them, so private setup never reaches a recording.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use aitvaras_agents::claude::{self, ClaudeAdapter};
+use aitvaras_agents::codex::{self, CodexAdapter};
+use aitvaras_agents::launch::{self, LaunchSpec, Profile};
+use aitvaras_agents::{
+    Agent, AgentKind, ProcessTransport, SessionStart, Transport, TransportError,
+};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+
+use crate::fixture::{Entry, Fixture};
+use crate::sanitize::Sanitizer;
+use crate::scenario::{self, Scenario};
+
+/// The cheapest models (live tests never use bigger ones).
+pub const CLAUDE_MODEL: &str = "haiku";
+pub const CODEX_MODEL: &str = "gpt-5.4-mini";
+
+/// Logs every line in both directions.
+#[derive(Debug)]
+pub struct Recording {
+    inner: Arc<dyn Transport>,
+    pub log: Mutex<Vec<Entry>>,
+}
+
+impl Recording {
+    pub fn new(inner: Arc<dyn Transport>) -> Self {
+        Self {
+            inner,
+            log: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn push(&self, entry: Entry) {
+        self.log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(entry);
+    }
+}
+
+#[async_trait]
+impl Transport for Recording {
+    async fn send_line(&self, line: &str) -> Result<(), TransportError> {
+        if let Ok(frame) = serde_json::from_str(line) {
+            self.push(Entry::Send(frame));
+        }
+        self.inner.send_line(line).await
+    }
+
+    async fn recv_line(&self) -> Result<Option<String>, TransportError> {
+        let line = self.inner.recv_line().await?;
+        if let Some(frame) = line
+            .as_deref()
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        {
+            self.push(Entry::Recv(frame));
+        }
+        Ok(line)
+    }
+
+    async fn close(&self) {
+        self.inner.close().await;
+    }
+
+    async fn exit_code(&self) -> Option<i32> {
+        self.inner.exit_code().await
+    }
+}
+
+/// Why a CLI home is not a clean recording profile, if it isn't.
+pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
+    if !home.is_dir() {
+        return Err(format!(
+            "{} doesn't exist; sign in to the recording profile first",
+            home.display()
+        ));
+    }
+    let present = |name: &str| home.join(name).exists();
+    let non_empty_dir = |name: &str| {
+        std::fs::read_dir(home.join(name))
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false)
+    };
+    let mut problems = Vec::new();
+    match kind {
+        AgentKind::Claude => {
+            for name in ["CLAUDE.md", "agents", "commands", "output-styles"] {
+                if present(name) && (name.ends_with(".md") || non_empty_dir(name)) {
+                    problems.push(name.to_owned());
+                }
+            }
+            for name in ["skills", "plugins/installed_plugins.json"] {
+                if (name == "skills" && non_empty_dir(name)) || (name != "skills" && present(name))
+                {
+                    problems.push(name.to_owned());
+                }
+            }
+            for file in [".claude.json", "settings.json"] {
+                let text = std::fs::read_to_string(home.join(file)).unwrap_or_default();
+                let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                if value["mcpServers"]
+                    .as_object()
+                    .is_some_and(|servers| !servers.is_empty())
+                {
+                    problems.push(format!("{file}: mcpServers"));
+                }
+                if value["hooks"]
+                    .as_object()
+                    .is_some_and(|hooks| !hooks.is_empty())
+                {
+                    problems.push(format!("{file}: hooks"));
+                }
+                if value["enabledPlugins"]
+                    .as_object()
+                    .is_some_and(|plugins| !plugins.is_empty())
+                {
+                    problems.push(format!("{file}: enabledPlugins"));
+                }
+            }
+        }
+        AgentKind::Codex => {
+            for name in ["AGENTS.md", "AGENTS.override.md", "prompts"] {
+                if present(name) {
+                    problems.push(name.to_owned());
+                }
+            }
+            if non_empty_dir("skills") {
+                problems.push("skills".into());
+            }
+            let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
+            for table in ["[mcp_servers", "[plugins", "[hooks", "[projects"] {
+                if config.contains(table) {
+                    problems.push(format!("config.toml: {table}]"));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not a clean recording profile: {}",
+            home.display(),
+            problems.join(", ")
+        ))
+    }
+}
+
+/// The recording profile's CLI home for an agent.
+pub fn profile_home(kind: AgentKind) -> Option<PathBuf> {
+    let root = std::env::var_os("AITVARAS_RECORD_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".aitvaras-record"))
+        })?;
+    Some(root.join(match kind {
+        AgentKind::Claude => "claude",
+        AgentKind::Codex => "codex",
+    }))
+}
+
+/// Run one scenario against the real CLI and return the sanitized fixture.
+pub async fn record(scenario: &Scenario) -> Result<Fixture, String> {
+    let home = profile_home(scenario.agent).ok_or("no HOME")?;
+    check_profile(scenario.agent, &home)?;
+    let project = PathBuf::from(format!(
+        "/tmp/aitvaras-rec-{}-{}",
+        std::process::id(),
+        scenario.name
+    ));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).map_err(|e| e.to_string())?;
+    for (path, content) in &scenario.files {
+        let file = project.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&file, content).map_err(|e| e.to_string())?;
+    }
+    let result = record_in(scenario, &home, &project).await;
+    let _ = std::fs::remove_dir_all(&project);
+    result
+}
+
+async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<Fixture, String> {
+    let parent: Vec<(String, String)> = std::env::vars().collect();
+    let profile = Profile {
+        name: "recording".into(),
+        home: Some(home.to_path_buf()),
+        env: Vec::new(),
+    };
+    let path_var = std::env::var("PATH").ok();
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let program = launch::locate(
+        scenario.agent,
+        path_var.as_deref(),
+        user_home.as_deref(),
+        &|p| p.is_file(),
+    )
+    .ok_or("the CLI is not installed")?;
+    let mut spec = LaunchSpec::new(project, profile.clone());
+    spec.policy = scenario.policy;
+    spec.model = Some(match scenario.agent {
+        AgentKind::Claude => CLAUDE_MODEL.into(),
+        AgentKind::Codex => CODEX_MODEL.into(),
+    });
+    let args = match scenario.agent {
+        AgentKind::Claude => claude::arguments(&spec, &SessionStart::New),
+        AgentKind::Codex => codex::arguments(&spec),
+    };
+    let process = aitvaras_agents::ProcessSpec {
+        program: program.clone(),
+        args,
+        cwd: project.to_path_buf(),
+        env: launch::child_env(scenario.agent, &parent, &profile),
+    };
+    let transport = Arc::new(ProcessTransport::spawn(&process).map_err(|e| e.to_string())?);
+    let recording = Arc::new(Recording::new(transport));
+    let agent: Box<dyn Agent> = match scenario.agent {
+        AgentKind::Claude => Box::new(ClaudeAdapter::new(
+            recording.clone(),
+            project,
+            Some(home.to_path_buf()),
+        )),
+        AgentKind::Codex => Box::new(CodexAdapter::new(recording.clone(), spec.clone())),
+    };
+    agent
+        .start(SessionStart::New)
+        .await
+        .map_err(|e| e.to_string())?;
+    let run = scenario::run(agent.as_ref(), scenario).await;
+    agent.shutdown().await;
+    if !run.failures.is_empty() {
+        return Err(run.failures.join("; "));
+    }
+    let version = std::process::Command::new(&program)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let log = recording
+        .log
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let home_dir = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    let host = std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let mut sanitizer = Sanitizer::new(&project.to_string_lossy(), &home_dir, &user, &host);
+    let entries = log
+        .iter()
+        .map(|entry| match entry {
+            Entry::Send(frame) => Entry::Send(sanitizer.value(frame)),
+            Entry::Recv(frame) => Entry::Recv(sanitizer.value(frame)),
+        })
+        .collect();
+    let meta = json!({
+        "cli": match scenario.agent { AgentKind::Claude => "claude", AgentKind::Codex => "codex" },
+        "version": sanitizer.text(&version),
+        "model": spec.model,
+        "scenario": scenario.name,
+        "source": "recorded",
+    });
+    Ok(Fixture { meta, entries })
+}

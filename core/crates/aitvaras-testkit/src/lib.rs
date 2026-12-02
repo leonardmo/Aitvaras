@@ -1,0 +1,21 @@
+//! Test fakes for the core (docs/TESTING.md, principle 2).
+//!
+//! - [`fixture`]: recorded agent CLI sessions (JSON Lines).
+//! - [`replay::Replay`]: an in-process transport that plays a fixture.
+//! - `aitvaras-replay`: the same as a real child process, for spawn, crash,
+//!   exit and garbage-output tests.
+//! - [`scenario`]: scripted sessions shared by the recorder and the tests.
+//! - [`record`] and `aitvaras-record`: re-recording fixtures from the
+//!   installed CLIs into sanitized files.
+//!
+//! Simulated time is tokio's paused clock (`start_paused = true`): no test
+//! sleeps on wall-clock time, and a stuck wait fails at once.
+
+pub mod fixture;
+pub mod record;
+pub mod replay;
+pub mod sanitize;
+pub mod scenario;
+
+pub use fixture::{Entry, Fixture};
+pub use replay::{End, Replay};
