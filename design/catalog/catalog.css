@@ -623,3 +623,56 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .compact-pill .w-label { width: 62px; }
 .compact-pill .w-doing { width: 300px; max-width: none; text-align: left; }
 .compact-pill .w-timer { width: 32px; text-align: right; }
+
+/* ---------- Aitvaras chat ---------- */
+.aitvaras-row { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--control-height-md); margin: 0 0 6px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-primary); font: var(--font-weight-semibold) var(--text-body)/18px var(--font-ui); cursor: pointer; }
+.aitvaras-row:hover:not(.selected) { background: var(--color-fill-hover); }
+.aitvaras-row.selected { background: var(--color-surface-selection); }
+.aitvaras-row .name { flex: 1; text-align: left; }
+.aitvaras-row .wait-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-full); display: grid; place-items: center; font: var(--font-weight-semibold) var(--text-caption)/18px var(--font-ui); font-variant-numeric: tabular-nums; color: var(--palette-neutral-ink); background: linear-gradient(135deg, var(--gradient-needs-you)); }
+.content.views { position: relative; }
+.content.views > .view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--color-surface-content); will-change: transform, opacity; }
+.content.views > .view[hidden] { display: none; }
+.content .header .dmask { margin-right: 2px; }
+.aitvaras-demo { height: 760px; }
+
+/* Waiting for you: approvals from every chat, answered here. */
+.waiting-strip { margin: 0 0 18px; padding: 10px 12px; border-radius: var(--radius-lg); background: linear-gradient(135deg in oklab, var(--color-state-needs-you-card), var(--color-state-needs-you-card-end)), var(--color-surface-card);
+  box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-separator); }
+.waiting-head { display: flex; align-items: center; gap: 8px; font: var(--font-weight-semibold) var(--text-footnote)/18px var(--font-ui); margin-bottom: 6px; }
+.waiting-head .needs-dot, .card .card-head .kind .needs-dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: var(--radius-full); background: linear-gradient(135deg, var(--gradient-needs-you)); }
+.waiting-head .count { color: var(--color-text-secondary); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+.wait-item { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 0; }
+.wait-item + .wait-item { border-top: 1px solid var(--color-line-separator); }
+.wait-item .wait-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wait-item .where { font-size: var(--text-caption); color: var(--color-text-secondary); }
+.wait-item .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wait-item code { font-family: var(--font-mono); font-size: .92em; }
+
+/* Event markers: one compact line, centered rules either side. */
+.event-marker { display: flex; align-items: center; gap: 8px; margin: 4px 0 16px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.event-marker::before, .event-marker::after { content: ""; flex: 1; height: 1px; background: var(--color-line-separator); }
+.event-marker .em-icon { width: 20px; height: 20px; border-radius: var(--radius-full); display: grid; place-items: center; color: var(--color-text-primary); background: var(--color-fill-secondary); }
+.event-marker .em-kind { font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
+.event-marker.failed .em-icon { color: #fff; background: var(--color-state-failed); }
+
+/* Delegation card. */
+.delegation .dl-grid { display: grid; grid-template-columns: 92px 1fr; gap: 8px 12px; align-items: center; margin-top: 6px; }
+.delegation .dl-field { display: contents; }
+.delegation .dl-field > :nth-child(n+3) { grid-column: 2; margin-top: -4px; }
+.delegation .dl-field > .chip, .delegation .dl-field > .seg { justify-self: start; }
+.delegation .chip.static { cursor: default; }
+.delegation .dl-seg button { font-size: var(--text-footnote); }
+.delegation .brief { min-height: 54px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--color-surface-content); box-shadow: inset 0 0 0 .5px var(--color-line-border); outline: none; margin-bottom: 10px; }
+.delegation .brief:focus { box-shadow: inset 0 0 0 1.5px var(--color-line-focus); }
+
+/* Queued message: the bubble stays, a note under it says why it hasn't gone. */
+.user-msg.queued { flex-direction: column; align-items: flex-end; gap: 4px; }
+.user-msg.queued > div { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px var(--color-line-border); }
+.queued-note { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-caption); color: var(--color-text-secondary); }
+
+/* Quick input from the overlay shortcut. */
+.overlay-stage { position: relative; height: 120px; display: grid; place-items: center; border-radius: var(--radius-lg); background: linear-gradient(135deg, var(--backdrop-dusk)); }
+.quick-input { width: min(560px, 90%); height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: var(--radius-full); }
+.quick-input .qi-text { flex: 1; font-size: var(--text-title3); }
+.quick-input .qi-hint { font-size: var(--text-caption); color: var(--color-text-secondary); }

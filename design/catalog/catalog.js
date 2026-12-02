@@ -148,10 +148,10 @@ const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window 
 const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 
-const composer = ({ text = '', focused = false, running = false, narrow = false, access = 'full', five = 64, week = 13 } = {}) => h`
+const composer = ({ text = '', focused = false, running = false, narrow = false, access = 'full', five = 64, week = 13, placeholder = 'Message' } = {}) => h`
   <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px"' : ''}>
     <div class="grip"></div>
-    <div class="editor">${text || '<span class="placeholder">Message</span>'}</div>
+    <div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
       <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
@@ -163,13 +163,14 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
     </div>
   </div>`;
 
-const sidebar = () => h`
+const sidebar = ({ aitvaras = false } = {}) => h`
   <div class="sidebar">
     <div class="traffic"><span></span><span></span><span></span></div>
+    <button class="aitvaras-row ${aitvaras ? 'selected' : ''}" title="Aitvaras: one chat above all projects">${dragon('headCut', 16, { fill: 'ember' })}<span class="name">Aitvaras</span><span class="wait-count" title="2 waiting for you">2</span></button>
     <button class="btn plain new-chat">${icon('compose')}New chat</button>
     <div class="scroll">
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Website</span></div>
-      ${chatRow(chats[0], { selected: true })}${chatRow(chats[1])}${chatRow(chats[3])}
+      ${chatRow(chats[0], { selected: !aitvaras })}${chatRow(chats[1])}${chatRow(chats[3])}
       <div class="show-more">Show more</div>
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Garden planner</span></div>
       ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}
@@ -269,6 +270,66 @@ section('activity', 'Activity panel', 'The run plays live (Replay restarts it). 
   ${panes(() => h`<div class="activity">
     <ul class="steps" style="padding-top:8px"><li class="done"><span class="mark">${dotGlyph('check')}</span>Fetch the usage data</li><li class="failed"><span class="mark">${dotGlyph('exclamation')}</span>Render the chart: the data file is empty</li></ul>
   </div>`)}`);
+
+// ---------- Aitvaras (the dispatcher): one chat above all projects ----------
+// Feature: docs/features/dispatcher.md. Spec: design/components/aitvaras-chat.md.
+
+const waitItem = (project, chat, what, glyphName) => `<div class="wait-item">${glyph(glyphName, 'needs')}<div class="wait-text"><span class="where">${project} › ${chat}</span><span class="what">${what}</span></div><button class="btn secondary sm">Deny</button><button class="btn primary sm">Approve</button></div>`;
+const waitingStrip = () => h`<div class="waiting-strip">
+  <div class="waiting-head"><span class="needs-dot"></span>Waiting for you<span class="count">2</span></div>
+  ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
+  ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Aitvaras”', 'calendar')}
+</div>`;
+
+const marker = (ic, kind, text, tone = '') => `<div class="event-marker ${tone}"><span class="em-icon">${icon(ic, { size: 12 })}</span><span class="em-kind">${kind}</span><span class="em-text">${text}</span></div>`;
+
+const field = (label, value) => `<div class="dl-field"><span class="label">${label}</span>${value}</div>`;
+const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => h`
+  <div class="card needs needs-row delegation">
+    <div class="card-head">${icon('send', { size: 15 })}Delegate to ${project}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="dl-grid">
+      ${field('Project', `<span class="chip">${icon('folder', { size: 13, cls: 'dim' })}${project}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Chat', `<div class="seg dl-seg"><button aria-pressed="${mode === 'new'}">New chat</button><button aria-pressed="${mode === 'continue'}">${mode === 'continue' ? `Continue in “${chatName}”` : 'Continue in…'}</button></div>`)}
+      ${field('Agent', `<span class="chip"><span class="agent-mark">${icon(agentGlyph, { stroke: 2.25 })}</span>${agent}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Device', `<span class="chip">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
+      ${field('Permissions', `<span class="chip ${risky ? 'risk' : ''} static">${icon(risky ? 'shieldAlert' : 'shield', { size: 13, cls: risky ? '' : 'dim' })}${policy}</span><span class="label">the project’s policy; changing it is a separate proposal</span>`)}
+    </div>
+    <div class="label" style="margin:10px 0 4px">Brief, the first message in the chat (editable)</div>
+    <div class="brief" contenteditable="true" spellcheck="false">${brief}</div>
+    <div class="actions"><button class="btn plain">Dismiss</button><button class="btn primary">Start</button></div>
+  </div>`;
+
+const queuedMsg = (text, device) => `<div class="user-msg queued"><div>${text}</div><span class="queued-note">${icon('clock', { size: 12 })}Queued, delivers when ${device} is online</span></div>`;
+
+const aitvarasView = () => h`
+  <div class="header">${dragon('headCut', 16, { fill: 'ember' })}Aitvaras <span class="sub">All projects</span></div>
+  <div class="transcript"><div class="scroller"><div class="column">
+    ${waitingStrip()}
+    ${marker('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items')}
+    <div class="user-msg"><div>Turn the action items from the planning meeting into tasks, and get the flaky sync test fixed.</div></div>
+    <p>Two pieces of work in two projects. The sync test already has a chat, so I’d continue there.</p>
+    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 3 action items from the weekly planning meeting (summary attached) into tasks in this project, each with an owner and a due date if the summary names one.' })}
+    ${delegationCard({ project: 'Website', mode: 'continue', chatName: 'Fix flaky sync test', agent: 'Codex · GPT', agentGlyph: 'cloud', device: 'Home server', deviceIcon: 'server', policy: 'Full access', risky: true, brief: 'Pick the sync test fix up again: replace the fixed wait with the merged event, keep a 5 s timeout, and run it 20 times on CI.' })}
+    ${marker('exclamation', 'Automation failed', 'Nightly backup · exit code 1 at 02:14', 'failed')}
+    ${marker('shareOut', 'Shared from Safari', 'Spring planting calendar for small gardens')}
+    ${queuedMsg('Add that article to the garden project’s reading list.', 'Home server')}
+  </div></div>${composer({ text: '', placeholder: 'Ask Aitvaras' })}</div>`;
+
+const dispatcherWindow = () => h`
+  <div class="window aitvaras-demo" data-view="aitvaras" style="--backdrop: var(--backdrop-${state.backdrop})">
+    <div class="backdrop"></div>
+    <div class="sidebar-area">${sidebar({ aitvaras: true })}</div>
+    <div class="content views">
+      <div class="view view-aitvaras">${aitvarasView()}</div>
+      <div class="view view-chat" hidden><div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
+        <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div></div>
+    </div>
+  </div>`;
+
+section('aitvaras', 'Aitvaras chat (one chat above all projects)', 'Opened from the Aitvaras button at the top of the sidebar; press it, or a chat row, to switch views (interface motion: the old view steps back, the new one rises in, spring.snappy). At the top, Waiting for you: every approval from any chat, answered right here. Event markers from the rest of the app sit in the transcript as compact lines. One input can produce several delegation cards: project, new or continued chat, agent, device, the project’s permission policy (read-only here) and an editable brief; Start is the primary action. A message to an offline owner shows as queued. On Android this view is the start screen.', () => h`
+  ${panes(() => dispatcherWindow(), { single: true })}
+  <div class="label" style="margin:14px 0 6px">Quick input from the overlay shortcut: a floating glass field that sends to Aitvaras.</div>
+  ${panes(() => h`<div class="overlay-stage"><div class="quick-input glass">${dragon('headCut', 18, { fill: 'ember' })}<span class="qi-text">Remind me what’s left on the garden plan</span><span class="qi-hint">Return to send · Esc to close</span></div></div>`)}`);
 
 section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence and at most one primary action.', () => panes(() => h`
   <div class="row" style="align-items:stretch">
@@ -665,6 +726,16 @@ function bind() {
     e.preventDefault();
     toggleCompact(target);
   });
+  // Aitvaras view: the sidebar's Aitvaras button and the chat rows switch the
+  // content view on press (interface motion, spring.snappy).
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const win = e.target.closest('.aitvaras-demo');
+    if (!win) return;
+    const row = e.target.closest('.aitvaras-row, .chat-row');
+    if (!row) return;
+    switchView(win, row.classList.contains('aitvaras-row') ? 'aitvaras' : 'chat', row);
+  });
   sections.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const target = e.target.closest?.('.activity-slot .live-panel .head, .activity-slot .compact-pill');
@@ -714,6 +785,19 @@ function bind() {
     state.chatSize = next === def ? null : next;
     applyLive();
   });
+}
+
+// The old view steps back quickly, the new one fades in and rises 8 pt.
+function switchView(win, to, row) {
+  if (win.dataset.view === to) return;
+  const incoming = win.querySelector(`.view-${to}`);
+  const outgoing = win.querySelector(`.view-${win.dataset.view}`);
+  win.dataset.view = to;
+  win.querySelectorAll('.aitvaras-row, .chat-row').forEach((r) => r.classList.toggle('selected', r === row));
+  incoming.hidden = false;
+  animate(outgoing, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' }).then(() => { if (win.dataset.view === to) outgoing.hidden = true; });
+  animate(incoming, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
+  animate(incoming, [{ transform: 'translateY(8px)' }, { transform: 'none' }], { spring: 'snappy' });
 }
 
 const longDraft = 'Also check the other timing tests in the sync module. Several of them still sleep for a fixed time before asserting, which is the same pattern that made this one flaky.<br><br>For each one: switch it to wait for the event it actually depends on, add a timeout with a clear failure message, and run it 20 times on CI before you call it done.';

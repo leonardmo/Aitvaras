@@ -435,5 +435,53 @@
         "delay": "0.35 × snappy"
       }
     ]
+  },
+  "aitvaras.open": {
+    "description": "Opening the Aitvaras view from the sidebar (and back to a chat): the old view steps back, the new one fades in and rises.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "view.outgoing",
+        "property": "opacity",
+        "to": 0,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "view.incoming",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "standard",
+        "easing": "out"
+      },
+      {
+        "target": "view.incoming",
+        "property": "offsetY",
+        "from": 8,
+        "to": 0,
+        "spring": "snappy"
+      }
+    ]
+  },
+  "aitvaras.queuedDelivered": {
+    "description": "A queued message is delivered: the outlined bubble fills in and the queued note fades.",
+    "class": "agent",
+    "tracks": [
+      {
+        "target": "bubble",
+        "property": "fill",
+        "to": "surface.userBubble",
+        "duration": "standard",
+        "easing": "standard"
+      },
+      {
+        "target": "queued.note",
+        "property": "opacity",
+        "to": 0,
+        "duration": "standard",
+        "easing": "out"
+      }
+    ]
   }
 }

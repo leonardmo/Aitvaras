@@ -92,6 +92,9 @@ function pairs(get, mode) {
   for (const [i, stop] of get('gradient.finished').entries()) {
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on finished pill, stop ${i}`, get(`color.text.${fg}`), [content, withAlpha(stop.color, get('color.workingWash'))], TEXT]);
   }
+  // Counts on the needs-you gradient (the Aitvaras button's badge) use ink in
+  // both appearances: amber is bright in both.
+  for (const [i, stop] of get('gradient.needsYou').entries()) list.push([`neutral ink on needsYou stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
