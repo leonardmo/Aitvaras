@@ -121,7 +121,8 @@ cargo-deny`) to run exactly what CI runs.
   Codex sessions in `core/crates/aitvaras-testkit/fixtures/`, in process and
   through the `aitvaras-replay` stub process (crash, exit, garbage output).
   Each fixture has an `insta` snapshot of its events and transcript rows.
-  Replays run on tokio's paused clock.
+  Replays run on tokio's paused clock. Resume and fork scenarios restart the
+  CLI inside one fixture. The setup probe runs against fake CLI scripts.
 - **The rule script** checks the Rust workspace for mail-sending crates too.
 - **The Swift app's macOS jobs no longer run** for core-only changes.
 

@@ -1,0 +1,415 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Reply with ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "cache_read_tokens": 10994,
+      "cache_write_tokens": 10809,
+      "context_tokens": 21805,
+      "context_window": 1000000,
+      "cost_usd": 0.00227394,
+      "event": "usage",
+      "input_tokens": 2,
+      "output_tokens": 4
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000011",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "a17a0000-0000-4000-8000-000000000002",
+      "role": "user",
+      "text": "Create notes.txt containing hi."
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "event": "tool_started",
+      "input": {
+        "content": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n",
+        "file_path": "/home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "Write"
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "event": "tool_finished",
+      "output": "File created successfully at: /home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md (file state is current in your context — no need to Read it back)",
+      "status": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000079",
+      "event": "tool_started",
+      "input": {
+        "query": "select:ExitPlanMode"
+      },
+      "name": "ToolSearch"
+    },
+    {
+      "call": "toolu_000000000000000000000079",
+      "event": "tool_finished",
+      "output": [
+        {
+          "tool_name": "ExitPlanMode",
+          "type": "tool_reference"
+        }
+      ],
+      "status": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000094",
+      "event": "tool_started",
+      "input": {
+        "plan": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n",
+        "planFilePath": "/home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "ExitPlanMode"
+    },
+    {
+      "call": "toolu_000000000000000000000094",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000099",
+      "kind": {
+        "plan": {
+          "text": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000099"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000094",
+      "event": "tool_finished",
+      "output": "Not yet.",
+      "status": {
+        "denied": {
+          "reason": "Not yet."
+        }
+      }
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "call": "toolu_000000000000000000000117",
+      "event": "tool_started",
+      "input": {
+        "questions": [
+          {
+            "header": "Plan change",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "The plan is fine as is; I'll hold and not create the file until you say so.",
+                "label": "Keep plan, wait"
+              },
+              {
+                "description": "The file should contain something other than the text `hi`.",
+                "label": "Change contents"
+              },
+              {
+                "description": "Create notes.txt somewhere other than /tmp/project.",
+                "label": "Change location"
+              }
+            ],
+            "question": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?"
+          }
+        ]
+      },
+      "name": "AskUserQuestion"
+    },
+    {
+      "call": "toolu_000000000000000000000117",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000156",
+      "kind": {
+        "questions": {
+          "questions": [
+            {
+              "free_text": true,
+              "id": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?",
+              "multiple": false,
+              "options": [
+                {
+                  "description": "The plan is fine as is; I'll hold and not create the file until you say so.",
+                  "label": "Keep plan, wait"
+                },
+                {
+                  "description": "The file should contain something other than the text `hi`.",
+                  "label": "Change contents"
+                },
+                {
+                  "description": "Create notes.txt somewhere other than /tmp/project.",
+                  "label": "Change location"
+                }
+              ],
+              "prompt": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000156"
+    },
+    {
+      "call": "toolu_000000000000000000000117",
+      "event": "tool_finished",
+      "output": "Not yet.",
+      "status": {
+        "denied": {
+          "reason": "Not yet."
+        }
+      }
+    },
+    {
+      "event": "text_delta",
+      "text": "I haven't created `notes.txt`. Plan mode is still on, so nothing has been written except the plan file.\n\nThe plan is to write `/private/tmp/aitvaras-rec-33851-policy-switch/notes.txt` containing `hi`, then read it back to check. Both of my approval attempts, the plan exit and the follow-up question, came back \"Not yet.\"\n\nTell me when to go ahead, or what to change, such as the contents or the location."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000200",
+      "role": "assistant",
+      "text": "I haven't created `notes.txt`. Plan mode is still on, so nothing has been written except the plan file.\n\nThe plan is to write `/tmp/project/notes.txt` containing `hi`, then read it back to check. Both of my approval attempts, the plan exit and the follow-up question, came back \"Not yet.\"\n\nTell me when to go ahead, or what to change, such as the contents or the location."
+    },
+    {
+      "cache_read_tokens": 85108,
+      "cache_write_tokens": 14595,
+      "context_tokens": 25591,
+      "context_window": 1000000,
+      "cost_usd": 0.07842474,
+      "event": "usage",
+      "input_tokens": 10,
+      "output_tokens": 924
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000200",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Reply with ok."
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "Create notes.txt containing hi."
+    },
+    {
+      "call": "toolu_000000000000000000000034",
+      "input": {
+        "content": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n",
+        "file_path": "/home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "Write",
+      "output": "File created successfully at: /home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md (file state is current in your context — no need to Read it back)",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000079",
+      "input": {
+        "query": "select:ExitPlanMode"
+      },
+      "name": "ToolSearch",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000094",
+      "input": {
+        "plan": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n",
+        "planFilePath": "/home/user/.aitvaras-record/claude/plans/create-notes-txt-containing-hi-nifty-dragon-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "ExitPlanMode",
+      "output": "Not yet.",
+      "row": "tool",
+      "state": {
+        "denied": {
+          "reason": "Not yet."
+        }
+      }
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000094",
+      "kind": {
+        "plan": {
+          "text": "# Plan: create notes.txt\n\n## Context\nThe user wants a file `notes.txt` containing the text `hi`. The task is trivial, so no exploration or design agents are needed.\n\n## Steps\n1. Create `/tmp/project/notes.txt` with the content `hi` (using the Write tool).\n\n## Verification\n- Read the file back and confirm it contains `hi`.\n"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000099",
+      "row": "card"
+    },
+    {
+      "call": "toolu_000000000000000000000117",
+      "input": {
+        "questions": [
+          {
+            "header": "Plan change",
+            "multiSelect": false,
+            "options": [
+              {
+                "description": "The plan is fine as is; I'll hold and not create the file until you say so.",
+                "label": "Keep plan, wait"
+              },
+              {
+                "description": "The file should contain something other than the text `hi`.",
+                "label": "Change contents"
+              },
+              {
+                "description": "Create notes.txt somewhere other than /tmp/project.",
+                "label": "Change location"
+              }
+            ],
+            "question": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?"
+          }
+        ]
+      },
+      "name": "AskUserQuestion",
+      "output": "Not yet.",
+      "row": "tool",
+      "state": {
+        "denied": {
+          "reason": "Not yet."
+        }
+      }
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000117",
+      "kind": {
+        "questions": {
+          "questions": [
+            {
+              "free_text": true,
+              "id": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?",
+              "multiple": false,
+              "options": [
+                {
+                  "description": "The plan is fine as is; I'll hold and not create the file until you say so.",
+                  "label": "Keep plan, wait"
+                },
+                {
+                  "description": "The file should contain something other than the text `hi`.",
+                  "label": "Change contents"
+                },
+                {
+                  "description": "Create notes.txt somewhere other than /tmp/project.",
+                  "label": "Change location"
+                }
+              ],
+              "prompt": "The plan to create notes.txt (containing `hi`) wasn't approved yet. What should change before I proceed?"
+            }
+          ]
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000156",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000200",
+      "row": "assistant",
+      "text": "I haven't created `notes.txt`. Plan mode is still on, so nothing has been written except the plan file.\n\nThe plan is to write `/tmp/project/notes.txt` containing `hi`, then read it back to check. Both of my approval attempts, the plan exit and the follow-up question, came back \"Not yet.\"\n\nTell me when to go ahead, or what to change, such as the contents or the location."
+    }
+  ]
+}

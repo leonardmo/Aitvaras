@@ -27,6 +27,7 @@ fn turn_ends(events: &[AgentEvent]) -> Vec<(Vec<aitvaras_agents::InputId>, TurnO
                 inputs,
                 outcome,
                 without_answer,
+                ..
             } => Some((inputs.clone(), outcome.clone(), *without_answer)),
             _ => None,
         })
@@ -426,4 +427,122 @@ fn denied_status_carries_the_reason() {
         serde_json::to_value(status).unwrap(),
         json!({ "denied": { "reason": "r" } })
     );
+}
+
+fn last_answer(run: &aitvaras_testkit::scenario::Run) -> String {
+    run.transcript
+        .rows()
+        .iter()
+        .rev()
+        .find_map(|row| match row {
+            Row::Assistant { text, .. } => Some(text.to_lowercase()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Resume continues the native session in a new process; a fork after turn
+/// 1 drops what turn 2 said (editing a sent message, #76).
+#[tokio::test(start_paused = true)]
+async fn resume_and_fork_are_native() {
+    for kind in [Claude, Codex] {
+        let run = replay_scenario(kind, "resume").await;
+        assert!(last_answer(&run).contains("kiwi"), "{kind:?}");
+        let sessions: Vec<_> = run
+            .events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::SessionStarted { .. }))
+            .collect();
+        assert!(!sessions.is_empty(), "{kind:?}");
+
+        let run = replay_scenario(kind, "fork").await;
+        let answer = last_answer(&run);
+        assert!(
+            answer.contains("apple") && !answer.contains("pear"),
+            "{kind:?}: {answer}"
+        );
+        // Every completed turn offers a fork point.
+        let points: Vec<_> = run
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::TurnEnded { fork_point, .. } => Some(fork_point.is_some()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(points, vec![true, true, true], "{kind:?}");
+    }
+}
+
+/// A policy change reaches the CLI at the next turn: Claude switches its
+/// permission mode, Codex starts the next turn read-only with a plan card.
+#[tokio::test(start_paused = true)]
+async fn policy_switch_applies_at_the_next_turn() {
+    let fixture = aitvaras_testkit::Fixture::named("claude", "policy-switch");
+    let sent: Vec<Value> = fixture
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            aitvaras_testkit::Entry::Send(frame) => Some(frame.clone()),
+            aitvaras_testkit::Entry::Recv(_) => None,
+        })
+        .collect();
+    assert!(
+        sent.iter()
+            .any(|frame| frame["request"]["subtype"] == "set_permission_mode"
+                && frame["request"]["mode"] == "plan")
+    );
+    let run = replay_scenario(Claude, "policy-switch").await;
+    assert!(run.events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Request {
+            kind: aitvaras_agents::RequestKind::Plan { .. },
+            ..
+        }
+    )));
+
+    let fixture = aitvaras_testkit::Fixture::named("codex", "policy-switch");
+    let turns: Vec<Value> = fixture
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            aitvaras_testkit::Entry::Send(frame) if frame["method"] == "turn/start" => {
+                Some(frame["params"]["sandboxPolicy"].clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        turns,
+        vec![
+            json!({ "type": "workspaceWrite" }),
+            json!({ "type": "readOnly" })
+        ]
+    );
+    let run = replay_scenario(Codex, "policy-switch").await;
+    assert!(run.transcript.rows().iter().any(|row| matches!(
+        row,
+        Row::Card {
+            kind: aitvaras_agents::RequestKind::Plan { .. },
+            answered: true,
+            ..
+        }
+    )));
+}
+
+/// Live command output: Codex streams it; the final output completes the
+/// row even though Codex never streams the first chunk.
+#[tokio::test(start_paused = true)]
+async fn live_command_output() {
+    let run = replay_scenario(Codex, "live-output").await;
+    assert!(
+        run.events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ToolOutput { .. }))
+    );
+    let output = run.transcript.rows().iter().find_map(|row| match row {
+        Row::Tool { output, .. } => Some(output.clone()),
+        _ => None,
+    });
+    assert_eq!(output.as_deref(), Some("tick 1\ntick 2\ntick 3\n"));
 }

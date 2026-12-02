@@ -36,7 +36,12 @@ Decisions: D4, D12, D13, D14, D15, D17.
   - **CLI missing:** show the official install instructions and a Check
     again button.
   - **Signed out:** offer inline sign-in.
-  - **Incompatible version:** say so.
+  - **Incompatible version:** say so (older than the version the adapter
+    was recorded against).
+  - The check runs only the CLI's own `--version` and login-status
+    commands in the profile's environment, never reading credential files.
+  - **Signed in with an API key:** say so; Aitvaras uses API keys only when
+    the user added one (D13).
   An agent can do this setup through a proposal (D16).
 - **Child environments** inherit only what the CLI needs. Credential and
   endpoint overrides are stripped unless the user configured them for that

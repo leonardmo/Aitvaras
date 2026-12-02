@@ -28,6 +28,16 @@ pub fn adapter(
     policy: PermissionPolicy,
     files: &[(&'static str, &'static str)],
 ) -> (Box<dyn Agent>, Arc<Replay>) {
+    let replay = Arc::new(Replay::new(fixture, End::Hang));
+    (build(kind, replay.clone(), policy, files), replay)
+}
+
+fn build(
+    kind: AgentKind,
+    transport: Arc<dyn aitvaras_agents::Transport>,
+    policy: PermissionPolicy,
+    files: &[(&'static str, &'static str)],
+) -> Box<dyn Agent> {
     // The project folder as the recording saw it, without touching the disk.
     let paths: Vec<std::path::PathBuf> = files
         .iter()
@@ -35,14 +45,14 @@ pub fn adapter(
         .collect();
     let probe: aitvaras_agents::claude::FileProbe =
         Arc::new(move |path| paths.iter().any(|known| known == path));
-    let replay = Arc::new(Replay::new(fixture, End::Hang));
-    let agent: Box<dyn Agent> = match kind {
-        AgentKind::Claude => {
-            Box::new(ClaudeAdapter::new(replay.clone(), PROJECT, None).with_file_probe(probe))
-        }
-        AgentKind::Codex => Box::new(CodexAdapter::new(replay.clone(), codex_spec(policy))),
-    };
-    (agent, replay)
+    match kind {
+        AgentKind::Claude => Box::new(
+            ClaudeAdapter::new(transport, PROJECT, None)
+                .with_file_probe(probe)
+                .with_policy(policy),
+        ),
+        AgentKind::Codex => Box::new(CodexAdapter::new(transport, codex_spec(policy))),
+    }
 }
 
 /// Run the recorded scenario against its fixture. Fails on any frame the
@@ -59,9 +69,24 @@ pub async fn replay_with(kind: AgentKind, name: &str, scenario: &Scenario) -> Ru
         AgentKind::Codex => "codex",
     };
     let fixture = Fixture::named(agent_dir, name);
-    let (agent, replay) = adapter(kind, &fixture, scenario.policy, &scenario.files);
-    agent.start(SessionStart::New).await.expect("start");
-    let run = scenario::run(agent.as_ref(), scenario).await;
+    let replay = Arc::new(Replay::new(&fixture, End::Hang));
+    let files = scenario.files.clone();
+    let policy = scenario.policy;
+    let launcher = |start: SessionStart| {
+        let transport = Arc::new(aitvaras_testkit::replay::Process(Arc::clone(&replay)));
+        let agent = build(kind, transport, policy, &files);
+        Box::pin(async move {
+            agent
+                .start(start)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(agent)
+        })
+            as std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<Box<dyn Agent>, String>> + Send>,
+            >
+    };
+    let run = scenario::run(&launcher, scenario).await;
     assert_eq!(run.failures, Vec::<String>::new(), "scenario failed");
     let unsent: Vec<String> = replay
         .problems()
@@ -73,7 +98,6 @@ pub async fn replay_with(kind: AgentKind, name: &str, scenario: &Scenario) -> Ru
         Vec::<String>::new(),
         "frames differ from the recording"
     );
-    agent.shutdown().await;
     run
 }
 

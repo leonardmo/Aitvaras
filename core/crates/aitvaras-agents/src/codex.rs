@@ -56,9 +56,9 @@ fn support(feature: Feature) -> Support {
             Support::Native("$skill and @file as skill and mention input items")
         }
         Feature::Steering => Support::Native("turn/steer"),
-        // Not verified against a live CLI yet; until then the dispatcher
-        // falls back to the built-in agent.
-        Feature::ToolLockdown => Support::Generic,
+        Feature::ToolLockdown => Support::Native(
+            "shell tools off, read-only sandbox, edits and permissions declined by the adapter",
+        ),
     }
 }
 
@@ -751,6 +751,7 @@ impl CodexProtocol {
             inputs,
             outcome,
             without_answer,
+            fork_point: turn.id,
         });
     }
 
@@ -769,6 +770,28 @@ impl CodexProtocol {
             return;
         }
         let call = params["itemId"].as_str().map(String::from);
+        // Lockdown (the Aitvaras chat): no shell, no edits, no extra
+        // permissions. Declined here, before a card.
+        if self.policy == PermissionPolicy::Lockdown
+            && matches!(
+                method,
+                "item/commandExecution/requestApproval"
+                    | "item/fileChange/requestApproval"
+                    | "item/permissions/requestApproval"
+            )
+        {
+            if let Some(call) = &call {
+                self.denied
+                    .insert(call.clone(), "Not available in the Aitvaras chat.".into());
+            }
+            let result = if method == "item/permissions/requestApproval" {
+                json!({ "permissions": {}, "scope": "turn" })
+            } else {
+                json!({ "decision": "decline" })
+            };
+            out.frames.push(json!({ "id": id, "result": result }));
+            return;
+        }
         let (kind, event) = match method {
             "item/commandExecution/requestApproval" => {
                 let input = json!({ "command": params["command"], "cwd": params["cwd"], "reason": params["reason"] });

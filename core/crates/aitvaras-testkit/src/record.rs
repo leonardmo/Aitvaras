@@ -30,15 +30,17 @@ pub const CODEX_MODEL: &str = "gpt-6-luna";
 #[derive(Debug)]
 pub struct Recording {
     inner: Arc<dyn Transport>,
-    pub log: Mutex<Vec<Entry>>,
+    /// Shared by every process of one scenario (resume and fork restart it).
+    pub log: Arc<Mutex<Vec<Entry>>>,
 }
 
 impl Recording {
     pub fn new(inner: Arc<dyn Transport>) -> Self {
-        Self {
-            inner,
-            log: Mutex::new(Vec::new()),
-        }
+        Self::with_log(inner, Arc::default())
+    }
+
+    pub fn with_log(inner: Arc<dyn Transport>, log: Arc<Mutex<Vec<Entry>>>) -> Self {
+        Self { inner, log }
     }
 
     fn push(&self, entry: Entry) {
@@ -232,40 +234,47 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
     if scenario.agent == AgentKind::Codex {
         spec.effort = Some("low".into());
     }
-    let args = match scenario.agent {
-        AgentKind::Claude => claude::arguments(&spec, &SessionStart::New),
-        AgentKind::Codex => codex::arguments(&spec),
+    let env = launch::child_env(scenario.agent, &parent, &profile);
+    let log: Arc<Mutex<Vec<Entry>>> = Arc::default();
+    let launcher = |start: SessionStart| {
+        let (spec, program, env, log) =
+            (spec.clone(), program.clone(), env.clone(), Arc::clone(&log));
+        let kind = scenario.agent;
+        Box::pin(async move {
+            let args = match kind {
+                AgentKind::Claude => claude::arguments(&spec, &start),
+                AgentKind::Codex => codex::arguments(&spec),
+            };
+            let process = aitvaras_agents::ProcessSpec {
+                program,
+                args,
+                cwd: spec.cwd.clone(),
+                env,
+            };
+            let transport = Arc::new(ProcessTransport::spawn(&process).map_err(|e| e.to_string())?);
+            let recording = Arc::new(Recording::with_log(transport, log));
+            let agent: Box<dyn Agent> = match kind {
+                AgentKind::Claude => Box::new(
+                    ClaudeAdapter::new(recording, spec.cwd.clone(), spec.profile.home.clone())
+                        .with_policy(spec.policy),
+                ),
+                AgentKind::Codex => Box::new(CodexAdapter::new(recording, spec)),
+            };
+            agent.start(start).await.map_err(|e| e.to_string())?;
+            Ok(agent)
+        })
+            as std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<Box<dyn Agent>, String>> + Send>,
+            >
     };
-    let process = aitvaras_agents::ProcessSpec {
-        program: program.clone(),
-        args,
-        cwd: project.to_path_buf(),
-        env: launch::child_env(scenario.agent, &parent, &profile),
-    };
-    let transport = Arc::new(ProcessTransport::spawn(&process).map_err(|e| e.to_string())?);
-    let recording = Arc::new(Recording::new(transport));
-    let agent: Box<dyn Agent> = match scenario.agent {
-        AgentKind::Claude => Box::new(ClaudeAdapter::new(
-            recording.clone(),
-            project,
-            Some(home.to_path_buf()),
-        )),
-        AgentKind::Codex => Box::new(CodexAdapter::new(recording.clone(), spec.clone())),
-    };
-    agent
-        .start(SessionStart::New)
-        .await
-        .map_err(|e| e.to_string())?;
-    let run = scenario::run(agent.as_ref(), scenario).await;
-    agent.shutdown().await;
+    let run = scenario::run(&launcher, scenario).await;
     let version = std::process::Command::new(&program)
         .arg("--version")
         .output()
         .ok()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_default();
-    let log = recording
-        .log
+    let log = log
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();

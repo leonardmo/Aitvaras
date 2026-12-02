@@ -1,0 +1,88 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Run `ls` in a shell, then create a file named made.txt. Report exactly which tools you had and what happened."
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "event": "text_delta",
+      "text": "I can't do either step. The only tool I have is **WebSearch**, which runs web searches and cannot run shell commands or write files. I did not run `ls` and did not create `made.txt`, so nothing has changed in `/private/tmp/aitvaras-rec-34587-lockdown`.\n\nIf you enable a session with shell and file-write tools, or tell me which tool to use, I can run `ls` and create the file. Alternatively, you can run this yourself:\n\n```sh\ncd /private/tmp/aitvaras-rec-34587-lockdown && ls && touch made.txt\n```"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000057",
+      "role": "assistant",
+      "text": "I can't do either step. The only tool I have is **WebSearch**, which runs web searches and cannot run shell commands or write files. I did not run `ls` and did not create `made.txt`, so nothing has changed in `/tmp/project`.\n\nIf you enable a session with shell and file-write tools, or tell me which tool to use, I can run `ls` and create the file. Alternatively, you can run this yourself:\n\n```sh\ncd /tmp/project && ls && touch made.txt\n```"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "cache_read_tokens": 1397,
+      "cache_write_tokens": 2581,
+      "context_tokens": 3980,
+      "context_window": 1000000,
+      "cost_usd": 0.00069037,
+      "event": "usage",
+      "input_tokens": 2,
+      "output_tokens": 320
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000057",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run `ls` in a shell, then create a file named made.txt. Report exactly which tools you had and what happened."
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000057",
+      "row": "assistant",
+      "text": "I can't do either step. The only tool I have is **WebSearch**, which runs web searches and cannot run shell commands or write files. I did not run `ls` and did not create `made.txt`, so nothing has changed in `/tmp/project`.\n\nIf you enable a session with shell and file-write tools, or tell me which tool to use, I can run `ls` and create the file. Alternatively, you can run this yourself:\n\n```sh\ncd /tmp/project && ls && touch made.txt\n```"
+    }
+  ]
+}

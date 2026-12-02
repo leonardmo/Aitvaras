@@ -99,6 +99,7 @@ expression: snapshot(&run)
     },
     {
       "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000054",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -146,6 +147,7 @@ expression: snapshot(&run)
     },
     {
       "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000069",
       "inputs": [],
       "outcome": "completed",
       "without_answer": false
@@ -177,7 +179,7 @@ expression: snapshot(&run)
         "reason": "fixture"
       },
       "name": "ScheduleWakeup",
-      "output": "",
+      "output": "Next wakeup scheduled for 15:46:00 (in 82s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
       "row": "tool",
       "state": "succeeded"
     },

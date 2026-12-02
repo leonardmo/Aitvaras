@@ -1,0 +1,158 @@
+//! First-time setup (#82) against fake CLI binaries.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use aitvaras_agents::AgentKind;
+use aitvaras_agents::probe::{SetupState, parse_version, probe};
+
+/// A throwaway folder with a fake CLI; removed on drop.
+struct Fake {
+    dir: PathBuf,
+}
+
+impl Fake {
+    fn new(name: &str, script: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("aitvaras-probe-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("cli");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        Self { dir }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join("cli")
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn claude(name: &str, version: &str, status: &str) -> SetupState {
+    let fake = Fake::new(
+        name,
+        &format!(
+            "case \"$1\" in --version) echo '{version} (Claude Code)';; auth) echo '{status}';; esac"
+        ),
+    );
+    probe(AgentKind::Claude, Some(&fake.path()), &[]).await
+}
+
+async fn codex(name: &str, version: &str, status: &str, exit: u8) -> SetupState {
+    let fake = Fake::new(
+        name,
+        &format!(
+            "case \"$1\" in --version) echo 'codex-cli {version}';; login) echo '{status}'; exit {exit};; esac"
+        ),
+    );
+    probe(AgentKind::Codex, Some(&fake.path()), &[]).await
+}
+
+#[tokio::test]
+async fn claude_states() {
+    let ready = r#"{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.org"}"#;
+    assert_eq!(
+        claude("c-ready", "2.1.332", ready).await,
+        SetupState::Ready {
+            version: "2.1.332".into()
+        }
+    );
+    let out = r#"{"loggedIn":false,"authMethod":"none"}"#;
+    assert_eq!(
+        claude("c-out", "2.1.332", out).await,
+        SetupState::SignedOut {
+            version: "2.1.332".into()
+        }
+    );
+    let key = r#"{"loggedIn":true,"authMethod":"api_key"}"#;
+    assert_eq!(
+        claude("c-key", "2.1.332", key).await,
+        SetupState::ApiKey {
+            version: "2.1.332".into()
+        }
+    );
+    assert_eq!(
+        claude("c-old", "2.0.9", ready).await,
+        SetupState::Incompatible {
+            version: "2.0.9".into(),
+            minimum: "2.1.300".into()
+        }
+    );
+    assert!(matches!(
+        claude("c-garbage", "2.1.332", "not json").await,
+        SetupState::Unusable { .. }
+    ));
+    assert!(matches!(
+        claude("c-noversion", "unknown", ready).await,
+        SetupState::Unusable { .. }
+    ));
+}
+
+#[tokio::test]
+async fn codex_states() {
+    assert_eq!(
+        codex("x-ready", "0.172.0", "Logged in using ChatGPT", 0).await,
+        SetupState::Ready {
+            version: "0.172.0".into()
+        }
+    );
+    assert_eq!(
+        codex("x-out", "0.172.0", "Not logged in", 1).await,
+        SetupState::SignedOut {
+            version: "0.172.0".into()
+        }
+    );
+    assert_eq!(
+        codex("x-key", "0.172.0", "Logged in using an API key - sk-***", 0).await,
+        SetupState::ApiKey {
+            version: "0.172.0".into()
+        }
+    );
+    assert!(matches!(
+        codex("x-old", "0.100.0", "Logged in using ChatGPT", 0).await,
+        SetupState::Incompatible { .. }
+    ));
+    // A broken home: an error, not "signed out".
+    assert!(matches!(
+        codex("x-broken", "0.172.0", "Error loading configuration", 1).await,
+        SetupState::Unusable { .. }
+    ));
+}
+
+#[tokio::test]
+async fn missing_cli() {
+    assert_eq!(
+        probe(AgentKind::Claude, None, &[]).await,
+        SetupState::Missing
+    );
+    assert_eq!(
+        probe(AgentKind::Codex, Some(Path::new("/nonexistent/codex")), &[]).await,
+        SetupState::Missing
+    );
+}
+
+/// A CLI that hangs fails within the probe's timeout and is killed.
+#[tokio::test(start_paused = true)]
+async fn hanging_cli_times_out() {
+    let fake = Fake::new("hang", "exec sleep 30");
+    assert!(matches!(
+        probe(AgentKind::Codex, Some(&fake.path()), &[]).await,
+        SetupState::Unusable { .. }
+    ));
+}
+
+#[test]
+fn versions() {
+    assert_eq!(parse_version("2.1.332 (Claude Code)"), Some((2, 1, 332)));
+    assert_eq!(parse_version("codex-cli 0.172.0"), Some((0, 172, 0)));
+    assert_eq!(
+        parse_version("codex-cli 0.166.0-alpha.6"),
+        Some((0, 166, 0))
+    );
+    assert_eq!(parse_version("version 7"), None);
+}

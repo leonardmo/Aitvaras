@@ -42,4 +42,14 @@ fixtures! {
     codex_plan: Codex, "plan";
     codex_compaction: Codex, "compaction";
     codex_slash_command: Codex, "slash-command";
+    claude_resume: Claude, "resume";
+    claude_fork: Claude, "fork";
+    claude_policy_switch: Claude, "policy-switch";
+    claude_live_output: Claude, "live-output";
+    claude_lockdown: Claude, "lockdown";
+    codex_resume: Codex, "resume";
+    codex_fork: Codex, "fork";
+    codex_policy_switch: Codex, "policy-switch";
+    codex_live_output: Codex, "live-output";
+    codex_lockdown: Codex, "lockdown";
 }

@@ -162,3 +162,26 @@ impl Transport for Replay {
         self.state().closed.then_some(0)
     }
 }
+
+/// One process's view of a [`Replay`] that spans several processes (resume
+/// and fork restart the CLI). Closing it ends only this process; the
+/// recording goes on for the next one.
+#[derive(Debug)]
+pub struct Process(pub std::sync::Arc<Replay>);
+
+#[async_trait]
+impl Transport for Process {
+    async fn send_line(&self, line: &str) -> Result<(), TransportError> {
+        self.0.send_line(line).await
+    }
+
+    async fn recv_line(&self) -> Result<Option<String>, TransportError> {
+        self.0.recv_line().await
+    }
+
+    async fn close(&self) {}
+
+    async fn exit_code(&self) -> Option<i32> {
+        None
+    }
+}
