@@ -1,0 +1,120 @@
+import AitvarasCore
+import AppKit
+import XCTest
+@testable import AitvarasMacUI
+
+/// The app's session against the real core (the Rust library), end to end.
+@MainActor
+final class SessionTests: XCTestCase {
+    private var directory: URL!
+    private var session: AppSession!
+    private var window: NSWindow!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-session-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false))
+        await session.firstContent()
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = session.activity.scrollView
+    }
+
+    override func tearDown() async throws {
+        await session.close()
+        session = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Waits for main-thread deliveries until `condition` holds.
+    private func until(
+        _ what: String, timeout: Duration = .seconds(20), _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func testTheWindowOpensWithContent() {
+        XCTAssertTrue(session.projects.hasLoaded)
+        XCTAssertTrue(session.approvals.hasLoaded)
+        XCTAssertEqual(session.activity.state.total, 0)
+    }
+
+    func testApprovalRoundTripShowsTheEntryLive() async throws {
+        session.createProject(named: "Garden")
+        try await until("the project") { session.projects.rows.count == 1 }
+
+        session.runDemo(.writeNote, project: session.projects.rows[0])
+        try await until("the card") { session.approvals.rows.count == 1 }
+        let card = session.approvals.rows[0]
+        XCTAssertEqual(card.projectName, "Garden")
+        XCTAssertEqual(session.activity.state.total, 0, "nothing runs before the answer")
+
+        session.approve(card, forProject: false)
+        try await until("the card to leave") { session.approvals.rows.isEmpty }
+        try await until("the entry") { session.activity.state.total == 1 }
+        let entry = session.activity.window.rows[0]
+        XCTAssertEqual(entry.outcome, .succeeded)
+        XCTAssertEqual(entry.outcomeText, "Ran after you allowed it once")
+        XCTAssertNil(session.lastError)
+    }
+
+    func testAnsweringTwiceShowsAMessageNotACrash() async throws {
+        session.runDemo(.writeNote)
+        try await until("the card") { session.approvals.rows.count == 1 }
+        let card = session.approvals.rows[0]
+        session.deny(card)
+        try await until("the card to leave") { session.approvals.rows.isEmpty }
+        session.approve(card, forProject: false)
+        try await until("the error") { session.lastError != nil }
+        XCTAssertEqual(session.lastError, "This was already answered.")
+    }
+
+    func testAHundredThousandEntries() async throws {
+        session.seedDemo(entries: 100_000)
+        try await until("100,000 entries", timeout: .seconds(120)) {
+            session.activity.state.total == 100_000
+        }
+        let list = session.activity
+        // Only the tail crossed to the app.
+        XCTAssertEqual(list.window.rows.count, Int(ActivityListController.tailRows))
+        XCTAssertEqual(list.window.rows.last?.seq, 100_000)
+        XCTAssertTrue(list.state.isFollowing)
+
+        // Search finds an old entry; revealing it loads only its neighbourhood.
+        let found = await session.search("Inbox 123")
+        let results = try XCTUnwrap(found)
+        XCTAssertGreaterThan(results.total, 0)
+        let hit = try XCTUnwrap(results.hits.last)
+        let before = session.core.metrics()
+        list.reveal(hit.seq)
+        try await until("the hit") { list.window.index(of: hit.seq) != nil }
+        let read = session.core.metrics().rowsRead - before.rowsRead
+        XCTAssertLessThanOrEqual(read, UInt64(ActivityListController.span) + 1)
+        XCTAssertFalse(list.state.isFollowing)
+
+        // Resizing with 100,000 entries costs the same as with ten.
+        let clock = ContinuousClock()
+        let start = clock.now
+        for height in stride(from: 300.0, through: 900.0, by: 10.0) {
+            window.setContentSize(NSSize(width: 700, height: height))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        let perResize = (clock.now - start) / 61
+        XCTAssertLessThan(perResize, .milliseconds(8), "a resize must fit in a frame")
+
+        list.jumpToLatest()
+        try await until("the tail") { list.window.rows.last?.seq == 100_000 }
+    }
+}

@@ -1,0 +1,37 @@
+import Foundation
+
+/// Receives a screen's batches on a core thread and hands them to the main
+/// thread in order. One class for every screen: a new screen adds a
+/// one-line conformance below.
+///
+/// `DispatchQueue.main.async` rather than a `Task`: it keeps delivery order
+/// and runs within the current run-loop pass, so a batch reaches the screen
+/// in the next frame.
+public final class PatchFeed<Patch: Sendable>: @unchecked Sendable {
+    // Only called on the main thread.
+    private let deliver: @MainActor ([Patch]) -> Void
+
+    public init(_ deliver: @escaping @MainActor ([Patch]) -> Void) {
+        self.deliver = deliver
+    }
+
+    func forward(_ patches: [Patch]) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.deliver(patches)
+            }
+        }
+    }
+}
+
+extension PatchFeed: ProjectsListener where Patch == ProjectsPatch {
+    public func onPatches(patches: [ProjectsPatch]) { forward(patches) }
+}
+
+extension PatchFeed: ApprovalsListener where Patch == ApprovalsPatch {
+    public func onPatches(patches: [ApprovalsPatch]) { forward(patches) }
+}
+
+extension PatchFeed: ActivityListener where Patch == ActivityPatch {
+    public func onPatches(patches: [ActivityPatch]) { forward(patches) }
+}

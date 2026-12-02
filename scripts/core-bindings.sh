@@ -31,6 +31,8 @@ cargo_profile=()
 [[ "$profile" == "release" ]] && cargo_profile=(--release)
 
 cd "$core"
+# The app's deployment target, so the linker sees matching objects.
+export MACOSX_DEPLOYMENT_TARGET=26.0
 cargo build --quiet -p aitvaras-ffi --target "$target" "${cargo_profile[@]}"
 library="$core/target/$target/$profile/libaitvaras_ffi.dylib"
 
