@@ -688,3 +688,8 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* Cards inside a transcript keep the paragraph rhythm. */
 .column .card { margin: 0 0 14px; }
+
+/* Reference mode: one app window, filling the browser window. */
+body.reference { overflow: hidden; background: var(--color-surface-content); }
+body.reference .ref-root, body.reference .ref-root > .window { width: 100vw; height: 100vh; }
+body.reference .window { border-radius: 0; border: 0; box-shadow: none; }

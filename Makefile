@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core project app e2e ui live release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core design tokens catalog project app e2e ui live release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -77,7 +77,21 @@ core: ## Rust core: format, lint, tests, licenses/advisories
 	cd core && if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked; else cargo test --workspace --locked; fi
 	cd core && if command -v cargo-deny >/dev/null; then cargo deny --locked check; else echo "cargo-deny not installed; skipped (CI runs it)"; fi
 
-check: privacy rules core test ## Everything except the app build (before every commit)
+# The design system (design/README.md): tokens, generated code, contrast,
+# motion choreography and the composer sizing tests. npm ci runs only when
+# design/node_modules is missing.
+DESIGN_DEPS := cd design && { [ -d node_modules ] || npm ci --silent --no-audit --no-fund; }
+
+design: ## Design system: generated code up to date, contrast, motion, tests
+	$(DESIGN_DEPS) && node scripts/build.mjs --check && node --test test/*.test.mjs
+
+tokens: ## Regenerate design/generated from design/tokens
+	$(DESIGN_DEPS) && node scripts/build.mjs
+
+catalog: ## Serve the design catalog with save-back at http://127.0.0.1:4600/catalog/
+	$(DESIGN_DEPS) && node scripts/catalog-server.mjs
+
+check: privacy rules core design test ## Everything except the app build (before every commit)
 
 smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 

@@ -315,7 +315,9 @@ integration are part of the design and come later.
 ### D24: Calm, glanceable UI ✅
 - **Show state, progress and results visually** where that's clearer than
   text: step lists, an inline terminal, result cards.
-- **Nothing jumps, flashes or steals focus.**
+- **Nothing jumps or steals focus.** The one flash is a needs-you entry
+  (three flashes, then calm); motion has two speeds, snappy for what the user
+  clicked and calm for the agent's work (`design/motion/README.md`).
 - **Every setting has one home**, and menus stay flat.
 - **Failures are loud, routine work is quiet.**
 - **Every surface answers one standing question:** what's going on, what does

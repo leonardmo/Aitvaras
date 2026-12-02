@@ -6,7 +6,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node scripts/build.mjs --check",
-    "catalog": "node scripts/catalog-server.mjs"
+    "catalog": "node scripts/catalog-server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "dragons": "node scripts/dragon-variants.mjs"
   },
   "devDependencies": {
     "style-dictionary": "5.8.0"

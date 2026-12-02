@@ -77,7 +77,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
   Changes.
-- → #106 **Composer controls friendlier** (#35): fewer, clearer controls in the
+- ✅ #106 (spec `design/components/composer.md`) **Composer controls friendlier** (#35): fewer, clearer controls in the
   control row. Follows the design system.
 - [ ] **Looping chats** (#26): a goal with a verifiable check judged by a
   separate evaluator, or self-paced watching with sleeps. Always a hard budget
@@ -172,13 +172,15 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Design system ([features/design-system.md](features/design-system.md))
 
-- → #106 **Design session and system** (#77): palette and background, the
+- ✅ #106 **Design session and system** (#77): palette and background, the
   thinking indicator's colors, consistent radii and buttons, an Arc-like
   sidebar with customizable gradients, recognizing a chat at a glance (for
   example a content-matched icon).
 - → #106 **Both appearances verified** (#34): every component is checked in
   light and dark at default and minimum window sizes. Screenshots come from
-  real windows, not cached views.
+  real windows, not cached views. Catalog references for both appearances
+  at both sizes are in `design/catalog/references/` (#106); the real-window
+  check stays open for the new Mac app's gallery screenshot tests.
 
 ## Testing and CI ([TESTING.md](TESTING.md))
 

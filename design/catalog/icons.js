@@ -1,5 +1,5 @@
 // Stand-ins for SF Symbols / Material Symbols in the web catalog. Each app
-// maps these names to its platform symbol (see design/components/chat-glyph.md).
+// maps these names to its platform symbol (see design/components/shell-and-sidebar.md).
 // Paths are from Lucide (ISC license, https://lucide.dev).
 const paths = {
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',

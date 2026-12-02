@@ -288,7 +288,7 @@ const headerCounts = () => `<span class="ai-counts">
 const popovers = () => `
   <div class="ai-popover glass" data-pop="waiting" hidden><div class="pop-head">Waiting for you</div>
     ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
-    ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Aitvaras”', 'calendar')}</div>
+    ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Garden”', 'calendar')}</div>
   <div class="ai-popover glass" data-pop="inbox" hidden><div class="pop-head">Inbox<span class="pop-sub">read when you ask or open it</span></div>
     ${inboxItem('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items', 'today, 11:30')}
     ${inboxItem('exclamation', 'Automation failed', 'Nightly backup · exit code 1', 'today, 02:14', 'failed')}</div>`;
@@ -328,7 +328,7 @@ const aitvarasTranscript = (demo) => demo === 'clean' ? h`
     <div class="user-msg"><div>What needs me right now?</div></div>
     <p>Two approvals are waiting, both small:</p>
     ${approvalInAnswer('Website › Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test')}
-    ${approvalInAnswer('Garden planner › Plan the week', 'Add 3 calendar events', 'Calendar “Aitvaras”: Mon, Wed, Fri 18:00, “Sow tomatoes”')}
+    ${approvalInAnswer('Garden planner › Plan the week', 'Add 3 calendar events', 'Calendar “Garden”: Mon, Wed, Fri 18:00, “Sow tomatoes”')}
     <div class="user-msg"><div>And what came out of the planning meeting?</div></div>
     <p>Three action items. Two belong to the garden project, so I’d hand them over there:</p>
     ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 2 garden action items from the weekly planning meeting (summary attached) into tasks, each with an owner and a due date if the summary names one.' })}
@@ -872,9 +872,29 @@ async function growComposer(button) {
   editor.getAnimations().forEach((a) => a.cancel());
 }
 
+// Reference mode renders one app window filling the browser window, for the
+// reference screenshots (scripts/references.mjs):
+//   ?ref=chat|aitvaras&theme=light|dark
+function renderReference(params) {
+  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = theme;
+  document.body.classList.add('reference');
+  if (params.get('ref') === 'aitvaras') state.aitvarasDemo = 'answer';
+  const html = params.get('ref') === 'aitvaras' ? dispatcherWindow() : appWindow();
+  document.body.innerHTML = `<div id="sections" class="ref-root" data-theme="${theme}">${html}</div>`;
+  const root = document.getElementById('sections');
+  wrapLabels(root);
+  snapWidths(root);
+  fitComposers(root);
+  centerIcons(document);
+  document.body.dataset.ready = String(checkCentering(root).length === 0);
+}
+
 async function main() {
   await loadTokens();
   useTokens((k) => state.byKey.get(k)?.light);
+  const params = new URLSearchParams(location.search);
+  if (params.has('ref')) { renderReference(params); return; }
   try { state.writable = (await (await fetch('/api/status')).json()).writable; } catch { state.writable = false; }
   bind();
   render();

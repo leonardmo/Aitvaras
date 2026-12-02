@@ -105,10 +105,6 @@
     "sidebarWidthMin": {
       "$value": "220px"
     },
-    "railWidth": {
-      "$value": "52px",
-      "$description": "Vertical section rail, variant A of the app shell."
-    },
     "rowHeight": {
       "$value": "30px",
       "$description": "Sidebar chat row."

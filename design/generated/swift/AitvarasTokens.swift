@@ -194,8 +194,6 @@ public enum AitvarasTokens {
     public enum Layout {
         public static let sidebarWidth: CGFloat = 260
         public static let sidebarWidthMin: CGFloat = 220
-        /// Vertical section rail, variant A of the app shell.
-        public static let railWidth: CGFloat = 52
         /// Sidebar chat row.
         public static let rowHeight: CGFloat = 30
         public static let windowMinWidth: CGFloat = 800
