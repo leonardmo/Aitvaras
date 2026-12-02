@@ -24,3 +24,4 @@ dist/
 
 # Design tooling (Style Dictionary)
 /design/node_modules/
+/design/catalog/references/
