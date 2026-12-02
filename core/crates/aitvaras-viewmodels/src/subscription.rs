@@ -130,7 +130,7 @@ async fn run<S: Screen>(
                         dirty = true;
                     },
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        pending.extend([Change::Projects, Change::Grants, Change::Approvals, Change::Activity]);
+                        pending.extend(Change::ALL);
                         dirty = true;
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
@@ -156,15 +156,12 @@ async fn run<S: Screen>(
         }
         loop {
             match changes.try_recv() {
-                Ok(change) => pending.push(change),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    pending.extend([
-                        Change::Projects,
-                        Change::Grants,
-                        Change::Approvals,
-                        Change::Activity,
-                    ]);
+                Ok(change) => {
+                    if screen.cares(change) && !pending.contains(&change) {
+                        pending.push(change);
+                    }
                 }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => pending.extend(Change::ALL),
                 Err(_) => break,
             }
         }

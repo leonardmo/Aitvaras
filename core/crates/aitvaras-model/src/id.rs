@@ -69,9 +69,16 @@ id_type!(
     ProjectId
 );
 id_type!(
-    /// A chat. Chats arrive in M1; provenance already names them.
+    /// A chat.
     ChatId
 );
+
+impl ProjectId {
+    /// The built-in General project (D2): the same ID on every device, so
+    /// the copies made on each device merge into one.
+    pub const GENERAL: ProjectId =
+        ProjectId(Uuid::from_u128(0x0000_0000_0000_7000_8000_6765_6e65_7261));
+}
 id_type!(
     /// An approval card.
     CardId

@@ -19,6 +19,7 @@
 
 pub mod activity;
 pub mod approvals;
+pub mod chats;
 mod error;
 mod migrate;
 pub mod ops;

@@ -149,6 +149,19 @@ impl Engine {
             .ok()
             .and_then(|tools| tools.get(&call.tool).cloned())
             .ok_or_else(|| PolicyError::UnknownTool(call.tool.clone()))?;
+        self.invoke_tool(id, tool, call).await
+    }
+
+    /// [`Engine::invoke`] with a tool the caller supplies instead of one
+    /// from the registry: an agent's tool request, which only that request
+    /// can answer. Same policy, cards, grants and entries. `call.tool` is
+    /// ignored; the tool's definition names it.
+    pub async fn invoke_tool(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());

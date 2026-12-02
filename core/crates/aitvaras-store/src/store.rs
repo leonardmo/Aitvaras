@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aitvaras_model::IdSource;
+use aitvaras_model::{ChatId, IdSource};
 use aitvaras_sync::{DeviceId, HybridClock, PhysicalClock, Timestamp};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use tokio::sync::{broadcast, oneshot};
@@ -23,6 +23,23 @@ pub enum Change {
     Grants,
     Approvals,
     Activity,
+    /// The list of chats: one was added, or its title or status changed.
+    Chats,
+    /// One chat's transcript, or its live state (streaming text), which
+    /// isn't stored and is announced with [`Store::announce`].
+    Chat(ChatId),
+}
+
+impl Change {
+    /// What a screen assumes changed when it missed notifications: every
+    /// kind, with `Chats` standing for every chat.
+    pub const ALL: [Change; 5] = [
+        Change::Projects,
+        Change::Grants,
+        Change::Approvals,
+        Change::Activity,
+        Change::Chats,
+    ];
 }
 
 /// Physical time for the store, shared so tests can drive it.
@@ -224,6 +241,12 @@ impl Store {
     }
 
     /// Change notifications, sent after each commit.
+    /// Tells subscribers about a change that isn't a write, such as a
+    /// chat's streaming text. Screens coalesce these like commits.
+    pub fn announce(&self, change: Change) {
+        let _ = self.inner.changes.send(change);
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<Change> {
         self.inner.changes.subscribe()
     }

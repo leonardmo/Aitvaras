@@ -18,6 +18,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-chat"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-agents",
+ "aitvaras-model",
+ "aitvaras-policy",
+ "aitvaras-store",
+ "aitvaras-testkit",
+ "async-trait",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "aitvaras-ffi"
 version = "0.1.0"
 dependencies = [

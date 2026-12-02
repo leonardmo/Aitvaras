@@ -1,0 +1,361 @@
+//! Chats, their transcripts and project folders.
+//!
+//! The transcript is Aitvaras's only record of a chat (D11). Rows are
+//! stored as opaque JSON written by the chat layer; the store only keeps
+//! them numbered without gaps and records when each one last changed, so a
+//! screen reads just the rows that are new or changed.
+
+use aitvaras_model::{ChatId, ProjectId};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::error::StoreError;
+use crate::store::{Change, WriteCtx};
+
+/// Where a chat stands, for the sidebar's one color and shape per state
+/// (chat.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChatStatus {
+    /// No turn running.
+    Idle,
+    Running,
+    /// A card waits for the user.
+    NeedsYou,
+    /// The last turn failed (CLI missing, crashed, signed out, …).
+    Failed,
+    /// The last turn was stopped (by the user, or the app quit).
+    Stopped,
+}
+
+impl ChatStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChatStatus::Idle => "idle",
+            ChatStatus::Running => "running",
+            ChatStatus::NeedsYou => "needs_you",
+            ChatStatus::Failed => "failed",
+            ChatStatus::Stopped => "stopped",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, StoreError> {
+        Ok(match text {
+            "idle" => ChatStatus::Idle,
+            "running" => ChatStatus::Running,
+            "needs_you" => ChatStatus::NeedsYou,
+            "failed" => ChatStatus::Failed,
+            "stopped" => ChatStatus::Stopped,
+            other => return Err(StoreError::Corrupt(format!("chat status {other:?}"))),
+        })
+    }
+
+    /// A turn is in progress (running or waiting for the user).
+    pub fn is_active(self) -> bool {
+        matches!(self, ChatStatus::Running | ChatStatus::NeedsYou)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRecord {
+    pub id: ChatId,
+    pub project: ProjectId,
+    /// The agent, such as `claude` or `codex`.
+    pub agent: String,
+    pub title: String,
+    /// The native session, for resuming.
+    pub session: Option<String>,
+    pub status: ChatStatus,
+    /// A turn finished while the user wasn't looking.
+    pub unseen: bool,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// Transcript rows.
+    pub rows: u64,
+    /// Grows with every transcript write.
+    pub rev: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewChat {
+    pub id: ChatId,
+    pub project: ProjectId,
+    pub agent: String,
+    pub title: String,
+}
+
+/// One stored transcript row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredRow {
+    pub seq: u64,
+    /// The chat's `rev` when this row last changed.
+    pub rev: u64,
+    pub json: String,
+}
+
+const COLUMNS: &str =
+    "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev";
+
+fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
+    let id: Vec<u8> = row.get(0)?;
+    let project: Vec<u8> = row.get(1)?;
+    let status: String = row.get(5)?;
+    Ok(ChatRecord {
+        id: ChatId::from_slice(&id).ok_or_else(|| StoreError::Corrupt("chat id".into()))?,
+        project: ProjectId::from_slice(&project)
+            .ok_or_else(|| StoreError::Corrupt("chat project".into()))?,
+        agent: row.get(2)?,
+        title: row.get(3)?,
+        session: row.get(4)?,
+        status: ChatStatus::parse(&status)?,
+        unseen: row.get::<_, i64>(6)? != 0,
+        created_ms: row.get::<_, i64>(7)? as u64,
+        updated_ms: row.get::<_, i64>(8)? as u64,
+        rows: row.get::<_, i64>(9)? as u64,
+        rev: row.get::<_, i64>(10)? as u64,
+    })
+}
+
+pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, StoreError> {
+    let now = ctx.now_ms();
+    ctx.conn().execute(
+        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5)",
+        params![
+            chat.id.as_bytes().as_slice(),
+            chat.project.as_bytes().as_slice(),
+            chat.agent,
+            chat.title,
+            now as i64
+        ],
+    )?;
+    ctx.changed(Change::Chats);
+    get(ctx.conn(), chat.id)?.ok_or_else(|| StoreError::Corrupt("chat vanished".into()))
+}
+
+pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreError> {
+    let mut statement =
+        conn.prepare_cached(&format!("SELECT {COLUMNS} FROM chats WHERE id = ?1"))?;
+    let mut rows = statement.query(params![id.as_bytes().as_slice()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(record(row)?)),
+        None => Ok(None),
+    }
+}
+
+/// Every chat, most recently active first.
+pub fn list(conn: &Connection) -> Result<Vec<ChatRecord>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM chats ORDER BY updated_ms DESC, id DESC"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut chats = Vec::new();
+    while let Some(row) = rows.next()? {
+        chats.push(record(row)?);
+    }
+    Ok(chats)
+}
+
+fn require(ctx: &WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    if get(ctx.conn(), id)?.is_none() {
+        return Err(StoreError::NotFound("chat"));
+    }
+    Ok(())
+}
+
+/// Sets the status. `unseen` is set when a turn ends unwatched and cleared
+/// by [`mark_seen`].
+pub fn set_status(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    status: ChatStatus,
+    unseen: Option<bool>,
+) -> Result<(), StoreError> {
+    require(ctx, id)?;
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "UPDATE chats SET status = ?2, unseen = coalesce(?3, unseen), updated_ms = ?4 \
+         WHERE id = ?1",
+        params![
+            id.as_bytes().as_slice(),
+            status.as_str(),
+            unseen.map(i64::from),
+            now
+        ],
+    )?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(id));
+    Ok(())
+}
+
+pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<(), StoreError> {
+    require(ctx, id)?;
+    ctx.conn().execute(
+        "UPDATE chats SET session = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), session],
+    )?;
+    Ok(())
+}
+
+pub fn mark_seen(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chats SET unseen = 0 WHERE id = ?1 AND unseen != 0",
+        params![id.as_bytes().as_slice()],
+    )?;
+    if changed > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(())
+}
+
+/// Writes transcript rows: new ones at the end, or existing ones changed in
+/// place. Rows stay numbered without gaps, so a row may only be written at
+/// a `seq` that exists or right after the last. Returns the chat's new
+/// `rev`.
+pub fn write_rows(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    rows: &[(u64, String)],
+) -> Result<u64, StoreError> {
+    let Some(chat) = get(ctx.conn(), id)? else {
+        return Err(StoreError::NotFound("chat"));
+    };
+    if rows.is_empty() {
+        return Ok(chat.rev);
+    }
+    let rev = chat.rev + 1;
+    let mut length = chat.rows;
+    {
+        let mut upsert = ctx.conn().prepare_cached(
+            "INSERT INTO transcript (chat, seq, rev, row) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (chat, seq) DO UPDATE SET rev = excluded.rev, row = excluded.row",
+        )?;
+        for (seq, json) in rows {
+            if *seq == 0 || *seq > length + 1 {
+                return Err(StoreError::Corrupt(format!(
+                    "transcript row {seq} would leave a gap after {length}"
+                )));
+            }
+            length = length.max(*seq);
+            upsert.execute(params![
+                id.as_bytes().as_slice(),
+                *seq as i64,
+                rev as i64,
+                json
+            ])?;
+        }
+    }
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "UPDATE chats SET rows = ?2, rev = ?3, updated_ms = ?4 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), length as i64, rev as i64, now],
+    )?;
+    ctx.changed(Change::Chat(id));
+    ctx.changed(Change::Chats);
+    Ok(rev)
+}
+
+/// Rows `first..=last`.
+pub fn range(
+    conn: &Connection,
+    id: ChatId,
+    first: u64,
+    last: u64,
+) -> Result<Vec<StoredRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, rev, row FROM transcript WHERE chat = ?1 AND seq BETWEEN ?2 AND ?3 \
+         ORDER BY seq",
+    )?;
+    collect(statement.query(params![id.as_bytes().as_slice(), first as i64, last as i64])?)
+}
+
+/// Rows in `first..=last` that changed after `rev`.
+pub fn changed_since(
+    conn: &Connection,
+    id: ChatId,
+    rev: u64,
+    first: u64,
+    last: u64,
+) -> Result<Vec<StoredRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, rev, row FROM transcript WHERE chat = ?1 AND rev > ?2 \
+         AND seq BETWEEN ?3 AND ?4 ORDER BY seq",
+    )?;
+    collect(statement.query(params![
+        id.as_bytes().as_slice(),
+        rev as i64,
+        first as i64,
+        last as i64
+    ])?)
+}
+
+fn collect(mut rows: rusqlite::Rows<'_>) -> Result<Vec<StoredRow>, StoreError> {
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(StoredRow {
+            seq: row.get::<_, i64>(0)? as u64,
+            rev: row.get::<_, i64>(1)? as u64,
+            json: row.get(2)?,
+        });
+    }
+    Ok(out)
+}
+
+/// At startup: no turn survives a restart, so running and waiting chats
+/// become stopped. Returns them.
+pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
+    let mut ids = Vec::new();
+    {
+        let mut statement = ctx
+            .conn()
+            .prepare("SELECT id FROM chats WHERE status IN ('running', 'needs_you')")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let bytes: Vec<u8> = row.get(0)?;
+            ids.push(
+                ChatId::from_slice(&bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))?,
+            );
+        }
+    }
+    if !ids.is_empty() {
+        ctx.conn().execute(
+            "UPDATE chats SET status = 'stopped' WHERE status IN ('running', 'needs_you')",
+            [],
+        )?;
+        ctx.changed(Change::Chats);
+        for id in &ids {
+            ctx.changed(Change::Chat(*id));
+        }
+    }
+    Ok(ids)
+}
+
+/// The project's folder on this device.
+pub fn folder(conn: &Connection, project: ProjectId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT path FROM project_folders WHERE project = ?1",
+            params![project.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Sets (or with `None`, removes) the project's folder on this device.
+pub fn set_folder(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    path: Option<&str>,
+) -> Result<(), StoreError> {
+    match path {
+        Some(path) => ctx.conn().execute(
+            "INSERT INTO project_folders (project, path) VALUES (?1, ?2) \
+             ON CONFLICT (project) DO UPDATE SET path = excluded.path",
+            params![project.as_bytes().as_slice(), path],
+        )?,
+        None => ctx.conn().execute(
+            "DELETE FROM project_folders WHERE project = ?1",
+            params![project.as_bytes().as_slice()],
+        )?,
+    };
+    ctx.changed(Change::Projects);
+    Ok(())
+}

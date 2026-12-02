@@ -1,0 +1,27 @@
+//! Chats (docs/features/chat.md).
+//!
+//! [`ChatService`] runs every chat this device owns (D11):
+//!
+//! - **Transcript.** Each agent event goes through the transcript reducer
+//!   (`aitvaras_agents::transcript`), and every new or changed row is
+//!   stored. The stored transcript is the only record of the chat; the
+//!   native session is kept only to resume it.
+//! - **Approvals (D14).** An agent's request to run a tool becomes a
+//!   `confirmable` call through the policy engine: an approval card, an
+//!   exact grant for "Always allow in this project", and an activity entry.
+//!   Deny gives the agent the reason and its turn goes on.
+//! - **Live state.** Streaming text isn't stored; it's announced to the
+//!   screens, which coalesce it per frame.
+//!
+//! Agents start through a [`Launcher`]: the real CLIs in the app
+//! ([`CliLauncher`]), recorded sessions in tests.
+
+mod bridge;
+mod launcher;
+mod service;
+mod title;
+
+pub use bridge::{agent_name, agent_title, invocation_for};
+pub use launcher::{CliLauncher, LaunchError, Launcher};
+pub use service::{ChatError, ChatService, Live, MAX_MESSAGE_BYTES, parse_agent};
+pub use title::placeholder_title;

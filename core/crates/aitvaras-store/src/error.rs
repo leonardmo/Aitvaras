@@ -12,6 +12,10 @@ pub enum StoreError {
     Clock(#[from] ClockError),
     #[error("the store is closed")]
     Closed,
+    #[error("no such {0}")]
+    NotFound(&'static str),
+    #[error("{0}")]
+    Refused(&'static str),
     #[error("a write panicked: {0}")]
     WritePanicked(String),
 }

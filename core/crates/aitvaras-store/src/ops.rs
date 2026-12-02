@@ -178,8 +178,24 @@ impl WriteCtx<'_> {
     }
 
     pub fn delete_project(&mut self, id: ProjectId) -> Result<(), StoreError> {
+        if id == ProjectId::GENERAL {
+            return Err(StoreError::Refused("General can't be deleted"));
+        }
         self.local_op(EntityKind::Project, id.0, field::DELETED, Value::Bool(true))?;
         Ok(())
+    }
+
+    /// Creates the built-in General project (D2) unless this device already
+    /// knows it. Its ID is the same everywhere, so every device's copy
+    /// merges into one. Returns whether it wrote.
+    pub fn ensure_general(&mut self) -> Result<bool, StoreError> {
+        if project_is_live(self.conn(), ProjectId::GENERAL)? {
+            return Ok(false);
+        }
+        let id = ProjectId::GENERAL.0;
+        self.local_op(EntityKind::Project, id, field::NAME, Value::from("General"))?;
+        self.local_op(EntityKind::Project, id, field::CREATED_MS, Value::from(0))?;
+        Ok(true)
     }
 
     /// Turns an exact grant on or off.
