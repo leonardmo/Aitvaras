@@ -24,10 +24,20 @@ is second-class. A feature is limited only by what a device can physically do
 (D5), never by being "the mobile version". Several people means several
 server containers or installations, not accounts inside one (D5).
 
-### D2: Project-first ✅
-Every chat belongs to a project. A **General** project is the default for
-everything that isn't project work, including voice and background jobs.
-There is no separate "main chat". → [features/projects.md](features/projects.md)
+### D2: Project-first, plus one Aitvaras chat ✅
+- **Agent work happens in projects.** Every chat that works belongs to a
+  project. **General** is the project for work that fits no other, including
+  voice and background jobs.
+- **One chat sits outside projects:** the Aitvaras chat (the "dispatcher").
+  The user throws in whatever they're thinking about. It reads across all
+  projects, chats, memory, mail and calendar, answers, proposes setup changes,
+  and delegates work into project chats.
+- **It executes nothing in projects itself.** Delegations and proposals are
+  cards the user clicks. The core enforces a taint rule: once untrusted
+  content is in its context, every action beyond reading needs a click.
+  Reason: one agent that combines all private data, untrusted input and the
+  power to act is what prompt injection needs.
+→ [features/dispatcher.md](features/dispatcher.md), [features/projects.md](features/projects.md)
 
 ### D3: Clean-slate rewrite ✅
 The Swift app is rebuilt on a new architecture instead of being ported piece

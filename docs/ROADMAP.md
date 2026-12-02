@@ -22,6 +22,9 @@ Replaces the Swift app. In scope:
   opencode; approvals, permission policy, worktrees, git and forge, queue,
   stop/continue, usage limits, wake-ups, compaction, find and search, titles.
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
+- **The Aitvaras chat (dispatcher):** cross-project reading, answers,
+  delegation cards, project and settings proposals, the waiting count,
+  share sheet and overlay entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Memory and knowledge:** the new model, search UI, chat cards, review
   digest, markdown export.
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
@@ -38,13 +41,14 @@ Android, web/desktop, iOS.
 
 ## M2: Meeting mode on Mac
 Recording, live transcription, the live assistant, summaries into the
-project's chat and knowledge ([features/voice-and-meetings.md](features/voice-and-meetings.md)).
+project's chat and knowledge, and the handoff of finished meetings to the
+Aitvaras chat ([features/voice-and-meetings.md](features/voice-and-meetings.md)).
 
 ## M3: Android
 - **Spike first:** on-device CLI agents (Codex static build; Claude Code
   through a bundled loader), plus size, login and store-policy checks. The
   result decides whether the first Android release offers on-device agents.
-- **A full peer:** chats (local and remote), approvals, accounts, memory,
+- **A full peer:** the Aitvaras chat as the start screen, chats (local and remote), approvals, accounts, memory,
   notifications, Android capabilities for the mesh (location, notifications,
   files, system triggers).
 - **Meeting mode** on Android, as fully as the OS allows.

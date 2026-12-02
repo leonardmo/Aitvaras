@@ -15,7 +15,10 @@ Decisions: D4, D12, D13, D14, D15, D17.
 
 - **Each agent declares a capability table**, with one entry per feature:
   attachments, native resume, native fork, native compaction, plan mode,
-  questions, approvals, usage, wake-ups, live command output, effort, MCP.
+  questions, approvals, usage, wake-ups, live command output, effort, MCP,
+  and **tool lockdown**: whether the adapter can restrict the agent to
+  Aitvaras's tools plus its own web search. Only agents with lockdown may
+  power the Aitvaras chat ([dispatcher.md](dispatcher.md)).
   The UI and chat layer read only this table; adding an agent never means
   hunting through view code. Missing entries use the generic version
   (D12), and unsupported controls keep their space empty.

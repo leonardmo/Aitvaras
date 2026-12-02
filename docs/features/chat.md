@@ -26,7 +26,9 @@ issues from that app that are still wanted.
 
 ## Projects, sidebar and states
 
-- Every chat belongs to a project. **General** is the default. With nothing
+- Every chat belongs to a project. **General** is the default. The one
+  exception is the Aitvaras chat, which sits above all projects
+  ([dispatcher.md](dispatcher.md)). With nothing
   selected, Chat shows an empty transcript and a ready composer. The first
   Send creates the chat, so abandoned drafts leave nothing behind.
 - **Sidebar.** Projects and their chats share one list.
