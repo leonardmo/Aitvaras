@@ -19,6 +19,17 @@ allow = [
     "Zlib",
     "Unicode-3.0",
 ]
+# UniFFI (the Swift/Kotlin bindings, D10) is MPL-2.0: copyleft per file,
+# so linking it is fine and only changes to its own files would have to be
+# shared. Allowed for these crates only, not as a general license.
+exceptions = [
+    { crate = "uniffi", allow = ["MPL-2.0"] },
+    { crate = "uniffi_core", allow = ["MPL-2.0"] },
+    { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+    { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+]
 # Workspace crates are not published and carry no open-source license.
 [licenses.private]
 ignore = true

@@ -1,0 +1,33 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: "*cards.batches.lock().unwrap()"
+---
+[
+  [
+    {
+      "type": "reset",
+      "cards": []
+    }
+  ],
+  [
+    {
+      "type": "insert",
+      "index": 0,
+      "card": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "title": "Write a note",
+        "summary": "Write the note “Note 1”",
+        "detail": "{\n  \"text\": \"Written by the demo.\",\n  \"title\": \"Note 1\"\n}",
+        "projectName": "Garden",
+        "canAllowForProject": true,
+        "createdMs": 1796083200000
+      }
+    }
+  ],
+  [
+    {
+      "type": "remove",
+      "index": 0
+    }
+  ]
+]

@@ -1,0 +1,17 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: "*projects.batches.lock().unwrap()"
+---
+[
+  [
+    {
+      "type": "reset",
+      "rows": [
+        {
+          "id": "00000000-0000-0000-0000-000000000002",
+          "name": "Garden"
+        }
+      ]
+    }
+  ]
+]

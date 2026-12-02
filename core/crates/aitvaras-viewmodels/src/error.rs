@@ -1,0 +1,60 @@
+use aitvaras_policy::{DecisionError, PolicyError};
+use aitvaras_store::StoreError;
+
+/// Errors an app sees. Each carries a message fit to show.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Error))]
+pub enum CoreError {
+    /// The thing doesn't exist (or the ID is malformed).
+    #[error("{message}")]
+    NotFound { message: String },
+    /// Someone else answered first; nothing changed.
+    #[error("{message}")]
+    AlreadyDecided { message: String },
+    /// The request can't be done as asked.
+    #[error("{message}")]
+    Invalid { message: String },
+    /// Storage failed; the message is for the log.
+    #[error("{message}")]
+    Storage { message: String },
+}
+
+impl CoreError {
+    pub(crate) fn not_found(what: &str) -> Self {
+        CoreError::NotFound {
+            message: format!("{what} not found"),
+        }
+    }
+}
+
+impl From<StoreError> for CoreError {
+    fn from(error: StoreError) -> Self {
+        CoreError::Storage {
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<DecisionError> for CoreError {
+    fn from(error: DecisionError) -> Self {
+        match error {
+            DecisionError::NotFound => CoreError::not_found("approval card"),
+            DecisionError::AlreadyDecided(_) => CoreError::AlreadyDecided {
+                message: "This was already answered.".into(),
+            },
+            DecisionError::NoProjectForGrant => CoreError::Invalid {
+                message: error.to_string(),
+            },
+            DecisionError::Store(error) => error.into(),
+        }
+    }
+}
+
+impl From<PolicyError> for CoreError {
+    fn from(error: PolicyError) -> Self {
+        match error {
+            PolicyError::UnknownTool(name) => CoreError::not_found(&format!("tool {name}")),
+            PolicyError::Store(error) => error.into(),
+        }
+    }
+}
