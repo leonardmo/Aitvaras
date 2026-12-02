@@ -1,0 +1,88 @@
+name: Security label
+
+# Flags pull requests that touch security-relevant paths
+# (.github/security-paths, AGENTS.md "Definition of done"): adds the
+# `security` label and keeps one comment listing the touched paths.
+#
+# pull_request_target runs this file and the path list from the default
+# branch, so a PR can't change what flags it. It never checks out or runs
+# the PR's code: the changed file names come from the API.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: security-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    name: Flag security-relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Match changed paths
+        id: match
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' \
+            | sort -u | scripts/security-paths.sh > "$RUNNER_TEMP/matches"
+          if [ -s "$RUNNER_TEMP/matches" ]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Label and comment
+        if: steps.match.outputs.relevant == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create security --repo "$REPO" --color B60205 \
+            --description "Touches security-relevant paths (.github/security-paths)" \
+            2>/dev/null || true
+          gh pr edit "$PR" --repo "$REPO" --add-label security
+
+          marker='<!-- security-label -->'
+          {
+            echo "$marker"
+            echo "**Security-relevant change.** This PR touches paths listed in \`.github/security-paths\`:"
+            echo
+            head -n 50 "$RUNNER_TEMP/matches" | sed 's/^/- `/; s/$/`/'
+            total=$(wc -l < "$RUNNER_TEMP/matches")
+            if [ "$total" -gt 50 ]; then echo "- … and $((total - 50)) more"; fi
+            echo
+            echo "Before merge (AGENTS.md, \"Definition of done\"):"
+            echo "- [ ] The description starts with \`Security-relevant: <what>\`, and the maintainer was told in chat before the PR opened."
+            echo "- [ ] What the PR touches was attacked (unpaired or revoked key, replay, downgrade, a token from an ended launch, a call outside a grant, plaintext in a capture), and each attack stays as a regression test."
+            echo "- [ ] \`review-pr\` ran, including its security area."
+          } > "$RUNNER_TEMP/body.md"
+
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" \
+            | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" \
+              -F body=@"$RUNNER_TEMP/body.md" > /dev/null
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
+          fi

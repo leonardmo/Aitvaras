@@ -1,0 +1,24 @@
+# Paths whose changes are security-relevant (AGENTS.md, "Definition of done").
+# One extended regular expression per line, matched against repo-relative
+# file paths. The "Security label" workflow labels a PR that touches any of
+# them. When unsure whether a path belongs here, add it.
+
+# Device identity, pairing, transport, discovery (D9)
+^core/crates/aitvaras-mesh/
+# Replication protocol between peers (D8)
+^core/crates/aitvaras-sync/
+# Policy, grants, approvals, activity log, proposals (D14, D16)
+^core/crates/aitvaras-policy/
+# Tool registry, remote capability calls, the MCP gateway (D7, D17)
+^core/crates/aitvaras-tools/
+# Agent launch, child environment, tool lockdown, logins (D13)
+^core/crates/aitvaras-agents/src/
+# The headless peer that listens on the network
+(^|/)aitvarasd/
+^deploy/
+# Native code that touches keys or the secret store
+(^|/)(Keychain|Keystore|SecretStore|secret_store)[^/]*$
+# This guard itself
+^\.github/security-paths$
+^\.github/workflows/security-label\.yml$
+^scripts/security-paths\.sh$
