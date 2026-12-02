@@ -17,7 +17,7 @@ let package = Package(
         .executable(name: "aitvaras-mcp", targets: ["AitvarasMCPCommand"])
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-markdown", exact: "0.7.3"),
+        .package(url: "https://github.com/swiftlang/swift-markdown", exact: "0.9.0"),
         .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.7.3"),
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
         // Declared here as well as in project.yml so `swift test` and the
