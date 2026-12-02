@@ -199,6 +199,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
   background: var(--grain), linear-gradient(100deg in oklab, transparent, var(--color-state-needs-you-row) 45%, var(--color-state-needs-you-row) 55%, transparent);
   animation: needs-breath var(--duration-needs-you-breath) var(--easing-in-out) calc(var(--duration-needs-you-pulse) * var(--count-needs-you-pulses)) infinite;
 }
+.needs-row { isolation: isolate; } /* its layers stay inside it */
 .needs-row > * { position: relative; z-index: 1; }
 @keyframes needs-drift { from { background-position: 0 0, 0% 0; } to { background-position: 0 0, -200% 0; } }
 @keyframes needs-flash { 0%, 100% { opacity: 0; } 50% { opacity: .7; } }
@@ -244,7 +245,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 
 /* ---------- composer ---------- */
 .composer {
-  position: absolute; left: 16px; right: 16px; bottom: 14px; margin: 0 auto;
+  position: absolute; z-index: 5; left: 16px; right: 16px; bottom: 14px; margin: 0 auto;
   max-width: round(calc(var(--chat-size) * var(--chat-ratio-composer-width)), 1px);
   border-radius: var(--radius-lg); padding: 10px 8px 8px 14px;
 }
