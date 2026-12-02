@@ -88,6 +88,10 @@ function pairs(get, mode) {
   }
   // The finished activity panel: glass with the finished tint, over blurred text.
   for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on finished activity panel`, get(`color.text.${fg}`), [content, withAlpha(get('color.text.primary'), BLURRED_TEXT_COVER), get('color.surface.glass'), get('color.state.finishedTint')], TEXT]);
+  // The finished pill: the finished gradient at workingWash.
+  for (const [i, stop] of get('gradient.finished').entries()) {
+    for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on finished pill, stop ${i}`, get(`color.text.${fg}`), [content, withAlpha(stop.color, get('color.workingWash'))], TEXT]);
+  }
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {

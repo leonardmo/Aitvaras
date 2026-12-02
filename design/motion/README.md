@@ -20,6 +20,19 @@ that isn't in the tokens or in `choreography.json`, it's added here first.
 duration or easing that doesn't exist. The catalog plays `choreography.json`
 directly (`catalog/motion.js`), so what you see there is the spec.
 
+## Two classes of motion
+
+Every animation belongs to one of two classes; each entry in
+`choreography.json` says which, and the build enforces the limits.
+
+| Class | When | Allowed | Feel |
+|---|---|---|---|
+| **Interface** | the user did something and waits for the result: collapse, expand, open a panel, resize the composer, switch history, menus, sheets | `spring.snappy` (most of the way in about 0.2 s, settled by 0.45 s), `duration.fast` (120 ms), `duration.standard` (200 ms) | fast and snappy, still smooth; never makes the user wait |
+| **Agent** | the user watches the agent work: live views, tool bubbles, narration, thinking, progress, the working pill's loop | every spring and duration, up to `spring.calm` (1.6 s) | slow enough to follow, satisfying, since the user is waiting anyway |
+
+Rules of thumb: if a click started it, it's interface motion. Loops (the
+running dot, needs-you rows) are neither; they follow the Reduce Motion rules.
+
 ## Why springs
 
 A spring is the one primitive all three platforms share natively, with the same
@@ -36,14 +49,15 @@ the generator and the catalog.
 
 | Spring | response / damping | Settles | Use |
 |---|---|---|---|
+| `snappy` | 0.3 s / 1.0 | 0.45 s | interface motion: everything the user triggers |
 | `quick` | 0.35 s / 0.86 | 0.5 s | small things appearing |
 | `pop` | 0.45 s / 0.62 | 0.74 s | a tool icon landing, with a little bounce |
-| `smooth` | 0.6 s / 1.0 | 0.89 s | layout you follow with your eyes: composer resize, history opening |
+| `smooth` | 0.6 s / 1.0 | 0.89 s | agent layout you follow with your eyes: narration, progress, the summary below the panel |
 | `glide` | 0.5 s / 1.0 | 0.74 s | a live view shrinking into its tool bubble, one continuous move |
 | `calm` | 1.1 s / 1.0 | 1.62 s | big elements entering: the live view opening |
 
-The activity panel is slow on purpose: the user should be able to follow what
-moves where.
+The agent's motion is slow on purpose: the user should be able to follow what
+moves where. The interface's motion is quick on purpose: it answers a click.
 
 ## Track properties
 

@@ -600,13 +600,14 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 /* Activity slot: the panel (open) or the working pill (closed). */
 .activity-slot { position: relative; margin: 0 0 16px; }
 .activity-slot .live-panel { margin: 0; will-change: clip-path; }
-.activity-slot .compact-pill { position: absolute; left: 0; top: 0; margin: 0; border: 0; cursor: pointer; color: var(--color-text-primary); font: inherit; }
+.activity-slot .compact-pill { position: absolute; left: 0; top: 0; margin: 0; border: 0; cursor: pointer; color: var(--color-text-primary); font: inherit; background: transparent; }
 .activity-slot[data-state="closed"]:not([data-busy]) .compact-pill { position: relative; }
 .activity-slot[data-busy] { overflow: hidden; }
 .activity-slot > [hidden] { display: none !important; }
 .compact-pill .w-expand { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -6px; border-radius: var(--radius-full); color: var(--color-text-secondary); background: var(--color-fill-secondary); }
 .compact-pill:hover .w-expand { color: var(--color-text-primary); background: var(--color-fill-pressed); }
-.compact-pill.finished::before { animation: none; background: var(--color-state-finished-tint); opacity: 1; }
+/* Finished: the finished gradient at the same strength as the working wash. */
+.compact-pill.finished::before { animation: none; background: linear-gradient(90deg in oklab, var(--gradient-finished)); opacity: var(--color-working-wash); }
 .compact-pill.finished .spin-dot { animation: none; background: linear-gradient(135deg, var(--gradient-finished)); }
 .live-panel .head .collapse { margin-left: 2px; }
 /* The collapsed pill's text changes while it runs; fixed whole-point widths

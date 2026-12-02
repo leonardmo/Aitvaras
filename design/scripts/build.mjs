@@ -247,7 +247,15 @@ async function main() {
   const known = new Set(tokens.map((t) => t.key));
   for (const [name, c] of Object.entries(choreo)) {
     if (name.startsWith('$')) continue;
+    // Two motion classes: interface motion (the user clicked and waits) may
+    // only use spring.snappy and the short durations; agent motion may use
+    // everything.
+    if (!['interface', 'agent'].includes(c.class)) { console.error(`motion/choreography.json ${name}: class must be "interface" or "agent"`); failed = true; }
     for (const track of c.tracks) {
+      if (c.class === 'interface' && ((track.spring && track.spring !== 'snappy') || (track.duration && !['fast', 'standard'].includes(track.duration)))) {
+        console.error(`motion/choreography.json ${name}: interface motion may only use spring.snappy and duration.fast / standard`);
+        failed = true;
+      }
       for (const [field, group] of [['spring', 'spring'], ['duration', 'duration'], ['easing', 'easing']]) {
         const v = track[field];
         if (v !== undefined && !known.has(`${group}.${v}`)) { console.error(`motion/choreography.json ${name}: unknown ${group}.${v}`); failed = true; }

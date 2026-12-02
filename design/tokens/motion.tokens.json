@@ -74,7 +74,7 @@
   },
   "spring": {
     "$type": "spring",
-    "$description": "Springs drive every movement (size, position, appearing). Durations and cubic easings stay for color and opacity only.",
+    "$description": "Two classes. Interface motion (the user clicked and waits): spring.snappy and duration.fast / standard, never longer. Agent motion (the user watches the agent work): quick, pop, smooth, glide, calm. Durations and cubic easings stay for color and opacity only.",
     "quick": {
       "$value": {
         "response": 0.35,
@@ -109,6 +109,13 @@
         "dampingFraction": 1
       },
       "$description": "A live view shrinking into its tool bubble: one quick continuous move."
+    },
+    "snappy": {
+      "$value": {
+        "response": 0.3,
+        "dampingFraction": 1
+      },
+      "$description": "Interface motion: anything the user triggers and waits on (collapse, expand, resize, panels, menus). Most of the way there in about 0.2 s."
     }
   }
 }

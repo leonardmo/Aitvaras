@@ -384,6 +384,9 @@ export async function toggleCompact(el) {
   if (slot.dataset.busy) return;
   const fromH = slot.getBoundingClientRect().height;
   slot.dataset.busy = '1'; // while busy, the pill floats over the panel's top-left corner
+  // Start fully clipped and transparent before anything shows, so the panel
+  // can't flash at full size for a frame before the animation takes over.
+  if (!collapsing) { panel.style.clipPath = 'inset(50%)'; [...panel.children].forEach((k) => { k.style.opacity = '0'; }); }
   pill.hidden = false;
   panel.hidden = false;
   const P = panel.getBoundingClientRect();
@@ -393,23 +396,26 @@ export async function toggleCompact(el) {
   const small = `inset(${Q.top - P.top}px ${P.right - Q.right}px ${P.bottom - Q.bottom}px ${Q.left - P.left}px round ${Q.height / 2}px)`;
   const kids = [...panel.children];
   const off = motionOff();
-  const t = timing({ spring: 'smooth' });
+  const t = timing({ spring: 'snappy' });
   slot.style.height = `${fromH}px`;
   const toH = collapsing ? Q.height : P.height;
-  const height = animate(slot, [{ height: `${fromH}px` }, { height: `${toH}px` }], { spring: 'smooth' });
+  const height = animate(slot, [{ height: `${fromH}px` }, { height: `${toH}px` }], { spring: 'snappy' });
   if (collapsing) {
     kids.forEach((k) => k.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.25, easing: 'ease-out', fill: 'both' }));
     pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.35, delay: off ? 0 : t.duration * 0.4, easing: 'ease-out', fill: 'both' });
-    await animate(panel, [{ clipPath: full }, { clipPath: small }], { spring: 'smooth' });
+    await animate(panel, [{ clipPath: full }, { clipPath: small }], { spring: 'snappy' });
     panel.hidden = true;
   } else {
+    panel.style.clipPath = small;
     pill.animate([{ opacity: 1 }, { opacity: 0 }], { duration: off ? 1 : t.duration * 0.2, easing: 'ease-out', fill: 'both' });
     kids.forEach((k) => k.animate([{ opacity: 0 }, { opacity: 1 }], { duration: off ? 1 : t.duration * 0.4, delay: off ? 0 : t.duration * 0.35, easing: 'ease-out', fill: 'both' }));
-    await animate(panel, [{ clipPath: small }, { clipPath: full }], { spring: 'smooth' });
+    await animate(panel, [{ clipPath: small }, { clipPath: full }], { spring: 'snappy' });
     pill.hidden = true;
   }
   await height;
   [panel, pill, ...kids].forEach((x) => x.getAnimations().forEach((a) => a.cancel()));
+  panel.style.clipPath = '';
+  kids.forEach((k) => { k.style.opacity = ''; });
   slot.getAnimations().forEach((a) => a.cancel());
   slot.style.height = '';
   slot.dataset.state = collapsing ? 'closed' : 'open';

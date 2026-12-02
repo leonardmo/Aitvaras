@@ -28,7 +28,8 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
   updating while collapsed. Clicking the pill opens the panel again.
 - A task too small for a panel (a single action) shows only the pill, without
   the expand icon.
-- The change is `activity.compact` / `activity.expand`: the panel's outline
+- The change is `activity.compact` / `activity.expand`, interface motion
+  (`spring.snappy`, about 0.2 s to most of the way): the panel's outline
   closes in on the pill's (or opens out from it) evenly, with the corners
   growing to the pill's capsule; the panel's content fades out first (or in
   last); the slot's height follows with the same spring, so the transcript
@@ -189,7 +190,8 @@ without a panel: a 36 pt capsule with the running gradient flowing behind it at
 sentence (truncated), and the active-time timer. The timer counts the time the
 agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
 for the user. When the run finishes, the pill turns green: a static finished
-dot, the finished tint, **Finished** and the final sentence. Text on it is in
+dot, the finished gradient behind it at the same strength as the working wash
+(`color.workingWash`), **Finished** and the final sentence. Text on it is in
 the contrast check at every stop of the gradient.
 
 ## Glyphs in shapes

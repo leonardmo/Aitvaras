@@ -709,7 +709,7 @@ async function growComposer(button) {
   editor.style.height = '';
   const to = editor.getBoundingClientRect().height;
   button.querySelector('.t') ? (button.querySelector('.t').textContent = expand ? 'Collapse' : 'Expand') : (button.textContent = expand ? 'Collapse' : 'Expand');
-  await animate(editor, [{ height: `${from}px` }, { height: `${to}px` }], { spring: 'smooth' });
+  await animate(editor, [{ height: `${from}px` }, { height: `${to}px` }], { spring: 'snappy' });
   editor.getAnimations().forEach((a) => a.cancel());
 }
 

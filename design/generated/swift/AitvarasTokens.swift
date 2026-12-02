@@ -290,6 +290,8 @@ public enum AitvarasTokens {
         public static let calm = SwiftUI.Animation.spring(response: 1.1, dampingFraction: 1)
         /// A live view shrinking into its tool bubble: one quick continuous move.
         public static let glide = SwiftUI.Animation.spring(response: 0.5, dampingFraction: 1)
+        /// Interface motion: anything the user triggers and waits on (collapse, expand, resize, panels, menus). Most of the way there in about 0.2 s.
+        public static let snappy = SwiftUI.Animation.spring(response: 0.3, dampingFraction: 1)
     }
     public enum Material {
         public enum Sidebar {
