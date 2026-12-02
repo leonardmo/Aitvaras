@@ -10,7 +10,7 @@
 //! core's runtime, so the app's executor only waits for them.
 
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{Notification, NotificationKind, Notifier};
@@ -20,6 +20,8 @@ use aitvaras_viewmodels::{
     WindowRequest,
 };
 use tokio::runtime::Runtime;
+// Held across `close`, so a second close waits for the first.
+use tokio::sync::Mutex;
 
 /// The core's runtime. Shut down without waiting when the last owner goes:
 /// the app may drop the core on its main thread (which must not block) or
@@ -251,8 +253,8 @@ impl ScreenSubscription {
     /// Stops it. When this returns, the listener won't be called again.
     /// Closing twice is fine.
     pub async fn close(&self) {
-        let taken = self.inner.lock().ok().and_then(|mut inner| inner.take());
-        if let Some(subscription) = taken {
+        let mut inner = self.inner.lock().await;
+        if let Some(subscription) = inner.take() {
             let _ = self.runtime.spawn(subscription.close()).await;
         }
     }
@@ -270,7 +272,9 @@ impl ActivityScreenSubscription {
     /// Follow the end (`Tail`) or show the rows around one entry
     /// (`Around`). Answered with patches; never blocks.
     pub fn set_window(&self, window: WindowRequest) {
-        if let Ok(inner) = self.inner.lock()
+        // Only `close` holds the lock for long; a window set while it
+        // closes is moot.
+        if let Ok(inner) = self.inner.try_lock()
             && let Some(subscription) = inner.as_ref()
         {
             subscription.set_window(window);
@@ -279,8 +283,8 @@ impl ActivityScreenSubscription {
 
     /// Stops it. When this returns, the listener won't be called again.
     pub async fn close(&self) {
-        let taken = self.inner.lock().ok().and_then(|mut inner| inner.take());
-        if let Some(subscription) = taken {
+        let mut inner = self.inner.lock().await;
+        if let Some(subscription) = inner.take() {
             let _ = self.runtime.spawn(subscription.close()).await;
         }
     }

@@ -14,6 +14,6 @@ mod engine;
 mod registry;
 mod rule;
 
-pub use engine::{CallResult, DecisionError, Engine, PolicyError, ToolCall};
+pub use engine::{CallResult, DecisionError, Engine, PolicyError, STOPPED_WHILE_RUNNING, ToolCall};
 pub use registry::ToolRegistry;
 pub use rule::{Verdict, decide};

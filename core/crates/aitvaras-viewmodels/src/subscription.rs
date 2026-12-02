@@ -86,6 +86,9 @@ impl ActivitySubscription {
     }
 }
 
+const RETRY_FIRST: Duration = Duration::from_millis(50);
+const RETRY_MAX: Duration = Duration::from_secs(2);
+
 pub(crate) fn spawn<S: Screen>(
     runtime: &Handle,
     screen: S,
@@ -115,6 +118,8 @@ async fn run<S: Screen>(
     let mut dirty = true; // the first load
     // Screens without a movable request drop their sender at once.
     let mut request_open = true;
+    // After a failed update: wait this long before trying again.
+    let mut retry: Option<Duration> = None;
 
     loop {
         if !dirty {
@@ -138,6 +143,9 @@ async fn run<S: Screen>(
             continue;
         }
 
+        if let Some(delay) = retry {
+            tokio::time::sleep(delay).await;
+        }
         // Coalesce: no more than one batch per frame. The first change after
         // a quiet frame goes out at once.
         if let Some(last) = last_flush {
@@ -166,13 +174,14 @@ async fn run<S: Screen>(
         let previous = state.take();
         let result = tokio::task::spawn_blocking(move || {
             let outcome = screen.update(&blocking_store, &current, previous.as_ref(), &seen);
-            (screen, previous, outcome)
+            (screen, previous, seen, outcome)
         })
         .await;
-        let Ok((returned, previous, outcome)) = result else {
+        let Ok((returned, previous, seen, outcome)) = result else {
             return; // cancelled while updating
         };
         screen = returned;
+        last_flush = Some(Instant::now());
         match outcome {
             Ok((next, patches)) => {
                 if !patches.is_empty() {
@@ -180,11 +189,114 @@ async fn run<S: Screen>(
                     screen.deliver(patches);
                 }
                 state = Some(next);
+                dirty = false;
+                retry = None;
             }
-            // Keep the old state and try again on the next change.
-            Err(_) => state = previous,
+            // Keep the old state and the changes it hasn't seen, and try
+            // again: soon, then less often while the store keeps failing.
+            Err(_) => {
+                state = previous;
+                pending.splice(0..0, seen);
+                retry = Some(retry.map_or(RETRY_FIRST, |d| (d * 2).min(RETRY_MAX)));
+            }
         }
-        last_flush = Some(Instant::now());
-        dirty = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Mutex;
+
+    use aitvaras_store::StoreConfig;
+    use aitvaras_testkit::{ManualClock, SequentialIds};
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    /// Fails every update until one of the failed updates carried a project
+    /// change, then succeeds and reports the changes it was given.
+    struct Flaky {
+        saw_projects_while_failing: bool,
+        calls: Arc<Mutex<u32>>,
+        delivered: mpsc::UnboundedSender<Vec<Change>>,
+    }
+
+    impl Screen for Flaky {
+        type Request = ();
+        type State = ();
+        type Patch = Vec<Change>;
+
+        fn cares(&self, _change: Change) -> bool {
+            true
+        }
+
+        fn update(
+            &mut self,
+            _store: &Store,
+            _request: &(),
+            _previous: Option<&()>,
+            changes: &[Change],
+        ) -> Result<((), Vec<Vec<Change>>), StoreError> {
+            *self.calls.lock().unwrap() += 1;
+            if !self.saw_projects_while_failing {
+                self.saw_projects_while_failing = changes.contains(&Change::Projects);
+                return Err(StoreError::Closed);
+            }
+            Ok(((), vec![changes.to_vec()]))
+        }
+
+        fn deliver(&self, patches: Vec<Vec<Change>>) {
+            for patch in patches {
+                self.delivered.send(patch).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_update_is_retried_with_the_changes_it_missed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: ManualClock::new(),
+            ids: SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let calls = Arc::new(Mutex::new(0));
+        let (sender, mut delivered) = mpsc::unbounded_channel();
+        let (_keep, request) = watch::channel(());
+        let subscription = spawn(
+            &Handle::current(),
+            Flaky {
+                saw_projects_while_failing: false,
+                calls: calls.clone(),
+                delivered: sender,
+            },
+            store.clone(),
+            request,
+            Duration::from_millis(1),
+            Arc::new(Metrics::default()),
+        );
+
+        // The first load fails and is retried without any new change.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while *calls.lock().unwrap() < 2 {
+            assert!(Instant::now() < deadline, "no retry");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        store
+            .write(|ctx| ctx.create_project("P").map(drop))
+            .await
+            .unwrap();
+
+        // The update that finally succeeds still has the project change.
+        let changes = tokio::time::timeout(Duration::from_secs(10), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(changes.contains(&Change::Projects), "{changes:?}");
+        subscription.close().await;
     }
 }

@@ -82,6 +82,10 @@ enum Decision {
     Cancelled,
 }
 
+/// The error of an entry whose call was dropped while its tool ran: the
+/// effect may or may not have happened, and the log says so.
+pub const STOPPED_WHILE_RUNNING: &str = "stopped while it was running; it may have taken effect";
+
 type Waiters = Arc<Mutex<HashMap<InvocationId, oneshot::Sender<Decision>>>>;
 
 /// Runs tool calls through the policy. One per peer.
@@ -245,6 +249,15 @@ impl Engine {
             }
         };
 
+        // From here the effect may happen. If the call is dropped while the
+        // tool runs, the entry must not claim it never ran.
+        guard.set_outcome(
+            Outcome::Failed {
+                decided_by: decided_by.clone(),
+                error: STOPPED_WHILE_RUNNING.to_owned(),
+            },
+            None,
+        );
         let result = tool.run(call.input).await;
         let (outcome, detail, call_result) = match result {
             Ok(output) => (

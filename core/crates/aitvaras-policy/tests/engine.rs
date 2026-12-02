@@ -526,3 +526,61 @@ async fn no_word_filter_false_positives() {
     s.engine.deny(card.id, None).await.unwrap();
     call.await.unwrap().unwrap();
 }
+
+/// Signals when it starts running, then never finishes.
+#[derive(Debug)]
+struct HangingTool {
+    definition: aitvaras_model::ToolDefinition,
+    started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Tool for HangingTool {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        "Hang".to_owned()
+    }
+
+    async fn run(
+        &self,
+        _input: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        self.started.notify_one();
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_dropped_while_running_is_not_logged_as_never_run() {
+    let s = setup(&[]).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    s.engine.register_tool(Arc::new(HangingTool {
+        definition: aitvaras_model::ToolDefinition {
+            name: "files.tidy".into(),
+            title: "Tidy".into(),
+            description: "Hangs".into(),
+            risk: Risk::ReversibleWrite,
+            input_schema: json!({}),
+        },
+        started: started.clone(),
+    }));
+    let call = s.spawn(s.invocation(), s.call("files.tidy"));
+    started.notified().await;
+    call.abort();
+    let _ = call.await;
+
+    let entries = s
+        .wait_until(|s| Some(s.entries()).filter(|e| !e.is_empty()))
+        .await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].outcome,
+        Outcome::Failed {
+            decided_by: DecidedBy::Policy,
+            error: aitvaras_policy::STOPPED_WHILE_RUNNING.to_owned(),
+        }
+    );
+}
