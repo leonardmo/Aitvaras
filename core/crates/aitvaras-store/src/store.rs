@@ -131,6 +131,7 @@ struct Inner {
     path: PathBuf,
     device: DeviceId,
     clock: SharedClock,
+    ids: Arc<dyn IdSource>,
     readers: Mutex<Vec<Connection>>,
     max_idle_readers: usize,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
@@ -144,8 +145,11 @@ impl Drop for Inner {
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.take();
         }
+        // The last handle can be dropped on the writer thread itself (by a
+        // job that held one); joining there would wait forever.
         if let Ok(mut writer) = self.writer.lock()
             && let Some(handle) = writer.take()
+            && handle.thread().id() != std::thread::current().id()
         {
             let _ = handle.join();
         }
@@ -191,6 +195,7 @@ impl Store {
                 path: config.path,
                 device,
                 clock: config.clock,
+                ids: config.ids,
                 readers: Mutex::new(Vec::new()),
                 max_idle_readers: config.readers.max(1),
                 jobs: Mutex::new(Some(jobs_tx)),
@@ -211,6 +216,11 @@ impl Store {
 
     pub fn now_ms(&self) -> u64 {
         self.inner.clock.now_ms()
+    }
+
+    /// The ID source this store was opened with.
+    pub fn ids(&self) -> Arc<dyn IdSource> {
+        self.inner.ids.clone()
     }
 
     /// Change notifications, sent after each commit.
@@ -257,6 +267,18 @@ impl Store {
         let reply = self.enqueue(f)?;
         let value = reply.blocking_recv().map_err(|_| StoreError::Closed)??;
         downcast(value)
+    }
+
+    /// Queues `f` without waiting for it. Callable from `Drop` and other
+    /// synchronous places inside an async runtime. Writes are committed in
+    /// the order they were queued, so this runs after every write queued
+    /// before it.
+    pub fn write_detached<T, F>(&self, f: F) -> Result<(), StoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WriteCtx<'_>) -> Result<T, StoreError> + Send + 'static,
+    {
+        self.enqueue(f).map(drop)
     }
 
     fn enqueue<T, F>(&self, f: F) -> Result<oneshot::Receiver<JobResult>, StoreError>

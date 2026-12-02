@@ -31,6 +31,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-policy"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-model",
+ "aitvaras-store",
+ "aitvaras-testkit",
+ "async-trait",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "aitvaras-store"
 version = "0.1.0"
 dependencies = [
