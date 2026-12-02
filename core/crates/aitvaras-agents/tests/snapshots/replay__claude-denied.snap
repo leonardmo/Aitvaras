@@ -1,0 +1,154 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_started",
+      "input": {
+        "command": "date > /tmp/aitvaras-approval-check",
+        "description": "Write current date to approval check file"
+      },
+      "name": "Bash"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000020",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "date > /tmp/aitvaras-approval-check",
+            "description": "Write current date to approval check file"
+          },
+          "tool": "Bash"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000020"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "event": "tool_finished",
+      "output": "Not now, the user wants to review first.",
+      "status": {
+        "denied": {
+          "reason": "Not now, the user wants to review first."
+        }
+      }
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "event": "text_delta",
+      "text": "I didn't run the command. The Bash call was declined with the message \"Not now, the user wants to review first,\" so `/tmp/aitvaras-approval-check` was not created. I won't retry it. If you want it run, approve the command when you're ready, or tell me to run it again."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000056",
+      "role": "assistant",
+      "text": "I didn't run the command. The Bash call was declined with the message \"Not now, the user wants to review first,\" so `/tmp/aitvaras-approval-check` was not created. I won't retry it. If you want it run, approve the command when you're ready, or tell me to run it again."
+    },
+    {
+      "cache_read_tokens": 32821,
+      "cache_write_tokens": 10972,
+      "context_tokens": 21968,
+      "context_window": 1000000,
+      "cost_usd": 0.00266801,
+      "event": "usage",
+      "input_tokens": 4,
+      "output_tokens": 290
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
+    },
+    {
+      "call": "toolu_000000000000000000000008",
+      "input": {
+        "command": "date > /tmp/aitvaras-approval-check",
+        "description": "Write current date to approval check file"
+      },
+      "name": "Bash",
+      "output": "",
+      "row": "tool",
+      "state": {
+        "denied": {
+          "reason": "Not now, the user wants to review first."
+        }
+      }
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000008",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "date > /tmp/aitvaras-approval-check",
+            "description": "Write current date to approval check file"
+          },
+          "tool": "Bash"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000020",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000056",
+      "row": "assistant",
+      "text": "I didn't run the command. The Bash call was declined with the message \"Not now, the user wants to review first,\" so `/tmp/aitvaras-approval-check` was not created. I won't retry it. If you want it run, approve the command when you're ready, or tell me to run it again."
+    }
+  ]
+}

@@ -21,7 +21,9 @@ Decisions: D4, D12, D13, D14, D15, D17.
   power the Aitvaras chat ([dispatcher.md](dispatcher.md)).
   The UI and chat layer read only this table; adding an agent never means
   hunting through view code. Missing entries use the generic version
-  (D12), and unsupported controls keep their space empty.
+  (D12), and unsupported controls keep their space empty. The current tables
+  are in [agent-capabilities.md](agent-capabilities.md), generated from the
+  code.
 - **Account profiles.** Users add named accounts per agent, for example two
   Claude accounts and one Codex account.
   - Each profile has its own CLI home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …)
@@ -76,6 +78,16 @@ title generation, routine review, drafting a proposal, and the like.
 
 ## MCP gateway
 
+- **Set once, reaches every agent and every account.** Aitvaras owns the
+  MCP servers: HTTPS servers go through the gateway, stdio servers into each
+  launch's config, secrets into the secret store. A server signs in once, at
+  the gateway, not once per CLI home.
+- **Strict by default.** Every account profile launches with only
+  Aitvaras's MCP servers (`--strict-mcp-config` for Claude; for Codex, the
+  home's own servers and its built-in apps server are switched off per
+  thread). Servers found only in a CLI's own config get a one-time "Bring
+  these servers over?" card. Each adapter reports the servers its CLI
+  actually loaded, so differences between accounts are visible.
 - **One gateway per peer** serves every agent it launches. The gateway
   exposes:
   - **Aitvaras tools**, scoped per project: memory, knowledge, calendar/tasks,
@@ -88,9 +100,14 @@ title generation, routine review, drafting a proposal, and the like.
     revision, which drops when the definition changes.
   - Per server and project, an approval mode can make a trusted server
     hands-free.
-- **MCP servers an agent already has** in its own config keep working.
-  "Use for all agents" copies one into Aitvaras once, and Aitvaras shows the
-  command that removes the agent-side copy.
+- **MCP servers an agent already has** in its own config don't load while
+  strict (the default). "Use for all agents" copies one into Aitvaras once,
+  and Aitvaras shows the command that removes the agent-side copy.
+- **Agents set servers up.** From a name, a URL or a README, an agent drafts
+  the complete definition: transport (stdio or HTTPS), command, arguments,
+  environment, headers, which values are secrets, and scope. That's one
+  proposal card (D16). Secrets go into secure fields or an OAuth sign-in,
+  never to the agent, and a connection test shows the tools found.
 - **Agents can propose new MCP servers** (name, URL or catalog entry, scope).
   After approval, the OAuth sign-in runs in the browser, and the agent never
   sees credentials.

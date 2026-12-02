@@ -1,0 +1,286 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Plan how to create hello.txt containing hi. Two steps at most."
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "call": "toolu_000000000000000000000017",
+      "event": "tool_started",
+      "input": {
+        "content": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n",
+        "file_path": "/home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "Write"
+    },
+    {
+      "call": "toolu_000000000000000000000017",
+      "event": "tool_finished",
+      "output": "File created successfully at: /home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md (file state is current in your context — no need to Read it back)",
+      "status": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000075",
+      "event": "tool_started",
+      "input": {
+        "query": "select:ExitPlanMode"
+      },
+      "name": "ToolSearch"
+    },
+    {
+      "call": "toolu_000000000000000000000075",
+      "event": "tool_finished",
+      "output": [
+        {
+          "tool_name": "ExitPlanMode",
+          "type": "tool_reference"
+        }
+      ],
+      "status": "succeeded"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "call": "toolu_000000000000000000000091",
+      "event": "tool_started",
+      "input": {
+        "plan": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n",
+        "planFilePath": "/home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "ExitPlanMode"
+    },
+    {
+      "call": "toolu_000000000000000000000091",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000096",
+      "kind": {
+        "plan": {
+          "text": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000096"
+    },
+    {
+      "call": "toolu_000000000000000000000091",
+      "event": "tool_finished",
+      "output": "User has approved your plan. You can now start coding. Start with updating your todo list if applicable\n\nYour plan has been saved to: /home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md\nYou can refer back to it if needed during implementation.\n\n## Approved Plan:\n# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n",
+      "status": "succeeded"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "event": "thinking_delta",
+      "text": ""
+    },
+    {
+      "call": "toolu_000000000000000000000115",
+      "event": "tool_started",
+      "input": {
+        "content": "hi\n",
+        "file_path": "/tmp/project/hello.txt"
+      },
+      "name": "Write"
+    },
+    {
+      "call": "toolu_000000000000000000000115",
+      "event": "request",
+      "id": "00000000-0000-4000-8000-000000000128",
+      "kind": {
+        "approval": {
+          "input": {
+            "content": "hi\n",
+            "file_path": "/tmp/project/hello.txt"
+          },
+          "tool": "Write"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "00000000-0000-4000-8000-000000000128"
+    },
+    {
+      "call": "toolu_000000000000000000000115",
+      "event": "tool_finished",
+      "output": "File created successfully at: /tmp/project/hello.txt (file state is current in your context — no need to Read it back)",
+      "status": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000135",
+      "event": "tool_started",
+      "input": {
+        "file_path": "/tmp/project/hello.txt"
+      },
+      "name": "Read"
+    },
+    {
+      "call": "toolu_000000000000000000000135",
+      "event": "tool_finished",
+      "output": "1\thi\n2\t",
+      "status": "succeeded"
+    },
+    {
+      "event": "text_delta",
+      "text": "I created `/private/tmp/aitvaras-rec-14402-plan/hello.txt` containing `hi` followed by a newline. A read-back shows the expected content."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000164",
+      "role": "assistant",
+      "text": "I created `/tmp/project/hello.txt` containing `hi` followed by a newline. A read-back shows the expected content."
+    },
+    {
+      "cache_read_tokens": 94049,
+      "cache_write_tokens": 27077,
+      "context_tokens": 24959,
+      "context_window": 1000000,
+      "cost_usd": 0.06411777,
+      "event": "usage",
+      "input_tokens": 12,
+      "output_tokens": 776
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Plan how to create hello.txt containing hi. Two steps at most."
+    },
+    {
+      "call": "toolu_000000000000000000000017",
+      "input": {
+        "content": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n",
+        "file_path": "/home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "Write",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000075",
+      "input": {
+        "query": "select:ExitPlanMode"
+      },
+      "name": "ToolSearch",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "call": "toolu_000000000000000000000091",
+      "input": {
+        "plan": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n",
+        "planFilePath": "/home/user/.aitvaras-record/claude/plans/plan-how-to-create-stateless-bengio-of-00000000-0000-4000-8000-000000000001.md"
+      },
+      "name": "ExitPlanMode",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000091",
+      "kind": {
+        "plan": {
+          "text": "# Plan: create hello.txt containing \"hi\"\n\n## Context\nThe user wants a file `hello.txt` containing `hi` in `/tmp/project`. The directory isn't a git repo and the task is trivial, so no exploration is needed.\n\n## Steps\n1. Create `/tmp/project/hello.txt` with the Write tool. Its content is `hi`, with a trailing newline.\n2. Verify with Read on the file. It should show `hi`.\n"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000096",
+      "row": "card"
+    },
+    {
+      "call": "toolu_000000000000000000000115",
+      "input": {
+        "content": "hi\n",
+        "file_path": "/tmp/project/hello.txt"
+      },
+      "name": "Write",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "toolu_000000000000000000000115",
+      "kind": {
+        "approval": {
+          "input": {
+            "content": "hi\n",
+            "file_path": "/tmp/project/hello.txt"
+          },
+          "tool": "Write"
+        }
+      },
+      "request": "00000000-0000-4000-8000-000000000128",
+      "row": "card"
+    },
+    {
+      "call": "toolu_000000000000000000000135",
+      "input": {
+        "file_path": "/tmp/project/hello.txt"
+      },
+      "name": "Read",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000164",
+      "row": "assistant",
+      "text": "I created `/tmp/project/hello.txt` containing `hi` followed by a newline. A read-back shows the expected content."
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "a17a0000-0000-4000-8000-000000000001",
+      "role": "user",
+      "text": "Remember the word kiwi. Reply with ok."
+    },
+    {
+      "event": "text_delta",
+      "text": "ok"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "role": "assistant",
+      "text": "ok"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796241600,
+      "window": "seven_day"
+    },
+    {
+      "cache_read_tokens": 10994,
+      "cache_write_tokens": 10815,
+      "context_tokens": 21811,
+      "context_window": 1000000,
+      "cost_usd": 0.00227514,
+      "event": "usage",
+      "input_tokens": 2,
+      "output_tokens": 4
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "claude-haiku-5-5"
+    },
+    {
+      "event": "compacted",
+      "tokens_before": 21815,
+      "trigger": "manual"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "item": "a17a0000-0000-4000-8000-000000000002",
+      "role": "user",
+      "text": "/compact"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "context_tokens": null,
+      "context_window": null,
+      "cost_usd": 0.00382781,
+      "event": "usage",
+      "input_tokens": 0,
+      "output_tokens": 0
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Remember the word kiwi. Reply with ok."
+    },
+    {
+      "commentary": false,
+      "item": "00000000-0000-4000-8000-000000000011",
+      "row": "assistant",
+      "text": "ok"
+    },
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000002",
+      "row": "user",
+      "text": "/compact"
+    },
+    {
+      "compacted": "manual",
+      "row": "marker"
+    }
+  ]
+}

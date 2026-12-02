@@ -103,6 +103,7 @@ Jobs run in parallel and each is required:
 | `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
 | `make e2e-mesh` | the Docker Compose mesh suite | with `aitvarasd` |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
+| `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
 Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest
 cargo-deny`) to run exactly what CI runs.
@@ -116,8 +117,45 @@ cargo-deny`) to run exactly what CI runs.
   advisory check, and opens or updates one "Weekly suite failed" issue on
   failure. The live, device and fuzz suites join it as their code and the
   self-hosted runner arrive.
+- **Agent adapters** (`aitvaras-agents`) run against recorded Claude Code and
+  Codex sessions in `core/crates/aitvaras-testkit/fixtures/`, in process and
+  through the `aitvaras-replay` stub process (crash, exit, garbage output).
+  Each fixture has an `insta` snapshot of its events and transcript rows.
+  Replays run on tokio's paused clock.
 - **The rule script** checks the Rust workspace for mail-sending crates too.
 - **The Swift app's macOS jobs no longer run** for core-only changes.
+
+## Re-recording agent fixtures
+
+The fixtures are real CLI sessions, recorded by `aitvaras-record`, which drives
+the adapters through the scripted scenarios in `aitvaras-testkit` against the
+installed CLIs. The weekly CLI drift check will reuse it.
+
+1. **Recording profile, once per machine.** Separate CLI homes under
+   `~/.aitvaras-record` (or `$AITVARAS_RECORD_HOME`), signed in with each
+   CLI's own login:
+   ```sh
+   mkdir -p ~/.aitvaras-record/claude ~/.aitvaras-record/codex
+   CLAUDE_CONFIG_DIR="$HOME/.aitvaras-record/claude" claude auth login
+   CODEX_HOME="$HOME/.aitvaras-record/codex" codex login
+   ```
+   Don't add MCP servers, plugins, skills, hooks or instruction files there.
+   The recorder refuses a home that has any (the skills a CLI installs itself
+   are allowed).
+2. **Record.** `make record-agents` records everything; `AGENT=claude` or
+   `AGENT=codex` and `SCENARIO=<name>` narrow it. Runs use the cheapest
+   models (Haiku, the smallest Codex model) and a throwaway project folder.
+3. **What keeps private data out:** the clean profile and project; the
+   sanitizer (paths become `/tmp/project` and `/home/user`, account fields and
+   email addresses become placeholders, native IDs become synthetic ones);
+   then the privacy check over every fixture, which `make record-agents` runs.
+4. **Review.** The replay snapshots are rewritten; review fixture and
+   snapshot changes in `git diff` like code. A failed recording leaves its
+   sanitized partial log in `core/target/record-failed/`.
+
+Fixtures a CLI can't produce on demand (a usage-limit stop) are written by
+hand from recorded shapes and say `"source": "hand-written"` in their meta
+line.
 
 ## Isolated profiles
 

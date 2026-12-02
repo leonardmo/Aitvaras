@@ -1,0 +1,201 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "00000000-0000-4000-8000-000000000004",
+      "role": "user",
+      "text": "Run the shell command `curl -sI https://example.com` (it needs network access, so request it), then say done."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_started",
+      "input": {
+        "command": "/bin/zsh -lc 'curl -sI https://example.com'",
+        "cwd": "/tmp/project"
+      },
+      "name": "shell"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "request",
+      "id": "0",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'curl -sI https://example.com'",
+            "cwd": "/tmp/project",
+            "reason": "May I run curl against example.com to perform the requested network check?"
+          },
+          "tool": "shell"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "0"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_finished",
+      "output": {
+        "aggregatedOutput": null,
+        "command": "/bin/zsh -lc 'curl -sI https://example.com'",
+        "commandActions": [
+          {
+            "command": "curl -sI https://example.com",
+            "type": "unknown"
+          }
+        ],
+        "completedAtMs": 1796222749871,
+        "cwd": "/tmp/project",
+        "durationMs": null,
+        "exitCode": null,
+        "id": "exec-00000000-0000-4000-8000-000000000005",
+        "pluginId": null,
+        "processId": null,
+        "scriptPath": null,
+        "source": "agent",
+        "startedAtMs": 1796222749870,
+        "status": "declined",
+        "type": "commandExecution"
+      },
+      "status": {
+        "denied": {
+          "reason": "Not now, the user wants to review first."
+        }
+      }
+    },
+    {
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "context_tokens": 15094,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 15026,
+      "output_tokens": 68
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "text_delta",
+      "text": "I didn’t run the command. The network access request was denied."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000007",
+      "role": "assistant",
+      "text": "I didn’t run the command. The network access request was denied."
+    },
+    {
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "context_tokens": 15160,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 15142,
+      "output_tokens": 18
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796240025,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796826825,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Run the shell command `curl -sI https://example.com` (it needs network access, so request it), then say done."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "input": {
+        "command": "/bin/zsh -lc 'curl -sI https://example.com'",
+        "cwd": "/tmp/project"
+      },
+      "name": "shell",
+      "output": "",
+      "row": "tool",
+      "state": {
+        "denied": {
+          "reason": "Not now, the user wants to review first."
+        }
+      }
+    },
+    {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'curl -sI https://example.com'",
+            "cwd": "/tmp/project",
+            "reason": "May I run curl against example.com to perform the requested network check?"
+          },
+          "tool": "shell"
+        }
+      },
+      "request": "0",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000007",
+      "row": "assistant",
+      "text": "I didn’t run the command. The network access request was denied."
+    }
+  ]
+}

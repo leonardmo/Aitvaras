@@ -9,7 +9,17 @@ license = "LicenseRef-AllRightsReserved"
 publish = false
 
 [workspace.dependencies]
+aitvaras-agents = { path = "crates/aitvaras-agents", version = "0.1.0" }
+aitvaras-testkit = { path = "crates/aitvaras-testkit", version = "0.1.0" }
+async-trait = "0.1"
+base64 = "0.22"
+insta = { version = "1", features = ["json"] }
 proptest = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 
 # Lints apply to every crate (`[lints] workspace = true`). The FFI crate will
 # be the only place allowed to relax `unsafe_code`.

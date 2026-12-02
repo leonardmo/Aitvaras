@@ -1,0 +1,1320 @@
+//! Codex over `codex app-server` (JSON-RPC, one message per line).
+//!
+//! One app-server process hosts one thread here. Turns start with
+//! `turn/start`; approvals and questions arrive as server requests that
+//! Aitvaras answers; items stream as `item/*` notifications.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use base64::Engine;
+use serde_json::{Map, Value, json};
+
+use crate::agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
+use crate::capability::{CapabilityTable, Feature, Support};
+use crate::error::AgentError;
+use crate::event::{
+    AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, PlanStep,
+    Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
+    ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
+};
+use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
+use crate::launch::{LaunchSpec, McpServer};
+use crate::link::{Link, Out, Protocol};
+use crate::transport::Transport;
+
+pub static CAPABILITIES: CapabilityTable = CapabilityTable::new("Codex", support);
+
+fn support(feature: Feature) -> Support {
+    match feature {
+        Feature::Attachments => Support::Native("image input items"),
+        Feature::NativeResume => Support::Native("thread/resume"),
+        Feature::NativeFork => Support::Native("thread/fork with lastTurnId"),
+        Feature::NativeCompaction => Support::Native("thread/compact/start"),
+        Feature::PlanMode => Support::Generic,
+        // `request_user_input` exists only in the Plan collaboration mode,
+        // which app-server doesn't offer on its stable surface (verified
+        // live with codex-cli 0.172). Requests that do arrive are handled.
+        Feature::Questions => Support::Generic,
+        Feature::Approvals => {
+            Support::Native("command, file change, permission and MCP approval requests")
+        }
+        Feature::Usage => Support::Native("thread/tokenUsage/updated, account/rateLimits/updated"),
+        Feature::WakeUps => Support::Generic,
+        Feature::LiveCommandOutput => Support::Native("item/commandExecution/outputDelta"),
+        Feature::Effort => Support::Native("turn/start effort"),
+        Feature::Mcp => {
+            Support::Native("-c mcp_servers.*; the home's own servers disabled per thread")
+        }
+        Feature::Interrupt => Support::Native("turn/interrupt"),
+        Feature::SlashCommands => Support::Native("/compact; skills from skills/list"),
+        Feature::InTextMentions => {
+            Support::Native("$skill and @file as skill and mention input items")
+        }
+        Feature::Steering => Support::Native("turn/steer"),
+        // Not verified against a live CLI yet; until then the dispatcher
+        // falls back to the built-in agent.
+        Feature::ToolLockdown => Support::Generic,
+    }
+}
+
+/// `-c` overrides for `codex app-server`. Aitvaras's MCP servers are added
+/// here; the CLI home's own servers are disabled per thread (strict).
+pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut set = |key: String, value: Value| {
+        args.push("-c".to_owned());
+        args.push(format!("{key}={value}"));
+    };
+    for server in &spec.mcp_servers {
+        let key = format!("mcp_servers.{}", toml_key(server.name()));
+        match server {
+            McpServer::Stdio { command, args, .. } => {
+                set(format!("{key}.command"), json!(command));
+                set(format!("{key}.args"), json!(args));
+            }
+            McpServer::Http { url, .. } => set(format!("{key}.url"), json!(url)),
+        }
+    }
+    // Strict MCP: the account's built-in connector server (`codex_apps`)
+    // is off too, like claude.ai connectors under `--strict-mcp-config`.
+    set("features.apps".into(), json!(false));
+    if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
+        set("features.shell_tool".into(), json!(false));
+        set("features.unified_exec".into(), json!(false));
+    }
+    if spec.policy == PermissionPolicy::Lockdown {
+        set("web_search".into(), json!("live"));
+    }
+    args.push("app-server".to_owned());
+    args
+}
+
+/// A TOML bare key, or a quoted one. JSON string escaping is valid TOML.
+fn toml_key(name: &str) -> String {
+    if !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        name.to_owned()
+    } else {
+        json!(name).to_string()
+    }
+}
+
+fn approval_policy(policy: PermissionPolicy) -> &'static str {
+    match policy {
+        PermissionPolicy::FullAccess => "never",
+        PermissionPolicy::Auto | PermissionPolicy::Plan | PermissionPolicy::Lockdown => {
+            "on-request"
+        }
+    }
+}
+
+fn sandbox_policy(policy: PermissionPolicy) -> Value {
+    match policy {
+        PermissionPolicy::Auto => json!({ "type": "workspaceWrite" }),
+        PermissionPolicy::FullAccess => json!({ "type": "dangerFullAccess" }),
+        PermissionPolicy::Plan | PermissionPolicy::Lockdown => json!({ "type": "readOnly" }),
+    }
+}
+
+fn sandbox_mode(policy: PermissionPolicy) -> &'static str {
+    match policy {
+        PermissionPolicy::Auto => "workspace-write",
+        PermissionPolicy::FullAccess => "danger-full-access",
+        PermissionPolicy::Plan | PermissionPolicy::Lockdown => "read-only",
+    }
+}
+
+/// The text a plan turn starts with; the generic plan mode (D12).
+const PLAN_INSTRUCTION: &str = "Plan mode: don't change anything yet. Investigate as needed, then answer with a concise step-by-step plan for the task below.";
+const IMPLEMENT_PLAN: &str = "Implement the approved plan.";
+
+/// Codex behind a [`Transport`].
+#[derive(Debug)]
+pub struct CodexAdapter {
+    link: Link<CodexProtocol>,
+    spec: LaunchSpec,
+    next_id: AtomicU64,
+}
+
+impl CodexAdapter {
+    pub fn new(transport: Arc<dyn Transport>, spec: LaunchSpec) -> Self {
+        let protocol = CodexProtocol {
+            policy: spec.policy,
+            ..CodexProtocol::default()
+        };
+        Self {
+            link: Link::new(transport, protocol),
+            spec,
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value, AgentError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let frame = json!({ "id": id, "method": method, "params": params });
+        match self
+            .link
+            .request(id.to_string(), &frame, Duration::from_secs(60))
+            .await?
+        {
+            Ok(result) => Ok(result),
+            Err(error) => Err(rpc_error(&error)),
+        }
+    }
+
+    async fn content(
+        &self,
+        input: &TurnInput,
+        text: &str,
+        segments: &[Segment],
+    ) -> Result<Vec<Value>, AgentError> {
+        let mut items = Vec::new();
+        let text = match &input.catch_up {
+            Some(catch_up) => format!("{catch_up}\n\n{text}"),
+            None => text.to_owned(),
+        };
+        if !text.is_empty() {
+            items.push(json!({ "type": "text", "text": text }));
+        }
+        for segment in segments {
+            match segment {
+                Segment::File { path, .. } => {
+                    let name = PathBuf::from(path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    items.push(json!({ "type": "mention", "name": name, "path": path }));
+                }
+                Segment::Skill {
+                    name,
+                    path: Some(path),
+                }
+                | Segment::Command {
+                    name,
+                    path: Some(path),
+                    skill: true,
+                } => {
+                    items.push(json!({ "type": "skill", "name": name, "path": path }));
+                }
+                _ => {}
+            }
+        }
+        for attachment in &input.attachments {
+            if attachment.media_type.starts_with("image/") {
+                let bytes = tokio::fs::read(&attachment.path)
+                    .await
+                    .map_err(|_| AgentError::InvalidState("an attachment can't be read"))?;
+                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                items.push(json!({ "type": "image", "url": format!("data:{};base64,{data}", attachment.media_type) }));
+            } else {
+                items.push(json!({ "type": "text", "text": format!("Attached file: {}", attachment.path.display()) }));
+            }
+        }
+        Ok(items)
+    }
+
+    async fn start_turn(
+        &self,
+        thread: &str,
+        input: Option<InputId>,
+        items: Vec<Value>,
+    ) -> Result<(), AgentError> {
+        let policy = self.link.with(|p| p.policy);
+        let mut params = json!({
+            "threadId": thread,
+            "input": items,
+            "approvalPolicy": approval_policy(policy),
+            "sandboxPolicy": sandbox_policy(policy),
+        });
+        if let Some(input) = input {
+            params["clientUserMessageId"] = json!(input.0.to_string());
+        }
+        if let Some(effort) = &self.spec.effort {
+            params["effort"] = json!(effort);
+        }
+        let result = self.rpc("turn/start", params).await?;
+        if let Some(turn) = result["turn"]["id"].as_str() {
+            let turn = turn.to_owned();
+            self.link.with(|p| p.turn_started(&turn));
+        }
+        Ok(())
+    }
+}
+
+fn rpc_error(error: &Value) -> AgentError {
+    match usage_limit(error) {
+        Some(_) => AgentError::InvalidState("the usage limit is reached"),
+        None => AgentError::Protocol("request refused"),
+    }
+}
+
+#[async_trait]
+impl Agent for CodexAdapter {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Codex
+    }
+
+    fn capabilities(&self) -> &'static CapabilityTable {
+        &CAPABILITIES
+    }
+
+    async fn start(&self, start: SessionStart) -> Result<(), AgentError> {
+        self.rpc(
+            "initialize",
+            json!({
+                "clientInfo": { "name": "aitvaras", "title": "Aitvaras", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": true }
+            }),
+        )
+        .await?;
+        self.link.send(&json!({ "method": "initialized" })).await?;
+        let account = self
+            .rpc("account/read", json!({ "refreshToken": false }))
+            .await?;
+        match account["account"]["type"].as_str() {
+            Some("chatgpt") => {}
+            Some(_) => return Err(AgentError::ApiKeyLogin),
+            None => return Err(AgentError::SignedOut),
+        }
+        let cwd = self.spec.cwd.to_string_lossy().into_owned();
+        // Strict MCP: the CLI home's own servers are off for this thread;
+        // only the servers Aitvaras passed at launch run.
+        let config = self.rpc("config/read", json!({ "cwd": cwd })).await?;
+        let ours: HashSet<&str> = self.spec.mcp_servers.iter().map(McpServer::name).collect();
+        let mut disabled = Map::new();
+        for name in config["config"]["mcp_servers"]
+            .as_object()
+            .into_iter()
+            .flat_map(|servers| servers.keys())
+        {
+            if !ours.contains(name.as_str()) {
+                disabled.insert(name.clone(), json!({ "enabled": false }));
+            }
+        }
+        let policy = self.link.with(|p| p.policy);
+        let mut params = json!({ "cwd": cwd, "approvalPolicy": approval_policy(policy), "sandbox": sandbox_mode(policy) });
+        if !disabled.is_empty() {
+            params["config"] = json!({ "mcp_servers": disabled });
+        }
+        if let Some(model) = &self.spec.model {
+            params["model"] = json!(model);
+        }
+        if let Some(instructions) = &self.spec.instructions {
+            params["developerInstructions"] = json!(instructions);
+        }
+        let (method, params) = match start {
+            SessionStart::New => {
+                if self.spec.one_shot {
+                    params["ephemeral"] = json!(true);
+                }
+                ("thread/start", params)
+            }
+            SessionStart::Resume { session } => {
+                params["threadId"] = json!(session);
+                ("thread/resume", params)
+            }
+            SessionStart::Fork { session, at } => {
+                params["threadId"] = json!(session);
+                if let Some(at) = at {
+                    params["lastTurnId"] = json!(at);
+                }
+                ("thread/fork", params)
+            }
+        };
+        let result = self.rpc(method, params).await?;
+        let thread = result["thread"]["id"]
+            .as_str()
+            .ok_or(AgentError::Protocol("no thread ID"))?
+            .to_owned();
+        let skills = self
+            .rpc("skills/list", json!({ "cwds": [cwd] }))
+            .await
+            .unwrap_or(Value::Null);
+        let commands: Vec<CommandInfo> = std::iter::once(CommandInfo {
+            name: "compact".into(),
+            description: "Compact the conversation".into(),
+            path: None,
+            skill: false,
+        })
+        .chain(
+            skills["data"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|entry| {
+                    entry["skills"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|skill| skill["enabled"] != false)
+                        .filter_map(|skill| {
+                            Some(CommandInfo {
+                                name: skill["name"].as_str()?.to_owned(),
+                                description: skill["description"]
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                path: skill["path"].as_str().map(String::from),
+                                skill: true,
+                            })
+                        })
+                }),
+        )
+        .collect();
+        let setup = SetupReport {
+            cli_version: result["thread"]["cliVersion"].as_str().map(String::from),
+            model: result["model"].as_str().map(String::from),
+            tools: Vec::new(),
+            commands: commands.clone(),
+            mcp_servers: ours
+                .iter()
+                .map(|name| McpServerInfo {
+                    name: (*name).to_owned(),
+                    status: "configured".into(),
+                })
+                .collect(),
+        };
+        self.link.with(|p| {
+            p.thread = Some(thread.clone());
+            p.commands = commands;
+        });
+        self.link.emit([
+            AgentEvent::SessionStarted { session: thread },
+            AgentEvent::Setup(setup),
+        ]);
+        Ok(())
+    }
+
+    async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
+        let (thread, commands, running) = self.link.with(|p| {
+            (
+                p.thread.clone(),
+                p.commands.clone(),
+                p.turn.as_ref().and_then(|t| t.id.clone()),
+            )
+        });
+        let thread = thread.ok_or(AgentError::InvalidState("the session hasn't started"))?;
+        let context = MentionContext {
+            commands: &commands,
+            project: &self.spec.cwd,
+        };
+        let segments = input::parse(&input.text, &context, &|path| path.is_file());
+        if let Some(Segment::Command { name, .. }) = input::leading_command(&segments)
+            && name == "compact"
+        {
+            if running.is_some() {
+                return Err(AgentError::InvalidState("a turn is running"));
+            }
+            let started = self.link.with(|p| p.queue_compaction(input.id));
+            if started {
+                self.link.emit([AgentEvent::TurnStarted {
+                    origin: TurnOrigin::User,
+                }]);
+            }
+            self.rpc("thread/compact/start", json!({ "threadId": thread }))
+                .await?;
+            return Ok(if input.catch_up.is_some() {
+                CatchUp::Deferred
+            } else {
+                CatchUp::None
+            });
+        }
+        // Codex reads skills and mentions from their own input items; the
+        // text keeps what the user typed, with mentions as full paths.
+        let mut text = input::resolve_paths(&segments);
+        let plan = self.link.with(|p| p.policy == PermissionPolicy::Plan);
+        if plan && running.is_none() {
+            text = format!("{PLAN_INSTRUCTION}\n\n{text}");
+        }
+        let items = self.content(&input, &text, &segments).await?;
+        let catch_up = if input.catch_up.is_some() {
+            CatchUp::Sent
+        } else {
+            CatchUp::None
+        };
+        if let Some(turn) = running {
+            self.link.with(|p| p.pending.push(input.id));
+            self.rpc(
+                "turn/steer",
+                json!({ "threadId": thread, "expectedTurnId": turn, "input": items, "clientUserMessageId": input.id.0.to_string() }),
+            )
+            .await?;
+            return Ok(catch_up);
+        }
+        let started = self.link.with(|p| p.queue_input(input.id));
+        if started {
+            self.link.emit([AgentEvent::TurnStarted {
+                origin: TurnOrigin::User,
+            }]);
+        }
+        self.start_turn(&thread, Some(input.id), items).await?;
+        Ok(catch_up)
+    }
+
+    async fn next_event(&self) -> Option<AgentEvent> {
+        self.link.next_event().await
+    }
+
+    async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
+        let pending = self
+            .link
+            .with(|p| p.requests.get(&request.0).cloned())
+            .ok_or(AgentError::UnknownRequest)?;
+        if pending.kind == PendingKind::Plan {
+            let thread = self
+                .link
+                .with(|p| p.thread.clone())
+                .ok_or(AgentError::InvalidState("no thread"))?;
+            match answer {
+                Answer::ApprovePlan => {
+                    self.link.with(|p| {
+                        p.requests.remove(&request.0);
+                        p.policy = PermissionPolicy::Auto;
+                    });
+                    self.link.emit([AgentEvent::RequestResolved {
+                        id: request.clone(),
+                    }]);
+                    self.start_turn(
+                        &thread,
+                        None,
+                        vec![json!({ "type": "text", "text": IMPLEMENT_PLAN })],
+                    )
+                    .await?;
+                }
+                Answer::RejectPlan { .. } => {
+                    let mut out = Out::default();
+                    self.link.with(|p| {
+                        p.requests.remove(&request.0);
+                        p.finish_turn(TurnOutcome::Completed, &mut out);
+                    });
+                    self.link.emit(
+                        std::iter::once(AgentEvent::RequestResolved {
+                            id: request.clone(),
+                        })
+                        .chain(out.events),
+                    );
+                }
+                _ => return Err(AgentError::InvalidAnswer("a plan takes approve or reject")),
+            }
+            return Ok(());
+        }
+        let mut reason_to_steer = None;
+        let result = match (&pending.kind, answer) {
+            (PendingKind::Command | PendingKind::FileChange, Answer::Allow { .. }) => {
+                json!({ "decision": "accept" })
+            }
+            (PendingKind::Command | PendingKind::FileChange, Answer::Deny { reason }) => {
+                reason_to_steer = Some(reason);
+                json!({ "decision": "decline" })
+            }
+            (PendingKind::Mcp, Answer::Allow { .. }) => {
+                json!({ "action": "accept", "content": null })
+            }
+            (PendingKind::Mcp, Answer::Deny { reason }) => {
+                reason_to_steer = Some(reason);
+                json!({ "action": "decline", "content": null })
+            }
+            (PendingKind::Permissions, Answer::Allow { .. }) => {
+                json!({ "permissions": pending.params["permissions"].clone(), "scope": "turn" })
+            }
+            (PendingKind::Permissions, Answer::Deny { reason }) => {
+                reason_to_steer = Some(reason);
+                json!({ "permissions": {}, "scope": "turn" })
+            }
+            (PendingKind::Questions, Answer::Answers(answers)) => {
+                let answers: Map<String, Value> = answers
+                    .into_iter()
+                    .map(|(id, chosen)| (id, json!({ "answers": chosen })))
+                    .collect();
+                json!({ "answers": answers })
+            }
+            _ => {
+                return Err(AgentError::InvalidAnswer(
+                    "answer type doesn't match the request",
+                ));
+            }
+        };
+        let (thread, turn) = self.link.with(|p| {
+            p.requests.remove(&request.0);
+            if let (Some(call), Some(reason)) = (&pending.call, &reason_to_steer) {
+                p.denied.insert(call.clone(), reason.clone());
+            }
+            (
+                p.thread.clone(),
+                p.turn.as_ref().and_then(|turn| turn.id.clone()),
+            )
+        });
+        let id: Value = request
+            .0
+            .parse::<u64>()
+            .map(Value::from)
+            .unwrap_or_else(|_| json!(request.0));
+        self.link
+            .send(&json!({ "id": id, "result": result }))
+            .await?;
+        self.link.emit([AgentEvent::RequestResolved {
+            id: request.clone(),
+        }]);
+        // Codex has no field for the reason of a denial. The model sees it as
+        // a message in the running turn, so the denial is never silent.
+        if let (Some(reason), Some(thread), Some(turn)) = (
+            reason_to_steer.filter(|r| !r.trim().is_empty()),
+            thread,
+            turn,
+        ) {
+            let text = format!("The user denied that action: {reason}");
+            let _ = self
+                .rpc("turn/steer", json!({ "threadId": thread, "expectedTurnId": turn, "input": [{ "type": "text", "text": text }] }))
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn interrupt(&self) -> Result<(), AgentError> {
+        let (thread, turn, plan) = self.link.with(|p| {
+            if let Some(turn) = &mut p.turn {
+                turn.interrupted = true;
+            }
+            let plan = p
+                .requests
+                .iter()
+                .find(|(_, r)| r.kind == PendingKind::Plan)
+                .map(|(id, _)| id.clone());
+            (
+                p.thread.clone(),
+                p.turn.as_ref().and_then(|turn| turn.id.clone()),
+                plan,
+            )
+        });
+        if let Some(plan) = plan {
+            // The plan turn already finished; stopping just drops the card.
+            let mut out = Out::default();
+            self.link.with(|p| {
+                p.requests.remove(&plan);
+                p.finish_turn(TurnOutcome::Interrupted, &mut out);
+            });
+            self.link.emit(
+                std::iter::once(AgentEvent::RequestResolved {
+                    id: RequestId(plan),
+                })
+                .chain(out.events),
+            );
+            return Ok(());
+        }
+        let (Some(thread), Some(turn)) = (thread, turn) else {
+            return Err(AgentError::InvalidState("no turn is running"));
+        };
+        self.rpc(
+            "turn/interrupt",
+            json!({ "threadId": thread, "turnId": turn }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn compact(&self) -> Result<(), AgentError> {
+        self.send(TurnInput::text(InputId(uuid::Uuid::new_v4()), "/compact"))
+            .await
+            .map(|_| ())
+    }
+
+    async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError> {
+        if policy == PermissionPolicy::Lockdown {
+            return Err(AgentError::InvalidState("lockdown is set at launch"));
+        }
+        // Applied by the next turn/start.
+        self.link.with(|p| p.policy = policy);
+        Ok(())
+    }
+
+    async fn shutdown(&self) {
+        self.link.close().await;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingKind {
+    Command,
+    FileChange,
+    Mcp,
+    Permissions,
+    Questions,
+    Plan,
+}
+
+#[derive(Clone, Debug)]
+struct PendingRequest {
+    kind: PendingKind,
+    call: Option<String>,
+    params: Value,
+}
+
+#[derive(Debug, Default)]
+struct Turn {
+    id: Option<String>,
+    accepted: Vec<InputId>,
+    after_tool: bool,
+    failure: Option<FailureKind>,
+    usage_limit: Option<Option<u64>>,
+    interrupted: bool,
+    /// The last complete answer or plan item, for the plan card.
+    last_text: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct CodexProtocol {
+    thread: Option<String>,
+    commands: Vec<CommandInfo>,
+    policy: PermissionPolicy,
+    turn: Option<Turn>,
+    pending: Vec<InputId>,
+    compaction: Option<InputId>,
+    requests: HashMap<String, PendingRequest>,
+    denied: HashMap<String, String>,
+    items: HashMap<String, Value>,
+    completed_items: HashSet<String>,
+    streamed_reasoning: HashSet<String>,
+    completed_turns: HashSet<String>,
+    compacted: bool,
+}
+
+const TOOL_ITEMS: &[&str] = &[
+    "commandExecution",
+    "fileChange",
+    "mcpToolCall",
+    "webSearch",
+    "dynamicToolCall",
+    "imageView",
+    "collabAgentToolCall",
+];
+
+impl CodexProtocol {
+    fn queue_input(&mut self, id: InputId) -> bool {
+        self.pending.push(id);
+        if self.turn.is_none() {
+            self.turn = Some(Turn::default());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn queue_compaction(&mut self, id: InputId) -> bool {
+        self.compaction = Some(id);
+        self.compacted = false;
+        self.queue_input(id)
+    }
+
+    fn turn_started(&mut self, id: &str) {
+        if self.completed_turns.contains(id) {
+            return;
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.id.get_or_insert_with(|| id.to_owned());
+        }
+    }
+
+    fn accept(&mut self, id: InputId, out: &mut Out) {
+        if let Some(index) = self.pending.iter().position(|pending| *pending == id) {
+            self.pending.remove(index);
+            if let Some(turn) = &mut self.turn {
+                turn.accepted.push(id);
+            }
+            out.events.push(AgentEvent::InputAccepted { input: id });
+        }
+    }
+
+    fn finish_turn(&mut self, outcome: TurnOutcome, out: &mut Out) {
+        let Some(turn) = self.turn.take() else { return };
+        if let Some(id) = &turn.id {
+            self.completed_turns.insert(id.clone());
+        }
+        let mut inputs = turn.accepted;
+        if let Some(compaction) = self.compaction.take() {
+            self.pending.retain(|id| *id != compaction);
+            if !inputs.contains(&compaction) {
+                inputs.push(compaction);
+            }
+        }
+        let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
+        self.requests.clear();
+        self.items.clear();
+        out.events.push(AgentEvent::TurnEnded {
+            inputs,
+            outcome,
+            without_answer,
+        });
+    }
+
+    fn server_request(&mut self, id: &Value, method: &str, params: &Value, out: &mut Out) {
+        let key = match id {
+            Value::String(id) => id.clone(),
+            other => other.to_string(),
+        };
+        let refuse = |out: &mut Out| {
+            out.frames.push(
+                json!({ "id": id, "error": { "code": -32601, "message": "Unsupported request" } }),
+            )
+        };
+        if self.turn.is_none() || self.requests.contains_key(&key) {
+            refuse(out);
+            return;
+        }
+        let call = params["itemId"].as_str().map(String::from);
+        let (kind, event) = match method {
+            "item/commandExecution/requestApproval" => {
+                let input = json!({ "command": params["command"], "cwd": params["cwd"], "reason": params["reason"] });
+                (
+                    PendingKind::Command,
+                    RequestKind::Approval {
+                        tool: "shell".into(),
+                        input,
+                    },
+                )
+            }
+            "item/fileChange/requestApproval" => {
+                let changes = call
+                    .as_ref()
+                    .and_then(|call| self.items.get(call))
+                    .map(|item| item["changes"].clone())
+                    .unwrap_or(Value::Null);
+                let input = json!({ "changes": changes, "reason": params["reason"] });
+                (
+                    PendingKind::FileChange,
+                    RequestKind::Approval {
+                        tool: "edit".into(),
+                        input,
+                    },
+                )
+            }
+            "item/permissions/requestApproval" => (
+                PendingKind::Permissions,
+                RequestKind::Approval {
+                    tool: "permissions".into(),
+                    input: params.clone(),
+                },
+            ),
+            "mcpServer/elicitation/request" => match mcp_tool(params) {
+                Some((tool, input)) => (PendingKind::Mcp, RequestKind::Approval { tool, input }),
+                None => return refuse(out),
+            },
+            "item/tool/requestUserInput" => match questions(&params["questions"]) {
+                Some(questions) => (PendingKind::Questions, RequestKind::Questions { questions }),
+                None => return refuse(out),
+            },
+            _ => return refuse(out),
+        };
+        self.requests.insert(
+            key.clone(),
+            PendingRequest {
+                kind,
+                call: call.clone(),
+                params: params.clone(),
+            },
+        );
+        out.events.push(AgentEvent::Request {
+            id: RequestId(key),
+            call,
+            kind: event,
+        });
+    }
+
+    fn item_started(&mut self, item: &Value, out: &mut Out) {
+        let Some(id) = item["id"].as_str() else {
+            return;
+        };
+        let kind = item["type"].as_str().unwrap_or_default();
+        if TOOL_ITEMS.contains(&kind) {
+            self.items.insert(id.to_owned(), item.clone());
+            let (name, input) = tool_view(item);
+            out.events.push(AgentEvent::ToolStarted {
+                call: id.to_owned(),
+                name,
+                input,
+            });
+        }
+    }
+
+    fn item_completed(&mut self, item: &Value, out: &mut Out) {
+        let Some(id) = item["id"].as_str() else {
+            return;
+        };
+        if !self.completed_items.insert(id.to_owned()) {
+            return;
+        }
+        let kind = item["type"].as_str().unwrap_or_default();
+        match kind {
+            "agentMessage" => {
+                let text = item["text"].as_str().unwrap_or_default().to_owned();
+                let commentary = item["phase"] == "commentary";
+                if let Some(turn) = &mut self.turn
+                    && !text.trim().is_empty()
+                {
+                    turn.after_tool = false;
+                    if !commentary {
+                        turn.last_text = Some(text.clone());
+                    }
+                }
+                out.events.push(AgentEvent::Message {
+                    item: id.to_owned(),
+                    role: Role::Assistant,
+                    text,
+                    input: None,
+                    commentary,
+                });
+            }
+            "plan" => {
+                let text = item["text"].as_str().unwrap_or_default().to_owned();
+                if let Some(turn) = &mut self.turn {
+                    turn.after_tool = false;
+                    turn.last_text = Some(text.clone());
+                }
+                out.events.push(AgentEvent::Message {
+                    item: id.to_owned(),
+                    role: Role::Assistant,
+                    text,
+                    input: None,
+                    commentary: false,
+                });
+            }
+            "userMessage" => {
+                let text = item["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|part| part["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let bound = item["clientId"]
+                    .as_str()
+                    .and_then(|client| uuid::Uuid::parse_str(client).ok())
+                    .map(InputId)
+                    .filter(|input| self.pending.contains(input));
+                let input = bound.or_else(|| self.pending.first().copied());
+                if let Some(input) = input {
+                    self.accept(input, out);
+                    out.events.push(AgentEvent::Message {
+                        item: id.to_owned(),
+                        role: Role::User,
+                        text,
+                        input: Some(input),
+                        commentary: false,
+                    });
+                }
+            }
+            "reasoning" => {
+                if !self.streamed_reasoning.contains(id) {
+                    let summary = item["summary"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|part| part.as_str().or_else(|| part["text"].as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if !summary.is_empty() {
+                        out.events.push(AgentEvent::ThinkingDelta {
+                            item: Some(id.to_owned()),
+                            text: summary,
+                        });
+                    }
+                }
+            }
+            "contextCompaction" => self.compacted(out),
+            _ if TOOL_ITEMS.contains(&kind) => {
+                if !self.items.contains_key(id) {
+                    let (name, input) = tool_view(item);
+                    out.events.push(AgentEvent::ToolStarted {
+                        call: id.to_owned(),
+                        name,
+                        input,
+                    });
+                }
+                self.items.remove(id);
+                let failed = matches!(item["status"].as_str(), Some("failed"))
+                    || item["exitCode"].as_i64().is_some_and(|code| code != 0);
+                let status = match (self.denied.remove(id), item["status"].as_str()) {
+                    (Some(reason), _) => ToolStatus::Denied { reason },
+                    (None, Some("declined")) => ToolStatus::Denied {
+                        reason: "Declined".into(),
+                    },
+                    _ if failed => ToolStatus::Failed,
+                    _ => ToolStatus::Succeeded,
+                };
+                if let Some(turn) = &mut self.turn {
+                    turn.after_tool = true;
+                }
+                let output = item
+                    .get("aggregatedOutput")
+                    .filter(|value| !value.is_null())
+                    .cloned()
+                    .unwrap_or_else(|| item.clone());
+                out.events.push(AgentEvent::ToolFinished {
+                    call: id.to_owned(),
+                    status,
+                    output,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn compacted(&mut self, out: &mut Out) {
+        if self.compacted {
+            return;
+        }
+        self.compacted = true;
+        let trigger = if self.compaction.is_some() {
+            CompactTrigger::Manual
+        } else {
+            CompactTrigger::Auto
+        };
+        out.events.push(AgentEvent::Compacted {
+            trigger,
+            tokens_before: None,
+        });
+    }
+
+    fn turn_completed(&mut self, params: &Value, out: &mut Out) {
+        let turn = &params["turn"];
+        for item in turn["items"].as_array().into_iter().flatten() {
+            self.item_completed(item, out);
+        }
+        let Some(current) = &self.turn else { return };
+        let outcome = match turn["status"].as_str() {
+            Some("completed") => TurnOutcome::Completed,
+            Some("interrupted") => TurnOutcome::Interrupted,
+            _ => {
+                let error = &turn["error"];
+                match (usage_limit(error), current.usage_limit, current.failure) {
+                    (Some(resets_at), ..) => TurnOutcome::UsageLimit { resets_at },
+                    (None, Some(resets_at), _) => TurnOutcome::UsageLimit { resets_at },
+                    (None, None, Some(failure)) => TurnOutcome::Failed(failure),
+                    (None, None, None) => TurnOutcome::Failed(failure_kind(error)),
+                }
+            }
+        };
+        let outcome = if current.interrupted && outcome != TurnOutcome::Completed {
+            TurnOutcome::Interrupted
+        } else {
+            outcome
+        };
+        // Generic plan mode: a completed plan turn ends in a plan card, and
+        // the turn stays open until the user answers it.
+        if self.policy == PermissionPolicy::Plan
+            && outcome == TurnOutcome::Completed
+            && let Some(text) = current.last_text.clone()
+        {
+            let id = format!("plan:{}", current.id.clone().unwrap_or_default());
+            if let Some(turn) = &mut self.turn {
+                if let Some(native) = turn.id.take() {
+                    self.completed_turns.insert(native);
+                }
+                turn.last_text = None;
+            }
+            self.items.clear();
+            self.requests.insert(
+                id.clone(),
+                PendingRequest {
+                    kind: PendingKind::Plan,
+                    call: None,
+                    params: Value::Null,
+                },
+            );
+            out.events.push(AgentEvent::Request {
+                id: RequestId(id),
+                call: None,
+                kind: RequestKind::Plan { text },
+            });
+            return;
+        }
+        self.finish_turn(outcome, out);
+    }
+}
+
+impl Protocol for CodexProtocol {
+    fn on_frame(&mut self, frame: Value, out: &mut Out) {
+        let method = frame["method"].as_str().map(String::from);
+        let params = &frame["params"];
+        match (frame.get("id"), method) {
+            (Some(id), None) => {
+                let key = match id {
+                    Value::String(id) => id.clone(),
+                    other => other.to_string(),
+                };
+                let result = match frame.get("error") {
+                    Some(error) => Err(error.clone()),
+                    None => Ok(frame["result"].clone()),
+                };
+                out.responses.push((key, result));
+            }
+            (Some(id), Some(method)) => {
+                if params["threadId"]
+                    .as_str()
+                    .is_some_and(|thread| Some(thread) != self.thread.as_deref())
+                {
+                    out.frames.push(json!({ "id": id, "error": { "code": -32602, "message": "Unknown thread" } }));
+                    return;
+                }
+                self.server_request(id, &method, params, out);
+            }
+            (None, Some(method)) => self.notification(&method, params, out),
+            (None, None) => {}
+        }
+    }
+
+    fn on_closed(&mut self, out: &mut Out) {
+        let failure = self.turn.is_some().then(|| {
+            let failure = self
+                .turn
+                .as_ref()
+                .and_then(|turn| turn.failure)
+                .unwrap_or(FailureKind::Crashed);
+            self.finish_turn(TurnOutcome::Failed(failure), out);
+            failure
+        });
+        out.events.push(AgentEvent::Exited { failure });
+    }
+}
+
+impl CodexProtocol {
+    fn notification(&mut self, method: &str, params: &Value, out: &mut Out) {
+        if params["threadId"]
+            .as_str()
+            .is_some_and(|thread| Some(thread) != self.thread.as_deref())
+        {
+            return;
+        }
+        let item_id = params["itemId"].as_str().map(String::from);
+        match method {
+            "turn/started" => {
+                let Some(id) = params["turn"]["id"].as_str() else {
+                    return;
+                };
+                if self.completed_turns.contains(id) {
+                    return;
+                }
+                if self.turn.is_none() {
+                    // Nothing was sent: the CLI started this turn itself.
+                    self.turn = Some(Turn::default());
+                    out.events.push(AgentEvent::TurnStarted {
+                        origin: TurnOrigin::Autonomous(WakeReason::Unknown),
+                    });
+                }
+                self.turn_started(id);
+                if let Some(compaction) = self.compaction {
+                    self.accept(compaction, out);
+                }
+            }
+            "item/started" => self.item_started(&params["item"], out),
+            "item/completed" => self.item_completed(&params["item"], out),
+            "item/agentMessage/delta" => {
+                if let Some(delta) = params["delta"].as_str() {
+                    out.events.push(AgentEvent::TextDelta {
+                        item: item_id,
+                        text: delta.to_owned(),
+                    });
+                }
+            }
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                if let Some(id) = &item_id {
+                    self.streamed_reasoning.insert(id.clone());
+                }
+                if let Some(delta) = params["delta"].as_str() {
+                    out.events.push(AgentEvent::ThinkingDelta {
+                        item: item_id,
+                        text: delta.to_owned(),
+                    });
+                }
+            }
+            "item/commandExecution/outputDelta" => {
+                if let (Some(call), Some(delta)) = (item_id, params["delta"].as_str()) {
+                    out.events.push(AgentEvent::ToolOutput {
+                        call,
+                        text: delta.to_owned(),
+                    });
+                }
+            }
+            "turn/plan/updated" => {
+                let steps = params["plan"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|step| {
+                        let status = match step["status"].as_str()? {
+                            "completed" => StepStatus::Completed,
+                            "inProgress" | "in_progress" => StepStatus::InProgress,
+                            _ => StepStatus::Pending,
+                        };
+                        Some(PlanStep {
+                            text: step["step"].as_str()?.to_owned(),
+                            status,
+                        })
+                    })
+                    .collect();
+                out.events.push(AgentEvent::PlanUpdated { steps });
+            }
+            "thread/tokenUsage/updated" => {
+                let usage = &params["tokenUsage"];
+                let last = &usage["last"];
+                out.events.push(AgentEvent::Usage(Usage {
+                    input_tokens: last["inputTokens"].as_u64(),
+                    output_tokens: last["outputTokens"].as_u64(),
+                    cache_read_tokens: last["cachedInputTokens"].as_u64(),
+                    cache_write_tokens: None,
+                    context_tokens: last["totalTokens"].as_u64(),
+                    context_window: usage["modelContextWindow"].as_u64(),
+                    cost_usd: None,
+                }));
+            }
+            "account/rateLimits/updated" => {
+                for (window, limit) in rate_limits(params) {
+                    out.events.push(AgentEvent::RateLimit(RateLimit {
+                        window: Some(window),
+                        rejected: false,
+                        resets_at: limit,
+                    }));
+                }
+            }
+            "error" => {
+                if params["willRetry"] != true
+                    && let Some(turn) = &mut self.turn
+                {
+                    match usage_limit(&params["error"]) {
+                        Some(resets_at) => turn.usage_limit = Some(resets_at),
+                        None => turn.failure = Some(failure_kind(&params["error"])),
+                    }
+                }
+            }
+            "turn/completed" => self.turn_completed(params, out),
+            "thread/compacted" => self.compacted(out),
+            "serverRequest/resolved" => {
+                let key = match &params["requestId"] {
+                    Value::String(id) => id.clone(),
+                    other => other.to_string(),
+                };
+                if self.requests.remove(&key).is_some() {
+                    out.events
+                        .push(AgentEvent::RequestResolved { id: RequestId(key) });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Name and input of a tool item, as the activity panel shows it.
+fn tool_view(item: &Value) -> (String, Value) {
+    match item["type"].as_str().unwrap_or_default() {
+        "commandExecution" => (
+            "shell".into(),
+            json!({ "command": item["command"], "cwd": item["cwd"] }),
+        ),
+        "fileChange" => ("edit".into(), json!({ "changes": item["changes"] })),
+        "mcpToolCall" => (
+            format!(
+                "mcp__{}__{}",
+                item["server"].as_str().unwrap_or_default(),
+                item["tool"].as_str().unwrap_or_default()
+            ),
+            item["arguments"].clone(),
+        ),
+        "webSearch" => ("web_search".into(), json!({ "query": item["query"] })),
+        other => (other.to_owned(), item.clone()),
+    }
+}
+
+/// An MCP tool approval (`mcp_tool_call` elicitation). Other elicitations
+/// (forms an upstream server asks for) are refused for now.
+fn mcp_tool(params: &Value) -> Option<(String, Value)> {
+    let meta = &params["_meta"];
+    if meta["codex_approval_kind"] != "mcp_tool_call" {
+        return None;
+    }
+    let server = params["serverName"].as_str()?;
+    let tool = meta["tool_name"].as_str()?;
+    Some((
+        format!("mcp__{server}__{tool}"),
+        meta["tool_params"].clone(),
+    ))
+}
+
+fn questions(value: &Value) -> Option<Vec<Question>> {
+    let questions: Vec<Question> = value
+        .as_array()?
+        .iter()
+        .map(|question| {
+            Some(Question {
+                id: question["id"].as_str()?.to_owned(),
+                prompt: question["question"]
+                    .as_str()
+                    .or_else(|| question["header"].as_str())?
+                    .to_owned(),
+                options: question["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|option| {
+                        Some(QuestionOption {
+                            label: option["label"].as_str()?.to_owned(),
+                            description: option["description"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned(),
+                        })
+                    })
+                    .collect(),
+                multiple: false,
+                free_text: question["isOther"] == true || question["options"].is_null(),
+            })
+        })
+        .collect::<Option<_>>()?;
+    (!questions.is_empty()).then_some(questions)
+}
+
+/// `Some(resets_at)` when the error is a usage limit. Only a typed usage
+/// error counts; HTTP 429 alone doesn't.
+fn usage_limit(error: &Value) -> Option<Option<u64>> {
+    let data = if error["data"].is_object() {
+        &error["data"]
+    } else {
+        error
+    };
+    let info = &data["codexErrorInfo"];
+    let typed = info == "usageLimitExceeded"
+        || info.get("usageLimitExceeded").is_some()
+        || data["type"] == "usage_limit_reached"
+        || data["code"] == "usage_limit_reached";
+    typed.then(|| {
+        data["resetsAt"]
+            .as_u64()
+            .or_else(|| info["usageLimitExceeded"]["resetsAt"].as_u64())
+    })
+}
+
+fn failure_kind(error: &Value) -> FailureKind {
+    let info = &error["codexErrorInfo"];
+    if info == "unauthorized" {
+        FailureKind::SignedOut
+    } else if info == "httpConnectionFailed" || info.get("httpConnectionFailed").is_some() {
+        FailureKind::Offline
+    } else {
+        FailureKind::Provider
+    }
+}
+
+fn rate_limits(params: &Value) -> Vec<(String, Option<u64>)> {
+    let snapshot = &params["rateLimits"];
+    ["primary", "secondary"]
+        .into_iter()
+        .filter(|name| snapshot[*name].is_object())
+        .map(|name| (name.to_owned(), snapshot[name]["resetsAt"].as_u64()))
+        .collect()
+}

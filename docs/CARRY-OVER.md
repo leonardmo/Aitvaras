@@ -32,7 +32,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Chat ([features/chat.md](features/chat.md))
 
-- → #107 **Transcript is the only record** (#95): never read native session
+- ✅ #115 **Transcript is the only record** (#95): never read native session
   files for display or correction. Capture everything from the live stream.
   Native files only for resume and fork.
 - [ ] **Long chats stay fast** (#88): no history re-read on Send, a paged
@@ -89,7 +89,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Agents ([features/agents.md](features/agents.md))
 
-- → #107 **One capability table per agent** (#94): no scattered per-provider
+- ✅ #115 **One capability table per agent** (#94): no scattered per-provider
   checks for attachments, native history, fork/resend, wake/cron, usage, PDF
   rules, follow-ups, icons and colors.
 - [ ] **MCP gateway for every agent** (#97): it's the default path for
@@ -200,14 +200,14 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 Each becomes a test in the matching feature's PR:
 
-- → #107 **Multi-tool turns survive** (#23): a Claude turn with several tool
+- ✅ #115 **Multi-tool turns survive** (#23): a Claude turn with several tool
   calls, where tool-result frames carry their own UUIDs, must not rebind the
   user input or kill the turn.
-- → #107 **Slash commands stay commands** (#86): with a pending catch-up, a
+- ✅ #115 **Slash commands stay commands** (#86): with a pending catch-up, a
   slash command is sent as a command, never wrapped into the handover text.
-- → #107 **Local commands render as commands** (#43): `/usage`-style command
+- ✅ #115 **Local commands render as commands** (#43): `/usage`-style command
   echoes show as the command plus its attached output, never raw markup.
-- → #107 **Approved calls stay visible** (#57): a tool or MCP call that needed
+- ✅ #115 **Approved calls stay visible** (#57): a tool or MCP call that needed
   approval keeps its row after approval.
 - [ ] **Archive moves the chat** (#66): archived and auto-archived chats leave
   the active list and the recent five.

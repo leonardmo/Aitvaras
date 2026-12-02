@@ -17,6 +17,15 @@ issues from that app that are still wanted.
   with a stated count of what was left out.
   - The handover is recorded exactly, and the transcript shows it as an
     expandable "Caught up on N messages" line.
+  - **Commands stay commands** (#86). A command the CLI runs without the
+    model (`/compact`, `/usage`) goes out alone, and the catch-up waits for
+    the next message. A prompt command with a file goes out with the
+    catch-up, as the full path of its file. One without a file goes out
+    alone. A command is never wrapped into the handover text.
+- **Commands and mentions anywhere in the text.** `/command`, `@file` and
+  `$skill` work mid-sentence too. Mentions are sent as full paths (or as the
+  agent's native mention items). Emails, system paths, URLs and code never
+  count as mentions.
   - A backend's watermark advances only once the provider acknowledges the
     turn. An uncertain outcome repeats context rather than skipping it.
   - Edits and deletions after a handover send an explicit correction next time.

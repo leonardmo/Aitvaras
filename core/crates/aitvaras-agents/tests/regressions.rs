@@ -1,0 +1,429 @@
+//! Regression checks from the Swift app's bugs (docs/CARRY-OVER.md):
+//! #23, #86, #43, #57, plus the usage-limit stop and other failure paths.
+
+mod common;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use aitvaras_agents::AgentKind::{Claude, Codex};
+use aitvaras_agents::claude::ClaudeAdapter;
+use aitvaras_agents::codex::CodexAdapter;
+use aitvaras_agents::transcript::{Row, ToolState};
+use aitvaras_agents::{
+    Agent, AgentEvent, AgentKind, CatchUp, PermissionPolicy, SessionStart, ToolStatus, TurnInput,
+    TurnOutcome,
+};
+use aitvaras_testkit::Sink;
+use aitvaras_testkit::scenario::{self, PROJECT, Scenario, Step, Wait, input_id};
+use common::{codex_spec, replay_scenario, replay_with};
+use serde_json::{Value, json};
+
+fn turn_ends(events: &[AgentEvent]) -> Vec<(Vec<aitvaras_agents::InputId>, TurnOutcome, bool)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::TurnEnded {
+                inputs,
+                outcome,
+                without_answer,
+            } => Some((inputs.clone(), outcome.clone(), *without_answer)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tool_rows(rows: &[Row]) -> Vec<(&str, &ToolState)> {
+    rows.iter()
+        .filter_map(|row| match row {
+            Row::Tool { name, state, .. } => Some((name.as_str(), state)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #23: a turn with several tool calls, where tool-result frames carry
+/// their own UUIDs, keeps its user input and completes.
+#[tokio::test(start_paused = true)]
+async fn multi_tool_turns_survive() {
+    for kind in [Claude, Codex] {
+        let run = replay_scenario(kind, "multi-tool").await;
+        let tools = tool_rows(run.transcript.rows());
+        assert_eq!(tools.len(), 2, "{kind:?}: {tools:?}");
+        assert!(
+            tools
+                .iter()
+                .all(|(_, state)| **state == ToolState::Succeeded),
+            "{kind:?}"
+        );
+        assert_eq!(
+            turn_ends(&run.events),
+            vec![(vec![input_id(1)], TurnOutcome::Completed, false)],
+            "{kind:?}"
+        );
+        // Exactly one user message, bound to the input that was sent.
+        let users: Vec<_> = run
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    AgentEvent::Message {
+                        role: aitvaras_agents::Role::User,
+                        ..
+                    }
+                )
+            })
+            .collect();
+        assert_eq!(users.len(), 1, "{kind:?}: {users:?}");
+        assert!(
+            matches!(users[0], AgentEvent::Message { input: Some(id), .. } if *id == input_id(1))
+        );
+        assert!(matches!(
+            run.transcript.rows().first(),
+            Some(Row::User { accepted: true, .. })
+        ));
+    }
+}
+
+/// #57: a call that needed approval keeps its row after approval, and a
+/// denied call shows as denied with the reason.
+#[tokio::test(start_paused = true)]
+async fn approved_calls_stay_visible() {
+    for kind in [Claude, Codex] {
+        let run = replay_scenario(kind, "approval").await;
+        let rows = run.transcript.rows();
+        let tools = tool_rows(rows);
+        assert_eq!(tools.len(), 1, "{kind:?}: {tools:?}");
+        assert_eq!(tools[0].1, &ToolState::Succeeded, "{kind:?}");
+        assert!(
+            rows.iter()
+                .any(|row| matches!(row, Row::Card { answered: true, .. })),
+            "{kind:?}"
+        );
+        assert_eq!(turn_ends(&run.events)[0].1, TurnOutcome::Completed);
+
+        let run = replay_scenario(kind, "denied").await;
+        let tools = tool_rows(run.transcript.rows());
+        assert_eq!(tools.len(), 1, "{kind:?}: {tools:?}");
+        assert_eq!(
+            tools[0].1,
+            &ToolState::Denied {
+                reason: "Not now, the user wants to review first.".into()
+            },
+            "{kind:?}"
+        );
+        // The turn goes on after a denial and ends with an answer.
+        assert_eq!(
+            turn_ends(&run.events),
+            vec![(vec![input_id(1)], TurnOutcome::Completed, false)]
+        );
+        assert!(matches!(
+            run.transcript.rows().last(),
+            Some(Row::Assistant { .. })
+        ));
+    }
+}
+
+/// #43: a local command shows as the command with its output attached,
+/// never as raw `<command-name>` markup or a duplicate assistant message.
+#[tokio::test(start_paused = true)]
+async fn local_commands_render_as_commands() {
+    let run = replay_scenario(Claude, "slash-command").await;
+    let rows = run.transcript.rows();
+    let Some(Row::Command {
+        command,
+        output,
+        input,
+    }) = rows.first()
+    else {
+        panic!("first row should be the command: {rows:?}");
+    };
+    assert_eq!(command, "/context");
+    assert_eq!(*input, Some(input_id(1)));
+    assert!(output.contains("Context Usage"));
+    let text = serde_json::to_string(rows).unwrap_or_default();
+    assert!(!text.contains("<command-name>") && !text.contains("local-command-stdout"));
+    let outputs = rows.iter().filter(|row| match row {
+        Row::Assistant { text, .. } => text.contains("Context Usage"),
+        _ => false,
+    });
+    assert_eq!(
+        outputs.count(),
+        0,
+        "the command output also appeared as a message"
+    );
+}
+
+fn claude_sink() -> Arc<Sink> {
+    Arc::new(Sink::new(|frame| match frame["type"].as_str() {
+        Some("control_request") => vec![json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": frame["request_id"], "response": {
+                "commands": [
+                    { "name": "compact", "description": "", "builtin": true },
+                    { "name": "review", "description": "", "builtin": true },
+                    { "name": "shout", "description": "(project)" }
+                ]
+            }}
+        })],
+        _ => vec![],
+    }))
+}
+
+fn sent_texts(sink: &Sink) -> Vec<String> {
+    sink.sent()
+        .iter()
+        .filter(|frame| frame["type"] == "user")
+        .map(|frame| {
+            frame["message"]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+const CATCH_UP: &str = "Caught up on 1 message:\nUser: hello";
+
+async fn claude_send(text: &str) -> (CatchUp, Vec<String>) {
+    let sink = claude_sink();
+    let shout = Path::new(PROJECT).join(".claude/commands/shout.md");
+    let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None)
+        .with_file_probe(Arc::new(move |path| path == shout));
+    agent.start(SessionStart::New).await.expect("start");
+    let mut input = TurnInput::text(input_id(1), text);
+    input.catch_up = Some(CATCH_UP.into());
+    let catch_up = agent.send(input).await.expect("send");
+    agent.shutdown().await;
+    (catch_up, sent_texts(&sink))
+}
+
+/// #86: with a pending catch-up, a slash command is sent as a command,
+/// never wrapped into the handover text.
+#[tokio::test(start_paused = true)]
+async fn slash_commands_stay_commands_with_a_pending_catch_up() {
+    // A control command runs alone; the catch-up waits.
+    assert_eq!(
+        claude_send("/compact").await,
+        (CatchUp::Deferred, vec!["/compact".to_owned()])
+    );
+    // A command without a file can't be expanded: sent as a command alone.
+    assert_eq!(
+        claude_send("/review the diff").await,
+        (CatchUp::Deferred, vec!["/review the diff".to_owned()])
+    );
+    // A command with a file goes with the catch-up, as its full path.
+    let (catch_up, texts) = claude_send("/shout hello").await;
+    assert_eq!(catch_up, CatchUp::Sent);
+    assert_eq!(
+        texts,
+        vec![format!(
+            "{CATCH_UP}\n\nFollow the instructions in {PROJECT}/.claude/commands/shout.md with these arguments: hello"
+        )]
+    );
+    // Plain text carries the catch-up first.
+    assert_eq!(
+        claude_send("hi").await,
+        (CatchUp::Sent, vec![format!("{CATCH_UP}\n\nhi")])
+    );
+}
+
+fn codex_sink() -> Arc<Sink> {
+    Arc::new(Sink::new(|frame| {
+        let (Some(id), Some(method)) = (frame.get("id"), frame["method"].as_str()) else {
+            return vec![];
+        };
+        let result = match method {
+            "account/read" => json!({ "account": { "type": "chatgpt" } }),
+            "config/read" => json!({ "config": { "mcp_servers": { "own": { "command": "x" } } } }),
+            "thread/start" => json!({ "thread": { "id": "t1", "cliVersion": "0" }, "model": "m" }),
+            "skills/list" => {
+                json!({ "data": [{ "skills": [{ "name": "shout", "path": "/s/SKILL.md", "enabled": true }] }] })
+            }
+            "turn/start" => json!({ "turn": { "id": "turn1" } }),
+            _ => json!({}),
+        };
+        vec![json!({ "id": id, "result": result })]
+    }))
+}
+
+fn method_params(sink: &Sink, method: &str) -> Vec<Value> {
+    sink.sent()
+        .into_iter()
+        .filter(|frame| frame["method"] == method)
+        .map(|frame| frame["params"].clone())
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_commands_with_a_pending_catch_up() {
+    let sink = codex_sink();
+    let agent = CodexAdapter::new(sink.clone(), codex_spec(PermissionPolicy::Auto));
+    agent.start(SessionStart::New).await.unwrap();
+    // Strict MCP: the home's own server is off for this thread.
+    assert_eq!(
+        method_params(&sink, "thread/start")[0]["config"],
+        json!({ "mcp_servers": { "own": { "enabled": false } } })
+    );
+    let mut input = TurnInput::text(input_id(1), "/compact");
+    input.catch_up = Some(CATCH_UP.into());
+    assert_eq!(agent.send(input).await.unwrap(), CatchUp::Deferred);
+    assert_eq!(method_params(&sink, "thread/compact/start").len(), 1);
+    assert!(method_params(&sink, "turn/start").is_empty());
+    agent.shutdown().await;
+
+    let sink = codex_sink();
+    let agent = CodexAdapter::new(sink.clone(), codex_spec(PermissionPolicy::Auto));
+    agent.start(SessionStart::New).await.unwrap();
+    let mut input = TurnInput::text(input_id(2), "please $shout hello");
+    input.catch_up = Some(CATCH_UP.into());
+    assert_eq!(agent.send(input).await.unwrap(), CatchUp::Sent);
+    let items = &method_params(&sink, "turn/start")[0]["input"];
+    assert_eq!(
+        items[0]["text"],
+        json!(format!("{CATCH_UP}\n\nplease /s/SKILL.md hello"))
+    );
+    assert_eq!(
+        items[1],
+        json!({ "type": "skill", "name": "shout", "path": "/s/SKILL.md" })
+    );
+    agent.shutdown().await;
+}
+
+/// A usage-limit stop ends the turn as a usage limit with the reset time,
+/// so auto-continue can offer itself.
+#[tokio::test(start_paused = true)]
+async fn usage_limit_stops() {
+    for (kind, resets_at) in [(Claude, Some(1_796_241_600)), (Codex, None)] {
+        let scenario = Scenario {
+            name: "usage-limit",
+            agent: kind,
+            policy: PermissionPolicy::Auto,
+            steps: vec![
+                Step::Send {
+                    input: 1,
+                    text: "Reply with the single word: pong.",
+                    catch_up: None,
+                },
+                Step::Until(Wait::TurnEnded),
+            ],
+            files: vec![],
+        };
+        let run = replay_with(kind, "usage-limit", &scenario).await;
+        assert_eq!(
+            turn_ends(&run.events),
+            vec![(
+                vec![input_id(1)],
+                TurnOutcome::UsageLimit { resets_at },
+                false
+            )],
+            "{kind:?}"
+        );
+    }
+}
+
+/// A CLI-started turn (a wake-up) gets an autonomous marker, not a user
+/// bubble.
+#[tokio::test(start_paused = true)]
+async fn cli_started_turns_are_autonomous() {
+    let run = replay_scenario(Claude, "cli-started").await;
+    let started: Vec<_> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::TurnStarted { origin } => Some(origin.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        started,
+        vec![
+            aitvaras_agents::TurnOrigin::User,
+            aitvaras_agents::TurnOrigin::Autonomous(aitvaras_agents::WakeReason::Wakeup)
+        ]
+    );
+    let users = run
+        .transcript
+        .rows()
+        .iter()
+        .filter(|row| matches!(row, Row::User { .. }))
+        .count();
+    assert_eq!(users, 1);
+}
+
+/// The transcript comes only from the live stream: replaying the same
+/// fixture twice gives the same rows (no native files involved).
+#[tokio::test(start_paused = true)]
+async fn transcript_is_deterministic() {
+    let a = replay_scenario(Codex, "plan").await;
+    let b = replay_scenario(Codex, "plan").await;
+    assert_eq!(a.transcript.rows(), b.transcript.rows());
+}
+
+/// Failure paths of answers and actions.
+#[tokio::test(start_paused = true)]
+async fn bogus_ids_and_wrong_answers_are_rejected() {
+    let sink = claude_sink();
+    let agent = ClaudeAdapter::new(sink, PROJECT, None);
+    agent.start(SessionStart::New).await.unwrap();
+    let bogus = aitvaras_agents::RequestId("nope".into());
+    assert!(
+        agent
+            .answer(&bogus, aitvaras_agents::Answer::ApprovePlan)
+            .await
+            .is_err()
+    );
+    // Nothing runs, so there is nothing to interrupt.
+    assert!(agent.interrupt().await.is_err());
+    assert!(agent.set_policy(PermissionPolicy::Lockdown).await.is_err());
+    agent.shutdown().await;
+}
+
+/// A plan card answered with the wrong kind of answer is refused, and the
+/// request stays open.
+#[tokio::test(start_paused = true)]
+async fn plan_needs_a_plan_answer() {
+    let fixture = aitvaras_testkit::Fixture::named("claude", "plan");
+    let (agent, _replay) =
+        common::adapter(AgentKind::Claude, &fixture, PermissionPolicy::Plan, &[]);
+    agent.start(SessionStart::New).await.unwrap();
+    let plan = scenario::find(Claude, "plan").unwrap();
+    let Step::Send { text, .. } = plan.steps[0] else {
+        panic!()
+    };
+    agent
+        .send(TurnInput::text(input_id(1), text))
+        .await
+        .unwrap();
+    let id = loop {
+        match agent.next_event().await {
+            Some(AgentEvent::Request {
+                id,
+                kind: aitvaras_agents::RequestKind::Plan { .. },
+                ..
+            }) => break id,
+            Some(_) => {}
+            None => panic!("no plan request"),
+        }
+    };
+    let wrong = agent
+        .answer(&id, aitvaras_agents::Answer::Answers(Default::default()))
+        .await;
+    assert!(wrong.is_err());
+    // The right answer still works.
+    agent
+        .answer(&id, aitvaras_agents::Answer::ApprovePlan)
+        .await
+        .unwrap();
+    agent.shutdown().await;
+}
+
+#[test]
+fn denied_status_carries_the_reason() {
+    let status = ToolStatus::Denied { reason: "r".into() };
+    assert_eq!(
+        serde_json::to_value(status).unwrap(),
+        json!({ "denied": { "reason": "r" } })
+    );
+}
