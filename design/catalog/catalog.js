@@ -15,6 +15,7 @@ const state = {
   writable: false,
   chatSize: null, // runtime Cmd +/- size in px; not a token edit
   backdrop: 'dusk',
+  aitvarasDemo: 'clean',
 };
 
 // ---------- helpers ----------
@@ -272,16 +273,25 @@ section('activity', 'Activity panel', 'The run plays live (Replay restarts it). 
   </div>`)}`);
 
 // ---------- Aitvaras (the dispatcher): one chat above all projects ----------
-// Feature: docs/features/dispatcher.md. Spec: design/components/aitvaras-chat.md.
+// Feature: docs/features/dispatcher.md ("A clean chat, cards on request",
+// "Inputs from the app"). Spec: design/components/aitvaras-chat.md.
+// Nothing is pushed into the transcript: two counts in the header open the
+// waiting list and the inbox on demand, and cards appear only in answers.
 
 const waitItem = (project, chat, what, glyphName) => `<div class="wait-item">${glyph(glyphName, 'needs')}<div class="wait-text"><span class="where">${project} › ${chat}</span><span class="what">${what}</span></div><button class="btn secondary sm">Deny</button><button class="btn primary sm">Approve</button></div>`;
-const waitingStrip = () => h`<div class="waiting-strip">
-  <div class="waiting-head"><span class="needs-dot"></span>Waiting for you<span class="count">2</span></div>
-  ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
-  ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Aitvaras”', 'calendar')}
-</div>`;
+const inboxItem = (ic, kind, text, when, tone = '') => `<div class="inbox-item ${tone}"><span class="em-icon">${icon(ic, { size: 12 })}</span><div class="wait-text"><span class="what"><b>${kind}</b> ${text}</span><span class="where">${when}</span></div></div>`;
 
-const marker = (ic, kind, text, tone = '') => `<div class="event-marker ${tone}"><span class="em-icon">${icon(ic, { size: 12 })}</span><span class="em-kind">${kind}</span><span class="em-text">${text}</span></div>`;
+const headerCounts = () => `<span class="ai-counts">
+  <button class="count-chip waiting" data-pop="waiting" aria-expanded="false" title="Waiting for you"><span class="needs-dot"></span>2 waiting</button>
+  <button class="count-chip inbox" data-pop="inbox" aria-expanded="false" title="Inbox">${icon('inbox', { size: 12 })}1 new</button>
+</span>`;
+const popovers = () => `
+  <div class="ai-popover glass" data-pop="waiting" hidden><div class="pop-head">Waiting for you</div>
+    ${waitItem('Website', 'Draft release notes', 'Run <code>npm run build &amp;&amp; npm test</code>', 'doc')}
+    ${waitItem('Garden planner', 'Plan the week', 'Add 3 events to the calendar “Aitvaras”', 'calendar')}</div>
+  <div class="ai-popover glass" data-pop="inbox" hidden><div class="pop-head">Inbox<span class="pop-sub">read when you ask or open it</span></div>
+    ${inboxItem('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items', 'today, 11:30')}
+    ${inboxItem('exclamation', 'Automation failed', 'Nightly backup · exit code 1', 'today, 02:14', 'failed')}</div>`;
 
 const field = (label, value) => `<div class="dl-field"><span class="label">${label}</span>${value}</div>`;
 const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => h`
@@ -298,22 +308,38 @@ const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, de
     <div class="brief" contenteditable="true" spellcheck="false">${brief}</div>
     <div class="actions"><button class="btn plain">Dismiss</button><button class="btn primary">Start</button></div>
   </div>`;
+// An approval from another chat, shown inside an answer: the same card as in
+// its own chat, with where it comes from.
+const approvalInAnswer = (where, title, detail) => `<div class="card needs needs-row">
+  <div class="card-head">${icon('shield', { size: 15 })}${title}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+  <div class="label" style="margin:-2px 0 8px">${where}</div>
+  <div class="detail">${detail}</div>
+  <div class="actions"><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>`;
 
 const queuedMsg = (text, device) => `<div class="user-msg queued"><div>${text}</div><span class="queued-note">${icon('clock', { size: 12 })}Queued, delivers when ${device} is online</span></div>`;
+const sharedMsg = () => `<div class="user-msg shared"><div><span class="shared-from">${icon('shareOut', { size: 12 })}Shared from Safari</span><span class="shared-card"><b>Spring planting calendar for small gardens</b><span>example.org</span></span>Add this to the garden project’s reading list.</div></div>`;
+
+const aitvarasTranscript = (demo) => demo === 'clean' ? h`
+    <div class="user-msg"><div>I want to start learning Spanish before the trip. What would a realistic plan for 8 weeks look like?</div></div>
+    <p>Three short sessions a week works better than one long one. A plan that fits evenings:</p>
+    <ul><li>Weeks 1 to 3: pronunciation and the 300 most common words, 20 minutes a day.</li><li>Weeks 4 to 6: travel situations (directions, food, tickets) as short dialogues.</li><li>Weeks 7 and 8: speaking practice, one conversation a week.</li></ul>
+    <p>Should I set this up as a project, so an agent can keep the plan and the vocabulary lists?</p>`
+  : h`
+    <div class="user-msg"><div>What needs me right now?</div></div>
+    <p>Two approvals are waiting, both small:</p>
+    ${approvalInAnswer('Website › Draft release notes', 'Run a command', 'npm run build &amp;&amp; npm test')}
+    ${approvalInAnswer('Garden planner › Plan the week', 'Add 3 calendar events', 'Calendar “Aitvaras”: Mon, Wed, Fri 18:00, “Sow tomatoes”')}
+    <div class="user-msg"><div>And what came out of the planning meeting?</div></div>
+    <p>Three action items. Two belong to the garden project, so I’d hand them over there:</p>
+    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 2 garden action items from the weekly planning meeting (summary attached) into tasks, each with an owner and a due date if the summary names one.' })}
+    ${sharedMsg()}
+    <p>Added to the reading list of Garden planner.</p>
+    ${queuedMsg('Remind me what’s left on the garden plan tonight.', 'Home server')}`;
 
 const aitvarasView = () => h`
-  <div class="header">${dragon('headCut', 16, { fill: 'ember' })}Aitvaras <span class="sub">All projects</span></div>
-  <div class="transcript"><div class="scroller"><div class="column">
-    ${waitingStrip()}
-    ${marker('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items')}
-    <div class="user-msg"><div>Turn the action items from the planning meeting into tasks, and get the flaky sync test fixed.</div></div>
-    <p>Two pieces of work in two projects. The sync test already has a chat, so I’d continue there.</p>
-    ${delegationCard({ project: 'Garden planner', mode: 'new', agent: 'Claude · Opus', agentGlyph: 'cloud', device: 'This Mac', deviceIcon: 'laptop', policy: 'Ask before changes', risky: false, brief: 'Turn the 3 action items from the weekly planning meeting (summary attached) into tasks in this project, each with an owner and a due date if the summary names one.' })}
-    ${delegationCard({ project: 'Website', mode: 'continue', chatName: 'Fix flaky sync test', agent: 'Codex · GPT', agentGlyph: 'cloud', device: 'Home server', deviceIcon: 'server', policy: 'Full access', risky: true, brief: 'Pick the sync test fix up again: replace the fixed wait with the merged event, keep a 5 s timeout, and run it 20 times on CI.' })}
-    ${marker('exclamation', 'Automation failed', 'Nightly backup · exit code 1 at 02:14', 'failed')}
-    ${marker('shareOut', 'Shared from Safari', 'Spring planting calendar for small gardens')}
-    ${queuedMsg('Add that article to the garden project’s reading list.', 'Home server')}
-  </div></div>${composer({ text: '', placeholder: 'Ask Aitvaras' })}</div>`;
+  <div class="header ai-header">${dragon('headCut', 16, { fill: 'ember' })}Aitvaras <span class="sub">All projects</span><span class="grow"></span>${headerCounts()}</div>
+  ${popovers()}
+  <div class="transcript"><div class="scroller"><div class="column">${aitvarasTranscript(state.aitvarasDemo)}</div></div>${composer({ text: '', placeholder: 'Ask Aitvaras' })}</div>`;
 
 const dispatcherWindow = () => h`
   <div class="window aitvaras-demo" data-view="aitvaras" style="--backdrop: var(--backdrop-${state.backdrop})">
@@ -326,7 +352,8 @@ const dispatcherWindow = () => h`
     </div>
   </div>`;
 
-section('aitvaras', 'Aitvaras chat (one chat above all projects)', 'Opened from the Aitvaras button at the top of the sidebar; press it, or a chat row, to switch views (interface motion: the old view steps back, the new one rises in, spring.snappy). At the top, Waiting for you: every approval from any chat, answered right here. Event markers from the rest of the app sit in the transcript as compact lines. One input can produce several delegation cards: project, new or continued chat, agent, device, the project’s permission policy (read-only here) and an editable brief; Start is the primary action. A message to an offline owner shows as queued. On Android this view is the start screen.', () => h`
+section('aitvaras', 'Aitvaras chat (one chat above all projects)', 'A clean chat: nothing is pushed into it. Two small counts in the header, “2 waiting” (also on the sidebar button) and the inbox, open their lists on press. Cards (approvals, proposals, delegations) appear only inside an answer, for example when you ask what needs you. App events (a finished meeting, a failed automation) wait in the inbox until you ask or open it; something you share counts as your own message. Press the Aitvaras button or a chat row to switch views (interface motion). On Android this view is the start screen.', () => h`
+  <div class="row" style="margin-bottom:10px"><div class="seg" id="ai-demo">${[['clean', 'A new topic'], ['answer', 'Asked what needs me']].map(([v, l]) => `<button data-ai="${v}" aria-pressed="${state.aitvarasDemo === v}">${l}</button>`).join('')}</div><span class="label">Press “2 waiting” or “1 new” in the header for the lists.</span></div>
   ${panes(() => dispatcherWindow(), { single: true })}
   <div class="label" style="margin:14px 0 6px">Quick input from the overlay shortcut: a floating glass field that sends to Aitvaras.</div>
   ${panes(() => h`<div class="overlay-stage"><div class="quick-input glass">${dragon('headCut', 18, { fill: 'ember' })}<span class="qi-text">Remind me what’s left on the garden plan</span><span class="qi-hint">Return to send · Esc to close</span></div></div>`)}`);
@@ -594,7 +621,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -728,6 +755,19 @@ function bind() {
   });
   // Aitvaras view: the sidebar's Aitvaras button and the chat rows switch the
   // content view on press (interface motion, spring.snappy).
+  // The header counts open their list on press; pressing elsewhere closes it.
+  sections.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const chip = e.target.closest('.count-chip');
+    const view = e.target.closest('.view-aitvaras');
+    if (!view) return;
+    if (e.target.closest('.ai-popover')) return;
+    togglePopover(view, chip ? chip.dataset.pop : null);
+  });
+  sections.addEventListener('click', (e) => {
+    const b = e.target.closest('#ai-demo [data-ai]');
+    if (b) { state.aitvarasDemo = b.dataset.ai; render(); }
+  });
   sections.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     const win = e.target.closest('.aitvaras-demo');
@@ -785,6 +825,25 @@ function bind() {
     state.chatSize = next === def ? null : next;
     applyLive();
   });
+}
+
+// A count's list opens under the header (interface motion): it fades in and
+// drops 4 pt into place; pressing the same count, or anywhere else, closes it.
+function togglePopover(view, name) {
+  for (const pop of view.querySelectorAll('.ai-popover')) {
+    const open = pop.dataset.pop === name && pop.hidden;
+    const chip = view.querySelector(`.count-chip[data-pop="${pop.dataset.pop}"]`);
+    if (open) {
+      pop.hidden = false;
+      chip.setAttribute('aria-expanded', 'true');
+      animate(pop, [{ opacity: 0 }, { opacity: 1 }], { duration: 'fast', easing: 'out' });
+      animate(pop, [{ transform: 'translateY(-4px)' }, { transform: 'none' }], { spring: 'snappy' });
+      window.checkCentering?.();
+    } else if (!pop.hidden) {
+      chip.setAttribute('aria-expanded', 'false');
+      animate(pop, [{ opacity: 1 }, { opacity: 0 }], { duration: 'fast', easing: 'out' }).then(() => { if (chip.getAttribute('aria-expanded') === 'false') pop.hidden = true; });
+    }
+  }
 }
 
 // The old view steps back quickly, the new one fades in and rises 8 pt.

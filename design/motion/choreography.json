@@ -483,5 +483,26 @@
         "easing": "out"
       }
     ]
+  },
+  "aitvaras.popover": {
+    "description": "A header count opens its list (waiting or inbox) under the header; pressing it again or anywhere else closes it.",
+    "class": "interface",
+    "tracks": [
+      {
+        "target": "popover",
+        "property": "opacity",
+        "from": 0,
+        "to": 1,
+        "duration": "fast",
+        "easing": "out"
+      },
+      {
+        "target": "popover",
+        "property": "offsetY",
+        "from": -4,
+        "to": 0,
+        "spring": "snappy"
+      }
+    ]
   }
 }
