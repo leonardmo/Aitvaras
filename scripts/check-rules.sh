@@ -10,7 +10,8 @@
 # - no way to send email (D18), in the Swift app and the rewrite: compose
 #   APIs, AppleScript outgoing messages, SMTP clients and crates;
 # - migrations that already exist on the base are unchanged and keep their
-#   order (new migrations are appended).
+#   order (new migrations are appended), in the Swift app's Database.swift
+#   and in the Rust store's migration files.
 #
 # The other hard rules (autonomy policy, memory discipline, GRDB UUIDs) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -84,6 +85,37 @@ else
         diff -u <(echo "$OLD") <(echo "$NEW") | tail -n +3 | grep -E '^[-+@]' | head -40 | sed 's/^/    /' >&2 || true
         FAILED=1
     fi
+fi
+
+# Rust store migrations (core): they run in the order of the MIGRATIONS
+# list in migrate.rs, and a database records how many it has applied. So
+# the base's list must stay an unchanged prefix of this side's list, and
+# every migration file on the base must stay byte-identical. New migrations
+# are new files appended to the list.
+RUST_MIGRATIONS=core/crates/aitvaras-store/migrations
+RUST_MIGRATION_LIST=core/crates/aitvaras-store/src/migrate.rs
+migration_names() { grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true; }
+if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-base "$BASE" HEAD) \
+    && git cat-file -e "$FORK:$RUST_MIGRATION_LIST" 2> /dev/null; then
+    OLD_LIST=$(git show "$FORK:$RUST_MIGRATION_LIST" | migration_names)
+    NEW_LIST=$(migration_names < "$RUST_MIGRATION_LIST" | head -n "$(grep -c . <<< "$OLD_LIST")")
+    if [[ -n "$OLD_LIST" && "$OLD_LIST" != "$NEW_LIST" ]]; then
+        echo "✗ Rust migrations reordered or removed in $RUST_MIGRATION_LIST (append new ones at the end):" >&2
+        diff <(echo "$OLD_LIST") <(echo "$NEW_LIST") | sed 's/^/    /' >&2 || true
+        FAILED=1
+    fi
+fi
+if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-base "$BASE" HEAD); then
+    while IFS= read -r file; do
+        [[ -n "$file" ]] || continue
+        if [[ ! -f "$file" ]]; then
+            echo "✗ Rust migration deleted or renamed: $file (add a new migration instead)" >&2
+            FAILED=1
+        elif ! git show "$FORK:$file" | cmp -s - "$file"; then
+            echo "✗ Rust migration already on the base was changed: $file (add a new migration instead)" >&2
+            FAILED=1
+        fi
+    done < <(git ls-tree -r --name-only "$FORK" -- "$RUST_MIGRATIONS" 2> /dev/null)
 fi
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ hard-rule checks passed"

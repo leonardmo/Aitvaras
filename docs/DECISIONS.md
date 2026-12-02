@@ -96,6 +96,29 @@ Apps render that state and send user actions back.
 - Updates are incremental. Whole transcripts never cross the
   binding or the network on every change.
 
+### D29: One screen protocol for every app ✅
+How D6 reaches an app, the same for Swift, Kotlin, web and remote peers.
+- **Subscribe, then patches.** An app subscribes to a screen with a
+  listener. The first batch is a `Reset` with the whole visible state; then
+  only patches, in order, at most one batch per display frame. The first
+  change after a quiet moment goes out at once, so an action shows its
+  result in the next frame. Apps never poll and never re-read a list.
+- **Long lists are windows.** A list that can grow without bound (activity,
+  transcripts) is subscribed as a window: the newest rows while the app
+  follows the end, or a range around one row while scrolled back. Only rows
+  entering the window cross; rows leaving it are counts. A window that is
+  scrolled back never moves under new rows; they only raise its "newer"
+  count. List length doesn't change the cost of any patch.
+- **Plain data.** Screen types are records and enums in the Rust view
+  models, generated for each app (UniFFI) and serialized with serde for the
+  remote path. The JSON form is pinned by snapshot tests, so a protocol
+  change shows up in review.
+- **Apps own pixels, not state.** Scroll position, the follow rule
+  ([chat.md](features/chat.md), "Following") and focus are the app's; what
+  rows exist is the core's.
+- Counted budgets (rows read, patches and batches sent) are tested in the
+  PR gate, independent of timing.
+
 ### D7: Capability mesh ✅
 Paired devices offer their capabilities to each other as tools. A chat
 running on the server can read the phone's location, post a notification on

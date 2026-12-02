@@ -59,7 +59,11 @@ Jobs run in parallel and each is required:
 3. **Drift:** regenerate UniFFI bindings, design tokens and the protocol
    schema, and fail if anything differs from what's checked in.
 4. **Apps**, only when their paths or the FFI surface changed:
-   - Mac (macOS runner): build + unit tests + gallery screenshots.
+   - Mac (macOS runner): binding drift (`scripts/core-bindings.sh --check`),
+     package tests (`make test-mac`: screen adapters, the follow rule
+     pixel-exact in an offscreen window, the session against the real core
+     with 100,000 entries), app build (`make app-mac`). Gallery screenshots
+     come later.
    - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
 5. **Docs-only changes** skip 2–4. The jobs still report success, so required
    checks never sit pending.

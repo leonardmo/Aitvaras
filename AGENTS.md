@@ -44,10 +44,14 @@ Use `make` targets so every agent runs the same thing:
 | `make test` | `swift test --no-parallel` on the AitvarasKit package, as in CI. Works without Xcode. |
 | `make app` | `xcodegen generate` plus a Debug app build into `.build-xcode`. |
 | `make privacy` | Privacy and secret sweep over tracked files, including the private denylist. |
-| `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main`. |
+| `make rules` | The hard rules a script can check: no cloud LLM endpoints, no email sending, no edits to migrations already on `main` (Swift and Rust). |
 | `make core` | The Rust workspace of the rewrite: fmt, clippy, tests, cargo-deny (as the CI "Core (Rust)" job). |
-| `make check` | privacy + rules + core + test. Run it before every commit. |
-| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`. |
+| `make bindings` | Builds the core as an arm64 static library for the new Mac app and regenerates its Swift bindings (commit them). |
+| `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
+| `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
+| `make app-mac` | Builds the new Mac app ("Aitvaras Next") into `apps/macos/.build-xcode`. |
+| `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
+| `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or the FFI surface. |
 
 Run a single suite with `swift test --filter <Suite>`. The app needs full
 Xcode 27 (Xcode 26.6's compiler crashes on the app target); the package
@@ -193,7 +197,7 @@ CI-Build: skip (codex-task.sh only; no test or build runs it)
 ```
 
 Never use it when the PR touches `core/`, `Sources/`, `App/`, `Tests/`, `Package.*`,
-`project.yml`, `.github/workflows/` or a script that CI or `make check` runs.
+`project.yml`, `apps/`, `.github/workflows/` or a script that CI or `make check` runs.
 
 To skip only the package tests (about 10–15 minutes) and keep the app build,
 use `skip-package`:
