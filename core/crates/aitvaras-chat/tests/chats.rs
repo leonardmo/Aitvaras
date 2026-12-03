@@ -775,3 +775,55 @@ async fn a_crash_cancels_the_pending_card() {
     );
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
 }
+
+/// A message that couldn't be stored isn't sent, and sending it again
+/// stores it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_could_not_be_stored_is_not_kept() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    // The disk is full, as far as the transcript is concerned.
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON transcript \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(s.service.send(chat, "retry me").await.is_err());
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch("DROP TRIGGER temp.full;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    s.service.send(chat, "retry me").await.unwrap();
+    s.wait_until("the message", |_| (agent.sent().len() == 2).then_some(()))
+        .await;
+    let users: Vec<String> = s
+        .rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::User { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, ["first", "retry me"]);
+    assert_eq!(agent.sent(), ["first", "retry me"]);
+}

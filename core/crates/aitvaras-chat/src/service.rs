@@ -236,7 +236,15 @@ impl ChatService {
         {
             let mut state = session.state.lock().await;
             state.transcript.user_sent(input, text.clone());
-            self.flush(&session, &mut state).await?;
+            if let Err(error) = self.flush(&session, &mut state).await {
+                // Not stored, so not sent: the user sends it again, and it
+                // must not be stored twice then.
+                let index = state.transcript.rows().len().saturating_sub(1);
+                if state.transcript.withdraw(input) {
+                    state.unsaved.remove(&index);
+                }
+                return Err(error);
+            }
         }
         // Numbered before the status says running: a Stop that sees the
         // turn running always cancels this number.
