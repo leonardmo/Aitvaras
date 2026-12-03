@@ -9,10 +9,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
-use aitvaras_model::{ChatId, InvocationId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use async_trait::async_trait;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// The agent's name in tool names and provenance (`claude.Bash`).
 pub fn agent_name(kind: AgentKind) -> &'static str {
@@ -28,20 +27,6 @@ pub fn agent_title(kind: AgentKind) -> &'static str {
         AgentKind::Claude => "Claude Code",
         AgentKind::Codex => "Codex",
     }
-}
-
-/// The invocation of one agent request: derived from the chat and the
-/// request, so a screen showing the request's card finds its approval card
-/// without storing a mapping.
-pub fn invocation_for(chat: ChatId, request: &RequestId) -> InvocationId {
-    let mut hasher = Sha256::new();
-    hasher.update(chat.as_bytes());
-    hasher.update([0]);
-    hasher.update(request.0.as_bytes());
-    let digest = hasher.finalize();
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    InvocationId(uuid::Builder::from_custom_bytes(bytes).into_uuid())
 }
 
 /// The definition of an agent's tool. CLIs don't expose their tools'
@@ -180,25 +165,6 @@ mod tests {
         assert_eq!(summarize("Thing", &json!(null)), "Thing");
         let long = summarize("Bash", &json!({"command": "x".repeat(500)}));
         assert_eq!(long.chars().count(), "Bash: ".len() + 200);
-    }
-
-    #[test]
-    fn invocations_are_stable_per_chat_and_request() {
-        let chat = ChatId(uuid::Uuid::from_u128(1));
-        let other = ChatId(uuid::Uuid::from_u128(2));
-        let request = RequestId("r1".into());
-        assert_eq!(
-            invocation_for(chat, &request),
-            invocation_for(chat, &request)
-        );
-        assert_ne!(
-            invocation_for(chat, &request),
-            invocation_for(other, &request)
-        );
-        assert_ne!(
-            invocation_for(chat, &request),
-            invocation_for(chat, &RequestId("r2".into()))
-        );
     }
 
     #[test]

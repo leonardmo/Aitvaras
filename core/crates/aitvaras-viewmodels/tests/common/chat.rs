@@ -23,6 +23,10 @@ pub struct FakeLauncher {
 }
 
 impl FakeLauncher {
+    pub fn launched(&self) -> usize {
+        self.agents.lock().unwrap().len()
+    }
+
     /// The agent of the chat started last. Waits until it's launched.
     pub async fn latest(&self) -> Arc<FakeAgent> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);

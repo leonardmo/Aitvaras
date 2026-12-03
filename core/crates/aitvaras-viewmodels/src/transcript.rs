@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
-use aitvaras_chat::{ChatService, Live, invocation_for, summarize};
+use aitvaras_chat::{ChatService, Live, summarize};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
 use aitvaras_store::{Change, Store, StoreError, approvals};
@@ -262,13 +262,14 @@ pub(crate) struct TranscriptScreen {
 /// What a row's view depends on besides the row.
 struct Context<'a> {
     conn: &'a Connection,
-    chat: ChatId,
     live: &'a Live,
 }
 
 impl Context<'_> {
-    fn item(&self, row: &Row) -> Result<TranscriptItem, StoreError> {
-        let open = |request: &str| self.live.open_requests.iter().any(|r| r == request);
+    fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
+        // Matched by row, not by request ID: a later CLI process can use an
+        // ID again, and then only the newest row is the open request.
+        let open = self.live.open_request(seq);
         Ok(match row {
             Row::User { text, accepted, .. } => TranscriptItem::User {
                 text: text.clone(),
@@ -316,13 +317,15 @@ impl Context<'_> {
                 answered,
                 ..
             } => {
-                let waiting = !answered && open(&request.0);
+                let open = open.filter(|open| open.id == request.0);
+                let waiting = !answered && open.is_some();
                 match kind {
                     RequestKind::Approval { tool, input } => {
-                        let card = if *answered {
-                            None
-                        } else {
-                            approvals::by_invocation(self.conn, invocation_for(self.chat, request))?
+                        let card = match open.and_then(|open| open.invocation) {
+                            Some(invocation) if !answered => {
+                                approvals::by_invocation(self.conn, invocation)?
+                            }
+                            _ => None,
                         };
                         let detail = serde_json::to_string_pretty(input).unwrap_or_default();
                         TranscriptItem::Approval {
@@ -467,7 +470,7 @@ impl TranscriptScreen {
         for stored in stored {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
-                    let item = context.item(&row)?;
+                    let item = context.item(stored.seq, &row)?;
                     if depends_on_context(&row) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
@@ -524,11 +527,7 @@ impl Screen for TranscriptScreen {
             // Read after the record: streaming text that was stored in
             // between is dropped below, never shown twice.
             let live = self.service.live(chat);
-            let context = Context {
-                conn,
-                chat,
-                live: &live,
-            };
+            let context = Context { conn, live: &live };
             let range = request.range(total);
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
@@ -610,7 +609,7 @@ impl Screen for TranscriptScreen {
                     if done.contains(seq) {
                         continue;
                     }
-                    let fresh = context.item(row)?;
+                    let fresh = context.item(*seq, row)?;
                     if fresh != *item {
                         *item = fresh.clone();
                         updated.push(TranscriptRow {

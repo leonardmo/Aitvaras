@@ -9,12 +9,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
-use aitvaras_agents::{AgentEvent, AgentKind, FailureKind, RequestKind, SessionStart, TurnOutcome};
-use aitvaras_chat::{ChatError, invocation_for};
+use aitvaras_agents::{
+    AgentEvent, AgentKind, Answer, FailureKind, RequestKind, SessionStart, TurnOutcome,
+};
+use aitvaras_chat::ChatError;
 use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
-use common::{FakeLauncher, Missing, ReplayLauncher, reopen, sent_text, setup, turn_ended};
+use common::{
+    FakeLauncher, GatedLauncher, Missing, ReplayLauncher, reopen, sent_text, setup, turn_ended,
+};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const CODEX: AgentKind = AgentKind::Codex;
@@ -94,8 +98,13 @@ async fn approval_allowed(kind: AgentKind) {
             _ => None,
         })
         .unwrap();
-    assert_eq!(invocation_for(chat, &request), card.invocation);
-    assert!(s.service.live(chat).open_requests.contains(&request.0));
+    let live = s.service.live(chat);
+    let open = live
+        .open_requests
+        .iter()
+        .find(|r| r.id == request.0)
+        .unwrap();
+    assert_eq!(open.invocation, Some(card.invocation));
 
     s.engine
         .approve(card.id, ApprovalScope::Once)
@@ -174,7 +183,7 @@ async fn open_request(s: &common::Setup, chat: ChatId) -> (String, RequestKind) 
                 kind,
                 answered: false,
                 ..
-            } if open.contains(&request.0) => Some((request.0, kind)),
+            } if open.iter().any(|r| r.id == request.0) => Some((request.0, kind)),
             _ => None,
         })
     })
@@ -598,4 +607,171 @@ async fn tool_rows_change_in_place() {
         &rows[1],
         Row::Tool { state: ToolState::Succeeded, output, .. } if output == "one\ntwo\n"
     ));
+}
+
+/// Codex numbers its requests from 0 in every process: a request ID seen
+/// before in the chat is a new request after a crash or restart. It gets
+/// its own card and its own activity entry.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_id_reused_by_a_new_process_is_a_new_request() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CODEX, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let first = fake.latest();
+    first.request("0", "shell");
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.request("1", "write");
+    let card = s
+        .wait_until("the second card", |s| {
+            s.store
+                .read(approvals::pending)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.tool == "codex.write")
+        })
+        .await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    s.wait_until("two entries", |s| (s.entries().len() == 2).then_some(()))
+        .await;
+    first.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let second = fake.latest();
+    // The grant covers this one: it runs and is logged.
+    second.request("0", "shell");
+    let entries = s
+        .wait_until("the third entry", |s| {
+            Some(s.entries()).filter(|e| e.len() == 3)
+        })
+        .await;
+    assert!(matches!(
+        entries[2].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    ));
+    // No grant for this one: it asks again, with a card of its own.
+    second.request("1", "write");
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "codex.write");
+    assert!(
+        second
+            .answers()
+            .iter()
+            .all(|(id, answer)| id != "1" || !matches!(answer, Answer::Deny { .. })),
+        "{:?}",
+        second.answers()
+    );
+}
+
+/// Stop while the CLI still starts cancels that message: a message sent
+/// after it runs on the one agent, alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_launch_cancels_that_message() {
+    let gated = GatedLauncher::new();
+    let s = setup(gated.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    while gated.waiting.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    s.service.stop(chat).await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    s.service.send(chat, "second").await.unwrap();
+    gated.open();
+    let agent = s
+        .wait_until("the message", |_| {
+            let agents = gated.inner.agents.lock().unwrap().clone();
+            agents.iter().find(|a| !a.sent().is_empty()).cloned()
+        })
+        .await;
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(gated.inner.launched(), 1, "one agent per chat");
+    assert_eq!(agent.sent(), ["second"]);
+}
+
+/// Two Sends at once: one runs, the other is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_sends_start_one_turn() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    for round in 0..20 {
+        let (a, b) = tokio::join!(s.service.send(chat, "a"), s.service.send(chat, "b"));
+        assert!(a.is_ok() != b.is_ok(), "round {round}: {a:?} {b:?}");
+        s.wait_until("the message", |_| {
+            (agent.sent().len() == round + 2).then_some(())
+        })
+        .await;
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+    }
+}
+
+/// A CLI that crashes while a card waits takes the card with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_cancels_the_pending_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.request("r1", "Bash");
+    let card = s.pending_card().await;
+    agent.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    s.wait_until("the card to go", |s| {
+        s.store
+            .read(approvals::pending)
+            .unwrap()
+            .is_empty()
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.store
+            .read(|c| approvals::get(c, card.id))
+            .unwrap()
+            .unwrap()
+            .state,
+        CardState::Cancelled
+    );
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
 }

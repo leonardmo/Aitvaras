@@ -297,3 +297,40 @@ impl Launcher for FakeLauncher {
 pub fn input(n: u8) -> InputId {
     scenario::input_id(n)
 }
+
+/// A [`FakeLauncher`] whose launches wait until the test opens the gate,
+/// like a CLI that is slow to start.
+#[derive(Debug)]
+pub struct GatedLauncher {
+    pub inner: FakeLauncher,
+    gate: tokio::sync::Semaphore,
+    pub waiting: std::sync::atomic::AtomicUsize,
+}
+
+impl GatedLauncher {
+    pub fn new() -> Arc<Self> {
+        Arc::new(GatedLauncher {
+            inner: FakeLauncher::default(),
+            gate: tokio::sync::Semaphore::new(0),
+            waiting: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    pub fn open(&self) {
+        self.gate.add_permits(1_000);
+    }
+}
+
+#[async_trait]
+impl Launcher for GatedLauncher {
+    async fn launch(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        self.gate.acquire().await.unwrap().forget();
+        self.inner.launch(kind, cwd, start).await
+    }
+}

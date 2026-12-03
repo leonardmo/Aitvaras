@@ -4,7 +4,7 @@
 
 mod common;
 
-use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
+use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::{
     ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
@@ -538,5 +538,82 @@ async fn a_scrolled_back_window_stays_put_while_the_agent_writes() {
         "{:?}",
         &mirror.patches()[seen..]
     );
+    core.shutdown().await;
+}
+
+/// A new CLI process can ask with a request ID an earlier one used (Codex
+/// counts from 0). Only the new request's row has working buttons, and they
+/// answer its own card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reused_request_id_gets_buttons_only_on_its_own_row() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "Run the tests")
+        .await
+        .unwrap();
+    let first = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let approvals = |w: &common::chat::Transcript| -> Vec<(u64, Option<String>, bool)> {
+        w.rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                TranscriptItem::Approval {
+                    card_id,
+                    actionable,
+                    ..
+                } => Some((row.seq, card_id.clone(), *actionable)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    first.request("0", "shell");
+    mirror
+        .deliveries
+        .until(|| approvals(&mirror.window()).iter().any(|a| a.2))
+        .await;
+    let old_card = approvals(&mirror.window())[0].1.clone().unwrap();
+    // The CLI crashes with the card open; the next message starts another.
+    first.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.state == ChatState::Failed)
+        })
+        .await;
+    core.send_message(&chat, "Again").await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while c.launcher.launched() < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "no second agent");
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let second = c.launcher.latest().await;
+    second.request("0", "shell");
+    mirror
+        .deliveries
+        .until(|| approvals(&mirror.window()).len() == 2 && approvals(&mirror.window())[1].2)
+        .await;
+    let rows = approvals(&mirror.window());
+    assert!(!rows[0].2, "the old row has no buttons: {rows:?}");
+    let new_card = rows[1].1.clone().unwrap();
+    assert_ne!(new_card, old_card);
+
+    core.approve(&new_card, false).await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while second.answers().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "no answer");
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert_eq!(second.answers()[0].0, "0");
+    assert!(first.answers().is_empty(), "the gone process gets nothing");
     core.shutdown().await;
 }
