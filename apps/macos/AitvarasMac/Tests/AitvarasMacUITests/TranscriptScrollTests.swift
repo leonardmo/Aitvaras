@@ -194,6 +194,18 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertEqual(h.controller.measurements, beforeScroll)
     }
 
+    /// A row that changed while it was out of the window comes back as a
+    /// new row, not an update: it's measured again, not taken from the cache.
+    func testARowThatChangedOutsideTheWindowIsMeasuredAgain() {
+        let h = TranscriptHarness()
+        h.apply([.reset(rows: [tool(1, outputLines: 1)] + messages(2...60), total: 60, newer: 0, live: idle)])
+        let short = h.table.rect(ofRow: 0).height
+        h.apply([.trimFront(count: 1)])
+        h.apply([.prepend(rows: [tool(1, outputLines: 12)])])
+        XCTAssertEqual(h.controller.window.rows.first?.seq, 1)
+        XCTAssertGreaterThan(h.table.rect(ofRow: 0).height, short + 50)
+    }
+
     func testLeavingAndRejoiningTheBottom() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(1...80), total: 80, newer: 0, live: idle)])

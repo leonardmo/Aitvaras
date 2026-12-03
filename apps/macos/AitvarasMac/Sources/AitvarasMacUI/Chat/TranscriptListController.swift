@@ -121,6 +121,13 @@ public final class TranscriptListController: NSObject {
             heights.removeAll()
             inputs.removeAll()
         }
+        // Rows coming back into the window may have changed while they were
+        // out of it (the core sends them as new rows, not as updates).
+        // Typed answers stay.
+        for seq in window.rows.prefix(change.prepended).map(\.seq)
+            + window.rows.suffix(change.appended).map(\.seq) {
+            heights[seq] = nil
+        }
         for seq in change.updated {
             heights[seq] = nil
             inputs[seq] = nil
