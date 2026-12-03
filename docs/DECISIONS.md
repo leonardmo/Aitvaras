@@ -256,10 +256,43 @@ format (UUIDv7) and ownership and version fields from the start.
 - Approval cards wait until answered, with no automatic timeout. Choices are
   Allow once, Always allow in this project (an exact grant that drops when the
   tool definition changes), or Deny.
-- Each chat has a permission policy chosen in the composer: Auto / Full access
-  / Plan, plus command and MCP choices. Changes apply at the next turn.
+- An agent CLI's tool has no definition Aitvaras can see, so Always allow
+  covers that tool by name in the project (all of `claude.Bash`, say), not
+  one command. Narrower grants push people to Full access or to clicking
+  through without reading; explanations and warnings (D30) are what help
+  them judge a request.
+- Each chat has a permission policy chosen in the composer: Ask / Auto /
+  Full access / Plan, plus command and MCP choices. Ask asks for file edits
+  too; Auto lets the CLI edit files in the project without asking. Edits made
+  without a card are still logged, one entry per turn that unfolds to the
+  files. Changes apply at the next turn.
 - She only modifies calendar entries, tasks and other items she created
   herself.
+
+### D30: Commands are explained in plain language ✅
+People who can't read shell commands still get approval cards, so each
+command comes with something they can judge.
+- **Warnings** come from fixed local rules: deletes files, runs something
+  downloaded, works outside the project folder, uses admin rights, rewrites
+  git history, sends data out. They're free and instant and show everywhere,
+  in every mode, including Full access: on cards, on command rows and in the
+  activity log.
+- **An explanation** is one sentence from a small model that sees only the
+  command and the project folder, never the chat, so injected text can't
+  write it (D19). The reason the agent gave shows apart from it, marked as
+  the agent's own words.
+- **Which model:** each provider has a small helper model, used through its
+  CLI and the user's login (D13). By default it's the chat's provider, so a
+  command goes only where the chat already goes. Local chats have it off by
+  default (warnings only), so no extra model is loaded. Per provider, the user
+  can turn it off or pick the model; the local-only switch turns the cloud
+  helpers off (D4).
+- **When:** it's generated on its own only when the user has to decide (a
+  card the chat waits on). The card never waits for it: it shows at once,
+  and the explanation animates in when ready. Everywhere else (Full access,
+  grants, past commands) an Explain button generates it on request.
+- Explanations and warnings only inform. The policy decides by risk level and
+  grants alone (D14).
 
 ### D15: Model router ✅
 Per task type (conversation, voice, triage, summarizing, extraction, planning,
