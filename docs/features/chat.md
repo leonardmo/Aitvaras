@@ -114,7 +114,7 @@ issues from that app that are still wanted.
   (all of `claude.Bash`, say), not one command: CLIs don't describe their
   tools, and narrower grants push people to full access or to clicking
   through without reading. Plain-language explanations and warnings on
-  commands are what help people judge a request (#126).
+  commands are what help people judge a request (D30, #126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Searched knowledge (5 passages)". They expand to show details, and saves
   offer an undo.
