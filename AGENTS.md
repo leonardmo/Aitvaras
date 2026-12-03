@@ -169,9 +169,29 @@ Enforcement (don't work around it):
 is green. There are no required reviews, so a PR is mostly a CI gate plus a
 record.
 
-1. **Claim.** Work comes from a GitHub issue where possible. Label it
-   `agent:claude` / `agent:codex` (or assign yourself) before starting, and
-   check that nobody else holds an overlapping issue.
+1. **Claim.** Work comes from a GitHub issue where possible. Several agents
+   of the same kind can run without knowing each other, and all of them
+   push as the same GitHub user, so a label or an assignee alone can't say
+   whose claim it is.
+   - **Check before starting.** Read the issue's comments and linked pull
+     requests, look for a branch on the topic
+     (`git ls-remote origin 'refs/heads/*<topic>*'`), and check open PRs and
+     issues that overlap with yours. A live claim by someone else means
+     pick other work or ask the maintainer.
+   - **Claim.** Comment `Claimed: <branch>` on the issue (for example
+     `Claimed: claude/first-chat`) and add the `agent:claude` /
+     `agent:codex` label as a filter. The branch name is the claim. Open a
+     draft PR that says `Closes #<n>` as soon as there is a first commit, so
+     the claim shows in the issue's linked PRs.
+   - **Stale claims.** A claim is stale when its branch has had no new
+     commit and the issue no new comment for three days, or when its branch
+     no longer exists. To take it over, comment
+     `Taking over from <branch>: stale since <date>`, then continue from that
+     branch or start fresh, and say which. Never take over a claim that
+     isn't stale; ask the maintainer instead.
+   - **Release.** If you stop before the PR merges, comment
+     `Released: <branch>` with what is done and what isn't, and remove the
+     label.
 2. **Isolate.** One task = one branch = one worktree:
    ```sh
    git fetch origin
