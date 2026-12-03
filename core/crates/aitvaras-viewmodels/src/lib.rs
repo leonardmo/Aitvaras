@@ -20,6 +20,7 @@
 
 pub mod activity;
 pub mod approvals;
+pub mod chats;
 mod core;
 pub mod demo;
 mod diff;
@@ -27,18 +28,27 @@ mod error;
 pub mod metrics;
 pub mod projects;
 mod subscription;
+pub mod transcript;
+mod window;
 
-pub use crate::core::{Core, CoreConfig, MAX_PROJECT_NAME, MAX_SEARCH_HITS};
+pub use crate::core::{
+    AgentSource, Core, CoreConfig, MAX_PROJECT_NAME, MAX_SEARCH_HITS, QuestionAnswer,
+};
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,
 };
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
+pub use chats::{ChatAgent, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use metrics::MetricsSnapshot;
 pub use projects::{ProjectRow, ProjectsListener, ProjectsPatch};
-pub use subscription::{ActivitySubscription, Subscription};
+pub use subscription::{Subscription, WindowSubscription};
+pub use transcript::{
+    MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem, TranscriptListener,
+    TranscriptLive, TranscriptPatch, TranscriptRow,
+};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

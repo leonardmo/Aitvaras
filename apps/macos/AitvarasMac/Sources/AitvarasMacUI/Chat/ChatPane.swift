@@ -1,0 +1,244 @@
+import AitvarasCore
+import AitvarasTokens
+import AppKit
+import SwiftUI
+
+/// A chat: header, transcript, and the composer. For a new chat the
+/// transcript is empty and the composer offers the agent; the first Send
+/// creates the chat.
+struct ChatPane: View {
+    let session: AppSession
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if let chat = session.openChat {
+                TranscriptArea(chat: chat)
+                    .id(chat.id)
+            } else {
+                emptyTranscript
+            }
+            Composer(session: session)
+        }
+        .background(AitvarasTokens.Color.Surface.content)
+    }
+
+    private var summary: ChatSummary? {
+        guard let id = session.openChat?.id else { return nil }
+        return session.chats.rows.first { $0.id == id }
+    }
+
+    private var projectName: String {
+        let id: String? = switch session.selection {
+        case .newChat(let project): project ?? session.generalProjectId
+        case .chat: summary?.projectId
+        case .activity: nil
+        }
+        return session.projects.rows.first { $0.id == id }?.name ?? "General"
+    }
+
+    private var header: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            if let summary {
+                ChatStateIcon(state: summary.state)
+                Text(summary.title)
+                    .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
+                    .lineLimit(1)
+                Text("\(summary.agentTitle) · \(projectName)")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .lineLimit(1)
+            } else {
+                Text("New chat")
+                    .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
+                Text(projectName)
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, AitvarasTokens.Space.lg)
+        .frame(height: AitvarasTokens.Control.heightLg + AitvarasTokens.Space.sm)
+    }
+
+    private var emptyTranscript: some View {
+        VStack {
+            Spacer()
+            Text("Ask Claude Code or Codex to do something in \(projectName).")
+                .font(.system(size: AitvarasTokens.Text.body))
+                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The transcript list with "Jump to latest" while scrolled back.
+private struct TranscriptArea: View {
+    let chat: OpenChat
+
+    private var follow: TranscriptFollowState { chat.transcript.state }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            TranscriptListView(controller: chat.transcript)
+            if !follow.isFollowing {
+                JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
+                    .padding(AitvarasTokens.Space.lg)
+                    .transition(.opacity)
+            }
+        }
+        .animation(AitvarasTokens.Spring.snappy, value: follow.isFollowing)
+    }
+}
+
+struct TranscriptListView: NSViewRepresentable {
+    let controller: TranscriptListController
+
+    func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
+    func updateNSView(_ view: NSScrollView, context: Context) {}
+}
+
+/// The message field, the agent for a new chat, and Send or Stop.
+struct Composer: View {
+    let session: AppSession
+    @State private var text = ""
+    @State private var agent: ChatAgent = .claudeCode
+    @State private var sending = false
+    @FocusState private var focused: Bool
+
+    private var openState: ChatState? {
+        guard let id = session.openChat?.id else { return nil }
+        return session.chats.rows.first { $0.id == id }?.state
+    }
+
+    /// A turn is in progress: Send is refused until it ends (queueing
+    /// comes later), Stop is offered instead.
+    private var isWorking: Bool { openState == .running || openState == .needsYou }
+
+    private var canSend: Bool {
+        !sending && !isWorking && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            TextEditor(text: $text)
+                .font(.system(size: AitvarasTokens.Chat.size))
+                .scrollContentBackground(.hidden)
+                .frame(
+                    minHeight: AitvarasTokens.Composer.editorMin,
+                    maxHeight: AitvarasTokens.Composer.autoGrowMax)
+                .fixedSize(horizontal: false, vertical: true)
+                .focused($focused)
+                .onKeyPress(.return, phases: .down) { press in
+                    // Shift-Return is a new line; Return sends.
+                    if press.modifiers.contains(.shift) { return .ignored }
+                    send()
+                    return .handled
+                }
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(isWorking ? "The agent is working…" : "Message")
+                            .font(.system(size: AitvarasTokens.Chat.size))
+                            .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                }
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                if session.openChat == nil {
+                    Picker("Agent", selection: $agent) {
+                        Text("Claude Code").tag(ChatAgent.claudeCode)
+                        Text("Codex").tag(ChatAgent.codex)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Which agent runs this chat")
+                }
+                Spacer()
+                if isWorking {
+                    Button {
+                        session.stopOpenChat()
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .keyboardShortcut(".", modifiers: [.command])
+                    .help("Stop the agent (⌘.)")
+                } else {
+                    Button {
+                        send()
+                    } label: {
+                        Label("Send", systemImage: "arrow.up")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSend)
+                    .help("Send (Return)")
+                }
+            }
+            .controlSize(.regular)
+        }
+        .padding(AitvarasTokens.Space.md)
+        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
+        .overlay(
+            RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
+                .stroke(AitvarasTokens.Color.Line.border))
+        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size * 1.2)
+        .padding(AitvarasTokens.Space.lg)
+        .frame(maxWidth: .infinity)
+        .onAppear { focused = true }
+        .onChange(of: session.selection) { focused = true }
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let message = text
+        sending = true
+        Task {
+            let sent: Bool
+            if session.openChat == nil {
+                let project: String? = if case .newChat(let project) = session.selection { project } else { nil }
+                sent = await session.startChat(in: project, agent: agent, text: message)
+            } else {
+                sent = await session.send(message)
+            }
+            // A refused message stays in the field.
+            if sent, text == message { text = "" }
+            sending = false
+        }
+    }
+}
+
+/// One color and one shape per state (chat.md).
+struct ChatStateIcon: View {
+    let state: ChatState
+
+    var body: some View {
+        switch state {
+        case .running:
+            Image(systemName: "circle.fill")
+                .font(.system(size: AitvarasTokens.Icon.badge))
+                .foregroundStyle(AitvarasTokens.Color.State.running)
+                .symbolEffect(.pulse)
+                .help("Running")
+        case .needsYou:
+            Image(systemName: "bubble.left.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.needsYou)
+                .help("Needs you")
+        case .finished:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.finished)
+                .help("Finished")
+        case .failed:
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.failed)
+                .help("Failed")
+        case .stopped:
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.stopped)
+                .help("Stopped")
+        case .seen:
+            EmptyView()
+        }
+    }
+}

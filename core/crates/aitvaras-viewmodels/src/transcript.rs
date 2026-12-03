@@ -1,0 +1,685 @@
+//! One chat's transcript as a windowed list (chat.md, "Long chats stay
+//! fast").
+//!
+//! Works like the activity log ([`crate::activity`]): the app subscribes to
+//! the newest rows (`Tail`, while it follows the end) or to the rows around
+//! one (`Around`, after the user scrolled away). Two things are new:
+//!
+//! - **Rows change in place.** A tool row gets its output and result, a
+//!   card is answered. Those arrive as `Update` with the new rows; the
+//!   app replaces the rows with the same `seq` and keeps its scroll
+//!   position (the scroll rule is the app's).
+//! - **Live state.** The chat's state and the text streaming in before its
+//!   message completes are not rows; they arrive as `Live`. Streaming text
+//!   belongs after the last row and is only sent while it isn't stored yet,
+//!   so the app never shows it twice.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
+use aitvaras_chat::{ChatService, Live, summarize};
+use aitvaras_model::ChatId;
+use aitvaras_store::chats::{self, ChatStatus, StoredRow};
+use aitvaras_store::{Change, Store, StoreError, approvals};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use crate::activity::WindowRequest;
+use crate::chats::ChatState;
+use crate::metrics::Metrics;
+use crate::subscription::Screen;
+use crate::window::{self, Range, WindowPlan};
+
+/// Tool output kept per row, from the end (the newest output matters most
+/// while a command runs). The full output stays with the agent.
+pub const MAX_TOOL_OUTPUT: usize = 16 * 1024;
+
+/// Longest approval detail (the tool's input).
+const MAX_DETAIL: usize = 4 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ToolRowState {
+    Running,
+    WaitingForApproval,
+    Succeeded,
+    Failed,
+    Denied,
+}
+
+/// How a marker looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum MarkerTone {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionOptionView {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionView {
+    /// The key its answer goes under.
+    pub id: String,
+    pub prompt: String,
+    pub options: Vec<QuestionOptionView>,
+    pub multiple: bool,
+    /// Whether a typed answer is allowed besides the options.
+    pub free_text: bool,
+}
+
+impl From<&Question> for QuestionView {
+    fn from(question: &Question) -> Self {
+        QuestionView {
+            id: question.id.clone(),
+            prompt: question.prompt.clone(),
+            options: question
+                .options
+                .iter()
+                .map(|option| QuestionOptionView {
+                    label: option.label.clone(),
+                    description: option.description.clone(),
+                })
+                .collect(),
+            multiple: question.multiple,
+            free_text: question.free_text,
+        }
+    }
+}
+
+/// What one transcript row shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TranscriptItem {
+    /// The user's message. `accepted` turns true once the agent took it.
+    User { text: String, accepted: bool },
+    /// The agent's answer, or a progress note between tool calls
+    /// (`commentary`, shown quieter).
+    Assistant { text: String, commentary: bool },
+    Tool {
+        name: String,
+        /// The command, path or input in one line.
+        summary: String,
+        state: ToolRowState,
+        /// Why it was denied, as the agent was told.
+        reason: Option<String>,
+        /// The end of the output, at most [`MAX_TOOL_OUTPUT`] bytes.
+        output: String,
+        /// Whether earlier output was cut off.
+        output_cut: bool,
+    },
+    /// A local command and its output.
+    Command { command: String, output: String },
+    /// The agent asks to run a tool. Answer with `Core::approve` / `deny`
+    /// using `card_id`.
+    Approval {
+        request: String,
+        /// The policy's card while it waits; missing for a moment while it's
+        /// created, and once the request is answered.
+        card_id: Option<String>,
+        tool: String,
+        summary: String,
+        detail: String,
+        /// Whether "Always allow in this project" can be offered.
+        can_allow_for_project: bool,
+        answered: bool,
+        /// Whether its buttons work now.
+        actionable: bool,
+    },
+    /// A plan to approve before the agent implements it.
+    Plan {
+        request: String,
+        text: String,
+        answered: bool,
+        actionable: bool,
+    },
+    Questions {
+        request: String,
+        questions: Vec<QuestionView>,
+        answered: bool,
+        actionable: bool,
+    },
+    /// A compact line: stopped, compacted, a setup problem.
+    Marker { text: String, tone: MarkerTone },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptRow {
+    /// Position in the chat, from 1. Stable: use it as the row's identity.
+    pub seq: u64,
+    pub item: TranscriptItem,
+}
+
+/// The chat besides its rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptLive {
+    pub state: ChatState,
+    /// Text streaming in after the last row, before its message is stored.
+    pub streaming: Option<String>,
+}
+
+/// Applied in order. After each batch the app's rows equal the window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TranscriptPatch {
+    /// Replace everything.
+    Reset {
+        rows: Vec<TranscriptRow>,
+        /// Rows in the whole chat.
+        total: u64,
+        /// Rows after the window's last row.
+        newer: u64,
+        live: TranscriptLive,
+    },
+    /// Rows added after the last row.
+    Append {
+        rows: Vec<TranscriptRow>,
+    },
+    /// Rows added before the first row.
+    Prepend {
+        rows: Vec<TranscriptRow>,
+    },
+    /// Drop this many rows from the start.
+    TrimFront {
+        count: u32,
+    },
+    /// Drop this many rows from the end.
+    TrimBack {
+        count: u32,
+    },
+    /// Rows that changed in place: replace the rows with the same `seq`.
+    Update {
+        rows: Vec<TranscriptRow>,
+    },
+    /// The chat's size changed without the window's rows changing.
+    Counts {
+        total: u64,
+        newer: u64,
+    },
+    Live {
+        live: TranscriptLive,
+    },
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait TranscriptListener: Send + Sync {
+    fn on_patches(&self, patches: Vec<TranscriptPatch>);
+}
+
+/// What the app holds.
+#[derive(Debug)]
+pub(crate) struct TranscriptState {
+    range: Option<Range>,
+    total: u64,
+    /// The chat's revision the rows were read at.
+    rev: u64,
+    live: TranscriptLive,
+    /// Unanswered cards in the window: whether their buttons work depends
+    /// on the agent and the policy, not only on the row.
+    cards: BTreeMap<u64, (Row, TranscriptItem)>,
+}
+
+impl TranscriptState {
+    fn newer(&self) -> u64 {
+        self.range.map_or(0, |(_, last)| self.total - last)
+    }
+}
+
+pub(crate) struct TranscriptScreen {
+    pub(crate) chat: ChatId,
+    pub(crate) service: Arc<ChatService>,
+    pub(crate) listener: Arc<dyn TranscriptListener>,
+    pub(crate) metrics: Arc<Metrics>,
+}
+
+/// What a row's view depends on besides the row.
+struct Context<'a> {
+    conn: &'a Connection,
+    live: &'a Live,
+}
+
+impl Context<'_> {
+    fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
+        // Matched by row, not by request ID: a later CLI process can use an
+        // ID again, and then only the newest row is the open request.
+        let open = self.live.open_request(seq);
+        Ok(match row {
+            Row::User { text, accepted, .. } => TranscriptItem::User {
+                text: text.clone(),
+                accepted: *accepted,
+            },
+            Row::Assistant {
+                text, commentary, ..
+            } => TranscriptItem::Assistant {
+                text: text.clone(),
+                commentary: *commentary,
+            },
+            Row::Tool {
+                name,
+                input,
+                state,
+                output,
+                ..
+            } => {
+                let (state, reason) = match state {
+                    ToolState::Running => (ToolRowState::Running, None),
+                    ToolState::WaitingForApproval => (ToolRowState::WaitingForApproval, None),
+                    ToolState::Succeeded => (ToolRowState::Succeeded, None),
+                    ToolState::Failed => (ToolRowState::Failed, None),
+                    ToolState::Denied { reason } => (ToolRowState::Denied, Some(reason.clone())),
+                };
+                let (output, output_cut) = tail(output, MAX_TOOL_OUTPUT);
+                TranscriptItem::Tool {
+                    name: name.clone(),
+                    summary: one_line(name, input),
+                    state,
+                    reason,
+                    output,
+                    output_cut,
+                }
+            }
+            Row::Command {
+                command, output, ..
+            } => TranscriptItem::Command {
+                command: command.clone(),
+                output: tail(output, MAX_TOOL_OUTPUT).0,
+            },
+            Row::Card {
+                request,
+                kind,
+                answered,
+                ..
+            } => {
+                let open = open.filter(|open| open.id == request.0);
+                let waiting = !answered && open.is_some();
+                match kind {
+                    RequestKind::Approval { tool, input } => {
+                        let card = match open.and_then(|open| open.invocation) {
+                            Some(invocation) if !answered => {
+                                approvals::by_invocation(self.conn, invocation)?
+                            }
+                            _ => None,
+                        };
+                        let detail = serde_json::to_string_pretty(input).unwrap_or_default();
+                        TranscriptItem::Approval {
+                            request: request.0.clone(),
+                            card_id: card.as_ref().map(|card| card.id.to_string()),
+                            tool: tool.clone(),
+                            summary: one_line(tool, input),
+                            detail: head(&detail, MAX_DETAIL),
+                            can_allow_for_project: card
+                                .as_ref()
+                                .is_some_and(|card| card.project.is_some()),
+                            answered: *answered,
+                            actionable: waiting
+                                && card.as_ref().is_some_and(|card| card.state.is_pending()),
+                        }
+                    }
+                    RequestKind::Plan { text } => TranscriptItem::Plan {
+                        request: request.0.clone(),
+                        text: text.clone(),
+                        answered: *answered,
+                        actionable: waiting,
+                    },
+                    RequestKind::Questions { questions } => TranscriptItem::Questions {
+                        request: request.0.clone(),
+                        questions: questions.iter().map(QuestionView::from).collect(),
+                        answered: *answered,
+                        actionable: waiting,
+                    },
+                }
+            }
+            Row::Marker(marker) => {
+                let (text, tone) = describe(marker);
+                TranscriptItem::Marker { text, tone }
+            }
+        })
+    }
+}
+
+/// Whether a row's view can change without the row changing.
+fn depends_on_context(row: &Row) -> bool {
+    matches!(
+        row,
+        Row::Card {
+            answered: false,
+            ..
+        }
+    )
+}
+
+/// The command or path in one line, without the tool's name in front.
+fn one_line(tool: &str, input: &serde_json::Value) -> String {
+    let line = summarize(tool, input);
+    line.strip_prefix(tool)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .map_or(line.clone(), str::to_owned)
+}
+
+/// The last `max` bytes of `text` on a character boundary, and whether
+/// anything was cut.
+fn tail(text: &str, max: usize) -> (String, bool) {
+    if text.len() <= max {
+        return (text.to_owned(), false);
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    (text[start..].to_owned(), true)
+}
+
+fn head(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+fn describe(marker: &Marker) -> (String, MarkerTone) {
+    match marker {
+        Marker::Autonomous(reason) => {
+            let why = match reason {
+                WakeReason::Wakeup => "a wakeup it scheduled",
+                WakeReason::Scheduled => "a scheduled task",
+                WakeReason::Monitor => "something it watches",
+                WakeReason::BackgroundTask => "a background task",
+                WakeReason::Unknown => "its own",
+            };
+            if *reason == WakeReason::Unknown {
+                ("Started on its own".into(), MarkerTone::Info)
+            } else {
+                (format!("Started on its own, for {why}"), MarkerTone::Info)
+            }
+        }
+        Marker::Compacted(_) => (
+            "Earlier messages were summarized to save space".into(),
+            MarkerTone::Info,
+        ),
+        Marker::Stopped(outcome) => match outcome {
+            TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
+            TurnOutcome::Interrupted => ("Stopped".into(), MarkerTone::Warning),
+            TurnOutcome::UsageLimit { .. } => (
+                "Usage limit reached; try again when it resets".into(),
+                MarkerTone::Warning,
+            ),
+            TurnOutcome::Failed(kind) => (
+                match kind {
+                    FailureKind::SignedOut => "Signed out: sign in to the CLI in Terminal",
+                    FailureKind::Offline => "Failed: no connection",
+                    FailureKind::Provider => "Failed: the provider reported an error",
+                    FailureKind::Crashed => "Failed: the agent quit unexpectedly",
+                    FailureKind::Protocol => "Failed: the agent sent something unexpected",
+                    FailureKind::ApiKey => {
+                        "Refused: the CLI is signed in with an API key, not a subscription"
+                    }
+                }
+                .into(),
+                MarkerTone::Error,
+            ),
+        },
+        Marker::StoppedWithoutAnswer => (
+            "Ended after a tool call without an answer".into(),
+            MarkerTone::Warning,
+        ),
+        Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
+    }
+}
+
+impl TranscriptScreen {
+    /// Reads rows and their views; unanswered cards also go into `cards`.
+    fn rows(
+        &self,
+        context: &Context<'_>,
+        stored: Vec<StoredRow>,
+        cards: &mut BTreeMap<u64, (Row, TranscriptItem)>,
+    ) -> Result<Vec<TranscriptRow>, StoreError> {
+        self.metrics.rows_read(stored.len());
+        let mut rows = Vec::with_capacity(stored.len());
+        for stored in stored {
+            let item = match serde_json::from_str::<Row>(&stored.json) {
+                Ok(row) => {
+                    let item = context.item(stored.seq, &row)?;
+                    if depends_on_context(&row) {
+                        cards.insert(stored.seq, (row, item.clone()));
+                    } else {
+                        cards.remove(&stored.seq);
+                    }
+                    item
+                }
+                // Written by a newer version, or damaged: show that it's
+                // there instead of failing the whole chat.
+                Err(_) => {
+                    cards.remove(&stored.seq);
+                    TranscriptItem::Marker {
+                        text: "This message can't be shown.".into(),
+                        tone: MarkerTone::Error,
+                    }
+                }
+            };
+            rows.push(TranscriptRow {
+                seq: stored.seq,
+                item,
+            });
+        }
+        Ok(rows)
+    }
+}
+
+impl Screen for TranscriptScreen {
+    type Request = WindowRequest;
+    type State = TranscriptState;
+    type Patch = TranscriptPatch;
+
+    fn cares(&self, change: Change) -> bool {
+        change == Change::Chat(self.chat) || change == Change::Approvals
+    }
+
+    fn update(
+        &mut self,
+        store: &Store,
+        request: &WindowRequest,
+        previous: Option<&TranscriptState>,
+        _changes: &[Change],
+    ) -> Result<(TranscriptState, Vec<TranscriptPatch>), StoreError> {
+        let chat = self.chat;
+        let request = *request;
+        store.read(|conn| {
+            // An unknown chat shows as empty (the ID came from a list that
+            // has since changed).
+            let record = chats::get(conn, chat)?;
+            let (total, rev, status, unseen) = record
+                .as_ref()
+                .map_or((0, 0, ChatStatus::Idle, false), |r| {
+                    (r.rows, r.rev, r.status, r.unseen)
+                });
+            // Read after the record: streaming text that was stored in
+            // between is dropped below, never shown twice.
+            let live = self.service.live(chat);
+            let context = Context { conn, live: &live };
+            let range = request.range(total);
+            let next_live = TranscriptLive {
+                state: ChatState::new(status, unseen),
+                streaming: (!live.streaming.is_empty() && live.streaming_after == total)
+                    .then(|| live.streaming.clone()),
+            };
+
+            let steps = match previous {
+                Some(previous) => window::plan(previous.range, range),
+                None => WindowPlan::Reset,
+            };
+            let (
+                Some(previous),
+                WindowPlan::Steps {
+                    trim_front,
+                    trim_back,
+                    prepend,
+                    append,
+                    kept,
+                },
+            ) = (previous, steps)
+            else {
+                let mut cards = BTreeMap::new();
+                let rows = match range {
+                    Some((first, last)) => {
+                        let stored = chats::range(conn, chat, first, last)?;
+                        self.rows(&context, stored, &mut cards)?
+                    }
+                    None => Vec::new(),
+                };
+                let next = TranscriptState {
+                    range,
+                    total,
+                    rev,
+                    live: next_live.clone(),
+                    cards,
+                };
+                let newer = next.newer();
+                return Ok((
+                    next,
+                    vec![TranscriptPatch::Reset {
+                        rows,
+                        total,
+                        newer,
+                        live: next_live,
+                    }],
+                ));
+            };
+            let mut cards: BTreeMap<u64, (Row, TranscriptItem)> = match kept {
+                Some((first, last)) => previous
+                    .cards
+                    .range(first..=last)
+                    .map(|(seq, card)| (*seq, card.clone()))
+                    .collect(),
+                None => BTreeMap::new(),
+            };
+            let mut patches = Vec::new();
+            if trim_front > 0 {
+                patches.push(TranscriptPatch::TrimFront {
+                    count: trim_front as u32,
+                });
+            }
+            if trim_back > 0 {
+                patches.push(TranscriptPatch::TrimBack {
+                    count: trim_back as u32,
+                });
+            }
+
+            // Rows both windows hold: those stored since, then cards whose
+            // buttons changed.
+            let mut updated: Vec<TranscriptRow> = Vec::new();
+            if let Some((first, last)) = kept {
+                if rev != previous.rev {
+                    let stored = chats::changed_since(conn, chat, previous.rev, first, last)?;
+                    updated = self.rows(&context, stored, &mut cards)?;
+                }
+                let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
+                for (seq, (row, item)) in cards.iter_mut() {
+                    if done.contains(seq) {
+                        continue;
+                    }
+                    let fresh = context.item(*seq, row)?;
+                    if fresh != *item {
+                        *item = fresh.clone();
+                        updated.push(TranscriptRow {
+                            seq: *seq,
+                            item: fresh,
+                        });
+                    }
+                }
+                updated.sort_by_key(|row| row.seq);
+            }
+            if !updated.is_empty() {
+                patches.push(TranscriptPatch::Update { rows: updated });
+            }
+            if let Some((first, last)) = prepend {
+                let stored = chats::range(conn, chat, first, last)?;
+                patches.push(TranscriptPatch::Prepend {
+                    rows: self.rows(&context, stored, &mut cards)?,
+                });
+            }
+            if let Some((first, last)) = append {
+                let stored = chats::range(conn, chat, first, last)?;
+                patches.push(TranscriptPatch::Append {
+                    rows: self.rows(&context, stored, &mut cards)?,
+                });
+            }
+
+            let next = TranscriptState {
+                range,
+                total,
+                rev,
+                live: next_live,
+                cards,
+            };
+            if total != previous.total || next.newer() != previous.newer() {
+                patches.push(TranscriptPatch::Counts {
+                    total,
+                    newer: next.newer(),
+                });
+            }
+            if next.live != previous.live {
+                patches.push(TranscriptPatch::Live {
+                    live: next.live.clone(),
+                });
+            }
+            Ok((next, patches))
+        })
+    }
+
+    fn deliver(&self, patches: Vec<TranscriptPatch>) {
+        self.listener.on_patches(patches);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_cut_from_the_front_on_a_character_boundary() {
+        assert_eq!(tail("abc", 5), ("abc".into(), false));
+        assert_eq!(tail("abcdef", 3), ("def".into(), true));
+        // "é" is two bytes; a cut inside it moves past it.
+        assert_eq!(tail("aéb", 2), ("b".into(), true));
+        assert_eq!(head("aéb", 2), "a…");
+    }
+
+    #[test]
+    fn one_line_drops_the_tool_name() {
+        let input = serde_json::json!({"command": "ls  -la"});
+        assert_eq!(one_line("Bash", &input), "ls -la");
+        assert_eq!(one_line("Bash", &serde_json::Value::Null), "Bash");
+    }
+}

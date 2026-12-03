@@ -257,9 +257,23 @@ typedef void (*UniffiCallbackInterfaceApprovalsListenerMethod0)(uint64_t, RustBu
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CHATS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CHATS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceChatsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECTS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECTS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceProjectsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_TRANSCRIPT_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_TRANSCRIPT_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceTranscriptListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -282,6 +296,15 @@ typedef struct UniffiVTableCallbackInterfaceApprovalsListener {
 } UniffiVTableCallbackInterfaceApprovalsListener;
 
 #endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CHATS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CHATS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceChatsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceChatsListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceChatsListener;
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECTS_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECTS_LISTENER
 typedef struct UniffiVTableCallbackInterfaceProjectsListener {
@@ -289,6 +312,15 @@ typedef struct UniffiVTableCallbackInterfaceProjectsListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceProjectsListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceProjectsListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_TRANSCRIPT_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_TRANSCRIPT_LISTENER
+typedef struct UniffiVTableCallbackInterfaceTranscriptListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceTranscriptListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceTranscriptListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_ACTIVITYLISTENER
@@ -331,6 +363,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_approvalslistener(const 
 void uniffi_aitvaras_viewmodels_fn_method_approvalslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_CHATSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_CHATSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_chatslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_CHATSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_CHATSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_chatslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_CHATSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_CHATSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_chatslistener(const UniffiVTableCallbackInterfaceChatsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_CHATSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_CHATSLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_chatslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PROJECTSLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PROJECTSLISTENER
 uint64_t uniffi_aitvaras_viewmodels_fn_clone_projectslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -349,6 +401,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_projectslistener(const U
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PROJECTSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PROJECTSLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_projectslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_TRANSCRIPTLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_TRANSCRIPTLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_transcriptlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_TRANSCRIPTLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_TRANSCRIPTLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_transcriptlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_TRANSCRIPTLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_TRANSCRIPTLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_transcriptlistener(const UniffiVTableCallbackInterfaceTranscriptListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_transcriptlistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
@@ -623,9 +695,21 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_approvalslistener_on_patches
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_CHATSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_CHATSLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_chatslistener_on_patches(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PROJECTSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PROJECTSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_projectslistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches(void
     
 );
 #endif

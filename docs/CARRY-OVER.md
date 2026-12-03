@@ -37,9 +37,14 @@ marked `→ #n` moved into a new issue for the rewrite.
 - ✅ #115 **Transcript is the only record** (#95): never read native session
   files for display or correction. Capture everything from the live stream.
   Native files only for resume and fork.
-- [ ] **Long chats stay fast** (#88): no history re-read on Send, a paged
+- ✅ #122 **Long chats stay fast** (#88): no history re-read on Send, a paged
   transcript, layout only for visible rows. The window resize must stay
   smooth with 1,500+ entries and multi-MB payloads (the measured worst case).
+  Send writes only the new and changed rows; the transcript is a window of
+  at most a few hundred rows whatever the chat's length; a row shows at
+  most 16 KB of tool output; a resize measures each windowed row once. A
+  changed row in a 502-row chat reads and sends one row (counted in the
+  view-model tests).
 - [ ] **Context use is measured and visible** (#87): a gauge breakdown
   (agent baseline, tools including gateway upstreams, history, tool output).
   Keep Aitvaras's own additions small.
@@ -53,7 +58,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   version falls back with a quiet note ("Caught up from kept messages"). A
   kept `/compact` stays a marker, never replayed as text.
 - [ ] **Edit a sent message and continue in the same chat** (#76).
-- [ ] **Short automatic titles** (#100): an instant placeholder without
+- [ ] **Short automatic titles** (#100; the placeholder is done in #122,
+  the model title is open): an instant placeholder without
   filler words ("can you", "please", "bitte"), then a 2–4 word model title
   with a calm fade. Wait for real text if the first message is only a command
   or attachment. Manual rename stays.
@@ -222,12 +228,14 @@ Each becomes a test in the matching feature's PR:
 - ✅ #118 **No word-filter false positives** (#104): a command or tool whose
   text merely contains words like "mail" or "post" runs normally. A real
   denial never lets the tool run and never ends a turn silently. (Policy
-  level; the agent-turn half comes with chats.)
+  level in #118; the agent-turn half in #122: a denied agent tool goes back
+  to the agent with the reason, and the turn continues.)
 - ✅ #118 **Following never jumps** (old app's autoscroll bug): at the bottom,
   the newest content is always fully visible, through updates and resizes;
   scrolled anywhere else, nothing on screen moves while new content
-  arrives (chat.md, "Following"). Tested pixel-exact on the activity list;
-  the transcript gets the same test when it exists.
+  arrives (chat.md, "Following"). Tested pixel-exact on the activity list
+  and, since #122, on the transcript, including rows that grow in place and
+  streaming text (`TranscriptScrollTests`).
 - [ ] **Full access keeps project setup** (#91): no permission preset may
   drop project instructions, skills, commands, subagents or MCP servers. Only
   confirmations are skipped.

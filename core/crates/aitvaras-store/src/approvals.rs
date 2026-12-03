@@ -96,6 +96,14 @@ pub fn get(conn: &Connection, id: CardId) -> Result<Option<ApprovalCard>, StoreE
     get_where(conn, "id", id.as_bytes())
 }
 
+/// The card of one invocation, if it asked.
+pub fn by_invocation(
+    conn: &Connection,
+    invocation: InvocationId,
+) -> Result<Option<ApprovalCard>, StoreError> {
+    get_where(conn, "invocation", invocation.as_bytes())
+}
+
 fn get_where(
     conn: &Connection,
     column: &str,

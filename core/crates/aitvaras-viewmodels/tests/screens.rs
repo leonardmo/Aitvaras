@@ -37,7 +37,8 @@ async fn every_screen_starts_with_one_reset() {
 
     assert!(matches!(
         projects.batches.lock().unwrap()[0].as_slice(),
-        [aitvaras_viewmodels::ProjectsPatch::Reset { rows }] if rows.is_empty()
+        [aitvaras_viewmodels::ProjectsPatch::Reset { rows }]
+            if rows.len() == 1 && rows[0].is_general
     ));
     assert_eq!(
         activity.patches(),
@@ -62,8 +63,9 @@ async fn projects_arrive_sorted_as_small_patches() {
     for name in ["Thesis", "garden", "Archive"] {
         h.core.create_project(name).await.unwrap();
     }
-    mirror.deliveries.until(|| mirror.names().len() == 3).await;
-    assert_eq!(mirror.names(), ["Archive", "garden", "Thesis"]);
+    mirror.deliveries.until(|| mirror.names().len() == 4).await;
+    // General first, the rest by name.
+    assert_eq!(mirror.names(), ["General", "Archive", "garden", "Thesis"]);
     // Only the first batch is a Reset; the rest are inserts.
     let batches = mirror.batches.lock().unwrap().clone();
     assert!(

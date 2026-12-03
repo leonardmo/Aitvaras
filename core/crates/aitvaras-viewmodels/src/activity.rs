@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::metrics::Metrics;
 use crate::subscription::Screen;
+use crate::window::{self, WindowPlan};
 
 /// Windows are capped so one subscription can't pull the whole log across.
 pub const MAX_WINDOW_ROWS: u32 = 2_000;
@@ -316,38 +317,20 @@ impl Screen for ActivityScreen {
                 names,
             };
 
-            let overlapping = match (previous, range) {
-                (Some(previous), Some((first, last))) if !names_changed => match previous.range {
-                    Some((old_first, old_last)) if first <= old_last && old_first <= last => {
-                        Some((previous, old_first, old_last, first, last))
-                    }
-                    _ => None,
-                },
-                _ => None,
+            let steps = match previous {
+                Some(previous) if !names_changed => window::plan(previous.range, range),
+                _ => WindowPlan::Reset,
             };
-
-            let Some((previous, old_first, old_last, first, last)) = overlapping else {
+            let WindowPlan::Steps {
+                trim_front,
+                trim_back,
+                prepend,
+                append,
+                kept: _,
+            } = steps
+            else {
                 // A first load, a jump to rows the app doesn't have, or a
-                // rename. An empty window that fills (the log's first
-                // entries) is an Append, like any other new row.
-                if let Some(previous) = previous
-                    && previous.range.is_none()
-                    && !names_changed
-                {
-                    let mut patches = Vec::new();
-                    if let Some((first, last)) = range {
-                        patches.push(ActivityPatch::Append {
-                            rows: self.rows(conn, first, last, &next.names)?,
-                        });
-                    }
-                    if previous.total != total || next.newer() != 0 {
-                        patches.push(ActivityPatch::Counts {
-                            total,
-                            newer: next.newer(),
-                        });
-                    }
-                    return Ok((next, patches));
-                }
+                // rename.
                 let rows = match range {
                     Some((first, last)) => self.rows(conn, first, last, &next.names)?,
                     None => Vec::new(),
@@ -357,27 +340,29 @@ impl Screen for ActivityScreen {
             };
 
             let mut patches = Vec::new();
-            if first > old_first {
+            if trim_front > 0 {
                 patches.push(ActivityPatch::TrimFront {
-                    count: (first - old_first) as u32,
+                    count: trim_front as u32,
                 });
             }
-            if last < old_last {
+            if trim_back > 0 {
                 patches.push(ActivityPatch::TrimBack {
-                    count: (old_last - last) as u32,
+                    count: trim_back as u32,
                 });
             }
-            if first < old_first {
+            if let Some((first, last)) = prepend {
                 patches.push(ActivityPatch::Prepend {
-                    rows: self.rows(conn, first, old_first - 1, &next.names)?,
+                    rows: self.rows(conn, first, last, &next.names)?,
                 });
             }
-            if last > old_last {
+            if let Some((first, last)) = append {
                 patches.push(ActivityPatch::Append {
-                    rows: self.rows(conn, old_last + 1, last, &next.names)?,
+                    rows: self.rows(conn, first, last, &next.names)?,
                 });
             }
-            if total != previous.total || next.newer() != previous.newer() {
+            let (old_total, old_newer) =
+                previous.map_or((0, 0), |previous| (previous.total, previous.newer()));
+            if total != old_total || next.newer() != old_newer {
                 patches.push(ActivityPatch::Counts {
                     total,
                     newer: next.newer(),

@@ -74,3 +74,14 @@ public final class KeyedList<Patch: KeyedListPatch> {
         hasLoaded = true
     }
 }
+
+extension ChatsPatch: KeyedListPatch {
+    public var edit: ListEdit<ChatSummary> {
+        switch self {
+        case .reset(let chats): .reset(chats)
+        case .insert(let index, let chat): .insert(Int(index), chat)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let chat): .update(Int(index), chat)
+        }
+    }
+}

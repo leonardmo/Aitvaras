@@ -1,0 +1,829 @@
+//! Chats end to end: recorded Claude Code and Codex sessions through the
+//! chat service, the policy and the store.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_agents::{
+    AgentEvent, AgentKind, Answer, FailureKind, RequestKind, SessionStart, TurnOutcome,
+};
+use aitvaras_chat::ChatError;
+use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
+use aitvaras_store::approvals;
+use aitvaras_store::chats::ChatStatus;
+use common::{
+    FakeLauncher, GatedLauncher, Missing, ReplayLauncher, reopen, sent_text, setup, turn_ended,
+};
+
+const CLAUDE: AgentKind = AgentKind::Claude;
+const CODEX: AgentKind = AgentKind::Codex;
+
+async fn plain(kind: AgentKind) {
+    let launcher = ReplayLauncher::new(kind, "plain");
+    let s = setup(launcher.clone()).await;
+    let text = sent_text(kind, "plain", 0);
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, kind, text)
+        .await
+        .unwrap();
+    let record = s.finish_turn(chat, None).await;
+
+    assert_eq!(record.status, ChatStatus::Idle);
+    assert!(record.unseen, "a finished turn is unseen until looked at");
+    assert_eq!(record.title, "Reply with the single word: pong");
+    assert!(
+        record.session.is_some(),
+        "the native session is kept for resuming"
+    );
+    let rows = s.rows(chat);
+    assert!(
+        matches!(&rows[0], Row::User { text: t, accepted: true, .. } if t == text),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(
+            |r| matches!(r, Row::Assistant { text, .. } if text.to_lowercase().contains("pong"))
+        ),
+        "{rows:?}"
+    );
+    // Nothing streams once the answer is stored.
+    let live = s.service.live(chat);
+    assert!(live.streaming.is_empty() || live.streaming_after != record.rows);
+    assert_eq!(launcher.problems(), Vec::<String>::new());
+
+    s.service.mark_seen(chat).await.unwrap();
+    assert!(!s.chat(chat).unseen);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_answers_and_the_transcript_is_stored() {
+    plain(CLAUDE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_answers_and_the_transcript_is_stored() {
+    plain(CODEX).await;
+}
+
+async fn approval_allowed(kind: AgentKind) {
+    let launcher = ReplayLauncher::new(kind, "approval");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "approval", 0))
+        .await
+        .unwrap();
+
+    let card = s.pending_card().await;
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+    assert!(
+        card.tool
+            .starts_with(&format!("{}.", aitvaras_chat::agent_name(kind)))
+    );
+    assert_eq!(card.provenance.chat, Some(chat));
+    assert_eq!(card.provenance.trigger, Trigger::Agent);
+    assert_eq!(card.project, Some(ProjectId::GENERAL));
+    // The screen finds the card from the transcript's request.
+    let request = s
+        .rows(chat)
+        .into_iter()
+        .find_map(|r| match r {
+            Row::Card { request, .. } => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    let live = s.service.live(chat);
+    let open = live
+        .open_requests
+        .iter()
+        .find(|r| r.id == request.0)
+        .unwrap();
+    assert_eq!(open.invocation, Some(card.invocation));
+
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Idle);
+
+    let entries = s.entries();
+    assert!(!entries.is_empty());
+    assert!(entries.iter().all(|e| matches!(
+        e.outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User { .. }
+        }
+    )));
+    assert!(
+        s.rows(chat)
+            .iter()
+            .any(|r| matches!(r, Row::Card { answered: true, .. }))
+    );
+    assert!(s.service.live(chat).open_requests.is_empty());
+    assert_eq!(launcher.problems(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_approval_goes_through_the_policy() {
+    approval_allowed(CLAUDE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_approval_goes_through_the_policy() {
+    approval_allowed(CODEX).await;
+}
+
+async fn approval_denied(kind: AgentKind) {
+    let launcher = ReplayLauncher::new(kind, "denied");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "denied", 0))
+        .await
+        .unwrap();
+    let card = s.pending_card().await;
+    s.engine
+        .deny(
+            card.id,
+            Some("Not now, the user wants to review first.".into()),
+        )
+        .await
+        .unwrap();
+    // The turn goes on after a denial; later requests are denied too.
+    let record = s.finish_turn(chat, Some("Not now.")).await;
+    assert_eq!(record.status, ChatStatus::Idle);
+    assert!(matches!(s.entries()[0].outcome, Outcome::Denied { .. }));
+    assert_eq!(launcher.problems(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_denial_reaches_the_agent_and_the_turn_goes_on() {
+    approval_denied(CLAUDE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_denial_reaches_the_agent_and_the_turn_goes_on() {
+    approval_denied(CODEX).await;
+}
+
+/// The open request of a kind, from the stored transcript.
+async fn open_request(s: &common::Setup, chat: ChatId) -> (String, RequestKind) {
+    s.wait_until("an open request", |s| {
+        let open = s.service.live(chat).open_requests;
+        s.rows(chat).into_iter().find_map(|row| match row {
+            Row::Card {
+                request,
+                kind,
+                answered: false,
+                ..
+            } if open.iter().any(|r| r.id == request.0) => Some((request.0, kind)),
+            _ => None,
+        })
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_is_approved_from_its_card() {
+    let launcher = ReplayLauncher::new(CLAUDE, "plan");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "plan", 0))
+        .await
+        .unwrap();
+    let (request, kind) = open_request(&s, chat).await;
+    assert!(matches!(kind, RequestKind::Plan { .. }));
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+    s.service
+        .answer_plan(chat, &request, true, None)
+        .await
+        .unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Idle);
+    assert_eq!(launcher.problems(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn questions_are_answered_from_their_card() {
+    let launcher = ReplayLauncher::new(CLAUDE, "question");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "question", 0))
+        .await
+        .unwrap();
+    let (request, kind) = open_request(&s, chat).await;
+    let RequestKind::Questions { questions } = kind else {
+        panic!("expected questions, got {kind:?}");
+    };
+    let answers: BTreeMap<String, Vec<String>> = questions
+        .iter()
+        .map(|q| (q.id.clone(), vec![q.options[0].label.clone()]))
+        .collect();
+    // A bogus request is refused and changes nothing.
+    assert!(matches!(
+        s.service
+            .answer_questions(chat, "no-such-request", answers.clone())
+            .await,
+        Err(ChatError::NotFound("request"))
+    ));
+    s.service
+        .answer_questions(chat, &request, answers)
+        .await
+        .unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Idle);
+    assert_eq!(launcher.problems(), Vec::<String>::new());
+}
+
+async fn resume(kind: AgentKind) {
+    let launcher = ReplayLauncher::new(kind, "resume");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "resume", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    let rows_before = s.rows(chat).len();
+    let native = s.chat(chat).session.unwrap();
+
+    // The app quits and starts again.
+    s.service.shutdown().await;
+    let common::Setup {
+        store,
+        ids,
+        inputs,
+        dir,
+        ..
+    } = s;
+    let s = reopen(store, ids, inputs, dir, launcher.clone()).await;
+    s.service
+        .send(chat, sent_text(kind, "resume", 1))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Idle);
+
+    let starts = launcher.starts.lock().unwrap().clone();
+    assert_eq!(
+        starts,
+        [SessionStart::New, SessionStart::Resume { session: native }]
+    );
+    let rows = s.rows(chat);
+    assert!(
+        rows.len() > rows_before,
+        "the transcript continues: {rows:?}"
+    );
+    assert!(
+        rows.iter().skip(rows_before).any(
+            |r| matches!(r, Row::Assistant { text, .. } if text.to_lowercase().contains("kiwi"))
+        ),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_resumes_its_session_after_a_restart() {
+    resume(CLAUDE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_resumes_its_session_after_a_restart() {
+    resume(CODEX).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_cli_is_said_in_the_chat() {
+    let s = setup(Arc::new(Missing)).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Failed);
+    let rows = s.rows(chat);
+    assert!(matches!(&rows[0], Row::User { .. }));
+    assert_eq!(
+        rows[1],
+        Row::Marker(Marker::Notice(
+            "Claude Code isn't installed on this device.".into()
+        ))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_input_is_refused() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let bogus = ChatId::new(s.ids.as_ref());
+    assert!(matches!(
+        s.service.send(bogus, "hi").await,
+        Err(ChatError::NotFound("chat"))
+    ));
+    assert!(matches!(
+        s.service
+            .start_chat(ProjectId::new(s.ids.as_ref()), CLAUDE, "hi")
+            .await,
+        Err(ChatError::NotFound("project"))
+    ));
+    assert!(matches!(
+        s.service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "  \n")
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+    let huge = "x".repeat(aitvaras_chat::MAX_MESSAGE_BYTES + 1);
+    assert!(matches!(
+        s.service
+            .start_chat(ProjectId::GENERAL, CLAUDE, &huge)
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+    // A project without a folder on this device can't run a chat yet.
+    let project = s
+        .store
+        .write(|ctx| ctx.create_project("Site"))
+        .await
+        .unwrap()
+        .id;
+    let chat = s.service.start_chat(project, CLAUDE, "hi").await.unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Failed);
+    assert!(matches!(
+        s.rows(chat).last(),
+        Some(Row::Marker(Marker::Notice(_)))
+    ));
+    assert!(matches!(
+        s.service
+            .set_folder(project, Some("/no/such/folder".into()))
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+
+    // Send is refused while a turn runs.
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    assert!(matches!(
+        s.service.send(chat, "second").await,
+        Err(ChatError::Busy)
+    ));
+    assert_eq!(s.rows(chat).len(), 1, "a refused message isn't stored");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_lets_the_next_request_run_without_a_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "run the tests")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.request("r1", "Bash");
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    s.wait_until("the answer", |_| {
+        (!agent.answers().is_empty()).then_some(())
+    })
+    .await;
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("the second message", |_| {
+        (agent.sent.lock().unwrap().len() == 2).then_some(())
+    })
+    .await;
+    agent.request("r2", "Bash");
+    s.wait_until("the second answer", |_| {
+        (agent.answers().len() == 2).then_some(())
+    })
+    .await;
+    assert!(
+        s.store.read(approvals::pending).unwrap().is_empty(),
+        "no card"
+    );
+    // The entry is written right after the tool answered.
+    let entries = s
+        .wait_until("the second entry", |s| {
+            Some(s.entries()).filter(|e| e.len() == 2)
+        })
+        .await;
+    assert!(matches!(
+        entries[1].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    ));
+    // Another tool of the same agent still asks.
+    agent.request("r3", "Write");
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "claude.Write");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_interrupts_the_turn_and_its_pending_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "do it")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.request("r1", "Bash");
+    let card = s.pending_card().await;
+
+    s.service.stop(chat).await.unwrap();
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Stopped);
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(
+        s.store
+            .read(|c| approvals::get(c, card.id))
+            .unwrap()
+            .unwrap()
+            .state,
+        CardState::Cancelled
+    );
+    assert!(
+        agent.answers().iter().all(|(id, _)| id != "r1"),
+        "a stopped request is never allowed"
+    );
+    assert!(matches!(
+        s.rows(chat).last(),
+        Some(Row::Marker(Marker::Stopped(TurnOutcome::Interrupted)))
+    ));
+    // Stopping again does nothing.
+    s.service.stop(chat).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_mid_turn_fails_the_chat_and_the_next_send_resumes() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "half an ans".into(),
+    });
+    agent.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    let record = s.finish_turn(chat, None).await;
+    assert_eq!(record.status, ChatStatus::Failed);
+    let rows = s.rows(chat);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, Row::Assistant { text, .. } if text == "half an ans")),
+        "partial text is kept: {rows:?}"
+    );
+    assert!(matches!(
+        rows.last(),
+        Some(Row::Marker(Marker::Stopped(TurnOutcome::Failed(
+            FailureKind::Crashed
+        ))))
+    ));
+
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert_eq!(
+        fake.starts.lock().unwrap()[1],
+        SessionStart::Resume {
+            session: "native-1".into()
+        }
+    );
+    fake.latest().end_turn();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_mid_turn_leaves_a_stopped_chat() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "long job")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    fake.latest().request("r1", "Bash");
+    s.pending_card().await;
+
+    // The app quits without the turn ending, then starts again.
+    s.service.shutdown().await;
+    let common::Setup {
+        store,
+        ids,
+        inputs,
+        dir,
+        ..
+    } = s;
+    let s = reopen(store, ids, inputs, dir, fake.clone()).await;
+    let record = s.chat(chat);
+    assert_eq!(record.status, ChatStatus::Stopped);
+    assert!(matches!(
+        s.rows(chat).last(),
+        Some(Row::Marker(Marker::Notice(_)))
+    ));
+    // Its card can't be answered any more.
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    // A new turn works.
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_rows_change_in_place() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "build")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({"command": "make"}),
+    });
+    for chunk in ["one\n", "two\n"] {
+        agent.emit(AgentEvent::ToolOutput {
+            call: "c1".into(),
+            text: chunk.into(),
+        });
+    }
+    agent.emit(AgentEvent::ToolFinished {
+        call: "c1".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::Value::String("one\ntwo\n".into()),
+    });
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    s.finish_turn(chat, None).await;
+    let rows = s.rows(chat);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(matches!(
+        &rows[1],
+        Row::Tool { state: ToolState::Succeeded, output, .. } if output == "one\ntwo\n"
+    ));
+}
+
+/// Codex numbers its requests from 0 in every process: a request ID seen
+/// before in the chat is a new request after a crash or restart. It gets
+/// its own card and its own activity entry.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_id_reused_by_a_new_process_is_a_new_request() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CODEX, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let first = fake.latest();
+    first.request("0", "shell");
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.request("1", "write");
+    let card = s
+        .wait_until("the second card", |s| {
+            s.store
+                .read(approvals::pending)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.tool == "codex.write")
+        })
+        .await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    s.wait_until("two entries", |s| (s.entries().len() == 2).then_some(()))
+        .await;
+    first.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let second = fake.latest();
+    // The grant covers this one: it runs and is logged.
+    second.request("0", "shell");
+    let entries = s
+        .wait_until("the third entry", |s| {
+            Some(s.entries()).filter(|e| e.len() == 3)
+        })
+        .await;
+    assert!(matches!(
+        entries[2].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    ));
+    // No grant for this one: it asks again, with a card of its own.
+    second.request("1", "write");
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "codex.write");
+    assert!(
+        second
+            .answers()
+            .iter()
+            .all(|(id, answer)| id != "1" || !matches!(answer, Answer::Deny { .. })),
+        "{:?}",
+        second.answers()
+    );
+}
+
+/// Stop while the CLI still starts cancels that message: a message sent
+/// after it runs on the one agent, alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_launch_cancels_that_message() {
+    let gated = GatedLauncher::new();
+    let s = setup(gated.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    while gated.waiting.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    s.service.stop(chat).await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    s.service.send(chat, "second").await.unwrap();
+    gated.open();
+    let agent = s
+        .wait_until("the message", |_| {
+            let agents = gated.inner.agents.lock().unwrap().clone();
+            agents.iter().find(|a| !a.sent().is_empty()).cloned()
+        })
+        .await;
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(gated.inner.launched(), 1, "one agent per chat");
+    assert_eq!(agent.sent(), ["second"]);
+}
+
+/// Two Sends at once: one runs, the other is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_sends_start_one_turn() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    for round in 0..20 {
+        let (a, b) = tokio::join!(s.service.send(chat, "a"), s.service.send(chat, "b"));
+        assert!(a.is_ok() != b.is_ok(), "round {round}: {a:?} {b:?}");
+        s.wait_until("the message", |_| {
+            (agent.sent().len() == round + 2).then_some(())
+        })
+        .await;
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+    }
+}
+
+/// A CLI that crashes while a card waits takes the card with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_cancels_the_pending_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "work")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.request("r1", "Bash");
+    let card = s.pending_card().await;
+    agent.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    s.wait_until("the card to go", |s| {
+        s.store
+            .read(approvals::pending)
+            .unwrap()
+            .is_empty()
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.store
+            .read(|c| approvals::get(c, card.id))
+            .unwrap()
+            .unwrap()
+            .state,
+        CardState::Cancelled
+    );
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Failed);
+}
+
+/// A message that couldn't be stored isn't sent, and sending it again
+/// stores it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_could_not_be_stored_is_not_kept() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    // The disk is full, as far as the transcript is concerned.
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON transcript \
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(s.service.send(chat, "retry me").await.is_err());
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch("DROP TRIGGER temp.full;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    s.service.send(chat, "retry me").await.unwrap();
+    s.wait_until("the message", |_| (agent.sent().len() == 2).then_some(()))
+        .await;
+    let users: Vec<String> = s
+        .rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::User { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, ["first", "retry me"]);
+    assert_eq!(agent.sent(), ["first", "retry me"]);
+}

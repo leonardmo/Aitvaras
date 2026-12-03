@@ -1,0 +1,239 @@
+//! Chat helpers: a core whose agents are scripted fakes, and mirrors of the
+//! chats list and of a transcript window.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_agents::{Agent, AgentEvent, AgentKind, Role, SessionStart};
+use aitvaras_chat::{LaunchError, Launcher};
+use aitvaras_testkit::{FakeAgent, ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::{
+    AgentSource, ChatSummary, ChatsListener, ChatsPatch, Core, CoreConfig, TranscriptListener,
+    TranscriptLive, TranscriptPatch, TranscriptRow,
+};
+use async_trait::async_trait;
+
+use super::{Deliveries, Harness};
+
+/// Hands out fake agents; the test drives their events.
+#[derive(Debug, Default)]
+pub struct FakeLauncher {
+    agents: Mutex<Vec<Arc<FakeAgent>>>,
+}
+
+impl FakeLauncher {
+    pub fn launched(&self) -> usize {
+        self.agents.lock().unwrap().len()
+    }
+
+    /// The agent of the chat started last. Waits until it's launched.
+    pub async fn latest(&self) -> Arc<FakeAgent> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(agent) = self.agents.lock().unwrap().last().cloned() {
+                return agent;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "no agent launched");
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+#[async_trait]
+impl Launcher for FakeLauncher {
+    async fn launch(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _start: SessionStart,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        let agent = FakeAgent::new();
+        self.agents.lock().unwrap().push(agent.clone());
+        Ok(agent)
+    }
+}
+
+pub struct ChatHarness {
+    pub h: Harness,
+    pub launcher: Arc<FakeLauncher>,
+}
+
+pub async fn open_chats() -> ChatHarness {
+    let dir = tempfile::tempdir().unwrap();
+    let notifier = RecordingNotifier::new();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::new());
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::new(),
+    };
+    let core: Arc<Core> = Core::open(config, notifier.clone()).await.unwrap();
+    ChatHarness {
+        h: Harness {
+            core,
+            notifier,
+            dir,
+        },
+        launcher,
+    }
+}
+
+pub fn message(item: &str, text: &str) -> AgentEvent {
+    AgentEvent::Message {
+        item: item.into(),
+        role: Role::Assistant,
+        text: text.into(),
+        commentary: false,
+        input: None,
+    }
+}
+
+/// The app's copy of the chats list.
+#[derive(Clone)]
+pub struct ChatsMirror {
+    pub chats: Arc<Mutex<Vec<ChatSummary>>>,
+    pub deliveries: Deliveries,
+}
+
+impl ChatsMirror {
+    pub fn new() -> Arc<Self> {
+        Arc::new(ChatsMirror {
+            chats: Arc::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+
+    pub fn chats(&self) -> Vec<ChatSummary> {
+        self.chats.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<ChatSummary> {
+        self.chats().into_iter().find(|chat| chat.id == id)
+    }
+}
+
+impl ChatsListener for ChatsMirror {
+    fn on_patches(&self, patches: Vec<ChatsPatch>) {
+        {
+            let mut chats = self.chats.lock().unwrap();
+            for patch in patches {
+                match patch {
+                    ChatsPatch::Reset { chats: all } => *chats = all,
+                    ChatsPatch::Insert { index, chat } => chats.insert(index as usize, chat),
+                    ChatsPatch::Remove { index } => {
+                        chats.remove(index as usize);
+                    }
+                    ChatsPatch::Update { index, chat } => chats[index as usize] = chat,
+                }
+            }
+        }
+        self.deliveries.bump();
+    }
+}
+
+/// The app's copy of a transcript window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transcript {
+    pub rows: Vec<TranscriptRow>,
+    pub total: u64,
+    pub newer: u64,
+    pub live: Option<TranscriptLive>,
+}
+
+impl Transcript {
+    pub fn seqs(&self) -> Vec<u64> {
+        self.rows.iter().map(|row| row.seq).collect()
+    }
+
+    pub fn apply(&mut self, patch: TranscriptPatch) {
+        match patch {
+            TranscriptPatch::Reset {
+                rows,
+                total,
+                newer,
+                live,
+            } => {
+                *self = Transcript {
+                    rows,
+                    total,
+                    newer,
+                    live: Some(live),
+                };
+            }
+            TranscriptPatch::Append { rows } => self.rows.extend(rows),
+            TranscriptPatch::Prepend { rows } => {
+                self.rows.splice(0..0, rows);
+            }
+            TranscriptPatch::TrimFront { count } => {
+                self.rows.drain(..count as usize);
+            }
+            TranscriptPatch::TrimBack { count } => {
+                let keep = self.rows.len() - count as usize;
+                self.rows.truncate(keep);
+            }
+            TranscriptPatch::Update { rows } => {
+                for row in rows {
+                    let index = self
+                        .rows
+                        .iter()
+                        .position(|r| r.seq == row.seq)
+                        .unwrap_or_else(|| panic!("update for seq {} not in window", row.seq));
+                    self.rows[index] = row;
+                }
+            }
+            TranscriptPatch::Counts { total, newer } => {
+                self.total = total;
+                self.newer = newer;
+            }
+            TranscriptPatch::Live { live } => self.live = Some(live),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct TranscriptMirror {
+    pub window: Arc<Mutex<Transcript>>,
+    pub patches: Arc<Mutex<Vec<TranscriptPatch>>>,
+    pub deliveries: Deliveries,
+}
+
+impl TranscriptMirror {
+    pub fn new() -> Arc<Self> {
+        Arc::new(TranscriptMirror {
+            window: Arc::new(Mutex::new(Transcript {
+                rows: Vec::new(),
+                total: 0,
+                newer: 0,
+                live: None,
+            })),
+            patches: Arc::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+
+    pub fn window(&self) -> Transcript {
+        self.window.lock().unwrap().clone()
+    }
+
+    pub fn patches(&self) -> Vec<TranscriptPatch> {
+        self.patches.lock().unwrap().clone()
+    }
+}
+
+impl TranscriptListener for TranscriptMirror {
+    fn on_patches(&self, patches: Vec<TranscriptPatch>) {
+        {
+            let mut window = self.window.lock().unwrap();
+            for patch in patches.clone() {
+                window.apply(patch);
+            }
+        }
+        self.patches.lock().unwrap().extend(patches);
+        self.deliveries.bump();
+    }
+}

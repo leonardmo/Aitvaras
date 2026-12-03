@@ -51,6 +51,7 @@ fn open(dir: &tempfile::TempDir) -> (Arc<AitvarasCore>, Receiver<NotificationReq
         CoreOptions {
             db_path: dir.path().join("core.sqlite").display().to_string(),
             frame_ms: Some(1),
+            agents_enabled: false,
         },
         Arc::new(Sink(Mutex::new(sender))),
     )
@@ -146,6 +147,7 @@ fn opening_a_missing_folder_is_an_error() {
                 .display()
                 .to_string(),
             frame_ms: None,
+            agents_enabled: false,
         },
         Arc::new(Sink(Mutex::new(sender))),
     );

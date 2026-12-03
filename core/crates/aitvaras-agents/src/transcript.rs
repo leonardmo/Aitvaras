@@ -2,9 +2,12 @@
 //!
 //! A pure reducer: the chat layer records what the user sent, feeds every
 //! [`AgentEvent`] in order, and gets the rows the chat shows. It never
-//! reads native session files. It lives here until `aitvaras-chat` exists.
+//! reads native session files. It also remembers which rows changed, so the
+//! chat layer stores only those ([`Transcript::take_changed`]).
 
-use serde::Serialize;
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::event::{
@@ -12,7 +15,7 @@ use crate::event::{
     TurnOutcome, WakeReason,
 };
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolState {
     Running,
@@ -22,7 +25,7 @@ pub enum ToolState {
     Denied { reason: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Marker {
     /// A turn the agent started itself.
@@ -32,9 +35,12 @@ pub enum Marker {
     Stopped(TurnOutcome),
     /// The turn ended after a tool call without an answer.
     StoppedWithoutAnswer,
+    /// A message from Aitvaras itself, such as a setup problem ("Claude Code
+    /// isn't installed").
+    Notice(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "row")]
 pub enum Row {
     User {
@@ -69,11 +75,14 @@ pub enum Row {
     Marker(Marker),
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Transcript {
     rows: Vec<Row>,
     /// Text streaming in before its message completes.
     streaming: String,
+    /// Indices of rows added or changed since the last `take_changed`.
+    #[serde(skip)]
+    changed: BTreeSet<usize>,
 }
 
 impl Transcript {
@@ -85,13 +94,39 @@ impl Transcript {
         &self.streaming
     }
 
+    /// Indices of the rows added or changed since the last call, in order.
+    pub fn take_changed(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.changed).into_iter().collect()
+    }
+
     /// The user sent this. The row exists before the agent confirms it.
     pub fn user_sent(&mut self, input: InputId, text: impl Into<String>) {
-        self.rows.push(Row::User {
+        self.push(Row::User {
             input,
             text: text.into(),
             accepted: false,
         });
+    }
+
+    /// Takes back a message that couldn't be stored, so it never reaches
+    /// the agent or gets stored later. Only the last row can be taken back.
+    pub fn withdraw(&mut self, id: InputId) -> bool {
+        let last = self.rows.len().checked_sub(1);
+        match (last, self.rows.last()) {
+            (Some(index), Some(Row::User { input, .. })) if *input == id => {
+                self.rows.pop();
+                self.changed.remove(&index);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Adds a marker the event stream doesn't produce (a setup problem, a
+    /// crash, the app quitting mid-turn). Streaming text before it is kept.
+    pub fn add_marker(&mut self, marker: Marker) {
+        self.flush_streaming();
+        self.push(Row::Marker(marker));
     }
 
     pub fn apply(&mut self, event: &AgentEvent) {
@@ -99,7 +134,7 @@ impl Transcript {
             AgentEvent::TurnStarted {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
-                self.rows.push(Row::Marker(Marker::Autonomous(*reason)));
+                self.push(Row::Marker(Marker::Autonomous(*reason)));
             }
             AgentEvent::InputAccepted { input } => self.accept(*input),
             AgentEvent::TextDelta { text, .. } => self.streaming.push_str(text),
@@ -111,7 +146,7 @@ impl Transcript {
                 ..
             } => {
                 self.streaming.clear();
-                self.rows.push(Row::Assistant {
+                self.push(Row::Assistant {
                     item: item.clone(),
                     text: text.clone(),
                     commentary: *commentary,
@@ -130,7 +165,7 @@ impl Transcript {
             AgentEvent::ToolStarted { call, name, input } => {
                 if self.tool(call).is_none() {
                     self.flush_streaming();
-                    self.rows.push(Row::Tool {
+                    self.push(Row::Tool {
                         call: call.clone(),
                         name: name.clone(),
                         input: input.clone(),
@@ -140,8 +175,11 @@ impl Transcript {
                 }
             }
             AgentEvent::ToolOutput { call, text } => {
-                if let Some(Row::Tool { output, .. }) = self.tool(call) {
+                if let Some(index) = self.tool(call)
+                    && let Row::Tool { output, .. } = &mut self.rows[index]
+                {
                     output.push_str(text);
+                    self.changed.insert(index);
                 }
             }
             AgentEvent::ToolFinished {
@@ -156,11 +194,12 @@ impl Transcript {
                         reason: reason.clone(),
                     },
                 };
-                if let Some(Row::Tool {
-                    state: current,
-                    output: shown,
-                    ..
-                }) = self.tool(call)
+                if let Some(index) = self.tool(call)
+                    && let Row::Tool {
+                        state: current,
+                        output: shown,
+                        ..
+                    } = &mut self.rows[index]
                 {
                     *current = state;
                     // The final output is complete; live output can miss
@@ -168,23 +207,28 @@ impl Transcript {
                     if let Some(text) = output_text(output) {
                         *shown = text;
                     }
+                    self.changed.insert(index);
                 }
             }
             AgentEvent::Request { id, call, kind } => {
                 if let (Some(call), RequestKind::Approval { tool, input }) = (call, kind) {
                     match self.tool(call) {
-                        Some(Row::Tool { state, .. }) => *state = ToolState::WaitingForApproval,
-                        None => self.rows.push(Row::Tool {
+                        Some(index) => {
+                            if let Row::Tool { state, .. } = &mut self.rows[index] {
+                                *state = ToolState::WaitingForApproval;
+                                self.changed.insert(index);
+                            }
+                        }
+                        None => self.push(Row::Tool {
                             call: call.clone(),
                             name: tool.clone(),
                             input: input.clone(),
                             state: ToolState::WaitingForApproval,
                             output: String::new(),
                         }),
-                        Some(_) => {}
                     }
                 }
-                self.rows.push(Row::Card {
+                self.push(Row::Card {
                     request: id.clone(),
                     call: call.clone(),
                     kind: kind.clone(),
@@ -194,7 +238,7 @@ impl Transcript {
             AgentEvent::RequestResolved { id } => {
                 // The tool row stays and runs on (#57); only the card closes.
                 let mut call = None;
-                for row in &mut self.rows {
+                for (index, row) in self.rows.iter_mut().enumerate() {
                     if let Row::Card {
                         request,
                         call: card_call,
@@ -205,13 +249,16 @@ impl Transcript {
                     {
                         *answered = true;
                         call = card_call.clone();
+                        self.changed.insert(index);
                     }
                 }
                 if let Some(call) = call
-                    && let Some(Row::Tool { state, .. }) = self.tool(&call)
+                    && let Some(index) = self.tool(&call)
+                    && let Row::Tool { state, .. } = &mut self.rows[index]
                     && *state == ToolState::WaitingForApproval
                 {
                     *state = ToolState::Running;
+                    self.changed.insert(index);
                 }
             }
             AgentEvent::CommandOutput {
@@ -220,7 +267,7 @@ impl Transcript {
                 output,
             } => self.command(*input, command, output),
             AgentEvent::Compacted { trigger, .. } => {
-                self.rows.push(Row::Marker(Marker::Compacted(*trigger)))
+                self.push(Row::Marker(Marker::Compacted(*trigger)))
             }
             AgentEvent::TurnEnded {
                 outcome,
@@ -229,10 +276,9 @@ impl Transcript {
             } => {
                 self.flush_streaming();
                 if *outcome != TurnOutcome::Completed {
-                    self.rows
-                        .push(Row::Marker(Marker::Stopped(outcome.clone())));
+                    self.push(Row::Marker(Marker::Stopped(outcome.clone())));
                 } else if *without_answer {
-                    self.rows.push(Row::Marker(Marker::StoppedWithoutAnswer));
+                    self.push(Row::Marker(Marker::StoppedWithoutAnswer));
                 }
             }
             AgentEvent::SessionStarted { .. }
@@ -248,22 +294,29 @@ impl Transcript {
         }
     }
 
+    fn push(&mut self, row: Row) {
+        self.changed.insert(self.rows.len());
+        self.rows.push(row);
+    }
+
     fn accept(&mut self, id: InputId) {
-        for row in &mut self.rows {
+        for (index, row) in self.rows.iter_mut().enumerate() {
             if let Row::User {
                 input, accepted, ..
             } = row
                 && *input == id
+                && !*accepted
             {
                 *accepted = true;
+                self.changed.insert(index);
             }
         }
     }
 
-    fn tool(&mut self, id: &str) -> Option<&mut Row> {
+    fn tool(&self, id: &str) -> Option<usize> {
         self.rows
-            .iter_mut()
-            .find(|row| matches!(row, Row::Tool { call, .. } if call == id))
+            .iter()
+            .rposition(|row| matches!(row, Row::Tool { call, .. } if call == id))
     }
 
     fn command(&mut self, input: Option<InputId>, command: &str, output: &str) {
@@ -278,8 +331,11 @@ impl Transcript {
             output: output.to_owned(),
         };
         match existing {
-            Some(index) => self.rows[index] = row,
-            None => self.rows.push(row),
+            Some(index) => {
+                self.rows[index] = row;
+                self.changed.insert(index);
+            }
+            None => self.push(row),
         }
     }
 
@@ -287,7 +343,7 @@ impl Transcript {
     fn flush_streaming(&mut self) {
         if !self.streaming.trim().is_empty() {
             let text = std::mem::take(&mut self.streaming);
-            self.rows.push(Row::Assistant {
+            self.push(Row::Assistant {
                 item: String::new(),
                 text,
                 commentary: true,
@@ -311,5 +367,40 @@ fn output_text(output: &Value) -> Option<String> {
             (!texts.is_empty()).then(|| texts.join("\n"))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{InputId, ToolStatus};
+
+    #[test]
+    fn changes_name_new_and_changed_rows_once() {
+        let mut t = Transcript::default();
+        let input = InputId(uuid::Uuid::nil());
+        t.user_sent(input, "hi");
+        t.apply(&AgentEvent::ToolStarted {
+            call: "c1".into(),
+            name: "Bash".into(),
+            input: Value::Null,
+        });
+        assert_eq!(t.take_changed(), [0, 1]);
+        assert!(t.take_changed().is_empty());
+
+        t.apply(&AgentEvent::InputAccepted { input });
+        t.apply(&AgentEvent::ToolOutput {
+            call: "c1".into(),
+            text: "x".into(),
+        });
+        t.apply(&AgentEvent::ToolFinished {
+            call: "c1".into(),
+            status: ToolStatus::Succeeded,
+            output: Value::String("done".into()),
+        });
+        assert_eq!(t.take_changed(), [0, 1]);
+        // Accepting twice changes nothing.
+        t.apply(&AgentEvent::InputAccepted { input });
+        assert!(t.take_changed().is_empty());
     }
 }

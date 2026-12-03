@@ -1,0 +1,35 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: later
+---
+[
+  {
+    "type": "update",
+    "rows": [
+      {
+        "seq": 1,
+        "item": {
+          "type": "user",
+          "text": "Fix the build",
+          "accepted": true
+        }
+      }
+    ]
+  },
+  {
+    "type": "trimFront",
+    "count": 2
+  },
+  {
+    "type": "counts",
+    "total": 40,
+    "newer": 3
+  },
+  {
+    "type": "live",
+    "live": {
+      "state": "running",
+      "streaming": "Adding the"
+    }
+  }
+]

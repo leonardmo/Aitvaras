@@ -23,6 +23,10 @@ Replaces the Swift app. In scope:
   opencode; approvals, permission policy, worktrees, git and forge, queue,
   stop/continue, usage limits, wake-ups, compaction, find and search, titles.
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
+  - Started in #122: Claude Code and Codex chats in the new Mac app, every
+    agent tool through the policy, stored windowed transcripts, sidebar
+    states, stop. Not yet: queue, worktrees, model titles, find, the
+    context gauge, compaction UI.
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
   delegation cards, project and settings proposals, the waiting count,
   share sheet and overlay entry ([features/dispatcher.md](features/dispatcher.md)).

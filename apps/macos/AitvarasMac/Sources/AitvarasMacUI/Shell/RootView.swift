@@ -19,15 +19,19 @@ public struct RootView: View {
                     ideal: AitvarasTokens.Layout.sidebarWidth,
                     max: AitvarasTokens.Layout.sidebarWidth * 1.5)
         } detail: {
-            VStack(spacing: 0) {
-                if !session.approvals.rows.isEmpty {
-                    ApprovalCardsView(session: session)
-                    Divider()
+            if session.selection == .activity {
+                VStack(spacing: 0) {
+                    if !session.approvals.rows.isEmpty {
+                        ApprovalCardsView(session: session)
+                        Divider()
+                    }
+                    ActivityPane(session: session)
                 }
-                ActivityPane(session: session)
+                .background(AitvarasTokens.Color.Surface.content)
+                .toolbar { DemoToolbar(session: session) }
+            } else {
+                ChatPane(session: session)
             }
-            .background(AitvarasTokens.Color.Surface.content)
-            .toolbar { DemoToolbar(session: session) }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
     }

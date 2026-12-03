@@ -110,6 +110,11 @@ issues from that app that are still wanted.
 - **Approval cards** show the full request and reason, with Allow once,
   Always allow in this project, and Deny. They wait until answered (D14).
   Plans and questions from agents render as their own cards.
+  For an agent's tool, Always allow covers that tool by name in the project
+  (all of `claude.Bash`, say), not one command: CLIs don't describe their
+  tools, and narrower grants push people to full access or to clicking
+  through without reading. Plain-language explanations and warnings on
+  commands are what help people judge a request (#126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Searched knowledge (5 passages)". They expand to show details, and saves
   offer an undo.

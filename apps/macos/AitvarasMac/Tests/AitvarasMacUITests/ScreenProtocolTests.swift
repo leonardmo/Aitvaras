@@ -8,10 +8,10 @@ struct ScreenProtocolTests {
     @Test func keyedListAppliesEditsInOrder() {
         let list = KeyedList<ProjectsPatch>()
         #expect(!list.hasLoaded)
-        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A"), ProjectRow(id: "c", name: "C")])])
+        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil), ProjectRow(id: "c", name: "C", isGeneral: false, folder: nil)])])
         list.apply([
-            .insert(index: 1, row: ProjectRow(id: "b", name: "B")),
-            .update(index: 2, row: ProjectRow(id: "c", name: "C2")),
+            .insert(index: 1, row: ProjectRow(id: "b", name: "B", isGeneral: false, folder: nil)),
+            .update(index: 2, row: ProjectRow(id: "c", name: "C2", isGeneral: false, folder: nil)),
             .remove(index: 0),
         ])
         #expect(list.rows.map(\.name) == ["B", "C2"])
@@ -21,8 +21,8 @@ struct ScreenProtocolTests {
 
     @Test func aPatchThatDoesNotFitIsFlaggedNotFatal() {
         let list = KeyedList<ProjectsPatch>()
-        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A")])])
-        list.apply([.remove(index: 5), .update(index: 9, row: ProjectRow(id: "x", name: "X"))])
+        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil)])])
+        list.apply([.remove(index: 5), .update(index: 9, row: ProjectRow(id: "x", name: "X", isGeneral: false, folder: nil))])
         #expect(list.rows.map(\.id) == ["a"])
         #expect(list.outOfSync)
         list.apply([.reset(rows: [])])
@@ -63,5 +63,33 @@ struct ScreenProtocolTests {
         window.apply([.reset(rows: rows(1...3), total: 3, newer: 0)])
         window.apply([.trimFront(count: 10)])
         #expect(window.rows.isEmpty)
+    }
+
+    @Test func transcriptRowsChangeInPlaceBySeq() {
+        var window = TranscriptWindow()
+        let live = TranscriptLive(state: .running, streaming: nil)
+        window.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: live)])
+        let change = window.apply([
+            .trimFront(count: 2), .update(rows: [message(4, lines: 3), message(99)]),
+            .append(rows: messages(6...6)),
+        ])
+        #expect(window.rows.map(\.seq) == [3, 4, 5, 6])
+        #expect(window.rows[1] == message(4, lines: 3))
+        // Rows outside the window are ignored, not fatal.
+        #expect(change.updated == [4])
+        #expect(change.removedFront == 2 && change.appended == 1)
+    }
+
+    @Test func streamingShowsOnlyAtTheEnd() {
+        var window = TranscriptWindow()
+        window.apply([.reset(
+            rows: messages(1...3), total: 3, newer: 0,
+            live: TranscriptLive(state: .running, streaming: "Hel"))])
+        #expect(window.streaming == "Hel")
+        let change = window.apply([.counts(total: 3, newer: 0), .live(live: TranscriptLive(state: .running, streaming: "Hello"))])
+        #expect(change.liveChanged && !change.touchesRows)
+        // Scrolled back to an older window: the text isn't after these rows.
+        window.apply([.counts(total: 40, newer: 37)])
+        #expect(window.streaming == nil)
     }
 }

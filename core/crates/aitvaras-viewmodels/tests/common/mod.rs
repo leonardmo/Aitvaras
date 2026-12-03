@@ -2,13 +2,15 @@
 //! does, and wait on deliveries instead of sleeping.
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub mod chat;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aitvaras_store::activity;
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivityPatch, ActivityRow, ApprovalCardView, ApprovalsListener,
+    ActivityListener, ActivityPatch, ActivityRow, AgentSource, ApprovalCardView, ApprovalsListener,
     ApprovalsPatch, Core, CoreConfig, ProjectRow, ProjectsListener, ProjectsPatch,
 };
 use tempfile::TempDir;
@@ -31,6 +33,7 @@ pub async fn open_with(frame: Duration) -> Harness {
     config.frame = frame;
     config.clock = Some(ManualClock::new());
     config.ids = Some(SequentialIds::new());
+    config.agents = AgentSource::Disabled;
     let core = Core::open(config, notifier.clone()).await.unwrap();
     Harness {
         core,
@@ -92,6 +95,24 @@ impl Deliveries {
                 .expect("timed out waiting for patches")
                 .unwrap();
         }
+    }
+}
+
+/// Waits until `done()` holds, re-checking after each delivery to either
+/// listener. Fails after 10 s.
+pub async fn until_either(a: &Deliveries, b: &Deliveries, mut done: impl FnMut() -> bool) {
+    let mut first = a.sender.subscribe();
+    let mut second = b.sender.subscribe();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        tokio::time::timeout_at(deadline, async {
+            tokio::select! {
+                changed = first.changed() => changed.unwrap(),
+                changed = second.changed() => changed.unwrap(),
+            }
+        })
+        .await
+        .expect("timed out waiting for patches");
     }
 }
 

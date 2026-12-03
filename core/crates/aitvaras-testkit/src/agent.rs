@@ -1,0 +1,147 @@
+//! A scripted agent: the test emits its events, and it records what it was
+//! sent and answered. For chat tests that need a turn in a state no
+//! recording has (a crash at a chosen moment, a request that stays open).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use aitvaras_agents::{
+    Agent, AgentError, AgentEvent, AgentKind, Answer, CapabilityTable, CatchUp, PermissionPolicy,
+    RequestId, RequestKind, SessionStart, TurnInput, TurnOutcome,
+};
+use async_trait::async_trait;
+use tokio::sync::mpsc;
+
+#[derive(Debug)]
+pub struct FakeAgent {
+    tx: mpsc::UnboundedSender<AgentEvent>,
+    rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
+    pub answers: Mutex<Vec<(String, Answer)>>,
+    pub sent: Mutex<Vec<String>>,
+    ended: AtomicBool,
+    pub interrupted: AtomicBool,
+}
+
+impl FakeAgent {
+    pub fn new() -> Arc<Self> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        Arc::new(FakeAgent {
+            tx,
+            rx: tokio::sync::Mutex::new(rx),
+            answers: Mutex::new(Vec::new()),
+            sent: Mutex::new(Vec::new()),
+            ended: AtomicBool::new(false),
+            interrupted: AtomicBool::new(false),
+        })
+    }
+
+    /// Queues an event, as if the CLI sent it.
+    pub fn emit(&self, event: AgentEvent) {
+        // The receiver lives as long as the agent.
+        let _ = self.tx.send(event);
+    }
+
+    pub fn end_turn(&self) {
+        self.emit(turn_ended(TurnOutcome::Completed));
+    }
+
+    /// An approval request for `tool`, with its call `call-<id>`.
+    pub fn request(&self, id: &str, tool: &str) {
+        self.emit(AgentEvent::Request {
+            id: RequestId(id.into()),
+            call: Some(format!("call-{id}")),
+            kind: RequestKind::Approval {
+                tool: tool.into(),
+                input: serde_json::json!({ "command": "make test" }),
+            },
+        });
+    }
+
+    pub fn answers(&self) -> Vec<(String, Answer)> {
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn sent(&self) -> Vec<String> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+pub fn turn_ended(outcome: TurnOutcome) -> AgentEvent {
+    AgentEvent::TurnEnded {
+        inputs: vec![],
+        outcome,
+        without_answer: false,
+        fork_point: None,
+    }
+}
+
+#[async_trait]
+impl Agent for FakeAgent {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Claude
+    }
+
+    fn capabilities(&self) -> &'static CapabilityTable {
+        &aitvaras_agents::claude::CAPABILITIES
+    }
+
+    async fn start(&self, _start: SessionStart) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(input.text);
+        let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
+        Ok(CatchUp::None)
+    }
+
+    async fn next_event(&self) -> Option<AgentEvent> {
+        if self.ended.load(Ordering::SeqCst) {
+            return None;
+        }
+        let event = self.rx.lock().await.recv().await?;
+        if matches!(event, AgentEvent::Exited { .. }) {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+        Some(event)
+    }
+
+    async fn answer(&self, request: &RequestId, answer: Answer) -> Result<(), AgentError> {
+        if self.ended.load(Ordering::SeqCst) {
+            return Err(AgentError::InvalidState("exited"));
+        }
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((request.0.clone(), answer));
+        let _ = self.tx.send(AgentEvent::RequestResolved {
+            id: request.clone(),
+        });
+        Ok(())
+    }
+
+    async fn interrupt(&self) -> Result<(), AgentError> {
+        self.interrupted.store(true, Ordering::SeqCst);
+        let _ = self.tx.send(turn_ended(TurnOutcome::Interrupted));
+        Ok(())
+    }
+
+    async fn compact(&self) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    async fn set_policy(&self, _policy: PermissionPolicy) -> Result<(), AgentError> {
+        Ok(())
+    }
+
+    async fn shutdown(&self) {}
+}

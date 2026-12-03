@@ -1,0 +1,157 @@
+//! Starting an agent for a chat.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use aitvaras_agents::launch::{self, LaunchSpec, Profile};
+use aitvaras_agents::{
+    Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
+    claude, codex,
+};
+use async_trait::async_trait;
+
+use crate::bridge::agent_title;
+
+#[derive(Debug, thiserror::Error)]
+pub enum LaunchError {
+    #[error("{} isn't installed on this device.", agent_title(*.0))]
+    NotInstalled(AgentKind),
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// Starts an agent's CLI in a folder and opens (or resumes) its session.
+#[async_trait]
+pub trait Launcher: Send + Sync + std::fmt::Debug {
+    async fn launch(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+    ) -> Result<Arc<dyn Agent>, LaunchError>;
+}
+
+/// The installed CLIs, with their default home (one account per agent for
+/// now) and the Auto permission policy. The child gets only the
+/// environment it needs (`launch::child_env`, D13).
+#[derive(Clone, Debug)]
+pub struct CliLauncher {
+    parent_env: Vec<(String, String)>,
+    home: Option<PathBuf>,
+}
+
+/// Folders added to the child's `PATH`: apps started from the Dock get a
+/// minimal one, and the CLIs and the tools they call usually live here.
+const EXTRA_PATH: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+
+impl CliLauncher {
+    /// Uses this process's environment as the parent environment.
+    pub fn from_environment() -> Self {
+        let parent_env: Vec<(String, String)> = std::env::vars().collect();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        CliLauncher { parent_env, home }
+    }
+
+    fn path_var(&self) -> Option<&str> {
+        self.parent_env
+            .iter()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The child's `PATH`: the parent's, then the CLI's own folder and the
+    /// usual tool folders, without duplicates.
+    fn child_path(&self, program: &Path) -> String {
+        let mut dirs: Vec<String> = self
+            .path_var()
+            .unwrap_or_default()
+            .split(':')
+            .filter(|dir| !dir.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut extra: Vec<String> = Vec::new();
+        if let Some(dir) = program.parent() {
+            extra.push(dir.to_string_lossy().into_owned());
+        }
+        if let Some(home) = &self.home {
+            extra.push(home.join(".local/bin").to_string_lossy().into_owned());
+        }
+        extra.extend(EXTRA_PATH.iter().map(|dir| (*dir).to_owned()));
+        for dir in extra {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs.join(":")
+    }
+}
+
+#[async_trait]
+impl Launcher for CliLauncher {
+    async fn launch(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
+            .ok_or(LaunchError::NotInstalled(kind))?;
+        let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
+        spec.policy = PermissionPolicy::Auto;
+        let args = match kind {
+            AgentKind::Claude => claude::arguments(&spec, &start),
+            AgentKind::Codex => codex::arguments(&spec),
+        };
+        let mut env = launch::child_env(kind, &self.parent_env, &spec.profile);
+        let path = self.child_path(&program);
+        env.retain(|(key, _)| key != "PATH");
+        env.push(("PATH".to_owned(), path));
+        let transport = ProcessTransport::spawn(&ProcessSpec {
+            program,
+            args,
+            cwd: cwd.to_path_buf(),
+            env,
+        })
+        .map_err(|error| LaunchError::Failed(error.to_string()))?;
+        let transport: Arc<dyn Transport> = Arc::new(transport);
+        let agent: Arc<dyn Agent> = match kind {
+            AgentKind::Claude => {
+                Arc::new(claude::ClaudeAdapter::new(transport, cwd, None).with_policy(spec.policy))
+            }
+            AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec)),
+        };
+        if let Err(error) = agent.start(start).await {
+            agent.shutdown().await;
+            return Err(LaunchError::Failed(format!(
+                "{} didn't start: {error}",
+                agent_title(kind)
+            )));
+        }
+        Ok(agent)
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_child_path_adds_the_cli_folder_and_tool_folders_once() {
+        let launcher = CliLauncher {
+            parent_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            home: Some(PathBuf::from("/home/user")),
+        };
+        let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
+        assert_eq!(
+            path,
+            "/usr/bin:/bin:/opt/tools/bin:/home/user/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        );
+    }
+}
