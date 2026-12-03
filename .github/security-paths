@@ -22,3 +22,4 @@
 ^\.github/security-paths$
 ^\.github/workflows/security-label\.yml$
 ^scripts/security-paths\.sh$
+^scripts/(check|test)-workflows\.sh$
