@@ -11,7 +11,10 @@
 #   APIs, AppleScript outgoing messages, SMTP clients and crates;
 # - migrations that already exist on the base are unchanged and keep their
 #   order (new migrations are appended), in the Swift app's Database.swift
-#   and in the Rust store's migration files.
+#   and in the Rust store's migration files;
+# - GitHub Actions workflows: no privileged trigger outside the vetted list,
+#   no PR code in a privileged workflow, no script injection
+#   (scripts/check-workflows.sh).
 #
 # The other hard rules (autonomy policy, memory discipline, GRDB UUIDs) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -117,6 +120,8 @@ if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-ba
         fi
     done < <(git ls-tree -r --name-only "$FORK" -- "$RUST_MIGRATIONS" 2> /dev/null)
 fi
+
+scripts/check-workflows.sh || FAILED=1
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ hard-rule checks passed"
 exit "$FAILED"

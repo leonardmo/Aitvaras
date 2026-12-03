@@ -87,6 +87,15 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
 - **No setup-specific connectors (D17).** Nothing that ships may be tied to
   one person's institutions, services, places or hosts.
 - **Apple Silicon only** for Mac builds.
+- **No risky workflows.** GitHub Actions use `pull_request` for anything
+  that touches a PR's code. `pull_request_target` and `workflow_run` run
+  with the repository's write token for anyone's PR, so they are only for
+  the vetted workflows listed in `scripts/check-workflows.sh` (and allowed
+  by the repository's Actions policy, which only the maintainer changes).
+  Those check out the default branch only, never PR code or artifacts.
+  No workflow expands outsider text (titles, bodies, branch names) with
+  `${{ }}` into a command; it goes through `env:`. `make rules` enforces
+  this.
 
 Rules for the frozen Swift code only, until it's removed:
 - Swift 6 strict concurrency.

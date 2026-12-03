@@ -30,6 +30,8 @@ jobs:
         run: scripts/check-privacy.sh
       - name: Privacy checker regression tests
         run: scripts/test-privacy.sh
+      - name: Workflow checker regression tests
+        run: scripts/test-workflows.sh
       - name: Hard rules
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before || 'origin/main' }}
