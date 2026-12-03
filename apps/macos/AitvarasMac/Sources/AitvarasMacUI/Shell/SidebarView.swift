@@ -1,25 +1,37 @@
 import AitvarasCore
 import AitvarasTokens
+import AppKit
 import SwiftUI
 
-/// Projects as folders (shell-and-sidebar.md). Chats come with the agents;
-/// for now a folder is only its name.
+/// Projects and their chats in one list (chat.md, "Sidebar"): each project
+/// shows its five most recent chats plus every running or waiting one, and
+/// the selected chat always stays visible.
 struct SidebarView: View {
     let session: AppSession
     @State private var naming = false
     @State private var newName = ""
+    /// Projects showing all their chats.
+    @State private var expanded: Set<String> = []
+
+    static let recentChats = 5
+
+    private var selection: Binding<SidebarSelection?> {
+        Binding(
+            get: { session.selection },
+            set: { if let new = $0 { session.select(new) } })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            List {
-                Section("Projects") {
-                    if session.projects.rows.isEmpty {
-                        Text("No projects yet")
-                            .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-                    }
-                    ForEach(session.projects.rows, id: \.id) { project in
-                        Label(project.name, systemImage: "folder")
-                            .frame(height: AitvarasTokens.Layout.rowHeight)
+            List(selection: selection) {
+                Label("Activity", systemImage: "list.bullet.rectangle")
+                    .badge(session.approvals.rows.count)
+                    .tag(SidebarSelection.activity)
+                ForEach(session.projects.rows, id: \.id) { project in
+                    Section {
+                        projectChats(project)
+                    } header: {
+                        ProjectHeader(project: project, session: session)
                     }
                 }
             }
@@ -45,5 +57,115 @@ struct SidebarView: View {
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    @ViewBuilder
+    private func projectChats(_ project: ProjectRow) -> some View {
+        let all = session.chats(in: project.id)
+        let shown = Self.visible(
+            all, showAll: expanded.contains(project.id), selected: selectedChat)
+        ForEach(shown, id: \.id) { chat in
+            ChatRow(chat: chat).tag(SidebarSelection.chat(chat.id))
+        }
+        if all.count > Self.recentChats {
+            let showingAll = expanded.contains(project.id)
+            Button(showingAll ? "Show less" : "Show more (\(all.count - shown.count))") {
+                if showingAll { expanded.remove(project.id) } else { expanded.insert(project.id) }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: AitvarasTokens.Text.footnote))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        }
+    }
+
+    private var selectedChat: String? {
+        if case .chat(let id) = session.selection { id } else { nil }
+    }
+
+    /// The five most recent, plus running or waiting ones and the selected
+    /// chat, in the list's order.
+    static func visible(_ chats: [ChatSummary], showAll: Bool, selected: String?) -> [ChatSummary] {
+        if showAll { return chats }
+        return chats.enumerated().filter { index, chat in
+            index < recentChats || chat.state == .running || chat.state == .needsYou
+                || chat.id == selected
+        }.map(\.element)
+    }
+}
+
+private struct ProjectHeader: View {
+    let project: ProjectRow
+    let session: AppSession
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.xs) {
+            Text(project.name)
+            if project.folder != nil {
+                Image(systemName: "folder")
+                    .help(project.folder ?? "")
+            }
+            Spacer()
+            Menu {
+                Button("Choose Folder…") { chooseFolder() }
+                if let folder = project.folder {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
+                    }
+                    Button("Remove Folder") { session.setFolder(nil, for: project.id) }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(project.folder.map { "Agents work in \($0)" }
+                ?? (project.isGeneral ? "Agents work in Aitvaras's own folder" : "No folder chosen yet"))
+            Button {
+                session.select(.newChat(project: project.id))
+            } label: {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.plain)
+            .help("New chat in \(project.name)")
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Agents in \(project.name) work in this folder."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        session.setFolder(url, for: project.id)
+    }
+}
+
+private struct ChatRow: View {
+    let chat: ChatSummary
+
+    /// Bold when something happened; grey when there's nothing new.
+    private var emphasis: (weight: Font.Weight, color: Color) {
+        switch chat.state {
+        case .needsYou, .finished, .failed: (.semibold, AitvarasTokens.Color.Text.primary)
+        case .running: (.regular, AitvarasTokens.Color.Text.primary)
+        case .stopped, .seen: (.regular, AitvarasTokens.Color.Text.secondary)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Text(chat.title)
+                .font(.system(size: AitvarasTokens.Text.body, weight: emphasis.weight))
+                .foregroundStyle(emphasis.color)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            ChatStateIcon(state: chat.state)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+        }
+        .frame(height: AitvarasTokens.Layout.rowHeight)
+        .help("\(chat.title) · \(chat.agentTitle)")
     }
 }

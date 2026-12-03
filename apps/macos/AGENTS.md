@@ -35,7 +35,11 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
 - The window opens only with content (`AppSession.firstContent`), never with
   a spinner, or after 3 seconds at the latest, so a slow or failing screen
   never hides the app; that screen fills in when it arrives.
-- Long lists are `NSTableView`s with fixed row heights, so resizing measures
-  nothing. They follow the scroll rule (`docs/features/chat.md`,
-  "Following"); `ScrollRuleTests` checks it pixel-exact. Keep it green.
+- Long lists are windowed `NSTableView`s that follow the scroll rule
+  (`docs/features/chat.md`, "Following"). The activity list has fixed row
+  heights, so resizing measures nothing. Transcript rows differ in height:
+  each is measured once per width from the same `RowLayout` the row view
+  draws, and a resize re-measures only the window's rows.
+  `ScrollRuleTests` and `TranscriptScrollTests` check the rule pixel-exact
+  and count measurements. Keep them green.
 - Approval cards are never auto-accepted and never time out (D14).

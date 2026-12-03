@@ -35,3 +35,11 @@ extension PatchFeed: ApprovalsListener where Patch == ApprovalsPatch {
 extension PatchFeed: ActivityListener where Patch == ActivityPatch {
     public func onPatches(patches: [ActivityPatch]) { forward(patches) }
 }
+
+extension PatchFeed: ChatsListener where Patch == ChatsPatch {
+    public func onPatches(patches: [ChatsPatch]) { forward(patches) }
+}
+
+extension PatchFeed: TranscriptListener where Patch == TranscriptPatch {
+    public func onPatches(patches: [TranscriptPatch]) { forward(patches) }
+}

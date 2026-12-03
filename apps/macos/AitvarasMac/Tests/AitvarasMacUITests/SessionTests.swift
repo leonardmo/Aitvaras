@@ -46,6 +46,40 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// With agents off (as in isolated profiles), a chat still starts: the
+    /// message is kept and the transcript says why nothing ran.
+    func testAChatWithAgentsOffSaysSo() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        XCTAssertEqual(session.selection, .newChat(project: nil))
+        let started = await session.startChat(in: nil, agent: .codex, text: "Please tidy the notes")
+        XCTAssertTrue(started)
+        guard case .chat(let id) = session.selection, let chat = session.openChat else {
+            return XCTFail("the new chat should be selected")
+        }
+        XCTAssertEqual(chat.id, id)
+        try await until("the notice") { chat.transcript.window.rows.count == 2 }
+        let rows = chat.transcript.window.rows
+        XCTAssertEqual(rows[0].item, .user(text: "Please tidy the notes", accepted: false))
+        guard case .marker(let text, .warning) = rows[1].item else {
+            return XCTFail("\(rows[1].item)")
+        }
+        XCTAssertTrue(text.contains("turned off"), text)
+        try await until("the chat's state") {
+            session.chats.rows.first?.state == .failed
+        }
+        XCTAssertEqual(session.chats.rows.first?.title, "Tidy the notes")
+        XCTAssertEqual(session.chats(in: session.generalProjectId!).count, 1)
+
+        // Sending again works (the turn ended) and fails the same way.
+        let sent = await session.send("Try again")
+        XCTAssertTrue(sent)
+        try await until("the second notice") { chat.transcript.window.rows.count == 4 }
+
+        // Back to a new chat: the transcript subscription closes.
+        session.select(.newChat(project: nil))
+        XCTAssertNil(session.openChat)
+    }
+
     func testTheWindowOpensWithContent() {
         XCTAssertTrue(session.projects.hasLoaded)
         XCTAssertTrue(session.approvals.hasLoaded)

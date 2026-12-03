@@ -11,16 +11,21 @@ public final class AppSession {
     public let core: AitvarasCore
     public let projects = KeyedList<ProjectsPatch>()
     public let approvals = KeyedList<ApprovalsPatch>()
+    public let chats = KeyedList<ChatsPatch>()
     public let activity: ActivityListController
+    /// What the main area shows.
+    public private(set) var selection: SidebarSelection = .newChat(project: nil)
+    /// The selected chat's transcript, while a chat is selected.
+    public private(set) var openChat: OpenChat?
     /// The last action that failed, in words for the user.
     public var lastError: String?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
-    @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .activity])
+    @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity])
     @ObservationIgnored private let notifier: MacNotifier
 
-    private enum Screen { case projects, approvals, activity }
+    private enum Screen { case projects, approvals, chats, activity }
 
     /// Whether this process may start agent CLIs: not when
     /// `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1` (isolated profiles).
@@ -63,6 +68,12 @@ public final class AppSession {
             NSApp?.dockTile.badgeLabel = now.isEmpty ? nil : "\(now.count)"
             markLoaded(.approvals)
         }))
+        subscriptions.append(core.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
+            guard let self else { return }
+            chats.apply($0)
+            markLoaded(.chats)
+            markOpenChatSeen()
+        }))
         let subscription = core.subscribeActivity(
             window: .tail(rows: ActivityListController.tailRows),
             listener: PatchFeed<ActivityPatch> { [weak self] in
@@ -88,10 +99,108 @@ public final class AppSession {
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        await openChat?.close()
+        openChat = nil
+        // Ends the agent CLIs; running turns show as stopped next time.
+        await core.shutdown()
         for subscription in subscriptions { await subscription.close() }
         await activitySubscription?.close()
         subscriptions = []
         activitySubscription = nil
+    }
+
+    // MARK: Chats
+
+    /// The chats of one project, newest activity first.
+    public func chats(in project: String) -> [ChatSummary] {
+        chats.rows.filter { $0.projectId == project }
+    }
+
+    /// The General project's ID, once the projects have loaded.
+    public var generalProjectId: String? {
+        projects.rows.first(where: \.isGeneral)?.id
+    }
+
+    /// Shows a chat, a new-chat composer, or the activity log.
+    public func select(_ selection: SidebarSelection) {
+        guard selection != self.selection else { return }
+        self.selection = selection
+        let previous = openChat
+        openChat = nil
+        if let previous { Task { await previous.close() } }
+        guard case .chat(let id) = selection else { return }
+        do {
+            openChat = try OpenChat(id: id, core: core, actions: transcriptActions)
+        } catch {
+            lastError = Self.describe(error)
+        }
+        markOpenChatSeen()
+    }
+
+    /// The open chat counts as seen while it's on screen.
+    private func markOpenChatSeen() {
+        guard let id = openChat?.id,
+              chats.rows.first(where: { $0.id == id })?.unseen == true
+        else { return }
+        perform { try await $0.markChatSeen(chatId: id) }
+    }
+
+    /// Starts a chat with its first message and shows it.
+    public func startChat(in project: String?, agent: ChatAgent, text: String) async -> Bool {
+        guard let project = project ?? generalProjectId else { return false }
+        do {
+            let id = try await core.startChat(projectId: project, agent: agent, text: text)
+            select(.chat(id))
+            return true
+        } catch {
+            lastError = Self.describe(error)
+            return false
+        }
+    }
+
+    /// Sends a message to the open chat. False when it was refused (the
+    /// composer keeps the text).
+    public func send(_ text: String) async -> Bool {
+        guard let id = openChat?.id else { return false }
+        do {
+            try await core.sendMessage(chatId: id, text: text)
+            return true
+        } catch {
+            lastError = Self.describe(error)
+            return false
+        }
+    }
+
+    public func stopOpenChat() {
+        guard let id = openChat?.id else { return }
+        perform { try await $0.stopChat(chatId: id) }
+    }
+
+    /// Sets the folder a project's agents work in on this Mac.
+    public func setFolder(_ folder: URL?, for project: String) {
+        perform { try await $0.setProjectFolder(projectId: project, folder: folder?.path) }
+    }
+
+    private var transcriptActions: TranscriptActions {
+        TranscriptActions(
+            approve: { [weak self] card, forProject in
+                self?.perform { try await $0.approve(cardId: card, forProject: forProject) }
+            },
+            deny: { [weak self] card in
+                self?.perform { try await $0.deny(cardId: card, reason: nil) }
+            },
+            answerPlan: { [weak self] request, approve in
+                guard let self, let id = openChat?.id else { return }
+                perform {
+                    try await $0.answerPlan(chatId: id, request: request, approve: approve, feedback: nil)
+                }
+            },
+            answerQuestions: { [weak self] request, answers in
+                guard let self, let id = openChat?.id else { return }
+                perform {
+                    try await $0.answerQuestions(chatId: id, request: request, answers: answers)
+                }
+            })
     }
 
     // MARK: Actions
@@ -149,4 +258,13 @@ public final class AppSession {
             error.localizedDescription
         }
     }
+}
+
+/// What the main area shows.
+public enum SidebarSelection: Hashable, Sendable {
+    case chat(String)
+    /// An empty transcript and a ready composer in a project (General when
+    /// `nil`); the first Send creates the chat.
+    case newChat(project: String?)
+    case activity
 }

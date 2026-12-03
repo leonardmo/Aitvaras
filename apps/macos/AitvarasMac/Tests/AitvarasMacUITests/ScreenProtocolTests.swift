@@ -64,4 +64,32 @@ struct ScreenProtocolTests {
         window.apply([.trimFront(count: 10)])
         #expect(window.rows.isEmpty)
     }
+
+    @Test func transcriptRowsChangeInPlaceBySeq() {
+        var window = TranscriptWindow()
+        let live = TranscriptLive(state: .running, streaming: nil)
+        window.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: live)])
+        let change = window.apply([
+            .trimFront(count: 2), .update(rows: [message(4, lines: 3), message(99)]),
+            .append(rows: messages(6...6)),
+        ])
+        #expect(window.rows.map(\.seq) == [3, 4, 5, 6])
+        #expect(window.rows[1] == message(4, lines: 3))
+        // Rows outside the window are ignored, not fatal.
+        #expect(change.updated == [4])
+        #expect(change.removedFront == 2 && change.appended == 1)
+    }
+
+    @Test func streamingShowsOnlyAtTheEnd() {
+        var window = TranscriptWindow()
+        window.apply([.reset(
+            rows: messages(1...3), total: 3, newer: 0,
+            live: TranscriptLive(state: .running, streaming: "Hel"))])
+        #expect(window.streaming == "Hel")
+        let change = window.apply([.counts(total: 3, newer: 0), .live(live: TranscriptLive(state: .running, streaming: "Hello"))])
+        #expect(change.liveChanged && !change.touchesRows)
+        // Scrolled back to an older window: the text isn't after these rows.
+        window.apply([.counts(total: 40, newer: 37)])
+        #expect(window.streaming == nil)
+    }
 }
