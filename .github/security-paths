@@ -22,3 +22,4 @@
 ^\.github/security-paths$
 ^\.github/workflows/security-label\.yml$
 ^scripts/security-paths\.sh$
+# Live test of the security-label workflow; this PR is closed unmerged.
