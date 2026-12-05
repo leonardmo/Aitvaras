@@ -1,0 +1,29 @@
+[package]
+name = "aitvaras-mesh"
+description = "Device pairing and the encrypted device mesh over QUIC (D9)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+aws-lc-rs = "1"
+base64.workspace = true
+if-addrs = "0.15"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+zeroize = "1"
+
+[dev-dependencies]
+# TLS 1.2 only in tests, to attack the server with a downgrade.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
