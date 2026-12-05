@@ -1,0 +1,513 @@
+//! The gateway end to end: a real store and policy engine, the fake stdio
+//! server (`aitvaras-mcp-fake`) as the user's server, and an MCP client in
+//! the agent's place, connected in-process or through the socket and the
+//! real `aitvaras-mcp` helper.
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_model::{
+    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, McpServerDefinition, McpTransport,
+    Mode, Outcome, ProjectId, Risk, Setting, SettingValue, StoredMark, Trigger,
+};
+use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_store::{Store, StoreConfig, activity, approvals};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_tools::socket::HANDSHAKE;
+use aitvaras_tools::{CallState, Gateway, LaunchContext, LaunchRegistration, MemorySecrets};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation};
+use rmcp::service::{NotificationContext, RunningService};
+use rmcp::transport::TokioChildProcess;
+use rmcp::{ClientHandler, RoleClient, ServiceExt};
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, watch};
+use uuid::Uuid;
+
+const FAKE: &str = env!("CARGO_BIN_EXE_aitvaras-mcp-fake");
+const HELPER: &str = env!("CARGO_BIN_EXE_aitvaras-mcp");
+
+struct Setup {
+    gateway: Gateway,
+    engine: Arc<Engine>,
+    store: Store,
+    secrets: Arc<MemorySecrets>,
+    project: ProjectId,
+    server: Uuid,
+    workdir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+}
+
+fn fake_server(env: Vec<Setting>) -> McpServerDefinition {
+    McpServerDefinition {
+        name: "fake".into(),
+        transport: McpTransport::Stdio {
+            command: FAKE.into(),
+            args: vec![],
+            env,
+        },
+        runs_locally_only: false,
+    }
+}
+
+async fn setup_with(env: Vec<Setting>) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(StoreConfig {
+        path: dir.path().join("aitvaras.db"),
+        clock: ManualClock::new(),
+        ids: SequentialIds::new(),
+        readers: 2,
+    })
+    .unwrap();
+    let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+    engine.recover().await.unwrap();
+    let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
+    let definition = fake_server(env);
+    let server = store
+        .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
+        .await
+        .unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    let gateway = Gateway::new(store.clone(), engine.clone(), secrets.clone());
+    Setup {
+        gateway,
+        engine,
+        store,
+        secrets,
+        project,
+        server,
+        workdir: tempfile::tempdir().unwrap(),
+        _dir: dir,
+    }
+}
+
+async fn setup() -> Setup {
+    setup_with(vec![]).await
+}
+
+/// The agent's side, counting `tools/list_changed`.
+#[derive(Clone)]
+struct Agent {
+    changed: mpsc::UnboundedSender<()>,
+}
+
+impl ClientHandler for Agent {
+    fn get_info(&self) -> ClientConfig {
+        ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "0"))
+    }
+
+    async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        let _ = self.changed.send(());
+    }
+}
+
+struct Connected {
+    client: RunningService<RoleClient, Agent>,
+    changed: mpsc::UnboundedReceiver<()>,
+    mode: watch::Sender<CallState>,
+    registration: Option<LaunchRegistration>,
+}
+
+impl Setup {
+    fn launch(&self, project: Option<ProjectId>, mode: Mode) -> (LaunchRegistration, watch::Sender<CallState>) {
+        let (sender, state) = watch::channel(CallState {
+            mode,
+            turn: Some("turn-1".into()),
+        });
+        let registration = self
+            .gateway
+            .register_launch(LaunchContext {
+                chat: None,
+                project,
+                cwd: self.workdir.path().to_owned(),
+                agent: "claude".into(),
+                profile: "default".into(),
+                state,
+            })
+            .unwrap();
+        (registration, sender)
+    }
+
+    /// An agent connected in-process, as the helper would connect it.
+    async fn connect(&self, mode: Mode) -> Connected {
+        self.connect_to(Some(self.project), mode).await
+    }
+
+    async fn connect_to(&self, project: Option<ProjectId>, mode: Mode) -> Connected {
+        let (registration, mode) = self.launch(project, mode);
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(self.gateway.serve_stream(theirs));
+        let (tx, changed) = mpsc::unbounded_channel();
+        let client = Agent { changed: tx }.serve(ours).await.unwrap();
+        Connected {
+            client,
+            changed,
+            mode,
+            registration: Some(registration),
+        }
+    }
+
+    fn entries(&self) -> Vec<ActivityEntry> {
+        self.store.read(|c| activity::range(c, 1, u64::MAX >> 2)).unwrap()
+    }
+
+    /// Waits on store commits until `f` has a value (no fixed sleeps).
+    async fn wait_until<T>(&self, f: impl Fn(&Self) -> Option<T>) -> T {
+        // Subscribe before the first check, so no commit is missed.
+        let mut changes = self.store.subscribe();
+        loop {
+            if let Some(value) = f(self) {
+                return value;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(10), changes.recv())
+                .await
+                .expect("nothing changed");
+        }
+    }
+
+    async fn pending_card(&self) -> ApprovalCard {
+        self.wait_until(|s| s.store.read(approvals::pending).unwrap().pop()).await
+    }
+
+    async fn entry_count(&self, n: usize) -> Vec<ActivityEntry> {
+        self.wait_until(|s| Some(s.entries()).filter(|e| e.len() >= n)).await
+    }
+}
+
+fn args(value: Value) -> Map<String, Value> {
+    value.as_object().cloned().unwrap()
+}
+
+async fn call(client: &RunningService<RoleClient, Agent>, name: &str, arguments: Value) -> CallToolResult {
+    client
+        .peer()
+        .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(args(arguments)))
+        .await
+        .unwrap()
+}
+
+fn text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn names(client: &RunningService<RoleClient, Agent>) -> Vec<String> {
+    let mut names: Vec<String> = client
+        .peer()
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_the_projects_servers_namespaced_and_the_gateway_tools() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    assert_eq!(
+        names(&agent.client).await,
+        [
+            "call_tool", "fake__cwd", "fake__echo", "fake__env", "fake__fail", "fake__grow",
+            "fake__note", "fake__wipe", "find_tools",
+        ],
+        "a tool name the CLIs can't take (`bad name`) is left out"
+    );
+
+    // A launch without a project sees none of the user's servers.
+    let other = s.connect_to(None, Mode::Ask).await;
+    assert_eq!(names(&other.client).await, ["call_tool", "find_tools"]);
+
+    // Switched off in the project: gone, and calls are refused.
+    let (server, project) = (s.server, s.project);
+    s.store
+        .write(move |ctx| ctx.set_mcp_server_enabled(server, project, false))
+        .await
+        .unwrap();
+    assert_eq!(names(&agent.client).await, ["call_tool", "find_tools"]);
+    let refused = call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(refused.is_error, Some(true));
+    assert!(text(&refused).contains("No tool named"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_runs_reads_and_asks_for_changes() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+
+    let echoed = call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(text(&echoed), "hi");
+    assert!(s.entries().is_empty(), "reads aren't logged as effects");
+
+    let pending = {
+        let peer = agent.client.peer().clone();
+        tokio::spawn(async move {
+            peer.call_tool(
+                CallToolRequestParams::new("fake__note").with_arguments(args(json!({"text": "milk"}))),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "fake__note");
+    assert_eq!(card.risk, Risk::ReversibleWrite);
+    s.engine.approve(card.id, ApprovalScope::Once).await.unwrap();
+    assert_eq!(text(&pending.await.unwrap()), "noted milk");
+
+    let entries = s.entry_count(1).await;
+    let entry = &entries[0];
+    assert_eq!(entry.tool, "fake__note");
+    assert!(entry.summary.contains("milk"), "{}", entry.summary);
+    assert_eq!(entry.detail, None, "no full results in the log");
+    assert_eq!(entry.provenance.agent.as_deref(), Some("claude"));
+    assert_eq!(entry.provenance.trigger, Trigger::Agent);
+    assert_eq!(entry.provenance.input.as_deref(), Some("turn-1"));
+    assert!(matches!(entry.outcome, Outcome::Succeeded { decided_by: DecidedBy::User { .. } }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_asks_only_for_critical_and_a_denial_reaches_the_agent() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Auto).await;
+    assert_eq!(text(&call(&agent.client, "fake__note", json!({"text": "a"})).await), "noted a");
+
+    let peer = agent.client.peer().clone();
+    let pending = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__wipe")).await.unwrap()
+    });
+    let card = s.pending_card().await;
+    assert_eq!(card.risk, Risk::Confirmable);
+    s.engine.deny(card.id, Some("not now".into())).await.unwrap();
+    let denied = pending.await.unwrap();
+    assert_eq!(denied.is_error, Some(true));
+    assert_eq!(text(&denied), "Blocked by Aitvaras: not now");
+
+    let entries = s.entry_count(2).await;
+    assert!(matches!(entries[0].outcome, Outcome::Succeeded { decided_by: DecidedBy::Policy }));
+    assert!(matches!(entries[1].outcome, Outcome::Denied { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_runs_everything_and_logs_it() {
+    let s = setup().await;
+    let agent = s.connect(Mode::FullAccess).await;
+    assert_eq!(text(&call(&agent.client, "fake__wipe", json!({})).await), "wiped");
+    let entries = s.entry_count(1).await;
+    assert!(matches!(entries[0].outcome, Outcome::Succeeded { decided_by: DecidedBy::FullAccess }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chats_mode_applies_to_the_next_call() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    agent.mode.send_modify(|state| state.mode = Mode::FullAccess);
+    assert_eq!(text(&call(&agent.client, "fake__note", json!({"text": "b"})).await), "noted b");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_mark_beats_the_servers_hint() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Auto).await;
+    // Find the definition hash the gateway uses for `fake__echo` from the
+    // card of a call in Ask mode, then mark the tool critical.
+    agent.mode.send_modify(|state| state.mode = Mode::Ask);
+    let peer = agent.client.peer().clone();
+    let first = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__note")).await.unwrap()
+    });
+    let card = s.pending_card().await;
+    s.engine.deny(card.id, None).await.unwrap();
+    first.await.unwrap();
+    let (server, hash) = (s.server, card.definition_hash.clone());
+    s.store
+        .write(move |ctx| {
+            ctx.set_tool_mark(server, "note", &StoredMark { risk: Risk::Confirmable, definition_hash: hash })
+        })
+        .await
+        .unwrap();
+
+    agent.mode.send_modify(|state| state.mode = Mode::Auto);
+    let peer = agent.client.peer().clone();
+    let second = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__note")).await.unwrap()
+    });
+    let card = s.pending_card().await;
+    assert_eq!(card.risk, Risk::Confirmable, "Auto asks for a tool marked critical");
+    s.engine.approve(card.id, ApprovalScope::Project).await.unwrap();
+    second.await.unwrap();
+
+    // The grant covers this definition in this project: no card now.
+    assert!(text(&call(&agent.client, "fake__note", json!({"text": "c"})).await).contains("noted c"));
+    let entries = s.entry_count(3).await;
+    assert!(matches!(entries[2].outcome, Outcome::Succeeded { decided_by: DecidedBy::Grant }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
+    let s = setup_with(vec![
+        Setting { name: "API_KEY".into(), value: SettingValue::Secret },
+        Setting { name: "REGION".into(), value: SettingValue::Plain("eu".into()) },
+    ])
+    .await;
+    // Before the secret is entered the server can't start.
+    let agent = s.connect(Mode::FullAccess).await;
+    let missing = call(&agent.client, "fake__env", json!({"name": "API_KEY"})).await;
+    assert_eq!(missing.is_error, Some(true));
+    assert!(text(&missing).contains("API_KEY"), "{}", text(&missing));
+    assert!(!text(&missing).contains("s3cret"));
+
+    s.secrets.set(s.server, "API_KEY", "s3cret");
+    let env = |name: &'static str| call(&agent.client, "fake__env", json!({"name": name}));
+    assert_eq!(text(&env("API_KEY").await), "s3cret");
+    assert_eq!(text(&env("REGION").await), "eu");
+    // Aitvaras's own environment doesn't leak into servers.
+    assert_eq!(text(&env("CARGO_PKG_NAME").await), "<unset>");
+    assert_eq!(text(&env("AITVARAS_MCP_TOKEN").await), "<unset>");
+
+    let cwd = PathBuf::from(text(&call(&agent.client, "fake__cwd", json!({})).await));
+    assert_eq!(cwd.canonicalize().unwrap(), s.workdir.path().canonicalize().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_error_result_reaches_the_agent_and_the_log() {
+    let s = setup().await;
+    let agent = s.connect(Mode::FullAccess).await;
+    let failed = call(&agent.client, "fake__fail", json!({})).await;
+    assert_eq!(failed.is_error, Some(true));
+    assert_eq!(text(&failed), "boom");
+    let entries = s.entry_count(1).await;
+    assert!(matches!(&entries[0].outcome, Outcome::Failed { error, .. } if error == "boom"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_tools_reach_running_sessions() {
+    let s = setup().await;
+    let mut agent = s.connect(Mode::FullAccess).await;
+    assert!(!names(&agent.client).await.contains(&"fake__extra".to_owned()));
+    call(&agent.client, "fake__grow", json!({})).await;
+    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv()).await.unwrap();
+    assert!(names(&agent.client).await.contains(&"fake__extra".to_owned()));
+
+    // For agents that don't refetch: find and call by name.
+    let found = call(&agent.client, "find_tools", json!({"query": "extra"})).await;
+    assert!(text(&found).starts_with("fake__extra: "), "{}", text(&found));
+    let ran = call(&agent.client, "call_tool", json!({"name": "fake__extra", "arguments": {}})).await;
+    assert_eq!(text(&ran), "extra ran");
+    // `call_tool` doesn't call the gateway's own tools.
+    let looped = call(&agent.client, "call_tool", json!({"name": "call_tool"})).await;
+    assert_eq!(looped.is_error, Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_change_tells_running_sessions() {
+    let s = setup().await;
+    let mut agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    let (server, project) = (s.server, s.project);
+    s.store
+        .write(move |ctx| ctx.set_mcp_server_enabled(server, project, false))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv()).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_token_gets_nothing_back() {
+    let s = setup().await;
+    let (registration, _mode) = s.launch(Some(s.project), Mode::FullAccess);
+    let real = registration.token().expose().to_owned();
+    let mut forged = real.clone();
+    forged.replace_range(0..1, if real.starts_with('A') { "B" } else { "A" });
+    for line in [
+        format!("{HANDSHAKE} {forged}\n"),
+        format!("{HANDSHAKE}\n"),
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n".to_owned(),
+    ] {
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(line.as_bytes()).await.unwrap();
+        ours.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n").await.unwrap();
+        s.gateway.serve_stream(theirs).await;
+        let mut back = Vec::new();
+        ours.read_to_end(&mut back).await.unwrap();
+        assert!(back.is_empty(), "{line}: {}", String::from_utf8_lossy(&back));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_launch_stops_its_waiting_call_and_its_token() {
+    let s = setup().await;
+    let mut agent = s.connect(Mode::Ask).await;
+    let token = agent.registration.as_ref().unwrap().token().expose().to_owned();
+    let peer = agent.client.peer().clone();
+    let pending = tokio::spawn(async move { peer.call_tool(CallToolRequestParams::new("fake__note")).await });
+    s.pending_card().await;
+
+    drop(agent.registration.take());
+    // The waiting call is stopped and logged as such; the card is gone.
+    let entries = s.entry_count(1).await;
+    assert!(matches!(entries[0].outcome, Outcome::Cancelled));
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    let _ = pending.await;
+
+    // The token doesn't work any more.
+    let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+    ours.write_all(format!("{HANDSHAKE} {token}\n").as_bytes()).await.unwrap();
+    s.gateway.serve_stream(theirs).await;
+    let mut back = Vec::new();
+    ours.read_to_end(&mut back).await.unwrap();
+    assert!(back.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_connects_a_cli_through_the_socket() {
+    let s = setup().await;
+    let sockets = tempfile::tempdir().unwrap();
+    let server = s.gateway.serve(&sockets.path().join("gw")).unwrap();
+    let (registration, _mode) = s.launch(Some(s.project), Mode::FullAccess);
+
+    let mut command = tokio::process::Command::new(HELPER);
+    command
+        .arg("--socket")
+        .arg(server.path())
+        .env("AITVARAS_MCP_TOKEN", registration.token().expose());
+    let (tx, _changed) = mpsc::unbounded_channel();
+    let client = Agent { changed: tx }
+        .serve(TokioChildProcess::new(command).unwrap())
+        .await
+        .unwrap();
+    let tools = client.peer().list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "fake__echo"));
+    let result = client
+        .peer()
+        .call_tool(CallToolRequestParams::new("fake__echo").with_arguments(args(json!({"text": "via socket"}))))
+        .await
+        .unwrap();
+    assert_eq!(text(&result), "via socket");
+
+    // Without a token, or with a forged one, the CLI gets no server.
+    for token in [None, Some("forged-token")] {
+        let mut command = tokio::process::Command::new(HELPER);
+        command.arg("--socket").arg(server.path()).env_remove("AITVARAS_MCP_TOKEN");
+        if let Some(token) = token {
+            command.env("AITVARAS_MCP_TOKEN", token);
+        }
+        let (tx, _changed) = mpsc::unbounded_channel();
+        let connected = Agent { changed: tx }.serve(TokioChildProcess::new(command).unwrap()).await;
+        assert!(connected.is_err(), "{token:?}");
+    }
+}

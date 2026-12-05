@@ -1,0 +1,43 @@
+//! The MCP gateway (#123, `docs/features/agents.md`, "MCP gateway").
+//!
+//! One [`Gateway`] per peer serves every agent CLI it launches. Each CLI
+//! gets one MCP entry, `aitvaras`, which starts the `aitvaras-mcp` helper;
+//! the helper connects to the gateway's socket and presents its launch's
+//! token. Everything behind it runs through the policy:
+//!
+//! - [`launch`]: per-launch tokens. A token binds the launch to its chat,
+//!   project, agent and profile, and dies with its [`LaunchRegistration`].
+//! - [`socket`]: the Unix socket only the user can open, and the handshake
+//!   the helper sends first. A connection without a valid token gets
+//!   nothing back.
+//! - [`upstream`]: the user's stdio servers, started by the gateway in the
+//!   project's folder with their secrets in the environment only.
+//! - The session per connection lists the servers that are on in the
+//!   launch's project, namespaced `<server>__<tool>`, and runs every call
+//!   through [`aitvaras_policy::Engine`] with the tool's mark as its risk
+//!   level (D14). What a server returns is data for the agent (D19).
+//! - `tools/list_changed` goes to every session when a server's tools or
+//!   the settings change. For agents that don't refetch (Codex), two
+//!   gateway tools, `find_tools` and `call_tool`, reach any current tool.
+
+mod gateway;
+pub mod launch;
+pub mod secrets;
+mod session;
+pub mod socket;
+mod tool;
+pub mod upstream;
+
+pub use gateway::{Gateway, GatewayError, GatewayServer};
+pub use launch::{CallState, GatewayToken, LaunchContext, LaunchRegistration};
+pub use secrets::{McpSecrets, MemorySecrets};
+
+/// The tool that searches the current tools by name and description.
+pub const FIND_TOOLS: &str = "find_tools";
+/// The tool that calls any current tool by name, for agents that don't
+/// refetch the tool list.
+pub const CALL_TOOL: &str = "call_tool";
+
+/// The longest tool name the gateway exposes. The CLIs see it as
+/// `mcp__aitvaras__<name>` and cut names at 128 characters.
+pub const MAX_TOOL_NAME: usize = 128 - "mcp__aitvaras__".len();
