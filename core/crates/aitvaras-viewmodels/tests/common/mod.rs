@@ -11,7 +11,8 @@ use aitvaras_store::activity;
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     ActivityListener, ActivityPatch, ActivityRow, AgentSource, ApprovalCardView, ApprovalsListener,
-    ApprovalsPatch, Core, CoreConfig, ProjectRow, ProjectsListener, ProjectsPatch,
+    ApprovalsPatch, Core, CoreConfig, McpServerRow, McpServersListener, McpServersPatch,
+    ProjectRow, ProjectsListener, ProjectsPatch,
 };
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -307,6 +308,46 @@ impl ActivityListener for ActivityMirror {
             }
         }
         self.batches.lock().unwrap().push((Instant::now(), patches));
+        self.deliveries.bump();
+    }
+}
+
+#[derive(Clone)]
+pub struct McpServersMirror {
+    pub rows: Arc<Mutex<Vec<McpServerRow>>>,
+    pub batches: Arc<Mutex<Vec<Vec<McpServersPatch>>>>,
+    pub deliveries: Deliveries,
+}
+
+impl McpServersMirror {
+    pub fn new() -> Arc<Self> {
+        Arc::new(McpServersMirror {
+            rows: Arc::default(),
+            batches: Arc::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+
+    pub fn rows(&self) -> Vec<McpServerRow> {
+        self.rows.lock().unwrap().clone()
+    }
+}
+
+impl McpServersListener for McpServersMirror {
+    fn on_patches(&self, patches: Vec<McpServersPatch>) {
+        {
+            let mut rows = self.rows.lock().unwrap();
+            for patch in &patches {
+                let (reset, edit) = match patch.clone() {
+                    McpServersPatch::Reset { rows } => (Some(rows), KeyedEdit::None),
+                    McpServersPatch::Insert { index, row } => (None, KeyedEdit::Insert(index, row)),
+                    McpServersPatch::Remove { index } => (None, KeyedEdit::Remove(index)),
+                    McpServersPatch::Update { index, row } => (None, KeyedEdit::Update(index, row)),
+                };
+                apply_keyed(&mut rows, reset, edit);
+            }
+        }
+        self.batches.lock().unwrap().push(patches);
         self.deliveries.bump();
     }
 }

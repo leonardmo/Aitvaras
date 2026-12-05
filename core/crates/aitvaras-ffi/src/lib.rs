@@ -16,8 +16,9 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatsListener,
-    Core, CoreConfig, CoreError, DemoAction, MetricsSnapshot, ProjectRow, ProjectsListener,
-    QuestionAnswer, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
+    Core, CoreConfig, CoreError, DemoAction, McpServerInput, McpServersListener, MetricsSnapshot,
+    ProjectRow, ProjectsListener, QuestionAnswer, Subscription, TranscriptListener, WindowRequest,
+    WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -169,6 +170,15 @@ impl AitvarasCore {
         ScreenSubscription::new(self.core.subscribe_projects(listener), &self.runtime)
     }
 
+    /// Settings → MCP servers.
+    pub fn subscribe_mcp_servers(
+        &self,
+        listener: Arc<dyn McpServersListener>,
+    ) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_mcp_servers(listener), &self.runtime)
+    }
+
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
@@ -291,6 +301,32 @@ impl AitvarasCore {
     pub async fn create_project(&self, name: String) -> Result<ProjectRow, CoreError> {
         let core = self.core.clone();
         self.run(async move { core.create_project(&name).await })
+            .await
+    }
+
+    /// Adds a server; returns its ID. Secret setting values go into the
+    /// secret store from the app, never through here.
+    pub async fn add_mcp_server(&self, input: McpServerInput) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_mcp_server(input).await })
+            .await
+    }
+
+    pub async fn delete_mcp_server(&self, server_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.delete_mcp_server(&server_id).await })
+            .await
+    }
+
+    /// Switches a server on or off in one project.
+    pub async fn set_mcp_server_on(
+        &self,
+        server_id: String,
+        project_id: String,
+        on: bool,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_on(&server_id, &project_id, on).await })
             .await
     }
 

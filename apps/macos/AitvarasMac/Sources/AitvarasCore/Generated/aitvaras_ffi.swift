@@ -584,6 +584,12 @@ fileprivate struct FfiConverterString: FfiConverter {
  */
 public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
+    /**
+     * Adds a server; returns its ID. Secret setting values go into the
+     * secret store from the app, never through here.
+     */
+    func addMcpServer(input: McpServerInput) async throws  -> String
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -594,6 +600,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     func createProject(name: String) async throws  -> ProjectRow
+    
+    func deleteMcpServer(serverId: String) async throws 
     
     func deny(cardId: String, reason: String?) async throws 
     
@@ -620,6 +628,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Sends a message. Refused while a turn runs.
      */
     func sendMessage(chatId: String, text: String) async throws 
+    
+    /**
+     * Switches a server on or off in one project.
+     */
+    func setMcpServerOn(serverId: String, projectId: String, on: Bool) async throws 
     
     /**
      * Sets or removes the folder a project's agents work in on this device.
@@ -649,6 +662,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Every chat, newest activity first.
      */
     func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
+    
+    /**
+     * Settings → MCP servers.
+     */
+    func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
     
     func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
     
@@ -728,6 +746,26 @@ public static func `open`(options: CoreOptions, notifications: NotificationSink)
     
 
     
+    /**
+     * Adds a server; returns its ID. Secret setting values go into the
+     * secret store from the app, never through here.
+     */
+open func addMcpServer(input: McpServerInput)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_add_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterTypeMcpServerInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -791,6 +829,22 @@ open func createProject(name: String)async throws  -> ProjectRow  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeProjectRow_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func deleteMcpServer(serverId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_mcp_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -908,6 +962,25 @@ open func sendMessage(chatId: String, text: String)async throws   {
 }
     
     /**
+     * Switches a server on or off in one project.
+     */
+open func setMcpServerOn(serverId: String, projectId: String, on: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_on(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(projectId),FfiConverterBool.lower(on)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Sets or removes the folder a project's agents work in on this device.
      */
 open func setProjectFolder(projectId: String, folder: String?)async throws   {
@@ -1014,6 +1087,19 @@ open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_chats(
             self.uniffiCloneHandle(),
         FfiConverterTypeChatsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Settings → MCP servers.
+     */
+open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_mcp_servers(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMcpServersListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -1893,6 +1979,9 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1903,6 +1992,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project() != 16511) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server() != 65341) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny() != 38163) {
@@ -1926,6 +2018,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 58985) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1945,6 +2040,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() != 28959) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_projects() != 59626) {

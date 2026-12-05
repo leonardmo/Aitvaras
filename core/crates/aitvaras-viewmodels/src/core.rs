@@ -24,6 +24,7 @@ use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::chats::{ChatAgent, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
+use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::{ProjectRow, ProjectsListener, ProjectsScreen};
 use crate::subscription::{Subscription, WindowSubscription, spawn};
@@ -197,6 +198,62 @@ impl Core {
             self.frame,
             self.metrics.clone(),
         )
+    }
+
+    /// Settings → MCP servers.
+    pub fn subscribe_mcp_servers(&self, listener: Arc<dyn McpServersListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            McpServersScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// Adds a server the user entered. Agents don't call this: their
+    /// changes are proposals (D16).
+    pub async fn add_mcp_server(&self, input: McpServerInput) -> Result<String, CoreError> {
+        let definition = input.definition();
+        let all_projects = input.all_projects;
+        let id = self
+            .store
+            .write(move |ctx| ctx.put_mcp_server(None, &definition, all_projects))
+            .await?;
+        Ok(id.to_string())
+    }
+
+    pub async fn delete_mcp_server(&self, server: &str) -> Result<(), CoreError> {
+        let server = mcp_server_id(server)?;
+        self.store
+            .write(move |ctx| ctx.delete_mcp_server(server))
+            .await?;
+        Ok(())
+    }
+
+    /// Switches a server on or off in one project.
+    pub async fn set_mcp_server_on(
+        &self,
+        server: &str,
+        project: &str,
+        on: bool,
+    ) -> Result<(), CoreError> {
+        let server = mcp_server_id(server)?;
+        let project = project_id(project)?;
+        self.store
+            .write(move |ctx| {
+                if aitvaras_store::mcp::get_mcp_server(ctx.conn(), server)?.is_none() {
+                    return Err(aitvaras_store::StoreError::NotFound("MCP server"));
+                }
+                if aitvaras_store::ops::get_project(ctx.conn(), project)?.is_none() {
+                    return Err(aitvaras_store::StoreError::NotFound("project"));
+                }
+                ctx.set_mcp_server_enabled(server, project, on)
+            })
+            .await?;
+        Ok(())
     }
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
@@ -477,6 +534,10 @@ fn card_id(id: &str) -> Result<CardId, CoreError> {
 
 fn chat_id(id: &str) -> Result<ChatId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("chat"))
+}
+
+fn mcp_server_id(id: &str) -> Result<uuid::Uuid, CoreError> {
+    id.parse().map_err(|_| CoreError::not_found("MCP server"))
 }
 
 /// One question's answer.

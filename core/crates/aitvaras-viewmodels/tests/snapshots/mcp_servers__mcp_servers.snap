@@ -1,0 +1,57 @@
+---
+source: crates/aitvaras-viewmodels/tests/mcp_servers.rs
+assertion_line: 68
+expression: rows
+---
+[
+  {
+    "id": "00000000-0000-0000-0000-00000000000d",
+    "name": "lan",
+    "kind": "http",
+    "target": "http://192.168.1.20:8080/mcp",
+    "unencrypted": true,
+    "runsLocallyOnly": false,
+    "allProjects": true,
+    "projects": [
+      {
+        "projectId": "00000000-0000-7000-8000-67656e657261",
+        "projectName": "General",
+        "on": true
+      },
+      {
+        "projectId": "00000000-0000-0000-0000-000000000007",
+        "projectName": "Thesis",
+        "on": true
+      }
+    ],
+    "secretSettings": [
+      "API_TOKEN"
+    ],
+    "marks": []
+  },
+  {
+    "id": "00000000-0000-0000-0000-000000000004",
+    "name": "notes",
+    "kind": "stdio",
+    "target": "npx -y notes-mcp",
+    "unencrypted": false,
+    "runsLocallyOnly": false,
+    "allProjects": false,
+    "projects": [
+      {
+        "projectId": "00000000-0000-7000-8000-67656e657261",
+        "projectName": "General",
+        "on": false
+      },
+      {
+        "projectId": "00000000-0000-0000-0000-000000000007",
+        "projectName": "Thesis",
+        "on": true
+      }
+    ],
+    "secretSettings": [
+      "API_TOKEN"
+    ],
+    "marks": []
+  }
+]
