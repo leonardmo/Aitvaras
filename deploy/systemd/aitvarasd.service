@@ -1,0 +1,21 @@
+# aitvarasd as a systemd user service (docs/ARCHITECTURE.md, "Server peer").
+# The release archive's install.sh puts this in ~/.config/systemd/user/ and
+# the binary in ~/.local/lib/aitvarasd/bin/; the .deb ships its own copy
+# with ExecStart=/usr/bin/aitvarasd. Logs go to the journal:
+#   journalctl --user -u aitvarasd
+[Unit]
+Description=Aitvaras server peer
+Documentation=https://github.com/leonardmo/Aitvaras/blob/main/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/lib/aitvarasd/bin/aitvarasd run
+# Exit code 75 after a self-update: start the new binary.
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

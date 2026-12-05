@@ -1,0 +1,83 @@
+# Running aitvarasd
+
+`aitvarasd` is the headless Aitvaras peer for Linux (amd64, arm64): the
+core without a UI, run as a systemd user service (D5). Pick one install.
+Run it as its own Linux user if you can; that limits what its agents can
+reach. Several people on one host means one Linux user (or container) each.
+
+## Release archive (updates itself)
+
+As the user it should run as, not root:
+
+```sh
+mkdir aitvarasd && tar xzf aitvarasd-<version>-linux-<arch>.tar.gz -C aitvarasd
+./aitvarasd/install.sh
+aitvarasd pair
+```
+
+`install.sh` puts the binary in `~/.local/lib/aitvarasd/bin/`, links it
+from `~/.local/bin/`, installs the user unit and starts it. To keep it
+running while you're logged out: `sudo loginctl enable-linger <user>`.
+
+Updates: the Devices page offers them. Updating is a `confirmable` call,
+so it waits for you to approve its card. The binary then downloads the
+release from GitHub, checks its Ed25519 signature and checksum, replaces
+itself and restarts through systemd (D32). A failed check installs nothing.
+
+## .deb
+
+```sh
+sudo apt install ./aitvarasd_<version>_<arch>.deb
+systemctl --user enable --now aitvarasd   # as the user it runs as
+aitvarasd pair
+```
+
+The package manager owns this install, so aitvarasd only shows "update
+available" with the command to run.
+
+## Container image (optional)
+
+```sh
+docker run -d --name aitvarasd --restart unless-stopped -p 7443:7443/udp \
+  -v aitvarasd:/var/lib/aitvarasd ghcr.io/leonardmo/aitvarasd:<version>
+docker exec aitvarasd aitvarasd pair
+```
+
+The image pins the versions of the agent CLIs (`deploy/docker/Dockerfile`).
+It updates by pulling a newer tag; aitvarasd shows the command.
+
+## Configuration
+
+Only three settings, as flags or environment variables. Everything else
+comes from the paired apps.
+
+| Flag | Environment | Default |
+|---|---|---|
+| `--state-dir` | `AITVARASD_STATE_DIR` | `$XDG_STATE_HOME/aitvarasd` or `~/.local/state/aitvarasd` |
+| `--port` | `AITVARASD_PORT` | random on first start, then kept |
+| `--log-level` | `AITVARASD_LOG_LEVEL` | `info` |
+
+The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant
+to be public (D9).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `aitvarasd run` | The service (what the unit runs). |
+| `aitvarasd pair` | Opens a one-minute, single-use pairing window and prints its QR code and link. The service log shows them too. |
+| `aitvarasd status` | Device id, port, paired devices, setup and update state. |
+| `aitvarasd unpair <device id>` | Unpairs a device and cuts its connection. |
+| `aitvarasd probe` | Checks for `claude`, `codex` and `gh`, with the official install command for each missing one. |
+| `aitvarasd version` | Prints the version. |
+
+`pair`, `status` and `unpair` talk to the running service through
+`control.sock` in the state directory, which only its own user can open.
+
+## State and logs
+
+The state directory (0700) holds the device key (0600 file), the database,
+its backups (one before each migration, the last 3 kept, restored if a
+migration fails), the paired devices and the port. Logs go to the journal
+(`journalctl --user -u aitvarasd`, or `docker logs`). They name devices,
+versions and outcomes, never chat content.

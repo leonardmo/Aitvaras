@@ -1,0 +1,181 @@
+name: Server release
+
+# Builds aitvarasd for Linux (amd64, arm64): the release archive, the .deb
+# and the optional container image (docs/ARCHITECTURE.md, "Server peer").
+#
+# - A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, tests the
+#   image by pairing a test peer with it, signs the update manifest and
+#   uploads everything to the release; the image goes to ghcr.io.
+# - A manual run builds and tests the same way, then keeps the files as
+#   workflow artifacts. Nothing is published.
+# Never runs on pull requests.
+#
+# Update signing (D32, #148): the repository variable
+# AITVARASD_UPDATE_PUBLIC_KEY (base64 raw Ed25519 public key) is built into
+# the binary, and the secret UPDATE_SIGNING_KEY (PEM private key) signs the
+# manifest. Without them the binaries can't update themselves and the
+# release carries no manifest.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            docker: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            docker: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' core/bins/aitvarasd/Cargo.toml | head -1)
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::tag $REF_NAME doesn't match aitvarasd $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        working-directory: core
+        env:
+          AITVARASD_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: cargo build --release --locked -p aitvarasd -p aitvaras-mesh --bins
+
+      - name: Package archive and .deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-server-release.sh "$VERSION" core/target/release/aitvarasd
+
+      - name: Image builds and pairs a test peer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ matrix.docker }}
+        run: |
+          set -euo pipefail
+          ctx=$(mktemp -d)
+          cp core/target/release/aitvarasd "$ctx/aitvarasd"
+          docker build -f deploy/docker/Dockerfile -t "aitvarasd:$VERSION-$ARCH" "$ctx"
+          docker run -d --name aitvarasd --network host "aitvarasd:$VERSION-$ARCH"
+          trap 'docker logs aitvarasd; docker rm -f aitvarasd' EXIT
+          for _ in $(seq 50); do
+            docker exec aitvarasd test -S /var/lib/aitvarasd/state/control.sock && break
+            sleep 0.2
+          done
+          docker exec aitvarasd aitvarasd probe
+          link=$(docker exec aitvarasd aitvarasd pair | grep '^aitvaras-pair:')
+          peer=$(mktemp -d)
+          core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
+          grep -q PAIRED "$peer/out"
+          docker save "aitvarasd:$VERSION-$ARCH" | gzip > "dist/aitvarasd-image-$ARCH.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aitvarasd-${{ matrix.arch }}
+          path: dist/
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Update manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          assets='[]'
+          for arch in x86_64 aarch64; do
+            file="aitvarasd-${version}-linux-${arch}.tar.gz"
+            sum=$(sha256sum "artifacts/$file" | cut -d' ' -f1)
+            assets=$(jq -c --arg t "linux-$arch" --arg f "$file" --arg s "$sum" \
+              '. + [{target: $t, file: $f, sha256: $s}]' <<<"$assets")
+          done
+          jq -cn --arg v "$version" --argjson a "$assets" \
+            '{product: "aitvarasd", version: $v, assets: $a}' > artifacts/aitvarasd-update.json
+
+      - name: Sign the manifest
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          # The signed message: the fixed context line, then the manifest.
+          msg=$(mktemp)
+          printf 'aitvaras-update-manifest-v1\n' > "$msg"
+          cat artifacts/aitvarasd-update.json >> "$msg"
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "$msg" | base64 -w0 > artifacts/aitvarasd-update.json.sig
+          rm -f "$key" "$msg"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=(artifacts/aitvarasd-*-linux-*.tar.gz artifacts/*.deb)
+          if [ "$HAS_SIGNING_KEY" = true ]; then
+            files+=(artifacts/aitvarasd-update.json artifacts/aitvarasd-update.json.sig)
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes ""
+          gh release upload "$TAG" --clobber "${files[@]}"
+
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          version=${TAG#v}
+          image="ghcr.io/${OWNER,,}/aitvarasd"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            loaded=$(gunzip -c "artifacts/aitvarasd-image-$arch.tar.gz" | docker load | sed -n 's/^Loaded image: //p')
+            docker tag "$loaded" "$image:$version-$arch"
+            docker push "$image:$version-$arch"
+          done
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            "$image:$version-amd64" "$image:$version-arm64"
