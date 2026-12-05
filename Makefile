@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e ui live record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh ui live record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -57,6 +57,9 @@ record-agents: ## Re-record agent CLI fixtures (recording profile, cheapest mode
 	for f in core/crates/aitvaras-testkit/fixtures/*/*.jsonl; do scripts/check-privacy.sh --text < "$$f" >/dev/null || { echo "privacy check failed: $$f"; exit 1; }; done
 	cd core && INSTA_UPDATE=always cargo nextest run -p aitvaras-agents
 	@echo "Review the fixture and snapshot changes with git diff before committing."
+
+e2e-mesh: ## The multi-process mesh suite: aitvarasd as a real process with headless peers
+	cd core && cargo test -p aitvarasd --test two_process --locked
 
 live: ## Live provider checks against the installed CLIs
 	swift build --build-tests -q

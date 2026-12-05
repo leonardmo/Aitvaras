@@ -119,7 +119,7 @@ Jobs run in parallel and each is required:
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
 | `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
-| `make e2e-mesh` | the multi-process mesh suite | with `aitvarasd` |
+| `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move and mirrors later) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
@@ -142,6 +142,22 @@ cargo-deny`) to run exactly what CI runs.
   downgrades, garbage frames, floods of unpaired devices, junk proofs
   against an open window, re-pairing with a one-sided pin, revocation on an
   open connection, plaintext in a capture) stay as regression tests.
+- **The server peer** (`aitvarasd`, #145) runs as a real separate process
+  in `core/bins/aitvarasd/tests/two_process.rs`, part of the normal test
+  run: pairing from its CLI, sync between two headless peers through it,
+  pins and data across a restart, the setup probe, unpairing, and a remote
+  update approved on its card. The attacks stay as regression tests there
+  and in `tests/update.rs` and `aitvaras-peer/tests/peer.rs`: unpaired and
+  revoked keys, a replayed approval, a downgrade to an older signed
+  release, bad and foreign signatures, a tampered archive, path traversal
+  and links in the archive, an interrupted download or install, a
+  different major protocol version. Debug builds take a test update key
+  and a loopback feed from `AITVARASD_TEST_UPDATE_KEY` and
+  `AITVARASD_TEST_UPDATE_FEED`; release builds ignore both. A failed
+  migration restoring its backup is tested in
+  `aitvaras-store/tests/backup.rs`.
+- **The server image** is built and paired with a test peer by
+  `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs the property tests with 20,000 cases and an
   advisory check, and opens or updates one "Weekly suite failed" issue on
   failure. The live, device and fuzz suites join it as their code and the
