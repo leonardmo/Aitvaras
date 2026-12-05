@@ -11,7 +11,7 @@ use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, FailureKind, InputId, RequestId, RequestKind,
     SessionStart, TurnInput, TurnOutcome,
 };
-use aitvaras_model::{ChatId, IdSource, InvocationId, ProjectId, Provenance, Trigger};
+use aitvaras_model::{ChatId, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger};
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::{Change, Store, StoreError, ops};
@@ -700,6 +700,11 @@ impl ChatService {
                 device: None,
                 trigger: Trigger::Agent,
             },
+            // The CLI asked, so its own mode already judged this call; the
+            // definition is `confirmable` and asks unless a grant covers it.
+            // #127 passes the chat's mode once chats have Ask / Auto / Full
+            // access.
+            mode: Mode::Auto,
         };
         let approval = Arc::new(AgentApproval::new(
             session.kind,

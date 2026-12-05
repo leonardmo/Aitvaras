@@ -3,8 +3,12 @@
 // Test helpers unwrap like the tests do (clippy.toml only covers #[test] fns).
 #![allow(clippy::unwrap_used)]
 
-use aitvaras_model::{ApprovalScope, DecidedBy, IdSource, InvocationId, Outcome, Provenance, Risk};
-use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
+use std::collections::HashMap;
+
+use aitvaras_model::{
+    ApprovalScope, DecidedBy, IdSource, InvocationId, Mode, Outcome, Provenance, Risk,
+};
+use aitvaras_policy::{Engine, ToolCall, ToolRegistry, Verdict, decide};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 use proptest::prelude::*;
@@ -29,6 +33,10 @@ fn answer() -> impl Strategy<Value = Answer> {
     ]
 }
 
+fn mode() -> impl Strategy<Value = Mode> {
+    prop_oneof![Just(Mode::Ask), Just(Mode::Auto), Just(Mode::FullAccess)]
+}
+
 fn risk() -> impl Strategy<Value = Risk> {
     prop_oneof![
         Just(Risk::Read),
@@ -42,7 +50,7 @@ proptest! {
 
     #[test]
     fn every_effect_is_decided_and_logged_exactly_once(
-        steps in prop::collection::vec((risk(), answer(), any::<bool>()), 1..14)
+        steps in prop::collection::vec((risk(), mode(), answer(), any::<bool>()), 1..14)
     ) {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -53,7 +61,7 @@ proptest! {
     }
 }
 
-async fn run(steps: Vec<(Risk, Answer, bool)>) -> Result<(), TestCaseError> {
+async fn run(steps: Vec<(Risk, Mode, Answer, bool)>) -> Result<(), TestCaseError> {
     let dir = tempfile::tempdir().unwrap();
     let ids = SequentialIds::new();
     let store = Store::open(StoreConfig {
@@ -77,7 +85,8 @@ async fn run(steps: Vec<(Risk, Answer, bool)>) -> Result<(), TestCaseError> {
     let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
 
     let mut effects = 0usize;
-    for (risk, answer, with_project) in steps {
+    let mut modes = HashMap::new();
+    for (risk, mode, answer, with_project) in steps {
         let name = match risk {
             Risk::Read => "t.read",
             Risk::ReversibleWrite => "t.write",
@@ -87,11 +96,13 @@ async fn run(steps: Vec<(Risk, Answer, bool)>) -> Result<(), TestCaseError> {
             effects += 1;
         }
         let id = InvocationId::new(ids.as_ref() as &dyn IdSource);
+        modes.insert(id, mode);
         let call = ToolCall {
             tool: name.into(),
             input: serde_json::json!({}),
             project: with_project.then_some(project),
             provenance: Provenance::default(),
+            mode,
         };
         let mut changes = store.subscribe();
         let engine_for_call = engine.clone();
@@ -135,17 +146,24 @@ async fn run(steps: Vec<(Risk, Answer, bool)>) -> Result<(), TestCaseError> {
     let ran = entries.iter().filter(|e| e.outcome.ran()).count();
     prop_assert_eq!(ran, tools[1].runs() + tools[2].runs(), "entries match runs");
     for entry in &entries {
-        if entry.risk == Risk::Confirmable && entry.outcome.ran() {
-            let by = match &entry.outcome {
-                Outcome::Succeeded { decided_by } | Outcome::Failed { decided_by, .. } => {
-                    decided_by.clone()
-                }
-                _ => unreachable!(),
-            };
-            prop_assert!(
-                !matches!(by, DecidedBy::Policy),
-                "a confirmable effect ran without approval or grant"
-            );
+        let by = match &entry.outcome {
+            Outcome::Succeeded { decided_by } | Outcome::Failed { decided_by, .. } => {
+                decided_by.clone()
+            }
+            _ => continue,
+        };
+        let mode = modes[&entry.invocation];
+        match by {
+            DecidedBy::Policy => prop_assert_eq!(
+                decide(mode, entry.risk, false, false),
+                Verdict::Run(DecidedBy::Policy),
+                "an effect ran without asking where {} asks",
+                mode
+            ),
+            DecidedBy::FullAccess => prop_assert_eq!(mode, Mode::FullAccess),
+            DecidedBy::Grant | DecidedBy::User { .. } => {
+                prop_assert_ne!(mode, Mode::FullAccess, "Full access never asks")
+            }
         }
     }
     prop_assert!(store.read(approvals::pending).unwrap().is_empty());

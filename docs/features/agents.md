@@ -107,11 +107,19 @@ title generation, routine review, drafting a proposal, and the like.
   one-line note about new tools to the next turn.
 - **Policy sits in front of every call** (D14), and everything a server
   returns is data (D19).
-  - A new server starts in "Ask for everything". Per server and project the
-    user can switch to "Ask for writes", "Auto-allow reads" (the user's own
-    per-tool marks) or "Full auto".
-  - "Always allow in this project" creates an exact grant for that tool
-    revision, which drops when the definition changes.
+  - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
+    the agent's own. A server has no mode of its own; per project it's on or
+    off.
+  - Every tool has a mark: read, change or critical. Marks start from the
+    server's annotations (an explicit `readOnlyHint` is a read, an explicit
+    `destructiveHint` critical, anything else a change), apply in every
+    project, and the user can change each one.
+  - "Always allow in this project" creates an exact grant for the tool as
+    the server defines it. Changing a mark or the mode keeps it; when the
+    server changes the tool, only that tool's grant drops, and a "read"
+    mark goes back to "change" until the user confirms it.
+  - Changes get one activity entry per call; reads are rolled up per turn
+    and server (D14).
 - **Aitvaras answers MCP's other requests itself.** A form a server asks for
   becomes an Aitvaras card, built from the design system's components for
   MCP's fixed field types; the values go to the server, never to the agent.
@@ -146,8 +154,7 @@ title generation, routine review, drafting a proposal, and the like.
 - **Agents set servers up.** From a name, a URL or a README, an agent drafts
   the complete definition: transport, command, arguments, environment,
   headers, which values are secrets, scope, where it runs and proposed tool
-  approvals. That's one proposal card (D16); stdio servers and Full auto are
-  Sensitive. Secrets go into secure fields or an OAuth sign-in, never to the
+  marks. That's one proposal card (D16); stdio servers are Sensitive. Secrets go into secure fields or an OAuth sign-in, never to the
   agent, and a connection test shows the tools found. Agents can propose
   removing or re-scoping a server the same way.
 - **A reach view** shows, per server, which agents, profiles and devices get

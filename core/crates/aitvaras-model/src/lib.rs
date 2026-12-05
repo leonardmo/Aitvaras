@@ -5,6 +5,7 @@
 //!
 //! - [`id`]: UUIDv7 identifiers, one newtype per kind (D10).
 //! - [`risk`]: the three risk levels every side effect is judged by (D14).
+//! - [`mode`]: Ask / Auto / Full access, the same everywhere (D14).
 //! - [`provenance`]: who and what caused an action.
 //! - [`tool`]: typed tools with a risk level and a definition hash (D17).
 //! - [`capability`]: what the app implements for the core, such as
@@ -13,6 +14,7 @@
 
 pub mod capability;
 pub mod id;
+pub mod mode;
 pub mod provenance;
 pub mod record;
 pub mod risk;
@@ -20,6 +22,7 @@ pub mod tool;
 
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
+pub use mode::Mode;
 pub use provenance::{Provenance, Trigger};
 pub use record::{
     ActivityEntry, ApprovalCard, ApprovalScope, CardState, DecidedBy, Grant, Outcome, Project,

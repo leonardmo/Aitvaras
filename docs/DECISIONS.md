@@ -249,23 +249,47 @@ format (UUIDv7) and ownership and version fields from the start.
 
 ### D14: Policy, approvals and the activity log ✅
 - Every side effect, on every device and from every agent, passes the core's
-  policy: `read` runs, `reversibleWrite` runs, `confirmable` needs an approval
-  card.
+  policy. Its inputs are the mode, the risk level, whether an exact grant
+  covers the tool, and whether the tool always asks; never the tool's name
+  or input text (#104).
+- **One list of modes for the whole app**, chats and MCP tools alike:
+  - **Ask:** reads run; everything else asks.
+  - **Auto:** reads and changes run; only critical calls (`confirmable`)
+    ask. It should ask only every few prompts, so people don't jump to Full
+    access; a test over recorded sessions keeps the cards under a budget.
+  - **Full access:** nothing asks; every call is still logged.
+  - Plan is not a mode but a separate toggle (#133).
+- **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
+  `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
+  tool it's the user's mark, starting from the server's annotations: an
+  explicit `readOnlyHint` makes it a read, an explicit `destructiveHint`
+  critical, anything else a change. Marks apply in every project.
+- **Some cards ignore the mode:** proposals (D16) and other hard rules ask
+  in every mode, Full access included, and no grant covers them.
 - Every non-read action goes into the activity log with provenance: which
   chat, agent, input, device and trigger caused it.
 - Approval cards wait until answered, with no automatic timeout. Choices are
   Allow once, Always allow in this project (an exact grant that drops when the
-  tool definition changes), or Deny.
+  tool definition changes), or Deny. The definition is what its author
+  wrote (for MCP tools, what the server sends, annotations included), not
+  the mark, so changing a mark or a mode never drops a grant. When a server
+  changes a tool, only that tool loses its grant, and a "read" mark goes
+  back to "change" until the user confirms it.
 - An agent CLI's tool has no definition Aitvaras can see, so Always allow
   covers that tool by name in the project (all of `claude.Bash`, say), not
   one command. Narrower grants push people to Full access or to clicking
   through without reading; explanations and warnings (D30) are what help
   them judge a request.
-- Each chat has a permission policy chosen in the composer: Ask / Auto /
-  Full access / Plan, plus command and MCP choices. Ask asks for file edits
-  too; Auto lets the CLI edit files in the project without asking. Edits made
-  without a card are still logged, one entry per turn that unfolds to the
-  files. Changes apply at the next turn.
+- Each chat's mode is chosen in the composer and applies to the agent's own
+  tools and to MCP tools through the gateway alike; MCP servers have no
+  mode of their own, only on/off per project. In a chat, Ask asks for file
+  edits too; Auto lets the CLI edit files in the project without asking.
+  Edits made without a card are still logged, one entry per turn that
+  unfolds to the files. Changes apply at the next turn.
+- **The log stays bounded.** Changes get one entry per call and are kept as
+  the audit record (with a "clear older than" option). Reads are rolled up
+  per turn and server, and dropped 30 days after their chat is archived or
+  deleted, once the chat was summarized into memory.
 - She only modifies calendar entries, tasks and other items she created
   herself.
 
@@ -277,6 +301,11 @@ command comes with something they can judge.
   git history, sends data out. They're free and instant and show everywhere,
   in every mode, including Full access: on cards, on command rows and in the
   activity log.
+- **In Auto, a warning asks.** Each part of a compound command
+  (`a && b | c`) is checked on its own; a part that matches a rule makes the
+  call critical, everything else runs. These rules are seatbelts against
+  mistakes, labelled as such, not a security boundary: the sandbox is the
+  boundary, and an opaque script can pass them.
 - **An explanation** is one sentence from a small model that sees only the
   command and the project folder, never the chat, so injected text can't
   write it (D19). The reason the agent gave shows apart from it, marked as
@@ -291,8 +320,9 @@ command comes with something they can judge.
   card the chat waits on). The card never waits for it: it shows at once,
   and the explanation animates in when ready. Everywhere else (Full access,
   grants, past commands) an Explain button generates it on request.
-- Explanations and warnings only inform. The policy decides by risk level and
-  grants alone (D14).
+- Explanations only inform. Warnings decide only through the risk level
+  they give a command in Auto; the policy itself decides by mode, risk level
+  and grants (D14).
 
 ### D15: Model router ✅
 Per task type (conversation, voice, triage, summarizing, extraction, planning,

@@ -81,8 +81,10 @@ pub enum ApprovalScope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "by")]
 pub enum DecidedBy {
-    /// Its risk level allows it without asking (`reversibleWrite`).
+    /// Its risk level allows it without asking in the call's mode.
     Policy,
+    /// It ran without asking because the mode was Full access.
+    FullAccess,
     /// An existing grant for this exact definition in this project.
     Grant,
     /// The user approved the card.

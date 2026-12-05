@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardState, DecidedBy, IdSource, InvocationId, NotificationKind,
-    Outcome, ProjectId, Provenance, Risk, Tool,
+    ApprovalCard, ApprovalScope, CardState, DecidedBy, IdSource, InvocationId, Mode,
+    NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
 };
 use aitvaras_policy::{CallResult, DecisionError, Engine, PolicyError, ToolCall, ToolRegistry};
 use aitvaras_store::activity;
@@ -61,6 +61,7 @@ impl Setup {
             input: json!({"path": "notes.md"}),
             project: Some(self.project),
             provenance: Provenance::default(),
+            mode: Mode::Auto,
         }
     }
 
@@ -564,6 +565,8 @@ async fn a_call_dropped_while_running_is_not_logged_as_never_run() {
             description: "Hangs".into(),
             risk: Risk::ReversibleWrite,
             input_schema: json!({}),
+            annotations: None,
+            always_asks: false,
         },
         started: started.clone(),
     }));
@@ -668,4 +671,133 @@ async fn the_agent_gets_the_result_even_if_the_entry_cant_be_written() {
     // The tool ran: telling the agent it failed would invite a second run.
     assert!(matches!(result, CallResult::Succeeded(_)), "{result:?}");
     assert_eq!(tool.runs(), 1);
+}
+
+impl Setup {
+    fn call_in(&self, tool: &str, mode: Mode) -> ToolCall {
+        ToolCall {
+            mode,
+            ..self.call(tool)
+        }
+    }
+
+    fn decided_by(&self, invocation: InvocationId) -> DecidedBy {
+        let entry = self
+            .entries()
+            .into_iter()
+            .find(|entry| entry.invocation == invocation)
+            .expect("an entry");
+        match entry.outcome {
+            Outcome::Succeeded { decided_by } | Outcome::Failed { decided_by, .. } => decided_by,
+            other => panic!("didn't run: {other:?}"),
+        }
+    }
+}
+
+/// Ask: a change asks; "Always allow in this project" then covers it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_mode_asks_for_changes_and_a_grant_covers_them() {
+    let read = FakeTool::new("notes.read", Risk::Read);
+    let write = FakeTool::new("notes.tidy", Risk::ReversibleWrite);
+    let s = setup(&[read.clone(), write.clone()]).await;
+    let r = s
+        .engine
+        .invoke(s.invocation(), s.call_in("notes.read", Mode::Ask))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+
+    let first = s.spawn(s.invocation(), s.call_in("notes.tidy", Mode::Ask));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+
+    let id = s.invocation();
+    s.engine
+        .invoke(id, s.call_in("notes.tidy", Mode::Ask))
+        .await
+        .unwrap();
+    assert_eq!(s.decided_by(id), DecidedBy::Grant);
+    // Auto runs it without a grant lookup.
+    let id = s.invocation();
+    s.engine
+        .invoke(id, s.call_in("notes.tidy", Mode::Auto))
+        .await
+        .unwrap();
+    assert_eq!(s.decided_by(id), DecidedBy::Policy);
+    assert_eq!(write.runs(), 3);
+}
+
+/// Full access: critical calls run without a card and are still logged.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_runs_without_asking_and_logs_it() {
+    let tool = FakeTool::new("deploy.run", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    let id = s.invocation();
+    let r = s
+        .engine
+        .invoke(id, s.call_in("deploy.run", Mode::FullAccess))
+        .await
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    assert_eq!(s.decided_by(id), DecidedBy::FullAccess);
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(s.notifier.posted().is_empty());
+}
+
+/// Proposals and other hard rules ask in every mode, and a grant doesn't
+/// cover them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_always_asks_asks_even_in_full_access() {
+    let mut definition = FakeTool::new("settings.propose", Risk::ReversibleWrite)
+        .definition()
+        .clone();
+    definition.always_asks = true;
+    let tool = FakeTool::with_definition(definition);
+    let s = setup(std::slice::from_ref(&tool)).await;
+    for _ in 0..2 {
+        let call = s.spawn(
+            s.invocation(),
+            s.call_in("settings.propose", Mode::FullAccess),
+        );
+        let card = s.pending_card().await;
+        s.engine
+            .approve(card.id, ApprovalScope::Project)
+            .await
+            .unwrap();
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(tool.runs(), 2);
+}
+
+/// A mark change re-derives the risk level; the grant for the tool stays,
+/// because the definition hash covers only what the tool's author wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_mark_keeps_the_grant() {
+    let critical = FakeTool::new("tracker.close", Risk::Confirmable);
+    let s = setup(std::slice::from_ref(&critical)).await;
+    let first = s.spawn(s.invocation(), s.call_in("tracker.close", Mode::Auto));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+
+    // The user marks it a plain change; in Ask it would ask, but the grant
+    // from before still covers it.
+    let mut definition = critical.definition().clone();
+    definition.risk = Risk::ReversibleWrite;
+    let changed = FakeTool::with_definition(definition);
+    s.engine.register_tool(changed.clone());
+    let id = s.invocation();
+    s.engine
+        .invoke(id, s.call_in("tracker.close", Mode::Ask))
+        .await
+        .unwrap();
+    assert_eq!(s.decided_by(id), DecidedBy::Grant);
+    assert_eq!(changed.runs(), 1);
 }

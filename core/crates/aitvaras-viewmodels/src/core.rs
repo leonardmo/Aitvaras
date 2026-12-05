@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use aitvaras_chat::{ChatError, ChatService, CliLauncher, LaunchError, Launcher};
 use aitvaras_model::{
-    ApprovalScope, CardId, ChatId, IdSource, InvocationId, Notifier, ProjectId, Provenance,
+    ApprovalScope, CardId, ChatId, IdSource, InvocationId, Mode, Notifier, ProjectId, Provenance,
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
@@ -466,6 +466,7 @@ fn demo_call(action: DemoAction, project: Option<ProjectId>, n: u64) -> ToolCall
             trigger: Trigger::User,
             ..Provenance::default()
         },
+        mode: Mode::Auto,
     }
 }
 

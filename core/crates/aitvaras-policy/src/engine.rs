@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardId, CardState, DecidedBy, Grant, InvocationId, Notification,
-    NotificationKind, Notifier, Outcome, ProjectId, Provenance, Risk, Tool, ToolOutput,
+    ApprovalCard, ApprovalScope, CardId, CardState, DecidedBy, Grant, InvocationId, Mode,
+    Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Tool, ToolOutput,
 };
 use aitvaras_store::activity::{self, NewActivity};
 use aitvaras_store::approvals::{self, Decide};
@@ -23,6 +23,8 @@ pub struct ToolCall {
     pub input: Value,
     pub project: Option<ProjectId>,
     pub provenance: Provenance,
+    /// The mode it runs in: the chat's, or the user's for their own calls.
+    pub mode: Mode,
 }
 
 /// What the caller gets back. A denial is a real answer the agent sees, not
@@ -197,8 +199,10 @@ impl Engine {
         self.lock_waiters().insert(id, sender);
 
         let hash = definition.hash();
-        let granted = match (definition.risk, call.project) {
-            (Risk::Confirmable, Some(project)) => {
+        // A grant matters only where the mode would ask.
+        let could_ask = decide(call.mode, definition.risk, false, false) == Verdict::Ask;
+        let granted = match (could_ask && !definition.always_asks, call.project) {
+            (true, Some(project)) => {
                 let grant = Grant {
                     project,
                     tool: definition.name.clone(),
@@ -214,7 +218,7 @@ impl Engine {
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
             return Ok(self.finish_stopped(guard).await);
         }
-        let decided_by = match decide(definition.risk, granted) {
+        let decided_by = match decide(call.mode, definition.risk, granted, definition.always_asks) {
             Verdict::Run(by) => {
                 self.lock_waiters().remove(&id);
                 // A stop between the check above and the removal.

@@ -1,16 +1,19 @@
 //! The policy every side effect passes (D14).
 //!
-//! - [`decide`]: the rule itself, a pure function of the risk level and
-//!   whether an exact grant exists. Never of the tool's name or input text
-//!   (#104).
-//! - [`Engine`]: runs tool calls through the rule. `confirmable` calls
+//! - [`decide`]: the rule itself, a pure function of the mode (Ask / Auto /
+//!   Full access), the risk level and whether an exact grant exists. Never
+//!   of the tool's name or input text (#104).
+//! - [`Engine`]: runs tool calls through the rule. Calls the mode asks for
 //!   without a grant wait on an approval card until the user answers (no
 //!   timeout). Every non-read call ends in exactly one activity entry,
 //!   whatever happens: it ran, failed, was denied, stopped, dropped, or the
 //!   app ended while it waited.
 //! - [`ToolRegistry`]: the tools this peer can run.
+//! - [`marks`]: an MCP tool's mark (read, change, critical) from its
+//!   annotations and the user's choice.
 
 mod engine;
+pub mod marks;
 mod registry;
 mod rule;
 

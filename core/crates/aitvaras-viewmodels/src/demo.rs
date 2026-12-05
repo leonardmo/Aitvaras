@@ -59,6 +59,8 @@ impl DemoTool {
                 description: description.to_owned(),
                 risk,
                 input_schema: json!({ "type": "object" }),
+                annotations: None,
+                always_asks: false,
             },
         };
         vec![
