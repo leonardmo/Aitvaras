@@ -1,0 +1,385 @@
+//! Self-update (D32) and the attacks on it: bad or foreign signatures,
+//! downgrades and replays of older releases, tampered archives, path
+//! traversal and links in the archive, interrupted downloads and installs.
+//! In every failure the installed binary stays exactly as it was.
+
+mod common;
+
+use std::sync::Arc;
+
+use aitvaras_model::Tool;
+use aitvarasd::install::InstallKind;
+use aitvarasd::update::{
+    self, ARCHIVE_BINARY, UpdateError, UpdateKey, clean_leftovers, verify_offer,
+};
+use aitvarasd::updater::{UpdateTool, Updater};
+use common::*;
+
+fn offer(key: &TestKey, version: &str) -> (Vec<u8>, Vec<u8>) {
+    let manifest = manifest(version, &good_archive(version));
+    let signature = key.sign(&manifest);
+    (manifest, signature)
+}
+
+#[test]
+fn a_signed_newer_release_is_offered() {
+    let key = TestKey::generate();
+    let (manifest, signature) = offer(&key, NEWER);
+    let release = verify_offer(&key.public(), &manifest, &signature, RUNNING, &target())
+        .expect("valid")
+        .expect("newer");
+    assert_eq!(release.version, NEWER);
+}
+
+#[test]
+fn bad_signatures_are_refused() {
+    let key = TestKey::generate();
+    let other = TestKey::generate();
+    let (manifest, signature) = offer(&key, NEWER);
+
+    // Signed by another key.
+    let err = verify_offer(&other.public(), &manifest, &signature, RUNNING, &target());
+    assert!(matches!(err, Err(UpdateError::BadSignature)));
+
+    // One byte of the manifest changed after signing (a swapped checksum).
+    let mut tampered = manifest.clone();
+    let at = tampered.len() - 5;
+    tampered[at] ^= 1;
+    let err = verify_offer(&key.public(), &tampered, &signature, RUNNING, &target());
+    assert!(matches!(err, Err(UpdateError::BadSignature)));
+
+    // A signature over the bare manifest, without the update context.
+    use aws_lc_rs::signature::KeyPair as _;
+    let pkcs8 =
+        aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new())
+            .expect("key");
+    let raw = aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("key");
+    let public = UpdateKey::from_bytes(raw.public_key().as_ref().try_into().expect("32"));
+    use base64::Engine as _;
+    let bare = base64::engine::general_purpose::STANDARD.encode(raw.sign(&manifest).as_ref());
+    let err = verify_offer(&public, &manifest, bare.as_bytes(), RUNNING, &target());
+    assert!(matches!(err, Err(UpdateError::BadSignature)));
+
+    // Garbage, empty, truncated.
+    for sig in [
+        &b""[..],
+        b"not base64 !!",
+        &signature[..signature.len() / 2],
+    ] {
+        let err = verify_offer(&key.public(), &manifest, sig, RUNNING, &target());
+        assert!(matches!(err, Err(UpdateError::BadSignature)), "{sig:?}");
+    }
+}
+
+#[test]
+fn older_or_equal_signed_releases_are_not_offered() {
+    let key = TestKey::generate();
+    for version in [OLDER, RUNNING] {
+        let (manifest, signature) = offer(&key, version);
+        let result = verify_offer(&key.public(), &manifest, &signature, RUNNING, &target());
+        assert!(matches!(result, Ok(None)), "{version}: {result:?}");
+    }
+}
+
+#[test]
+fn signed_but_unusable_manifests_are_refused() {
+    let key = TestKey::generate();
+    let sign = |m: serde_json::Value| {
+        let bytes = serde_json::to_vec(&m).expect("json");
+        let sig = key.sign(&bytes);
+        verify_offer(&key.public(), &bytes, &sig, RUNNING, &target())
+    };
+    let asset = |file: &str, sha: &str| serde_json::json!([{ "target": target(), "file": file, "sha256": sha }]);
+    let sha = "a".repeat(64);
+    let r = sign(
+        serde_json::json!({"product": "other-app", "version": NEWER, "assets": asset("x.tar.gz", &sha)}),
+    );
+    assert!(matches!(r, Err(UpdateError::WrongProduct { .. })));
+    let r = sign(
+        serde_json::json!({"product": "aitvarasd", "version": NEWER, "assets": asset("../../etc/passwd", &sha)}),
+    );
+    assert!(matches!(r, Err(UpdateError::Manifest(_))));
+    let r = sign(
+        serde_json::json!({"product": "aitvarasd", "version": NEWER, "assets": asset("x.tar.gz", "short")}),
+    );
+    assert!(matches!(r, Err(UpdateError::Manifest(_))));
+    let r = sign(serde_json::json!({"product": "aitvarasd", "version": NEWER, "assets": []}));
+    assert!(matches!(r, Err(UpdateError::NoAsset(_))));
+    let r =
+        sign(serde_json::json!({"product": "aitvarasd", "version": "not-a-version", "assets": []}));
+    assert!(matches!(r, Err(UpdateError::Manifest(_))));
+}
+
+#[tokio::test]
+async fn a_good_update_replaces_the_binary_and_keeps_the_previous_one() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let old = std::fs::read(&exe).expect("read");
+
+    let client = update::http_client(&feed.feed()).expect("client");
+    let release = update::check(&client, &feed.feed(), &key.public(), RUNNING)
+        .await
+        .expect("check")
+        .expect("newer");
+    update::install(&client, &feed.feed(), &release, &exe)
+        .await
+        .expect("install");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    assert_eq!(
+        std::fs::read(dir.path().join("bin/aitvarasd.previous")).expect("prev"),
+        old
+    );
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_tampered_archive_installs_nothing() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    // The archive is swapped after signing; the manifest still names the
+    // original checksum.
+    feed.put(
+        &format!("download/v{NEWER}/{}", file_name(NEWER)),
+        archive(vec![Entry::File(
+            ARCHIVE_BINARY,
+            fake_binary(NEWER).repeat(2),
+        )]),
+    );
+    assert_untouched_after(&key, &feed, |e| matches!(e, UpdateError::ChecksumMismatch)).await;
+}
+
+#[tokio::test]
+async fn an_interrupted_download_installs_nothing_and_leaves_no_files() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    let archive = good_archive(NEWER);
+    feed.publish(&key, NEWER, archive.clone());
+    feed.put_cut(&format!("download/v{NEWER}/{}", file_name(NEWER)), archive);
+    assert_untouched_after(&key, &feed, |e| {
+        matches!(e, UpdateError::Download(_) | UpdateError::ChecksumMismatch)
+    })
+    .await;
+}
+
+#[test]
+fn files_of_an_install_cut_off_by_a_crash_are_removed_on_the_next_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let before = std::fs::read(&exe).expect("read");
+    std::fs::write(
+        dir.path().join("bin/aitvarasd.update-new"),
+        b"half a binary",
+    )
+    .expect("w");
+    std::fs::write(dir.path().join("bin/aitvarasd.update-download"), b"half").expect("w");
+    assert_eq!(clean_leftovers(&exe), 2);
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+    assert_eq!(std::fs::read(&exe).expect("read"), before);
+    assert_eq!(clean_leftovers(&exe), 0);
+}
+
+#[test]
+fn traversal_entries_in_the_archive_write_nothing_outside() {
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let archive_path = dir.path().join("a.tar.gz");
+    std::fs::write(
+        &archive_path,
+        archive(vec![
+            Entry::RawName("../../escaped", b"pwned".to_vec()),
+            Entry::RawName("/tmp/aitvarasd-test-absolute", b"pwned".to_vec()),
+            Entry::RawName("bin/../../escaped2", b"pwned".to_vec()),
+            Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+        ]),
+    )
+    .expect("write");
+    update::install_archive(&archive_path, NEWER, &exe).expect("install");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    for p in [
+        dir.path().join("../escaped"),
+        dir.path().join("escaped"),
+        dir.path().join("escaped2"),
+        dir.path().join("../escaped2"),
+        std::path::PathBuf::from("/tmp/aitvarasd-test-absolute"),
+    ] {
+        assert!(!p.exists(), "{} was written", p.display());
+    }
+}
+
+#[test]
+fn hostile_or_broken_archives_leave_the_binary_alone() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        // The binary is a link to something else on the system.
+        (
+            "symlink",
+            archive(vec![Entry::Symlink(ARCHIVE_BINARY, "/bin/sh")]),
+        ),
+        // Two binaries: which one was checked?
+        (
+            "twice",
+            archive(vec![
+                Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+                Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+            ]),
+        ),
+        (
+            "missing",
+            archive(vec![Entry::File("bin/other", fake_binary(NEWER))]),
+        ),
+        // Signed and complete, but the binary isn't the signed version.
+        (
+            "wrong version",
+            archive(vec![Entry::File(ARCHIVE_BINARY, fake_binary("1.2.3"))]),
+        ),
+        ("not gzip", b"definitely not a tarball".to_vec()),
+    ];
+    for (name, bytes) in cases {
+        let dir = tempfile::tempdir().expect("dir");
+        let exe = installed(dir.path(), RUNNING);
+        let before = std::fs::read(&exe).expect("read");
+        let path = dir.path().join("a.tar.gz");
+        std::fs::write(&path, bytes).expect("write");
+        let err = update::install_archive(&path, NEWER, &exe).expect_err(name);
+        assert!(
+            matches!(err, UpdateError::Archive(_) | UpdateError::NewBinary(_)),
+            "{name}: {err}"
+        );
+        assert_eq!(std::fs::read(&exe).expect("read"), before, "{name}");
+        assert!(
+            !dir.path().join("bin/aitvarasd.previous").exists(),
+            "{name}"
+        );
+        assert_eq!(leftovers(dir.path()), Vec::<String>::new(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_update_tool_refuses_a_downgrade_and_without_a_key() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, OLDER, good_archive(OLDER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let before = std::fs::read(&exe).expect("read");
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+    );
+    let tool = UpdateTool::new(updater);
+    let err = tool
+        .run(serde_json::json!({}))
+        .await
+        .expect_err("downgrade");
+    assert!(err.to_string().contains("not newer"), "{err}");
+    assert!(rx.try_recv().is_err(), "no restart");
+
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let keyless = UpdateTool::new(Updater::new(
+        InstallKind::Archive,
+        None,
+        feed.feed(),
+        exe.clone(),
+        tx,
+    ));
+    let err = keyless
+        .run(serde_json::json!({}))
+        .await
+        .expect_err("no key");
+    assert!(err.to_string().contains("no update key"), "{err}");
+    assert_eq!(std::fs::read(&exe).expect("read"), before);
+}
+
+#[tokio::test]
+async fn packaged_installs_only_report_the_command() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let before = std::fs::read(&exe).expect("read");
+    for kind in [InstallKind::Deb, InstallKind::Container] {
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let updater = Updater::new(kind, Some(key.public()), feed.feed(), exe.clone(), tx);
+        updater.check().await.expect("check");
+        let status = updater.status();
+        assert!(
+            matches!(&status, aitvaras_peer::UpdateStatus::AvailableManual { version, .. } if version == NEWER),
+            "{status:?}"
+        );
+        let err = UpdateTool::new(updater.clone())
+            .run(serde_json::json!({}))
+            .await
+            .expect_err("manual");
+        assert!(err.to_string().contains("outside Aitvaras"), "{err}");
+    }
+    assert_eq!(std::fs::read(&exe).expect("read"), before);
+    // No archive was ever downloaded.
+    assert!(feed.hits().iter().all(|h| !h.starts_with("download/")));
+}
+
+#[tokio::test]
+async fn the_update_tool_installs_and_asks_for_a_restart() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+    );
+    let out = UpdateTool::new(Arc::clone(&updater))
+        .run(serde_json::json!({}))
+        .await
+        .expect("update");
+    assert!(out.summary.contains(NEWER));
+    assert!(rx.try_recv().is_ok(), "restart requested");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+}
+
+async fn assert_untouched_after(
+    key: &TestKey,
+    feed: &FeedServer,
+    expected: impl Fn(&UpdateError) -> bool,
+) {
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let before = std::fs::read(&exe).expect("read");
+    let client = update::http_client(&feed.feed()).expect("client");
+    let release = update::check(&client, &feed.feed(), &key.public(), RUNNING)
+        .await
+        .expect("check")
+        .expect("offer");
+    let err = update::install(&client, &feed.feed(), &release, &exe)
+        .await
+        .expect_err("must fail");
+    assert!(expected(&err), "{err}");
+    assert_eq!(std::fs::read(&exe).expect("read"), before);
+    assert!(!dir.path().join("bin/aitvarasd.previous").exists());
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+}
+
+/// Files next to the binary other than itself.
+fn leftovers(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("bin"))
+        .expect("dir")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "aitvarasd" && n != "aitvarasd.previous")
+        .collect();
+    names.sort();
+    names
+}

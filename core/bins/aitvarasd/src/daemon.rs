@@ -1,0 +1,389 @@
+//! The service: store, policy, mesh listener, peer protocol, local control
+//! socket, update check. Logs go to stderr, which systemd puts in the
+//! journal; they name devices, versions and outcomes, never message or
+//! chat content.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_mesh::{DeviceId, DeviceIdentity, FileSecretStore, MeshError, QuicConfig, QuicMesh};
+use aitvaras_model::{NoNotifier, RandomIds};
+use aitvaras_peer::{PeerHost, PeerServer, StatusReport};
+use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_store::backup::{MigrationOutcome, migrate_with_backup};
+use aitvaras_store::{SCHEMA_VERSION, Store, StoreConfig, StoreError};
+use aitvaras_sync::SystemClock;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+
+use crate::install;
+use crate::probe;
+use crate::state::{Peers, StateDir};
+use crate::update::{self, Feed, UpdateKey};
+use crate::updater::{RESTART_EXIT_CODE, UpdateTool, Updater};
+
+/// First update check after start, then every [`CHECK_EVERY`].
+const FIRST_CHECK: Duration = Duration::from_secs(60);
+const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+/// How often pins are compared with the saved file.
+const SAVE_PEERS_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub state_dir: PathBuf,
+    /// Overrides the saved port for this run.
+    pub port: Option<u16>,
+    pub exe: PathBuf,
+    pub key: Option<UpdateKey>,
+    pub feed: Feed,
+    /// Run the background update check (off in tests).
+    pub check_updates: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    #[error("state directory: {0}")]
+    State(#[from] std::io::Error),
+    #[error("database: {0}")]
+    Store(#[from] StoreError),
+    #[error("mesh: {0}")]
+    Mesh(#[from] MeshError),
+}
+
+/// How the service ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Stopped,
+    /// A new binary is in place; systemd starts it.
+    Restart,
+}
+
+impl Exit {
+    pub fn code(self) -> u8 {
+        match self {
+            Exit::Stopped => 0,
+            Exit::Restart => RESTART_EXIT_CODE,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Host {
+    updater: Arc<Updater>,
+}
+
+impl PeerHost for Host {
+    fn app_version(&self) -> String {
+        env!("CARGO_PKG_VERSION").to_owned()
+    }
+
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            app_version: self.app_version(),
+            schema_version: SCHEMA_VERSION,
+            tools: probe::probe_here(),
+            update: self.updater.status(),
+        }
+    }
+}
+
+pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, DaemonError> {
+    let state = StateDir::open(&options.state_dir)?;
+    let removed = update::clean_leftovers(&options.exe);
+    if removed > 0 {
+        tracing::warn!(files = removed, "removed files of an interrupted update");
+    }
+
+    match migrate_with_backup(&state.database(), &state.backups()) {
+        Ok(MigrationOutcome::UpToDate) => {}
+        Ok(MigrationOutcome::Migrated { from, to, backup }) => {
+            tracing::info!(from, to, backup = %backup.display(), "database migrated after a backup");
+        }
+        Err(e @ StoreError::NewerSchema { .. }) => {
+            tracing::error!(error = %e, "the database is from a newer aitvarasd; left untouched");
+            return Err(e.into());
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "migration failed; the database was restored from its backup");
+            return Err(e.into());
+        }
+    }
+    let store = Store::open(StoreConfig {
+        path: state.database(),
+        clock: Arc::new(SystemClock),
+        ids: Arc::new(RandomIds),
+        readers: 2,
+    })?;
+
+    let kind = install::detect(&options.exe, root);
+    let (restart_tx, mut restart_rx) = mpsc::channel(1);
+    let updater = Updater::new(
+        kind,
+        options.key.clone(),
+        options.feed.clone(),
+        options.exe.clone(),
+        restart_tx,
+    );
+    let mut tools = ToolRegistry::new();
+    tools.register(UpdateTool::new(updater.clone()));
+    let engine = Engine::new(store.clone(), tools, Arc::new(NoNotifier));
+    let interrupted = engine.recover().await?;
+    if interrupted > 0 {
+        tracing::info!(
+            cards = interrupted,
+            "cards left by the previous run were closed"
+        );
+    }
+
+    let identity = DeviceIdentity::load_or_create(&FileSecretStore::new(state.secrets()))?;
+    let me = identity.id();
+    let peers = state.load_peers();
+    let trust = peers.trust();
+    let saved_port = state.saved_port();
+    let port = options.port.or(saved_port).unwrap_or(0);
+    let (mesh, mut inbox) = start_mesh(identity, trust, port).await?;
+    let bound = mesh.local_addr()?;
+    if options.port.is_none() && saved_port != Some(bound.port()) {
+        state.save_port(bound.port())?;
+    }
+    for (id, addrs) in &peers.addrs {
+        if let Some(id) = DeviceId::from_hex(id) {
+            mesh.set_peer_addrs(id, addrs.clone());
+        }
+    }
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        device = %me,
+        port = bound.port(),
+        paired = peers.pinned.len(),
+        install = ?kind,
+        "aitvarasd started"
+    );
+    for tool in probe::probe_here() {
+        match (&tool.found, &tool.install) {
+            (true, _) => tracing::info!(cli = %tool.name, "found"),
+            (false, Some(cmd)) => {
+                tracing::warn!(cli = %tool.name, install = %cmd, docs = %tool.docs, "missing");
+            }
+            (false, None) => tracing::warn!(cli = %tool.name, docs = %tool.docs, "missing"),
+        }
+    }
+    if peers.pinned.is_empty() {
+        tracing::info!("no device paired yet: run `aitvarasd pair`");
+    }
+
+    let host = Arc::new(Host {
+        updater: updater.clone(),
+    });
+    let server = Arc::new(PeerServer::new(store.clone(), engine.clone(), host.clone()));
+    let control = start_control(&state, mesh.clone(), host.clone()).await?;
+
+    let mut saved = peers;
+    let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
+    let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
+    let can_check = options.check_updates && options.key.is_some();
+    let exit = loop {
+        tokio::select! {
+            incoming = inbox.recv() => {
+                let Some(incoming) = incoming else { break Exit::Stopped };
+                let server = server.clone();
+                tokio::spawn(async move {
+                    let from = incoming.from;
+                    let reply = server.handle(from, &incoming.body).await;
+                    incoming.reply(reply);
+                });
+            }
+            _ = save_tick.tick() => {
+                save_peers(&state, &mesh, &mut saved);
+            }
+            _ = tokio::time::sleep_until(check_at), if can_check => {
+                check_at = tokio::time::Instant::now() + CHECK_EVERY;
+                let updater = updater.clone();
+                tokio::spawn(async move {
+                    match updater.check().await {
+                        Ok(Some(r)) => tracing::info!(version = %r.version, "update available"),
+                        Ok(None) => tracing::debug!("up to date"),
+                        Err(e) => tracing::warn!(error = %e, "update check failed"),
+                    }
+                });
+            }
+            _ = restart_rx.recv() => break Exit::Restart,
+            _ = shutdown_signal() => break Exit::Stopped,
+        }
+    };
+    save_peers(&state, &mesh, &mut saved);
+    control.abort();
+    let _ = std::fs::remove_file(state.control_socket());
+    // Let replies in flight (the update's card answer) reach the device.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    mesh.close().await;
+    tracing::info!(?exit, "aitvarasd stopped");
+    Ok(exit)
+}
+
+async fn start_mesh(
+    identity: DeviceIdentity,
+    trust: aitvaras_mesh::TrustStore,
+    port: u16,
+) -> Result<(QuicMesh, mpsc::Receiver<aitvaras_mesh::Incoming>), MeshError> {
+    // Every network by default (D9); IPv4 only where IPv6 is off.
+    let v6 = SocketAddr::from(([0u16; 8], port));
+    let bind = if std::net::UdpSocket::bind(v6).is_ok() {
+        v6
+    } else {
+        SocketAddr::from(([0u8; 4], port))
+    };
+    QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
+}
+
+fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut Peers) {
+    let current = Peers::from_trust(mesh.trust(), saved.addrs.clone());
+    if current.pinned != saved.pinned {
+        let added = current.pinned.len().saturating_sub(saved.pinned.len());
+        match state.save_peers(&current) {
+            Ok(()) => {
+                if added > 0 {
+                    tracing::info!(paired = current.pinned.len(), "device paired");
+                }
+                *saved = current;
+            }
+            Err(e) => tracing::error!(error = %e, "can't save paired devices"),
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// A request on the control socket (one JSON line), from `aitvarasd pair`
+/// and friends run by the same Linux user.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "camelCase")]
+pub enum Control {
+    Pair,
+    Status,
+    Unpair { device: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "camelCase")]
+pub enum ControlReply {
+    Pairing {
+        link: String,
+        seconds: u64,
+    },
+    Status {
+        device: String,
+        port: u16,
+        paired: Vec<String>,
+        report: StatusReport,
+    },
+    Unpaired,
+    Error {
+        message: String,
+    },
+}
+
+/// The socket is in the 0700 state directory and itself 0600, so only the
+/// service's own user reaches it.
+async fn start_control(
+    state: &StateDir,
+    mesh: QuicMesh,
+    host: Arc<Host>,
+) -> Result<tokio::task::JoinHandle<()>, DaemonError> {
+    let path = state.control_socket();
+    let _ = std::fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mesh = mesh.clone();
+            let host = host.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut line = String::new();
+                let mut reader = BufReader::new(read.take(4096));
+                if reader.read_line(&mut line).await.is_err() {
+                    return;
+                }
+                let reply = match serde_json::from_str::<Control>(&line) {
+                    Ok(command) => control(command, &mesh, &host),
+                    Err(_) => ControlReply::Error {
+                        message: "unknown command".into(),
+                    },
+                };
+                let mut bytes = serde_json::to_vec(&reply).unwrap_or_default();
+                bytes.push(b'\n');
+                let _ = write.write_all(&bytes).await;
+            });
+        }
+    }))
+}
+
+fn control(command: Control, mesh: &QuicMesh, host: &Host) -> ControlReply {
+    match command {
+        Control::Pair => {
+            let addrs = match mesh.reachable_addrs() {
+                Ok(a) => a,
+                Err(e) => {
+                    return ControlReply::Error {
+                        message: e.to_string(),
+                    };
+                }
+            };
+            let link = mesh.open_pairing(addrs).encode();
+            // D9: the server prints the link and the QR code in its log.
+            tracing::info!(link = %link, "pairing window open for one minute");
+            tracing::info!("\n{}", crate::qr::render(&link));
+            ControlReply::Pairing {
+                link,
+                seconds: aitvaras_mesh::PAIRING_WINDOW.as_secs(),
+            }
+        }
+        Control::Status => ControlReply::Status {
+            device: mesh_id(mesh),
+            port: mesh.local_addr().map(|a| a.port()).unwrap_or(0),
+            paired: {
+                let mut p: Vec<String> =
+                    mesh.trust().pinned().iter().map(DeviceId::to_hex).collect();
+                p.sort();
+                p
+            },
+            report: host.status(),
+        },
+        Control::Unpair { device } => match DeviceId::from_hex(&device) {
+            Some(id) if mesh.trust().is_pinned(&id) => {
+                mesh.revoke(&id);
+                tracing::info!(device = %id, "device unpaired");
+                ControlReply::Unpaired
+            }
+            _ => ControlReply::Error {
+                message: "no paired device with that id".into(),
+            },
+        },
+    }
+}
+
+fn mesh_id(mesh: &QuicMesh) -> String {
+    use aitvaras_mesh::Mesh;
+    mesh.local_id().to_hex()
+}
