@@ -114,7 +114,8 @@ impl ServerHandler for Fake {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let Ok(running) = serve_server(Fake::default(), (tokio::io::stdin(), tokio::io::stdout())).await
+    let Ok(running) =
+        serve_server(Fake::default(), (tokio::io::stdin(), tokio::io::stdout())).await
     else {
         return;
     };

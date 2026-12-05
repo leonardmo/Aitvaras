@@ -48,7 +48,13 @@ impl Session {
                     || e.definition.description.to_lowercase().contains(&query)
             })
             .take(FIND_LIMIT)
-            .map(|e| format!("{}: {}", e.definition.name, shorten(&e.definition.description, 200)))
+            .map(|e| {
+                format!(
+                    "{}: {}",
+                    e.definition.name,
+                    shorten(&e.definition.description, 200)
+                )
+            })
             .collect();
         let text = if lines.is_empty() {
             "No matching tools.".to_owned()

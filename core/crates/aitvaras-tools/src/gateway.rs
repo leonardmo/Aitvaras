@@ -90,7 +90,10 @@ impl Gateway {
 
     /// A token for one CLI launch. Keep the registration for as long as the
     /// CLI runs.
-    pub fn register_launch(&self, context: LaunchContext) -> Result<LaunchRegistration, GatewayError> {
+    pub fn register_launch(
+        &self,
+        context: LaunchContext,
+    ) -> Result<LaunchRegistration, GatewayError> {
         self.inner
             .launches
             .register(context)
@@ -254,7 +257,12 @@ impl Inner {
 
     /// The tool `name` (`<server>__<tool>`) if this launch can call it now.
     pub(crate) async fn entry(&self, launch: &Launch, name: &str) -> Result<Entry, String> {
-        let unknown = || format!("No tool named {name:?}. Use {} to see the current tools.", crate::FIND_TOOLS);
+        let unknown = || {
+            format!(
+                "No tool named {name:?}. Use {} to see the current tools.",
+                crate::FIND_TOOLS
+            )
+        };
         let (server, tool) = name.split_once("__").ok_or_else(unknown)?;
         let record = self
             .servers_in(launch.context.project)
@@ -289,7 +297,8 @@ impl Inner {
             .tools()
             .iter()
             .map(|tool| {
-                let definition = definition(&record.definition.name, tool, marks.get(tool.name.as_ref()));
+                let definition =
+                    definition(&record.definition.name, tool, marks.get(tool.name.as_ref()));
                 Entry {
                     exposed: exposed(&definition, tool),
                     definition,
@@ -306,7 +315,10 @@ impl Inner {
     /// (#53). Checked once per tool and definition.
     async fn retire_stale_grants(&self, entries: &[Entry]) {
         let changed: Vec<(String, DefinitionHash)> = {
-            let retired = self.retired.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let retired = self
+                .retired
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             entries
                 .iter()
                 .map(|e| (e.definition.name.clone(), e.definition.hash()))
@@ -327,7 +339,10 @@ impl Inner {
             })
             .await;
         if written.is_ok() {
-            let mut retired = self.retired.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut retired = self
+                .retired
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             retired.extend(changed);
         }
     }
@@ -373,9 +388,9 @@ impl Inner {
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
         };
         match result {
-            Ok(CallResult::Succeeded(output)) => tool
-                .take_result()
-                .unwrap_or_else(|| CallToolResult::success(vec![ContentBlock::text(output.summary)])),
+            Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
+                CallToolResult::success(vec![ContentBlock::text(output.summary)])
+            }),
             // A server's own error result goes back as the server sent it.
             Ok(failed @ CallResult::Failed(_)) => tool.take_result().unwrap_or_else(|| {
                 CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())])

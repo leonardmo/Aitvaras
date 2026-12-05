@@ -10,15 +10,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{
-    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, McpServerDefinition, McpTransport,
-    Mode, Outcome, ProjectId, Risk, Setting, SettingValue, StoredMark, Trigger,
+    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, McpServerDefinition, McpTransport, Mode,
+    Outcome, ProjectId, Risk, Setting, SettingValue, StoredMark, Trigger,
 };
 use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
 use aitvaras_tools::{CallState, Gateway, LaunchContext, LaunchRegistration, MemorySecrets};
-use rmcp::model::{CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
+};
 use rmcp::service::{NotificationContext, RunningService};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
@@ -96,7 +98,10 @@ struct Agent {
 
 impl ClientHandler for Agent {
     fn get_info(&self) -> ClientConfig {
-        ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "0"))
+        ClientConfig::new(
+            ClientCapabilities::default(),
+            Implementation::new("test-agent", "0"),
+        )
     }
 
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
@@ -112,7 +117,11 @@ struct Connected {
 }
 
 impl Setup {
-    fn launch(&self, project: Option<ProjectId>, mode: Mode) -> (LaunchRegistration, watch::Sender<CallState>) {
+    fn launch(
+        &self,
+        project: Option<ProjectId>,
+        mode: Mode,
+    ) -> (LaunchRegistration, watch::Sender<CallState>) {
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -154,7 +163,9 @@ impl Setup {
     }
 
     fn entries(&self) -> Vec<ActivityEntry> {
-        self.store.read(|c| activity::range(c, 1, u64::MAX >> 2)).unwrap()
+        self.store
+            .read(|c| activity::range(c, 1, u64::MAX >> 2))
+            .unwrap()
     }
 
     /// Waits on store commits until `f` has a value (no fixed sleeps).
@@ -172,11 +183,13 @@ impl Setup {
     }
 
     async fn pending_card(&self) -> ApprovalCard {
-        self.wait_until(|s| s.store.read(approvals::pending).unwrap().pop()).await
+        self.wait_until(|s| s.store.read(approvals::pending).unwrap().pop())
+            .await
     }
 
     async fn entry_count(&self, n: usize) -> Vec<ActivityEntry> {
-        self.wait_until(|s| Some(s.entries()).filter(|e| e.len() >= n)).await
+        self.wait_until(|s| Some(s.entries()).filter(|e| e.len() >= n))
+            .await
     }
 }
 
@@ -184,7 +197,11 @@ fn args(value: Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap()
 }
 
-async fn call(client: &RunningService<RoleClient, Agent>, name: &str, arguments: Value) -> CallToolResult {
+async fn call(
+    client: &RunningService<RoleClient, Agent>,
+    name: &str,
+    arguments: Value,
+) -> CallToolResult {
     client
         .peer()
         .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(args(arguments)))
@@ -222,8 +239,15 @@ async fn lists_the_projects_servers_namespaced_and_the_gateway_tools() {
     assert_eq!(
         names(&agent.client).await,
         [
-            "call_tool", "fake__cwd", "fake__echo", "fake__env", "fake__fail", "fake__grow",
-            "fake__note", "fake__wipe", "find_tools",
+            "call_tool",
+            "fake__cwd",
+            "fake__echo",
+            "fake__env",
+            "fake__fail",
+            "fake__grow",
+            "fake__note",
+            "fake__wipe",
+            "find_tools",
         ],
         "a tool name the CLIs can't take (`bad name`) is left out"
     );
@@ -257,7 +281,8 @@ async fn ask_runs_reads_and_asks_for_changes() {
         let peer = agent.client.peer().clone();
         tokio::spawn(async move {
             peer.call_tool(
-                CallToolRequestParams::new("fake__note").with_arguments(args(json!({"text": "milk"}))),
+                CallToolRequestParams::new("fake__note")
+                    .with_arguments(args(json!({"text": "milk"}))),
             )
             .await
             .unwrap()
@@ -266,7 +291,10 @@ async fn ask_runs_reads_and_asks_for_changes() {
     let card = s.pending_card().await;
     assert_eq!(card.tool, "fake__note");
     assert_eq!(card.risk, Risk::ReversibleWrite);
-    s.engine.approve(card.id, ApprovalScope::Once).await.unwrap();
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
     assert_eq!(text(&pending.await.unwrap()), "noted milk");
 
     let entries = s.entry_count(1).await;
@@ -277,28 +305,46 @@ async fn ask_runs_reads_and_asks_for_changes() {
     assert_eq!(entry.provenance.agent.as_deref(), Some("claude"));
     assert_eq!(entry.provenance.trigger, Trigger::Agent);
     assert_eq!(entry.provenance.input.as_deref(), Some("turn-1"));
-    assert!(matches!(entry.outcome, Outcome::Succeeded { decided_by: DecidedBy::User { .. } }));
+    assert!(matches!(
+        entry.outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User { .. }
+        }
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn auto_asks_only_for_critical_and_a_denial_reaches_the_agent() {
     let s = setup().await;
     let agent = s.connect(Mode::Auto).await;
-    assert_eq!(text(&call(&agent.client, "fake__note", json!({"text": "a"})).await), "noted a");
+    assert_eq!(
+        text(&call(&agent.client, "fake__note", json!({"text": "a"})).await),
+        "noted a"
+    );
 
     let peer = agent.client.peer().clone();
     let pending = tokio::spawn(async move {
-        peer.call_tool(CallToolRequestParams::new("fake__wipe")).await.unwrap()
+        peer.call_tool(CallToolRequestParams::new("fake__wipe"))
+            .await
+            .unwrap()
     });
     let card = s.pending_card().await;
     assert_eq!(card.risk, Risk::Confirmable);
-    s.engine.deny(card.id, Some("not now".into())).await.unwrap();
+    s.engine
+        .deny(card.id, Some("not now".into()))
+        .await
+        .unwrap();
     let denied = pending.await.unwrap();
     assert_eq!(denied.is_error, Some(true));
     assert_eq!(text(&denied), "Blocked by Aitvaras: not now");
 
     let entries = s.entry_count(2).await;
-    assert!(matches!(entries[0].outcome, Outcome::Succeeded { decided_by: DecidedBy::Policy }));
+    assert!(matches!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Policy
+        }
+    ));
     assert!(matches!(entries[1].outcome, Outcome::Denied { .. }));
 }
 
@@ -306,17 +352,30 @@ async fn auto_asks_only_for_critical_and_a_denial_reaches_the_agent() {
 async fn full_access_runs_everything_and_logs_it() {
     let s = setup().await;
     let agent = s.connect(Mode::FullAccess).await;
-    assert_eq!(text(&call(&agent.client, "fake__wipe", json!({})).await), "wiped");
+    assert_eq!(
+        text(&call(&agent.client, "fake__wipe", json!({})).await),
+        "wiped"
+    );
     let entries = s.entry_count(1).await;
-    assert!(matches!(entries[0].outcome, Outcome::Succeeded { decided_by: DecidedBy::FullAccess }));
+    assert!(matches!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::FullAccess
+        }
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chats_mode_applies_to_the_next_call() {
     let s = setup().await;
     let agent = s.connect(Mode::Ask).await;
-    agent.mode.send_modify(|state| state.mode = Mode::FullAccess);
-    assert_eq!(text(&call(&agent.client, "fake__note", json!({"text": "b"})).await), "noted b");
+    agent
+        .mode
+        .send_modify(|state| state.mode = Mode::FullAccess);
+    assert_eq!(
+        text(&call(&agent.client, "fake__note", json!({"text": "b"})).await),
+        "noted b"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -328,7 +387,9 @@ async fn the_users_mark_beats_the_servers_hint() {
     agent.mode.send_modify(|state| state.mode = Mode::Ask);
     let peer = agent.client.peer().clone();
     let first = tokio::spawn(async move {
-        peer.call_tool(CallToolRequestParams::new("fake__note")).await.unwrap()
+        peer.call_tool(CallToolRequestParams::new("fake__note"))
+            .await
+            .unwrap()
     });
     let card = s.pending_card().await;
     s.engine.deny(card.id, None).await.unwrap();
@@ -336,7 +397,14 @@ async fn the_users_mark_beats_the_servers_hint() {
     let (server, hash) = (s.server, card.definition_hash.clone());
     s.store
         .write(move |ctx| {
-            ctx.set_tool_mark(server, "note", &StoredMark { risk: Risk::Confirmable, definition_hash: hash })
+            ctx.set_tool_mark(
+                server,
+                "note",
+                &StoredMark {
+                    risk: Risk::Confirmable,
+                    definition_hash: hash,
+                },
+            )
         })
         .await
         .unwrap();
@@ -344,24 +412,46 @@ async fn the_users_mark_beats_the_servers_hint() {
     agent.mode.send_modify(|state| state.mode = Mode::Auto);
     let peer = agent.client.peer().clone();
     let second = tokio::spawn(async move {
-        peer.call_tool(CallToolRequestParams::new("fake__note")).await.unwrap()
+        peer.call_tool(CallToolRequestParams::new("fake__note"))
+            .await
+            .unwrap()
     });
     let card = s.pending_card().await;
-    assert_eq!(card.risk, Risk::Confirmable, "Auto asks for a tool marked critical");
-    s.engine.approve(card.id, ApprovalScope::Project).await.unwrap();
+    assert_eq!(
+        card.risk,
+        Risk::Confirmable,
+        "Auto asks for a tool marked critical"
+    );
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
     second.await.unwrap();
 
     // The grant covers this definition in this project: no card now.
-    assert!(text(&call(&agent.client, "fake__note", json!({"text": "c"})).await).contains("noted c"));
+    assert!(
+        text(&call(&agent.client, "fake__note", json!({"text": "c"})).await).contains("noted c")
+    );
     let entries = s.entry_count(3).await;
-    assert!(matches!(entries[2].outcome, Outcome::Succeeded { decided_by: DecidedBy::Grant }));
+    assert!(matches!(
+        entries[2].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Grant
+        }
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
     let s = setup_with(vec![
-        Setting { name: "API_KEY".into(), value: SettingValue::Secret },
-        Setting { name: "REGION".into(), value: SettingValue::Plain("eu".into()) },
+        Setting {
+            name: "API_KEY".into(),
+            value: SettingValue::Secret,
+        },
+        Setting {
+            name: "REGION".into(),
+            value: SettingValue::Plain("eu".into()),
+        },
     ])
     .await;
     // Before the secret is entered the server can't start.
@@ -380,7 +470,10 @@ async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
     assert_eq!(text(&env("AITVARAS_MCP_TOKEN").await), "<unset>");
 
     let cwd = PathBuf::from(text(&call(&agent.client, "fake__cwd", json!({})).await));
-    assert_eq!(cwd.canonicalize().unwrap(), s.workdir.path().canonicalize().unwrap());
+    assert_eq!(
+        cwd.canonicalize().unwrap(),
+        s.workdir.path().canonicalize().unwrap()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -398,15 +491,34 @@ async fn a_servers_error_result_reaches_the_agent_and_the_log() {
 async fn new_tools_reach_running_sessions() {
     let s = setup().await;
     let mut agent = s.connect(Mode::FullAccess).await;
-    assert!(!names(&agent.client).await.contains(&"fake__extra".to_owned()));
+    assert!(
+        !names(&agent.client)
+            .await
+            .contains(&"fake__extra".to_owned())
+    );
     call(&agent.client, "fake__grow", json!({})).await;
-    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv()).await.unwrap();
-    assert!(names(&agent.client).await.contains(&"fake__extra".to_owned()));
+    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv())
+        .await
+        .unwrap();
+    assert!(
+        names(&agent.client)
+            .await
+            .contains(&"fake__extra".to_owned())
+    );
 
     // For agents that don't refetch: find and call by name.
     let found = call(&agent.client, "find_tools", json!({"query": "extra"})).await;
-    assert!(text(&found).starts_with("fake__extra: "), "{}", text(&found));
-    let ran = call(&agent.client, "call_tool", json!({"name": "fake__extra", "arguments": {}})).await;
+    assert!(
+        text(&found).starts_with("fake__extra: "),
+        "{}",
+        text(&found)
+    );
+    let ran = call(
+        &agent.client,
+        "call_tool",
+        json!({"name": "fake__extra", "arguments": {}}),
+    )
+    .await;
     assert_eq!(text(&ran), "extra ran");
     // `call_tool` doesn't call the gateway's own tools.
     let looped = call(&agent.client, "call_tool", json!({"name": "call_tool"})).await;
@@ -423,7 +535,9 @@ async fn a_settings_change_tells_running_sessions() {
         .write(move |ctx| ctx.set_mcp_server_enabled(server, project, false))
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv())
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -440,11 +554,17 @@ async fn a_bad_token_gets_nothing_back() {
     ] {
         let (mut ours, theirs) = tokio::io::duplex(1 << 16);
         ours.write_all(line.as_bytes()).await.unwrap();
-        ours.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n").await.unwrap();
+        ours.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+            .await
+            .unwrap();
         s.gateway.serve_stream(theirs).await;
         let mut back = Vec::new();
         ours.read_to_end(&mut back).await.unwrap();
-        assert!(back.is_empty(), "{line}: {}", String::from_utf8_lossy(&back));
+        assert!(
+            back.is_empty(),
+            "{line}: {}",
+            String::from_utf8_lossy(&back)
+        );
     }
 }
 
@@ -452,9 +572,18 @@ async fn a_bad_token_gets_nothing_back() {
 async fn an_ended_launch_stops_its_waiting_call_and_its_token() {
     let s = setup().await;
     let mut agent = s.connect(Mode::Ask).await;
-    let token = agent.registration.as_ref().unwrap().token().expose().to_owned();
+    let token = agent
+        .registration
+        .as_ref()
+        .unwrap()
+        .token()
+        .expose()
+        .to_owned();
     let peer = agent.client.peer().clone();
-    let pending = tokio::spawn(async move { peer.call_tool(CallToolRequestParams::new("fake__note")).await });
+    let pending = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__note"))
+            .await
+    });
     s.pending_card().await;
 
     drop(agent.registration.take());
@@ -466,7 +595,9 @@ async fn an_ended_launch_stops_its_waiting_call_and_its_token() {
 
     // The token doesn't work any more.
     let (mut ours, theirs) = tokio::io::duplex(1 << 16);
-    ours.write_all(format!("{HANDSHAKE} {token}\n").as_bytes()).await.unwrap();
+    ours.write_all(format!("{HANDSHAKE} {token}\n").as_bytes())
+        .await
+        .unwrap();
     s.gateway.serve_stream(theirs).await;
     let mut back = Vec::new();
     ours.read_to_end(&mut back).await.unwrap();
@@ -494,7 +625,10 @@ async fn the_helper_connects_a_cli_through_the_socket() {
     assert!(tools.iter().any(|t| t.name == "fake__echo"));
     let result = client
         .peer()
-        .call_tool(CallToolRequestParams::new("fake__echo").with_arguments(args(json!({"text": "via socket"}))))
+        .call_tool(
+            CallToolRequestParams::new("fake__echo")
+                .with_arguments(args(json!({"text": "via socket"}))),
+        )
         .await
         .unwrap();
     assert_eq!(text(&result), "via socket");
@@ -502,12 +636,17 @@ async fn the_helper_connects_a_cli_through_the_socket() {
     // Without a token, or with a forged one, the CLI gets no server.
     for token in [None, Some("forged-token")] {
         let mut command = tokio::process::Command::new(HELPER);
-        command.arg("--socket").arg(server.path()).env_remove("AITVARAS_MCP_TOKEN");
+        command
+            .arg("--socket")
+            .arg(server.path())
+            .env_remove("AITVARAS_MCP_TOKEN");
         if let Some(token) = token {
             command.env("AITVARAS_MCP_TOKEN", token);
         }
         let (tx, _changed) = mpsc::unbounded_channel();
-        let connected = Agent { changed: tx }.serve(TokioChildProcess::new(command).unwrap()).await;
+        let connected = Agent { changed: tx }
+            .serve(TokioChildProcess::new(command).unwrap())
+            .await;
         assert!(connected.is_err(), "{token:?}");
     }
 }

@@ -30,7 +30,10 @@ impl MemorySecrets {
 
     pub fn set(&self, server: Uuid, setting: &str, value: &str) {
         if let Ok(mut values) = self.values.lock() {
-            values.insert((server, setting.to_owned()), Zeroizing::new(value.to_owned()));
+            values.insert(
+                (server, setting.to_owned()),
+                Zeroizing::new(value.to_owned()),
+            );
         }
     }
 }

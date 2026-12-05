@@ -42,14 +42,20 @@ pub struct BoundSocket {
 /// another user owns or others can open. A stale socket from an earlier run
 /// is replaced; any other file there is left alone and binding fails.
 pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
-    match fs::DirBuilder::new().mode(0o700).recursive(false).create(dir) {
+    match fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(false)
+        .create(dir)
+    {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
     let meta = fs::symlink_metadata(dir)?;
     if !meta.is_dir() {
-        return Err(io::Error::other("the gateway's directory is not a directory"));
+        return Err(io::Error::other(
+            "the gateway's directory is not a directory",
+        ));
     }
     if meta.mode() & 0o077 != 0 {
         return Err(io::Error::other(
@@ -129,7 +135,10 @@ mod tests {
             .write_all(b"aitvaras-mcp/1 abc_DEF-123\n{\"jsonrpc\"")
             .await
             .unwrap();
-        assert_eq!(read_handshake(&mut server).await.as_deref(), Some("abc_DEF-123"));
+        assert_eq!(
+            read_handshake(&mut server).await.as_deref(),
+            Some("abc_DEF-123")
+        );
         let mut rest = [0u8; 10];
         server.read_exact(&mut rest).await.unwrap();
         assert_eq!(&rest, b"{\"jsonrpc\"");
@@ -148,7 +157,12 @@ mod tests {
             b"aitvaras-mcp/1 \xff\n",
             long.as_bytes(),
         ] {
-            assert_eq!(handshake(bad).await, None, "{}", String::from_utf8_lossy(bad));
+            assert_eq!(
+                handshake(bad).await,
+                None,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
         }
     }
 

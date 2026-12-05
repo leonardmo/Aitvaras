@@ -19,7 +19,11 @@ const DESCRIBE_ARGS: usize = 120;
 const ERROR_TEXT: usize = 500;
 
 /// The policy definition of `tool` from `server`, with the user's mark.
-pub(crate) fn definition(server: &str, tool: &McpTool, stored: Option<&StoredMark>) -> ToolDefinition {
+pub(crate) fn definition(
+    server: &str,
+    tool: &McpTool,
+    stored: Option<&StoredMark>,
+) -> ToolDefinition {
     let annotations = tool
         .annotations
         .as_ref()
@@ -68,7 +72,11 @@ pub(crate) struct UpstreamTool {
 }
 
 impl UpstreamTool {
-    pub(crate) fn new(definition: ToolDefinition, upstream_name: String, upstream: Arc<Upstream>) -> Self {
+    pub(crate) fn new(
+        definition: ToolDefinition,
+        upstream_name: String,
+        upstream: Arc<Upstream>,
+    ) -> Self {
         Self {
             definition,
             upstream_name,
@@ -98,7 +106,11 @@ impl Tool for UpstreamTool {
         if args.is_empty() {
             self.definition.title.clone()
         } else {
-            format!("{}: {}", self.definition.title, shorten(&args, DESCRIBE_ARGS))
+            format!(
+                "{}: {}",
+                self.definition.title,
+                shorten(&args, DESCRIBE_ARGS)
+            )
         }
     }
 
@@ -106,7 +118,11 @@ impl Tool for UpstreamTool {
         let arguments = match input {
             Value::Null => None,
             Value::Object(map) => Some(map),
-            _ => return Err(ToolError::InvalidInput("arguments must be an object".into())),
+            _ => {
+                return Err(ToolError::InvalidInput(
+                    "arguments must be an object".into(),
+                ));
+            }
         };
         let result = self
             .upstream
@@ -165,7 +181,12 @@ mod tests {
         let mut tool = McpTool::default();
         tool.name = "close".into();
         tool.description = Some("Closes an issue.".into());
-        tool.input_schema = Arc::new(json!({"type": "object"}).as_object().cloned().unwrap_or_default());
+        tool.input_schema = Arc::new(
+            json!({"type": "object"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        );
         tool.annotations = annotations;
         tool
     }
@@ -182,8 +203,14 @@ mod tests {
             risk: Risk::Confirmable,
             definition_hash: def.hash(),
         };
-        assert_eq!(definition("tracker", &tool, Some(&mark)).risk, Risk::Confirmable);
-        assert_eq!(definition("tracker", &mcp_tool(None), None).risk, Risk::ReversibleWrite);
+        assert_eq!(
+            definition("tracker", &tool, Some(&mark)).risk,
+            Risk::Confirmable
+        );
+        assert_eq!(
+            definition("tracker", &mcp_tool(None), None).risk,
+            Risk::ReversibleWrite
+        );
     }
 
     #[test]
