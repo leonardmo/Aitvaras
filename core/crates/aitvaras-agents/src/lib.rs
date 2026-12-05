@@ -36,4 +36,5 @@ pub use event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 pub use input::{Attachment, CatchUp, TurnInput};
+pub use launch::{McpOrigin, McpReach};
 pub use transport::{MAX_LINE_BYTES, ProcessSpec, ProcessTransport, Transport, TransportError};

@@ -1,6 +1,8 @@
 {"meta":{"cli":"claude","source":"hand-written","scenario":"plain","note":"Smallest complete turn, for process-level tests. Field shapes from the recorded plain.jsonl."}}
 {"send":{"type":"control_request","request_id":"aitvaras-1","request":{"subtype":"initialize"}}}
 {"recv":{"type":"control_response","response":{"subtype":"success","request_id":"aitvaras-1","response":{"commands":[]}}}}
+{"send":{"request":{"subtype":"mcp_status"},"request_id":"aitvaras-2","type":"control_request"}}
+{"recv":{"response":{"request_id":"aitvaras-2","response":{"mcpServers":[]},"subtype":"success"},"type":"control_response"}}
 {"send":{"type":"user","message":{"role":"user","content":"Reply with the single word: pong."},"uuid":"a17a0000-0000-4000-8000-000000000001"}}
 {"recv":{"type":"system","subtype":"init","cwd":"/tmp/project","session_id":"00000000-0000-4000-8000-000000000001","tools":["Read"],"mcp_servers":[],"model":"claude-haiku","permissionMode":"acceptEdits","slash_commands":["compact","context"],"apiKeySource":"none","claude_code_version":"0.0.0","skills":[]}}
 {"recv":{"type":"user","message":{"role":"user","content":"Reply with the single word: pong."},"session_id":"00000000-0000-4000-8000-000000000001","parent_tool_use_id":null,"uuid":"a17a0000-0000-4000-8000-000000000001"}}

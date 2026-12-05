@@ -44,23 +44,23 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14922,
+      "context_tokens": 14920,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14917,
+      "input_tokens": 14915,
       "output_tokens": 5
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -90,7 +90,7 @@ expression: snapshot(&run)
     },
     {
       "event": "text_delta",
-      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+      "text": "1. Create `notes.txt` in the workspace root with the text `hi`.\n2. Leave all other files unchanged."
     },
     {
       "commentary": false,
@@ -98,28 +98,28 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000009",
       "role": "assistant",
-      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+      "text": "1. Create `notes.txt` in the workspace root with the text `hi`.\n2. Leave all other files unchanged."
     },
     {
       "cache_read_tokens": 14720,
       "cache_write_tokens": null,
-      "context_tokens": 15889,
+      "context_tokens": 15890,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15863,
-      "output_tokens": 26
+      "input_tokens": 15861,
+      "output_tokens": 29
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -128,7 +128,7 @@ expression: snapshot(&run)
       "id": "plan:00000000-0000-4000-8000-000000000007",
       "kind": {
         "plan": {
-          "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+          "text": "1. Create `notes.txt` in the workspace root with the text `hi`.\n2. Leave all other files unchanged."
         }
       }
     },
@@ -169,14 +169,14 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000009",
       "row": "assistant",
-      "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+      "text": "1. Create `notes.txt` in the workspace root with the text `hi`.\n2. Leave all other files unchanged."
     },
     {
       "answered": true,
       "call": null,
       "kind": {
         "plan": {
-          "text": "1. Create `notes.txt` in the workspace root.\n2. Put `hi` in the file."
+          "text": "1. Create `notes.txt` in the workspace root with the text `hi`.\n2. Leave all other files unchanged."
         }
       },
       "request": "plan:00000000-0000-4000-8000-000000000007",

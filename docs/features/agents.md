@@ -124,11 +124,14 @@ title generation, routine review, drafting a proposal, and the like.
   - **Servers the user added to a CLI** don't load. A one-time "Bring these
     servers over?" card and "Use for all agents" import them, with a choice on
     name collisions. Aitvaras never edits or removes the CLI's own copy.
-  - **Agent built-ins** (IDE and browser servers, Copilot's GitHub server,
-    Codex's apps) stay on, each with a per-profile switch.
-  - **Account connectors** (configured on the provider's website) are off by
-    default and can be switched on per profile, labelled "outside Aitvaras
-    policy, only this account".
+  - **Agent built-ins** (IDE and browser servers, computer use, Copilot's
+    GitHub server) stay on, each with a per-profile switch.
+  - **Account connectors** (configured on the provider's website: claude.ai
+    connectors, Codex's apps) are off by default and can be switched on per
+    profile, labelled "outside Aitvaras policy, only this account".
+  - The CLIs' own strict modes don't cover everything (plugin servers, for
+    one), so each adapter switches off what's left before the first turn.
+    What each CLI drops is in [agent-capabilities.md](agent-capabilities.md).
   - A per-profile Sensitive setting also loads the CLI's own servers, with
     the same label.
 - **Across devices.** Server definitions replicate; secrets don't. A server

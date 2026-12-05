@@ -25,7 +25,7 @@ use crate::event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
-use crate::launch::{LaunchSpec, McpServer};
+use crate::launch::{GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach};
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
 
@@ -46,7 +46,9 @@ fn support(feature: Feature) -> Support {
         }
         Feature::LiveCommandOutput => Support::Generic,
         Feature::Effort => Support::Native("--effort"),
-        Feature::Mcp => Support::Native("--mcp-config with --strict-mcp-config"),
+        Feature::Mcp => Support::Native(
+            "--mcp-config with --strict-mcp-config; plugin servers off through mcp_toggle",
+        ),
         Feature::Interrupt => Support::Native("interrupt control request"),
         Feature::SlashCommands => Support::Native("commands and skills from init, sent as typed"),
         Feature::InTextMentions => Support::Generic,
@@ -63,8 +65,10 @@ const CONTROL_COMMANDS: &[&str] = &[
     "compact", "clear", "context", "cost", "usage", "model", "status", "help",
 ];
 
-/// The command line for one launch. `--strict-mcp-config` is always set:
-/// the CLI loads only the MCP servers Aitvaras passes (strict by default).
+/// The command line for one launch. Strict by default: `--strict-mcp-config`
+/// drops the CLI's configured servers unless the profile is Sensitive, and
+/// the adapter switches off what the flag doesn't cover (plugin servers)
+/// when it starts.
 /// No preset drops project instructions, skills or commands (#91).
 pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     let mut args: Vec<String> = [
@@ -121,28 +125,46 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     } else if spec.policy == PermissionPolicy::Lockdown {
         args.extend(["--tools".into(), "WebSearch".into(), "--restricted".into()]);
     }
-    if !spec.one_shot && !spec.mcp_servers.is_empty() {
-        args.extend([
-            "--mcp-config".into(),
-            mcp_config(&spec.mcp_servers).to_string(),
-        ]);
+    if let Some(gateway) = spec.gateway.as_ref().filter(|_| !spec.one_shot) {
+        args.extend(["--mcp-config".into(), mcp_config(gateway).to_string()]);
     }
-    args.push("--strict-mcp-config".into());
+    if !spec.mcp_reach().cli_servers {
+        args.push("--strict-mcp-config".into());
+    }
     args
 }
 
-fn mcp_config(servers: &[McpServer]) -> Value {
-    let mut map = Map::new();
-    for server in servers {
-        let entry = match server {
-            McpServer::Stdio { command, args, .. } => {
-                json!({ "type": "stdio", "command": command, "args": args })
-            }
-            McpServer::Http { url, .. } => json!({ "type": "http", "url": url }),
-        };
-        map.insert(server.name().to_owned(), entry);
+/// The one MCP entry of every launch. The token isn't in it: Claude Code
+/// passes its own environment to stdio servers.
+fn mcp_config(gateway: &Gateway) -> Value {
+    json!({ "mcpServers": { GATEWAY_SERVER: {
+        "type": "stdio",
+        "command": gateway.helper.to_string_lossy(),
+        "args": gateway.args,
+    } } })
+}
+
+/// Claude Code's own servers: the IDE and the Chrome extension.
+const BUILT_IN_SERVERS: &[&str] = &["ide", "claude-in-chrome"];
+
+/// Where a server Claude Code reports comes from, from `mcp_status`'s
+/// `scope` (`dynamic`, `user`, `project`, `local`, `claudeai`, `managed`, …)
+/// and `source` (`dynamic` for `--mcp-config`, `plugin`, …), when known.
+/// Plugin servers report the scope `dynamic` too, so the source decides.
+/// Anything unknown counts as the CLI's own and stays off unless the profile
+/// is Sensitive.
+pub fn origin(name: &str, scope: Option<&str>, source: Option<&str>) -> McpOrigin {
+    let passed_at_launch =
+        matches!(scope, None | Some("dynamic")) && matches!(source, None | Some("dynamic"));
+    if name == GATEWAY_SERVER && passed_at_launch {
+        McpOrigin::Aitvaras
+    } else if BUILT_IN_SERVERS.contains(&name) && source != Some("plugin") {
+        McpOrigin::BuiltIn
+    } else if scope == Some("claudeai") || name.starts_with("claude.ai ") {
+        McpOrigin::AccountConnector
+    } else {
+        McpOrigin::Cli
     }
-    json!({ "mcpServers": map })
 }
 
 /// Claude Code behind a [`Transport`].
@@ -152,6 +174,7 @@ pub struct ClaudeAdapter {
     config_home: Option<PathBuf>,
     next_request: AtomicU64,
     is_file: FileProbe,
+    reach: McpReach,
 }
 
 /// Decides whether a path is a file. Injected so replays don't depend on
@@ -181,7 +204,15 @@ impl ClaudeAdapter {
             config_home,
             next_request: AtomicU64::new(1),
             is_file: Arc::new(Path::is_file),
+            reach: McpReach::default(),
         }
+    }
+
+    /// The MCP servers this launch may load besides the gateway
+    /// ([`LaunchSpec::mcp_reach`]). Others are switched off at start.
+    pub fn with_mcp_reach(mut self, reach: McpReach) -> Self {
+        self.reach = reach;
+        self
     }
 
     /// The policy the CLI was launched with (see [`arguments`]). Under
@@ -197,6 +228,37 @@ impl ClaudeAdapter {
     pub fn with_file_probe(mut self, probe: FileProbe) -> Self {
         self.is_file = probe;
         self
+    }
+
+    /// Strict MCP for what `--strict-mcp-config` doesn't cover: plugin
+    /// servers, and the CLI's own servers on a profile that isn't
+    /// Sensitive. Runs before the first turn, so the model never sees their
+    /// tools. Remembers every server's origin for the setup report.
+    async fn switch_off_servers(&self) -> Result<(), AgentError> {
+        let status = self
+            .control(json!({ "subtype": "mcp_status" }), Duration::from_secs(30))
+            .await?;
+        let mut off = Vec::new();
+        let mut origins = HashMap::new();
+        for server in status["mcpServers"].as_array().into_iter().flatten() {
+            let Some(name) = server["name"].as_str() else {
+                continue;
+            };
+            let origin = origin(name, server["scope"].as_str(), server["source"].as_str());
+            origins.insert(name.to_owned(), origin);
+            if !self.reach.allows(origin, name) && server["status"] != "disabled" {
+                off.push(name.to_owned());
+            }
+        }
+        self.link.with(|p| p.origins = origins);
+        for name in off {
+            self.control(
+                json!({ "subtype": "mcp_toggle", "serverName": name, "enabled": false }),
+                Duration::from_secs(30),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     fn request_id(&self) -> String {
@@ -342,7 +404,7 @@ impl Agent for ClaudeAdapter {
             })
             .collect();
         self.link.with(|p| p.merge_commands(commands));
-        Ok(())
+        self.switch_off_servers().await
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
@@ -557,6 +619,8 @@ struct ClaudeProtocol {
     last_wake: Option<WakeReason>,
     refused: bool,
     lockdown: bool,
+    /// Origins of the CLI's MCP servers, from `mcp_status` at start.
+    origins: HashMap<String, McpOrigin>,
 }
 
 impl ClaudeProtocol {
@@ -673,10 +737,17 @@ impl ClaudeProtocol {
                     .as_array()
                     .into_iter()
                     .flatten()
+                    .filter(|server| server["status"] != "disabled")
                     .filter_map(|server| {
+                        let name = server["name"].as_str()?.to_owned();
                         Some(McpServerInfo {
-                            name: server["name"].as_str()?.to_owned(),
+                            origin: self
+                                .origins
+                                .get(&name)
+                                .copied()
+                                .unwrap_or_else(|| origin(&name, None, None)),
                             status: server["status"].as_str().unwrap_or("unknown").to_owned(),
+                            name,
                         })
                     })
                     .collect();

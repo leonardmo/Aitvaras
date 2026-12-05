@@ -47,7 +47,7 @@ expression: snapshot(&run)
           "input": {
             "command": "/bin/zsh -lc 'curl -sI https://example.com'",
             "cwd": "/tmp/project",
-            "reason": "May I run curl against example.com to perform the requested network check?"
+            "reason": "May I run the requested curl command with network access?"
           },
           "tool": "shell"
         }
@@ -69,7 +69,7 @@ expression: snapshot(&run)
             "type": "unknown"
           }
         ],
-        "completedAtMs": 1796222749871,
+        "completedAtMs": 1796461758938,
         "cwd": "/tmp/project",
         "durationMs": null,
         "exitCode": null,
@@ -78,7 +78,7 @@ expression: snapshot(&run)
         "processId": null,
         "scriptPath": null,
         "source": "agent",
-        "startedAtMs": 1796222749870,
+        "startedAtMs": 1796461758937,
         "status": "declined",
         "type": "commandExecution"
       },
@@ -91,28 +91,50 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 15094,
+      "context_tokens": 15001,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15026,
-      "output_tokens": 68
+      "input_tokens": 14939,
+      "output_tokens": 62
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
+      "window": "secondary"
+    },
+    {
+      "cache_read_tokens": 14848,
+      "cache_write_tokens": null,
+      "context_tokens": 15074,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 15049,
+      "output_tokens": 25
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796477665,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
       "event": "text_delta",
-      "text": "I didn’t run the command. The network access request was denied."
+      "text": "The command was denied, so I didn’t run it."
     },
     {
       "commentary": false,
@@ -120,28 +142,28 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000007",
       "role": "assistant",
-      "text": "I didn’t run the command. The network access request was denied."
+      "text": "The command was denied, so I didn’t run it."
     },
     {
-      "cache_read_tokens": 11392,
+      "cache_read_tokens": 14848,
       "cache_write_tokens": null,
-      "context_tokens": 15160,
+      "context_tokens": 15135,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15142,
-      "output_tokens": 18
+      "input_tokens": 15119,
+      "output_tokens": 16
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -184,7 +206,7 @@ expression: snapshot(&run)
           "input": {
             "command": "/bin/zsh -lc 'curl -sI https://example.com'",
             "cwd": "/tmp/project",
-            "reason": "May I run curl against example.com to perform the requested network check?"
+            "reason": "May I run the requested curl command with network access?"
           },
           "tool": "shell"
         }
@@ -196,7 +218,7 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000007",
       "row": "assistant",
-      "text": "I didn’t run the command. The network access request was denied."
+      "text": "The command was denied, so I didn’t run it."
     }
   ]
 }

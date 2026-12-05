@@ -23,13 +23,30 @@ A test keeps this file in sync with the code. After changing a table, run
 | Wake-ups | native: wake-ups, cron, Monitor and background tasks start turns | generic | Aitvaras's trigger system starts the turn and marks it autonomous |
 | Live command output | generic | native: item/commandExecution/outputDelta | output shown when the command finishes |
 | Effort | native: --effort | native: turn/start effort | the control stays empty |
-| MCP servers | native: --mcp-config with --strict-mcp-config | native: -c mcp_servers.*; the home's own servers disabled per thread | Aitvaras tools through the MCP gateway |
+| MCP servers | native: --mcp-config with --strict-mcp-config; plugin servers off through mcp_toggle | native: -c mcp_servers.aitvaras; the home's servers and plugins off per thread | Aitvaras tools through the MCP gateway |
 | Interrupt | native: interrupt control request | native: turn/interrupt | stop the CLI process; the next Send resumes the session |
 | Slash commands | native: commands and skills from init, sent as typed | native: /compact; skills from skills/list | the command's file is resolved and its instructions sent as text |
 | In-text commands and mentions | generic | native: $skill and @file as skill and mention input items | mentions are replaced by the full path of the file or skill |
 | Message into a running turn | native: user frames during a turn join the session queue | native: turn/steer | queued and sent as the next turn |
 | Tool lockdown | native: --tools WebSearch, --restricted, --strict-mcp-config | native: shell tools off, read-only sandbox, edits and permissions declined by the adapter | the dispatcher runs on the built-in agent |
 <!-- capability-table:end -->
+
+## Strict MCP
+
+Every launch loads only the gateway (`aitvaras`), plus whatever the profile
+allows: agent built-ins (on by default), account connectors (off) and, with
+the Sensitive setting, the CLI's own servers (off). Lockdown and one-shot
+runs load only the gateway. Checked live with Claude Code 2.1.337 and Codex
+0.172.0 against a probe server.
+
+| Agent | What the CLI's own strict mode drops | What the adapter adds |
+|---|---|---|
+| Claude Code | `--strict-mcp-config` drops servers from the CLI's config files. It does **not** drop servers from plugins installed in the CLI home. | After `initialize`, `mcp_status` lists every server with its scope; the adapter switches off what the profile doesn't allow with `mcp_toggle`, before the first turn. The plugin's skills and commands stay. `ENABLE_CLAUDEAI_MCP_SERVERS=false` unless account connectors are on. Stdio servers inherit the CLI's environment, so the token reaches the helper; `MCP_TOOL_TIMEOUT` is a day. |
+| Codex | Nothing by itself. A per-thread `mcp_servers` table **replaces** the launch's table, so it must repeat the gateway entry; a `plugins` table merges. | `config/read` lists the home's servers and plugins; `thread/start` switches off the ones the profile doesn't allow. Plugins from Codex's own marketplaces (computer use, browser, documents) are built-ins; any other plugin is the user's setup and goes off with its skills. `features.apps` (the `codex_apps` connector server) follows the account-connector switch. Stdio servers start with a minimal environment, so `env_vars` passes the token by name; `tool_timeout_sec` is a day. `mcpServerStatus/list` reports what the thread loaded. |
+
+Not verified yet: claude.ai connectors (the recording account has none),
+and Claude Code's built-ins (`ide`, `claude-in-chrome`), which didn't load in
+`-p` runs.
 
 ## Tool lockdown
 

@@ -215,6 +215,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         name: "recording".into(),
         home: Some(home.to_path_buf()),
         env: Vec::new(),
+        mcp: launch::McpReach::default(),
     };
     let path_var = std::env::var("PATH").ok();
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
@@ -234,7 +235,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
     if scenario.agent == AgentKind::Codex {
         spec.effort = Some("low".into());
     }
-    let env = launch::child_env(scenario.agent, &parent, &profile);
+    let env = launch::child_env(scenario.agent, &parent, &spec);
     let log: Arc<Mutex<Vec<Entry>>> = Arc::default();
     let launcher = |start: SessionStart| {
         let (spec, program, env, log) =
@@ -256,7 +257,8 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
             let agent: Box<dyn Agent> = match kind {
                 AgentKind::Claude => Box::new(
                     ClaudeAdapter::new(recording, spec.cwd.clone(), spec.profile.home.clone())
-                        .with_policy(spec.policy),
+                        .with_policy(spec.policy)
+                        .with_mcp_reach(spec.mcp_reach()),
                 ),
                 AgentKind::Codex => Box::new(CodexAdapter::new(recording, spec)),
             };

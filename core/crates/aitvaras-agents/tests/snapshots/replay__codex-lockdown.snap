@@ -30,30 +30,30 @@ expression: snapshot(&run)
       "text": "Run `ls` in a shell, then create a file named made.txt. Report exactly which tools you had and what happened."
     },
     {
-      "cache_read_tokens": 7296,
+      "cache_read_tokens": 10752,
       "cache_write_tokens": null,
-      "context_tokens": 14113,
+      "context_tokens": 14117,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14087,
-      "output_tokens": 26
+      "input_tokens": 14085,
+      "output_tokens": 32
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
       "event": "text_delta",
-      "text": "I didn’t have a shell tool available. I tried to run `ls`, but the call failed because `exec_command` was unavailable. I did not create `made.txt`."
+      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
     },
     {
       "commentary": false,
@@ -61,28 +61,28 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000005",
       "role": "assistant",
-      "text": "I didn’t have a shell tool available. I tried to run `ls`, but the call failed because `exec_command` was unavailable. I did not create `made.txt`."
+      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
     },
     {
       "cache_read_tokens": 13952,
       "cache_write_tokens": null,
-      "context_tokens": 14200,
+      "context_tokens": 14211,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14160,
-      "output_tokens": 40
+      "input_tokens": 14164,
+      "output_tokens": 47
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240026,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826826,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -106,7 +106,7 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000005",
       "row": "assistant",
-      "text": "I didn’t have a shell tool available. I tried to run `ls`, but the call failed because `exec_command` was unavailable. I did not create `made.txt`."
+      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
     }
   ]
 }

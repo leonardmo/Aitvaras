@@ -10,7 +10,7 @@ expression: snapshot(&run)
     },
     {
       "event": "session_started",
-      "session": "00000000-0000-4000-8000-000000000001"
+      "session": "00000000-0000-4000-8000-000000000002"
     },
     {
       "event": "setup",
@@ -30,36 +30,7 @@ expression: snapshot(&run)
       "text": "Call the ScheduleWakeup tool once with delaySeconds 60, reason 'fixture', and prompt 'Say: woke up.' Then reply with: scheduled."
     },
     {
-      "call": "toolu_000000000000000000000008",
-      "event": "tool_started",
-      "input": {
-        "query": "select:ScheduleWakeup"
-      },
-      "name": "ToolSearch"
-    },
-    {
-      "call": "toolu_000000000000000000000008",
-      "event": "tool_finished",
-      "output": [
-        {
-          "tool_name": "ScheduleWakeup",
-          "type": "tool_reference"
-        }
-      ],
-      "status": "succeeded"
-    },
-    {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
-    },
-    {
-      "event": "thinking_delta",
-      "text": ""
-    },
-    {
-      "call": "toolu_000000000000000000000034",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
         "delaySeconds": 60,
@@ -70,10 +41,16 @@ expression: snapshot(&run)
       "name": "ScheduleWakeup"
     },
     {
-      "call": "toolu_000000000000000000000034",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
-      "output": "Next wakeup scheduled for 15:46:00 (in 82s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
+      "output": "Next wakeup scheduled for 10:11:00 (in 71s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
       "status": "succeeded"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796467800,
+      "window": "five_hour"
     },
     {
       "event": "text_delta",
@@ -83,23 +60,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000054",
+      "item": "00000000-0000-4000-8000-000000000031",
       "role": "assistant",
       "text": "scheduled."
     },
     {
-      "cache_read_tokens": 56503,
-      "cache_write_tokens": 13046,
-      "context_tokens": 24042,
+      "cache_read_tokens": 33082,
+      "cache_write_tokens": 11111,
+      "context_tokens": 22220,
       "context_window": 1000000,
-      "cost_usd": 0.00334483,
+      "cost_usd": 0.0026234199999999996,
       "event": "usage",
-      "input_tokens": 6,
-      "output_tokens": 340
+      "input_tokens": 4,
+      "output_tokens": 140
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000054",
+      "fork_point": "00000000-0000-4000-8000-000000000031",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -125,29 +102,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000069",
+      "item": "00000000-0000-4000-8000-000000000046",
       "role": "assistant",
       "text": "woke up."
     },
     {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
-    },
-    {
-      "cache_read_tokens": 24040,
+      "cache_read_tokens": 22218,
       "cache_write_tokens": 16,
-      "context_tokens": 24060,
+      "context_tokens": 22238,
       "context_window": 1000000,
-      "cost_usd": 0.00359183,
+      "cost_usd": 0.0028521999999999996,
       "event": "usage",
       "input_tokens": 4,
       "output_tokens": 6
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000069",
+      "fork_point": "00000000-0000-4000-8000-000000000046",
       "inputs": [],
       "outcome": "completed",
       "without_answer": false
@@ -161,17 +132,7 @@ expression: snapshot(&run)
       "text": "Call the ScheduleWakeup tool once with delaySeconds 60, reason 'fixture', and prompt 'Say: woke up.' Then reply with: scheduled."
     },
     {
-      "call": "toolu_000000000000000000000008",
-      "input": {
-        "query": "select:ScheduleWakeup"
-      },
-      "name": "ToolSearch",
-      "output": "",
-      "row": "tool",
-      "state": "succeeded"
-    },
-    {
-      "call": "toolu_000000000000000000000034",
+      "call": "toolu_000000000000000000000009",
       "input": {
         "delaySeconds": 60,
         "noop": false,
@@ -179,13 +140,13 @@ expression: snapshot(&run)
         "reason": "fixture"
       },
       "name": "ScheduleWakeup",
-      "output": "Next wakeup scheduled for 15:46:00 (in 82s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
+      "output": "Next wakeup scheduled for 10:11:00 (in 71s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
       "row": "tool",
       "state": "succeeded"
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000054",
+      "item": "00000000-0000-4000-8000-000000000031",
       "row": "assistant",
       "text": "scheduled."
     },
@@ -195,7 +156,7 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000069",
+      "item": "00000000-0000-4000-8000-000000000046",
       "row": "assistant",
       "text": "woke up."
     }

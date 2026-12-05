@@ -169,6 +169,7 @@ pub struct CommandInfo {
 pub struct McpServerInfo {
     pub name: String,
     pub status: String,
+    pub origin: crate::launch::McpOrigin,
 }
 
 /// What the CLI reports about itself at start: version, model, commands,
