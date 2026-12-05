@@ -39,6 +39,8 @@ pub(crate) fn definition(kind: AgentKind, tool: &str) -> ToolDefinition {
         description: format!("{tool}, run by {}", agent_title(kind)),
         risk: Risk::Confirmable,
         input_schema: Value::Object(Default::default()),
+        annotations: None,
+        always_asks: false,
     }
 }
 

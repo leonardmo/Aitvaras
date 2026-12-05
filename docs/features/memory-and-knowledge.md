@@ -18,7 +18,9 @@ version in history.
 
 - **Explicit "remember this"** writes immediately.
 - **Finished conversations** are summarized into an episode, plus extracted
-  facts. A novelty check skips what's already known.
+  facts. A novelty check skips what's already known. Cleanup waits for it:
+  a chat's rolled-up activity reads (D14) and its transcript are deleted
+  only after the chat was summarized.
 - **Consolidation**
   - **What it does:** merges duplicates, supersedes outdated facts, resolves
     contradictions (and tells the user what it decided), regenerates profiles,

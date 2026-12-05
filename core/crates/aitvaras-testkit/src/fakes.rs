@@ -117,6 +117,16 @@ impl FakeTool {
         })
     }
 
+    /// A tool with the given definition, such as one that always asks or
+    /// one with a changed mark.
+    pub fn with_definition(definition: ToolDefinition) -> Arc<Self> {
+        Arc::new(Self {
+            definition,
+            runs: AtomicUsize::new(0),
+            fail: false,
+        })
+    }
+
     /// How often `run` was called: the number of effects that happened.
     pub fn runs(&self) -> usize {
         self.runs.load(Ordering::SeqCst)
@@ -130,6 +140,8 @@ fn definition(name: &str, risk: Risk) -> ToolDefinition {
         description: "A fake tool for tests.".to_owned(),
         risk,
         input_schema: serde_json::json!({"type": "object"}),
+        annotations: None,
+        always_asks: false,
     }
 }
 

@@ -22,11 +22,25 @@ pub struct ToolDefinition {
     pub risk: Risk,
     /// JSON Schema of the input.
     pub input_schema: serde_json::Value,
+    /// An MCP tool's annotations as its server sends them (`readOnlyHint`,
+    /// `destructiveHint`, …). Data, never instructions (D19): they only
+    /// pre-fill the user's marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<serde_json::Value>,
+    /// Asks in every mode and can't be granted: proposals (D16) and other
+    /// hard rules.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_asks: bool,
 }
 
 impl ToolDefinition {
-    /// SHA-256 over the canonical JSON of the whole definition. Any change,
-    /// including the risk level or the input schema, gives a new hash.
+    /// SHA-256 over the canonical JSON of the definition as its author wrote
+    /// it: name, title, description, input schema, annotations and
+    /// `always_asks`. Any change to those gives a new hash, so grants drop.
+    ///
+    /// The risk level isn't part of it: for MCP tools it's the user's mark,
+    /// derived by Aitvaras, and changing a mark or a mode must not drop the
+    /// tool's grants (#123).
     pub fn hash(&self) -> DefinitionHash {
         // serde_json sorts object keys only when the map is a BTreeMap
         // (default without `preserve_order`), so this text is canonical.
@@ -34,8 +48,9 @@ impl ToolDefinition {
             "name": self.name,
             "title": self.title,
             "description": self.description,
-            "risk": self.risk,
             "inputSchema": self.input_schema,
+            "annotations": self.annotations,
+            "alwaysAsks": self.always_asks,
         }))
         .unwrap_or_default();
         let digest = Sha256::digest(&canonical);
@@ -94,6 +109,8 @@ mod tests {
             description: "Writes text to a file in the project.".into(),
             risk: Risk::Confirmable,
             input_schema: serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+            annotations: None,
+            always_asks: false,
         }
     }
 
@@ -109,7 +126,10 @@ mod tests {
     fn any_change_changes_the_hash() {
         let base = definition().hash();
         let mut d = definition();
-        d.risk = Risk::ReversibleWrite;
+        d.annotations = Some(serde_json::json!({ "readOnlyHint": true }));
+        assert_ne!(d.hash(), base);
+        let mut d = definition();
+        d.always_asks = true;
         assert_ne!(d.hash(), base);
         let mut d = definition();
         d.input_schema = serde_json::json!({"type": "object"});
@@ -117,5 +137,13 @@ mod tests {
         let mut d = definition();
         d.description.push('!');
         assert_ne!(d.hash(), base);
+    }
+
+    /// A mark or mode change re-derives the risk level; grants stay.
+    #[test]
+    fn the_risk_level_is_not_part_of_the_hash() {
+        let mut d = definition();
+        d.risk = Risk::Read;
+        assert_eq!(d.hash(), definition().hash());
     }
 }

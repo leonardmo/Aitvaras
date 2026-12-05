@@ -84,9 +84,11 @@ issues from that app that are still wanted.
   - Unsupported controls keep their space empty, so nothing jumps.
 - **The agent switcher scales** to any number of account profiles. Recently
   used ones stay one click away, and the rest sit behind "More".
-- **The permission policy is saved per chat:** Auto / Full access / Plan, plus
-  command and MCP choices. A change applies at the next turn boundary. The
-  last manual choice in a project preselects new chats there.
+- **The mode is saved per chat:** Ask / Auto / Full access (D14), the same
+  modes as everywhere in the app; Plan is a separate toggle (#133). The mode
+  covers the agent's own tools and MCP tools alike. A change applies at the
+  next turn boundary. The last manual choice in a project preselects new
+  chats there.
   - Full access skips confirmations. It never drops project instructions,
     skills or MCP servers.
 - **Queue.** While a turn runs, Send queues the message, pinned above the

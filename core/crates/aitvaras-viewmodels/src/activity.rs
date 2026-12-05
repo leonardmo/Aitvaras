@@ -125,6 +125,7 @@ impl ActivityRow {
 fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
     let how = |by: &DecidedBy| match by {
         DecidedBy::Policy => "automatically",
+        DecidedBy::FullAccess => "without asking (Full access)",
         DecidedBy::Grant => "allowed for this project",
         DecidedBy::User {
             scope: aitvaras_model::ApprovalScope::Once,
