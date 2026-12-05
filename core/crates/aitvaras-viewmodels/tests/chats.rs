@@ -175,6 +175,12 @@ async fn tool_rows_change_in_place() {
     let _sub = core
         .subscribe_transcript(&chat, TAIL, mirror.clone())
         .unwrap();
+    // Wait for the first window, so the tool row can't arrive inside it
+    // instead of as its own append.
+    mirror
+        .deliveries
+        .until(|| mirror.deliveries.count() >= 1)
+        .await;
 
     agent.emit(AgentEvent::ToolStarted {
         call: "c1".into(),

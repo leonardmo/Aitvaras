@@ -25,6 +25,7 @@ mod core;
 pub mod demo;
 mod diff;
 mod error;
+pub mod mcp_servers;
 pub mod metrics;
 pub mod projects;
 mod subscription;
@@ -42,6 +43,10 @@ pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use chats::{ChatAgent, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 pub use demo::DemoAction;
 pub use error::CoreError;
+pub use mcp_servers::{
+    McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
+    McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
+};
 pub use metrics::MetricsSnapshot;
 pub use projects::{ProjectRow, ProjectsListener, ProjectsPatch};
 pub use subscription::{Subscription, WindowSubscription};
