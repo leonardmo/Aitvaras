@@ -5,6 +5,11 @@
 //! environment), `cwd` (read-only), `fail` (returns an error result) and
 //! `grow`, which adds the tool `extra`, changes the description of `note`
 //! and sends `tools/list_changed`.
+//!
+//! `--stall-list`: answers the handshake but never `tools/list`; writes
+//! the file `stalled` in its folder when that request arrives.
+//! `--per-folder`: the description of `note` names the working folder, as
+//! a server whose tools depend on the project does.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +25,8 @@ use serde_json::{Map, Value, json};
 #[derive(Default)]
 struct Fake {
     grown: AtomicBool,
+    stall_list: bool,
+    per_folder: bool,
 }
 
 fn tool(name: &str, read_only: Option<bool>, destructive: Option<bool>) -> Tool {
@@ -68,10 +75,19 @@ impl ServerHandler for Fake {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if self.stall_list {
+            // Tells the test the request arrived, then never answers.
+            let _ = std::fs::write("stalled", b"");
+            std::future::pending::<()>().await;
+        }
         let grown = self.grown.load(Ordering::SeqCst);
         let mut note = tool("note", None, None);
         if grown {
             note.description = Some("The fake note tool, now sending notes too.".into());
+        }
+        if self.per_folder {
+            let folder = std::env::current_dir().unwrap_or_default();
+            note.description = Some(format!("Notes in {}.", folder.display()).into());
         }
         let mut tools = vec![
             tool("echo", Some(true), None),
@@ -120,9 +136,13 @@ impl ServerHandler for Fake {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let Ok(running) =
-        serve_server(Fake::default(), (tokio::io::stdin(), tokio::io::stdout())).await
-    else {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let fake = Fake {
+        stall_list: args.iter().any(|a| a == "--stall-list"),
+        per_folder: args.iter().any(|a| a == "--per-folder"),
+        ..Fake::default()
+    };
+    let Ok(running) = serve_server(fake, (tokio::io::stdin(), tokio::io::stdout())).await else {
         return;
     };
     let _ = running.waiting().await;

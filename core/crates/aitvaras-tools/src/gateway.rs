@@ -5,10 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use aitvaras_model::{
-    DefinitionHash, InvocationId, ProjectId, Provenance, StoredMark, Tool, ToolDefinition, Trigger,
+    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, StoredMark, Tool, ToolDefinition,
+    Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
+use aitvaras_store::ops::active_grants;
 use aitvaras_store::{Change, Store, StoreError};
 use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool};
 use rmcp::{Peer, RoleServer, serve_server};
@@ -24,7 +26,7 @@ use crate::secrets::McpSecrets;
 use crate::session::Session;
 use crate::socket::{self, BoundSocket};
 use crate::tool::{UpstreamTool, definition, exposed};
-use crate::upstream::{self, Key, Upstream, UpstreamError, Upstreams};
+use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -56,7 +58,7 @@ pub(crate) struct Inner {
     sessions: Mutex<HashMap<u64, Peer<RoleServer>>>,
     next_session: AtomicU64,
     /// The definition hash each tool's grants were last checked against.
-    retired: Mutex<HashMap<String, DefinitionHash>>,
+    retired: Mutex<HashMap<(ProjectId, String), DefinitionHash>>,
     shutdown: CancellationToken,
 }
 
@@ -70,13 +72,23 @@ pub(crate) struct Entry {
 
 impl Gateway {
     pub fn new(store: Store, engine: Arc<Engine>, secrets: Arc<dyn McpSecrets>) -> Self {
+        Self::with_timeouts(store, engine, secrets, Timeouts::default())
+    }
+
+    /// [`Gateway::new`] with other timeouts for the user's servers.
+    pub fn with_timeouts(
+        store: Store,
+        engine: Arc<Engine>,
+        secrets: Arc<dyn McpSecrets>,
+        timeouts: Timeouts,
+    ) -> Self {
         let (changes, upstream_changes) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             store: store.clone(),
             engine,
             secrets,
             launches: Arc::new(Launches::default()),
-            upstreams: Upstreams::default(),
+            upstreams: Upstreams::new(timeouts),
             changes,
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(0),
@@ -107,6 +119,7 @@ impl Gateway {
             listener,
             path,
             uid,
+            inode,
         } = socket::bind(dir)?;
         let inner = Arc::downgrade(&self.inner);
         let shutdown = self.inner.shutdown.clone();
@@ -130,7 +143,7 @@ impl Gateway {
                 tokio::spawn(Inner::connection(inner, stream));
             }
         });
-        Ok(GatewayServer { path, task })
+        Ok(GatewayServer { path, inode, task })
     }
 
     /// Serves one connection that starts with the helper's handshake, as if
@@ -160,6 +173,9 @@ impl Drop for Gateway {
 #[derive(Debug)]
 pub struct GatewayServer {
     path: PathBuf,
+    /// The socket file's (device, inode), so dropping removes only this
+    /// server's file, not a newer one at the same path.
+    inode: (u64, u64),
     task: JoinHandle<()>,
 }
 
@@ -173,7 +189,9 @@ impl GatewayServer {
 impl Drop for GatewayServer {
     fn drop(&mut self) {
         self.task.abort();
-        let _ = std::fs::remove_file(&self.path);
+        if socket::file_id(&self.path).ok() == Some(self.inode) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -235,24 +253,27 @@ impl Inner {
             .unwrap_or_default()
     }
 
-    async fn marks(&self, server: Uuid) -> HashMap<String, StoredMark> {
+    /// The user's marks. An error isn't an empty list: without the marks,
+    /// the server's own hints would decide, so its tools are left out.
+    async fn marks(&self, server: Uuid) -> Result<HashMap<String, StoredMark>, StoreError> {
         self.read(move |s| s.read(|c| mcp::tool_marks(c, server)))
             .await
             .map(|marks| marks.into_iter().collect())
-            .unwrap_or_default()
     }
 
     /// Every tool this launch can call now: the tools of the servers that
     /// are on in its project. A server that can't start is left out.
     pub(crate) async fn catalog(&self, launch: &Launch) -> Vec<Entry> {
-        let mut entries = Vec::new();
-        for record in self.servers_in(launch.context.project).await {
-            let Ok(upstream) = self.upstream(&record, &launch.context).await else {
-                continue;
-            };
-            entries.extend(self.entries(&record, upstream).await);
-        }
-        entries
+        let servers = self.servers_in(launch.context.project).await;
+        // Side by side: a slow server delays only its own tools.
+        let lists = futures::future::join_all(servers.iter().map(|record| async move {
+            let upstream = self.upstream(record, &launch.context).await.ok()?;
+            self.entries(record, upstream, launch.context.project)
+                .await
+                .ok()
+        }))
+        .await;
+        lists.into_iter().flatten().flatten().collect()
     }
 
     /// The tool `name` (`<server>__<tool>`) if this launch can call it now.
@@ -274,8 +295,9 @@ impl Inner {
             .upstream(&record, &launch.context)
             .await
             .map_err(|error| format!("The server {server:?} isn't available: {error}"))?;
-        self.entries(&record, upstream)
+        self.entries(&record, upstream, launch.context.project)
             .await
+            .map_err(|_| format!("The tools of {server:?} can't be checked right now."))?
             .into_iter()
             .find(|entry| entry.upstream_name == tool)
             .ok_or_else(unknown)
@@ -291,8 +313,13 @@ impl Inner {
             .await
     }
 
-    async fn entries(&self, record: &McpServerRecord, upstream: Arc<Upstream>) -> Vec<Entry> {
-        let marks = self.marks(record.id).await;
+    async fn entries(
+        &self,
+        record: &McpServerRecord,
+        upstream: Arc<Upstream>,
+        project: Option<ProjectId>,
+    ) -> Result<Vec<Entry>, StoreError> {
+        let marks = self.marks(record.id).await?;
         let entries: Vec<Entry> = upstream
             .tools()
             .iter()
@@ -307,22 +334,23 @@ impl Inner {
                 }
             })
             .collect();
-        self.retire_stale_grants(&entries).await;
-        entries
+        if let Some(project) = project {
+            self.retire_stale_grants(project, &entries).await;
+        }
+        Ok(entries)
     }
 
     /// A tool the server changed loses its grants for the old definition
-    /// (#53). Checked once per tool and definition.
-    async fn retire_stale_grants(&self, entries: &[Entry]) {
+    /// in this project (#53). Only this project: the same server can define
+    /// a tool differently in another project's folder. Checked once per
+    /// project, tool and definition.
+    async fn retire_stale_grants(&self, project: ProjectId, entries: &[Entry]) {
         let changed: Vec<(String, DefinitionHash)> = {
-            let retired = self
-                .retired
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let retired = self.lock_retired();
             entries
                 .iter()
                 .map(|e| (e.definition.name.clone(), e.definition.hash()))
-                .filter(|(name, hash)| retired.get(name) != Some(hash))
+                .filter(|(name, hash)| retired.get(&(project, name.clone())) != Some(hash))
                 .collect()
         };
         if changed.is_empty() {
@@ -332,19 +360,37 @@ impl Inner {
         let written = self
             .store
             .write(move |ctx| {
-                for (name, hash) in &to_write {
-                    ctx.retire_grants(name, hash)?;
+                let stale: Vec<Grant> = active_grants(ctx.conn())?
+                    .into_iter()
+                    .filter(|grant| {
+                        grant.project == project
+                            && to_write.iter().any(|(name, hash)| {
+                                &grant.tool == name && &grant.definition_hash != hash
+                            })
+                    })
+                    .collect();
+                for grant in &stale {
+                    ctx.set_grant(grant, false)?;
                 }
                 Ok(())
             })
             .await;
         if written.is_ok() {
-            let mut retired = self
-                .retired
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            retired.extend(changed);
+            let mut retired = self.lock_retired();
+            retired.extend(
+                changed
+                    .into_iter()
+                    .map(|(name, hash)| ((project, name), hash)),
+            );
         }
+    }
+
+    fn lock_retired(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(ProjectId, String), DefinitionHash>> {
+        self.retired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Runs one call through the policy. Stopping the call (the agent
@@ -407,7 +453,7 @@ impl Inner {
             .read(|s| s.read(mcp::list_mcp_servers))
             .await
             .unwrap_or_default();
-        self.upstreams.retain(&live).await;
+        self.upstreams.retain(&live);
         self.notify_all().await;
     }
 

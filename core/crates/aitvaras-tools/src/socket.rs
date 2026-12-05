@@ -36,11 +36,20 @@ pub struct BoundSocket {
     /// The user that owns the directory; only this user's connections are
     /// served.
     pub uid: u32,
+    /// The socket file's (device, inode).
+    pub inode: (u64, u64),
+}
+
+/// A file's (device, inode).
+pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = fs::symlink_metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
 }
 
 /// Binds `<dir>/gateway.sock`. Creates `dir` with mode 0700, or refuses one
 /// another user owns or others can open. A stale socket from an earlier run
-/// is replaced; any other file there is left alone and binding fails.
+/// is replaced, but not one a running gateway still answers on; any other
+/// file there is left alone and binding fails.
 pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
     match fs::DirBuilder::new()
         .mode(0o700)
@@ -67,7 +76,15 @@ pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
     let uid = meta.uid();
     let path = dir.join(SOCKET_NAME);
     match fs::symlink_metadata(&path) {
-        Ok(existing) if existing.file_type().is_socket() => fs::remove_file(&path)?,
+        Ok(existing) if existing.file_type().is_socket() => {
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "another gateway is serving this directory",
+                ));
+            }
+            fs::remove_file(&path)?;
+        }
         Ok(_) => {
             return Err(io::Error::other(
                 "a file that isn't a socket is in the gateway's place",
@@ -78,10 +95,12 @@ pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
     }
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let inode = file_id(&path)?;
     Ok(BoundSocket {
         listener,
         path,
         uid,
+        inode,
     })
 }
 
@@ -180,6 +199,9 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&first.path), 0o600);
+        // A running gateway keeps its socket.
+        let refused = bind(&dir).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
         drop(first);
         // The file stays behind, as after a crash.
         assert!(bind(&dir).is_ok());

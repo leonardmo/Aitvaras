@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::Duration;
 
 use aitvaras_model::{McpServerDefinition, McpTransport, SettingValue};
@@ -18,8 +18,10 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RunningService};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::MAX_TOOL_NAME;
 use crate::secrets::McpSecrets;
@@ -30,8 +32,24 @@ const INHERITED: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM", "TZ",
 ];
 
-/// How long a server may take to start and answer the handshake.
-pub const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a server may take for each step before the gateway gives up
+/// on it. A server that stalls never holds up another server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    /// Starting and answering the handshake.
+    pub start: Duration,
+    /// Answering `tools/list` (all pages).
+    pub list: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            start: Duration::from_secs(30),
+            list: Duration::from_secs(30),
+        }
+    }
+}
 
 /// The most tool-list pages read from one server.
 const MAX_PAGES: usize = 20;
@@ -66,6 +84,10 @@ pub enum UpstreamError {
 pub(crate) struct Upstream {
     pub(crate) name: String,
     definition: McpServerDefinition,
+    /// SHA-256 over the secret values it was started with: a rotated
+    /// secret starts the server again.
+    secrets: [u8; 32],
+    list_timeout: Duration,
     service: RunningService<RoleClient, Client>,
     tools: RwLock<Vec<McpTool>>,
 }
@@ -90,12 +112,13 @@ impl Upstream {
     /// Fetches the tool list again. Tools whose namespaced name the CLIs
     /// can't take are left out.
     pub(crate) async fn refetch(&self) -> Result<Vec<McpTool>, UpstreamError> {
-        let list = self
-            .service
-            .peer()
-            .list_all_tools_with_max_pages(MAX_PAGES)
-            .await
-            .map_err(|error| UpstreamError::Call(error.to_string()))?;
+        let list = tokio::time::timeout(
+            self.list_timeout,
+            self.service.peer().list_all_tools_with_max_pages(MAX_PAGES),
+        )
+        .await
+        .map_err(|_| UpstreamError::Timeout)?
+        .map_err(|error| UpstreamError::Call(error.to_string()))?;
         let tools: Vec<McpTool> = list
             .items
             .into_iter()
@@ -136,15 +159,38 @@ pub(crate) fn exposable(server: &str, tool: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// The running servers of one gateway.
+type Slot = Arc<Mutex<Option<Arc<Upstream>>>>;
+
+/// The running servers of one gateway. Each server and folder has its own
+/// slot, locked only while that server starts, so a slow or stalled server
+/// never holds up another.
 #[derive(Default)]
 pub(crate) struct Upstreams {
-    running: Mutex<HashMap<Key, Arc<Upstream>>>,
+    slots: StdMutex<HashMap<Key, Slot>>,
+    timeouts: Timeouts,
 }
 
 impl Upstreams {
+    pub(crate) fn new(timeouts: Timeouts) -> Self {
+        Self {
+            slots: StdMutex::default(),
+            timeouts,
+        }
+    }
+
+    fn slot(&self, key: &Key) -> Slot {
+        self.lock_slots().entry(key.clone()).or_default().clone()
+    }
+
+    fn lock_slots(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Slot>> {
+        self.slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// The running server for `record` in `cwd`, started if needed. A server
-    /// whose definition changed, or that stopped, is started again.
+    /// whose definition or secrets changed, or that stopped, is started
+    /// again.
     pub(crate) async fn get(
         &self,
         record: &McpServerRecord,
@@ -156,49 +202,101 @@ impl Upstreams {
             server: record.id,
             cwd: cwd.to_owned(),
         };
-        // Held while starting, so one server isn't started twice.
-        let mut running = self.running.lock().await;
-        if let Some(upstream) = running.get(&key)
+        let environment = environment(record, secrets)?;
+        let slot = self.slot(&key);
+        // Held while this one server starts, so it isn't started twice.
+        let mut current = slot.lock().await;
+        if let Some(upstream) = current.as_ref()
             && upstream.definition == record.definition
+            && upstream.secrets == environment.digest
             && !upstream.is_closed()
         {
             return Ok(upstream.clone());
         }
-        if let Some(old) = running.remove(&key) {
+        if let Some(old) = current.take() {
             old.service.cancellation_token().cancel();
         }
-        let upstream = Arc::new(start(record, &key, secrets, changes.clone()).await?);
-        upstream.refetch().await?;
-        running.insert(key, upstream.clone());
+        let upstream =
+            Arc::new(start(record, &key, environment, self.timeouts, changes.clone()).await?);
+        if let Err(error) = upstream.refetch().await {
+            upstream.service.cancellation_token().cancel();
+            return Err(error);
+        }
+        *current = Some(upstream.clone());
         Ok(upstream)
     }
 
     pub(crate) async fn find(&self, key: &Key) -> Option<Arc<Upstream>> {
-        self.running.lock().await.get(key).cloned()
+        let slot = self.lock_slots().get(key).cloned()?;
+        let current = slot.lock().await;
+        current.clone()
     }
 
     /// Stops servers that aren't defined any more or whose definition
-    /// changed; they start again with the new one when next needed.
-    pub(crate) async fn retain(&self, live: &[McpServerRecord]) {
-        self.running.lock().await.retain(|key, upstream| {
-            let keep = live
-                .iter()
-                .any(|r| r.id == key.server && r.definition == upstream.definition);
-            if !keep {
-                upstream.service.cancellation_token().cancel();
+    /// changed; they start again with the new one when next needed. A
+    /// server that's starting right now is checked when it's next used.
+    pub(crate) fn retain(&self, live: &[McpServerRecord]) {
+        self.lock_slots().retain(|key, slot| {
+            let Ok(mut current) = slot.try_lock() else {
+                return true;
+            };
+            let keep = current.as_ref().is_some_and(|upstream| {
+                live.iter()
+                    .any(|r| r.id == key.server && r.definition == upstream.definition)
+            });
+            if !keep && let Some(old) = current.take() {
+                old.service.cancellation_token().cancel();
             }
             keep
         });
     }
 }
 
+/// A server's environment settings with their secrets filled in.
+struct Environment {
+    vars: Vec<(String, Zeroizing<String>)>,
+    digest: [u8; 32],
+}
+
+fn environment(
+    record: &McpServerRecord,
+    secrets: &dyn McpSecrets,
+) -> Result<Environment, UpstreamError> {
+    let McpTransport::Stdio { env, .. } = &record.definition.transport else {
+        return Err(UpstreamError::HttpNotSupported);
+    };
+    let mut vars = Vec::new();
+    let mut digest = Sha256::new();
+    for setting in env {
+        let value = match &setting.value {
+            SettingValue::Plain(value) => Zeroizing::new(value.clone()),
+            SettingValue::Secret => {
+                let value = secrets
+                    .get(record.id, &setting.name)
+                    .ok_or_else(|| UpstreamError::MissingSecret(setting.name.clone()))?;
+                digest.update(setting.name.as_bytes());
+                digest.update([0]);
+                digest.update(value.as_bytes());
+                digest.update([0]);
+                value
+            }
+        };
+        vars.push((setting.name.clone(), value));
+    }
+    Ok(Environment {
+        vars,
+        digest: digest.finalize().into(),
+    })
+}
+
 async fn start(
     record: &McpServerRecord,
     key: &Key,
-    secrets: &dyn McpSecrets,
+    environment: Environment,
+    timeouts: Timeouts,
     changes: ChangeSender,
 ) -> Result<Upstream, UpstreamError> {
-    let McpTransport::Stdio { command, args, env } = &record.definition.transport else {
+    let McpTransport::Stdio { command, args, .. } = &record.definition.transport else {
         return Err(UpstreamError::HttpNotSupported);
     };
     let mut cmd = tokio::process::Command::new(command);
@@ -208,18 +306,8 @@ async fn start(
             cmd.env(name, value);
         }
     }
-    for setting in env {
-        match &setting.value {
-            SettingValue::Plain(value) => {
-                cmd.env(&setting.name, value);
-            }
-            SettingValue::Secret => {
-                let value = secrets
-                    .get(record.id, &setting.name)
-                    .ok_or_else(|| UpstreamError::MissingSecret(setting.name.clone()))?;
-                cmd.env(&setting.name, value.as_str());
-            }
-        }
+    for (name, value) in &environment.vars {
+        cmd.env(name, value.as_str());
     }
     let (transport, _) = TokioChildProcess::builder(cmd)
         .stderr(Stdio::null())
@@ -229,13 +317,15 @@ async fn start(
         key: key.clone(),
         changes,
     };
-    let service = tokio::time::timeout(START_TIMEOUT, client.serve(transport))
+    let service = tokio::time::timeout(timeouts.start, client.serve(transport))
         .await
         .map_err(|_| UpstreamError::Timeout)?
         .map_err(|error| UpstreamError::Start(error.to_string()))?;
     Ok(Upstream {
         name: record.definition.name.clone(),
         definition: record.definition.clone(),
+        secrets: environment.digest,
+        list_timeout: timeouts.list,
         service,
         tools: RwLock::new(Vec::new()),
     })

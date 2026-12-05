@@ -19,7 +19,9 @@ use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
-use aitvaras_tools::{CallState, Gateway, LaunchContext, LaunchRegistration, MemorySecrets};
+use aitvaras_tools::{
+    CallState, Gateway, LaunchContext, LaunchRegistration, MemorySecrets, Timeouts,
+};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
 };
@@ -45,12 +47,12 @@ struct Setup {
     _dir: tempfile::TempDir,
 }
 
-fn fake_server(env: Vec<Setting>) -> McpServerDefinition {
+fn fake_server(name: &str, args: &[&str], env: Vec<Setting>) -> McpServerDefinition {
     McpServerDefinition {
-        name: "fake".into(),
+        name: name.into(),
         transport: McpTransport::Stdio {
             command: FAKE.into(),
-            args: vec![],
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
             env,
         },
         runs_locally_only: false,
@@ -58,6 +60,10 @@ fn fake_server(env: Vec<Setting>) -> McpServerDefinition {
 }
 
 async fn setup_with(env: Vec<Setting>) -> Setup {
+    setup_full(&[], env, Timeouts::default()).await
+}
+
+async fn setup_full(args: &[&str], env: Vec<Setting>, timeouts: Timeouts) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(StoreConfig {
         path: dir.path().join("aitvaras.db"),
@@ -69,13 +75,13 @@ async fn setup_with(env: Vec<Setting>) -> Setup {
     let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
     engine.recover().await.unwrap();
     let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
-    let definition = fake_server(env);
+    let definition = fake_server("fake", args, env);
     let server = store
         .write(move |ctx| ctx.put_mcp_server(None, &definition, true))
         .await
         .unwrap();
     let secrets = Arc::new(MemorySecrets::new());
-    let gateway = Gateway::new(store.clone(), engine.clone(), secrets.clone());
+    let gateway = Gateway::with_timeouts(store.clone(), engine.clone(), secrets.clone(), timeouts);
     Setup {
         gateway,
         engine,
@@ -124,6 +130,15 @@ impl Setup {
         project: Option<ProjectId>,
         mode: Mode,
     ) -> (LaunchRegistration, watch::Sender<CallState>) {
+        self.launch_in(project, self.workdir.path(), mode)
+    }
+
+    fn launch_in(
+        &self,
+        project: Option<ProjectId>,
+        cwd: &std::path::Path,
+        mode: Mode,
+    ) -> (LaunchRegistration, watch::Sender<CallState>) {
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -133,7 +148,7 @@ impl Setup {
             .register_launch(LaunchContext {
                 chat: None,
                 project,
-                cwd: self.workdir.path().to_owned(),
+                cwd: cwd.to_owned(),
                 agent: "claude".into(),
                 profile: "default".into(),
                 state,
@@ -148,7 +163,16 @@ impl Setup {
     }
 
     async fn connect_to(&self, project: Option<ProjectId>, mode: Mode) -> Connected {
-        let (registration, mode) = self.launch(project, mode);
+        self.connect_in(project, self.workdir.path(), mode).await
+    }
+
+    async fn connect_in(
+        &self,
+        project: Option<ProjectId>,
+        cwd: &std::path::Path,
+        mode: Mode,
+    ) -> Connected {
+        let (registration, mode) = self.launch_in(project, cwd, mode);
         let (mut ours, theirs) = tokio::io::duplex(1 << 16);
         ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
             .await
@@ -467,6 +491,9 @@ async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
     let env = |name: &'static str| call(&agent.client, "fake__env", json!({"name": name}));
     assert_eq!(text(&env("API_KEY").await), "s3cret");
     assert_eq!(text(&env("REGION").await), "eu");
+    // A rotated secret starts the server again with the new value.
+    s.secrets.set(s.server, "API_KEY", "rotated");
+    assert_eq!(text(&env("API_KEY").await), "rotated");
     // Aitvaras's own environment doesn't leak into servers.
     assert_eq!(text(&env("CARGO_PKG_NAME").await), "<unset>");
     assert_eq!(text(&env("AITVARAS_MCP_TOKEN").await), "<unset>");
@@ -710,4 +737,120 @@ async fn a_tool_the_server_changed_loses_its_grant() {
     assert_eq!(card.tool, "fake__note");
     s.engine.deny(card.id, None).await.unwrap();
     again.await.unwrap();
+}
+
+/// Approves the next card for `tool` for the whole project.
+async fn grant(s: &Setup, agent: &Connected, tool: &'static str) -> DefinitionHash {
+    let peer = agent.client.peer().clone();
+    let call = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new(tool))
+            .await
+            .unwrap()
+    });
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    call.await.unwrap();
+    card.definition_hash
+}
+
+fn has_grant_in(s: &Setup, project: ProjectId, tool: &str, hash: DefinitionHash) -> bool {
+    let grant = Grant {
+        project,
+        tool: tool.into(),
+        definition_hash: hash,
+    };
+    s.store.read(|c| has_grant(c, &grant)).unwrap()
+}
+
+/// The same server defines `note` differently in each project's folder:
+/// listing one project never turns off the other project's grant.
+#[tokio::test(flavor = "multi_thread")]
+async fn grants_in_one_project_survive_another_projects_definition() {
+    let s = setup_full(&["--per-folder"], vec![], Timeouts::default()).await;
+    let other = s
+        .store
+        .write(|ctx| ctx.create_project("Q"))
+        .await
+        .unwrap()
+        .id;
+    let other_dir = tempfile::tempdir().unwrap();
+
+    let a = s.connect(Mode::Ask).await;
+    let hash_a = grant(&s, &a, "fake__note").await;
+    let b = s.connect_in(Some(other), other_dir.path(), Mode::Ask).await;
+    let hash_b = grant(&s, &b, "fake__note").await;
+    assert_ne!(hash_a, hash_b, "the definitions differ per folder");
+
+    names(&a.client).await;
+    names(&b.client).await;
+    names(&a.client).await;
+    assert!(has_grant_in(&s, s.project, "fake__note", hash_a));
+    assert!(has_grant_in(&s, other, "fake__note", hash_b));
+    // And they still apply: no card.
+    assert_eq!(
+        text(&call(&a.client, "fake__note", json!({"text": "x"})).await),
+        "noted x"
+    );
+}
+
+/// A server that never answers `tools/list` doesn't hold up another
+/// server's calls, and listing gives up on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_server_holds_up_nothing_else() {
+    let timeouts = Timeouts {
+        start: Duration::from_secs(10),
+        list: Duration::from_secs(600),
+    };
+    let s = setup_full(&[], vec![], timeouts).await;
+    let stall = fake_server("stall", &["--stall-list"], vec![]);
+    s.store
+        .write(move |ctx| ctx.put_mcp_server(None, &stall, true))
+        .await
+        .unwrap();
+
+    let a = s.connect(Mode::FullAccess).await;
+    let peer = a.client.peer().clone();
+    let listing = tokio::spawn(async move { peer.list_all_tools().await });
+    // Wait until the listing is stuck in the stalled server. The server
+    // runs in another process, so the only signal is the file it writes.
+    let marker = s.workdir.path().join("stalled");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the listing never reached the stalled server");
+    let b = s.connect(Mode::FullAccess).await;
+    let echoed = tokio::time::timeout(
+        Duration::from_secs(10),
+        call(&b.client, "fake__echo", json!({"text": "still here"})),
+    )
+    .await
+    .expect("a stalled server blocked another server's call");
+    assert_eq!(text(&echoed), "still here");
+    listing.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_gives_up_on_a_stalled_server() {
+    let timeouts = Timeouts {
+        start: Duration::from_secs(10),
+        list: Duration::from_millis(500),
+    };
+    let s = setup_full(&[], vec![], timeouts).await;
+    let stall = fake_server("stall", &["--stall-list"], vec![]);
+    s.store
+        .write(move |ctx| ctx.put_mcp_server(None, &stall, true))
+        .await
+        .unwrap();
+    let a = s.connect(Mode::FullAccess).await;
+    let tools = tokio::time::timeout(Duration::from_secs(10), names(&a.client))
+        .await
+        .expect("listing waited for the stalled server");
+    assert!(tools.contains(&"fake__echo".to_owned()));
+    assert!(!tools.iter().any(|t| t.starts_with("stall__")));
 }

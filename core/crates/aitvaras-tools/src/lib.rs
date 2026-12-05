@@ -31,6 +31,7 @@ pub mod upstream;
 pub use gateway::{Gateway, GatewayError, GatewayServer};
 pub use launch::{CallState, GatewayToken, LaunchContext, LaunchRegistration};
 pub use secrets::{McpSecrets, MemorySecrets};
+pub use upstream::Timeouts;
 
 /// The tool that searches the current tools by name and description.
 pub const FIND_TOOLS: &str = "find_tools";
