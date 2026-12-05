@@ -52,6 +52,8 @@ Decisions: D4, D12, D13, D14, D15, D17.
 - **The built-in agent** handles assistant work, voice, background jobs and
   devices without CLI agents. It is not a coding harness: local coding goes
   through opencode, sandboxed to the project folders and loopback-only.
+- **The sandbox** is Aitvaras's own, the same for every agent and provider
+  (D31).
 
 ## Background jobs
 
@@ -148,7 +150,9 @@ title generation, routine review, drafting a proposal, and the like.
   Mac or a home-network server on the server. Devices that can't run a
   server (phones and stdio) reach it through a peer. The server peer's
   OAuth sign-in runs in the browser of the device the user is at, and the
-  token is handed over once through the encrypted pairing channel.
+  token is handed over once through the encrypted pairing channel. It is
+  the same remote sign-in as for agent CLIs (D13): tap the link on the
+  phone, and the `localhost` callback is forwarded over the mesh.
 - **Local-only mode** turns off every HTTP server and every stdio server not
   marked "runs locally only".
 - **Agents set servers up.** From a name, a URL or a README, an agent drafts

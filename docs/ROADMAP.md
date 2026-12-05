@@ -34,8 +34,9 @@ Replaces the Swift app. In scope:
   digest, markdown export.
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.
-- **Server peer:** Docker image, pairing, Move to server, read-only mirrors,
-  remote file browsing, memory sync through the server.
+- **Server peer:** native `aitvarasd` with self-update, pairing, sign-in
+  from another device, Move to server, read-only mirrors, remote file
+  browsing, memory sync through the server. The Docker image is optional.
 - **Mac app:** design system, minimal overlay, notifications, voice
   conversation and dictation.
 - **Data import:** a one-time script from the Swift app's database

@@ -82,7 +82,7 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
   and deletions are operations in the sync log, so history is never lost by
   accident.
 - **Secrets** live only in the OS secret store (Keychain, Android Keystore,
-  a 0600 file in the server volume), never in the DB, files, logs or test
+  a 0600 file in the server's state directory), never in the DB, files, logs or test
   output.
 - **Dependencies stay current.** Every dependency stays on a maintained,
   current release; security-relevant ones (TLS, QUIC, crypto, anything

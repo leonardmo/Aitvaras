@@ -44,7 +44,8 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Screenshot | gallery screens vs. catalog references, light and dark, minimum and default sizes | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
 | UI drive | real app, isolated profile, scripted scenarios | in-process self-drive (Mac), instrumented tests (Android emulator) | weekly; on demand |
 | Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
-| End-to-end mesh | server container + two headless peers in Docker Compose: pair, sync, Move, approvals across devices | `deploy/compose.test.yaml` | weekly; PRs touching `mesh`/`sync` |
+| End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
+| Server image | build the optional Docker image, start it and pair a test peer | `deploy/` | release workflow; manual run |
 | Upgrade | open a database from every earlier released schema version and the Swift-app import fixture | fixtures | every PR touching `store` |
 | Security | attacks on what the PR touches: unpaired or revoked keys, replay, downgrade, tokens from ended launches, calls outside a grant, plaintext in a traffic capture; each attack stays as a regression test | in-memory mesh, real two-process runs, packet capture | PRs touching pairing, transport, keys, gateway auth, policy or remote calls (AGENTS.md, "Definition of done") |
 
@@ -67,7 +68,10 @@ Jobs run in parallel and each is required:
      with 100,000 entries), app build (`make app-mac`). Gallery screenshots
      come later.
    - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
-5. **Docs-only changes** skip 2–4. The jobs still report success, so required
+5. **Only what changed is tested.** The Core job tests the changed crates
+   and the crates that depend on them (from the diff and `cargo metadata`);
+   pushes to `main` and the weekly run test the whole workspace.
+6. **Docs-only changes** skip 2–4. The jobs still report success, so required
    checks never sit pending.
 
 **Speed rules:**
@@ -97,7 +101,7 @@ Jobs run in parallel and each is required:
     issues),
   - full screenshot matrix,
   - UI drive on Mac and on the Android emulator,
-  - end-to-end mesh in Docker Compose,
+  - end-to-end mesh as separate processes,
   - live agents on the cheapest models,
   - a **CLI drift check**: record a fresh session from each installed agent
     CLI and diff it against the fixtures, to catch upstream protocol changes
@@ -115,7 +119,7 @@ Jobs run in parallel and each is required:
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
 | `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
-| `make e2e-mesh` | the Docker Compose mesh suite | with `aitvarasd` |
+| `make e2e-mesh` | the multi-process mesh suite | with `aitvarasd` |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
