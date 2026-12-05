@@ -611,6 +611,11 @@ impl Inner {
             .and_then(|p| p.get(&to).cloned())
             .unwrap_or_default();
         match self.connect_any(to, &addrs).await {
+            // Revoked while we were dialing: don't use the new connection.
+            Ok(conn) if !self.trust.is_pinned(&to) => {
+                conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
+                Err(MeshError::NotPaired(to))
+            }
             Ok(conn) => Ok(self.register(to, conn, me)),
             Err(e) => {
                 self.offline.mark_failed(to, e.clone());
@@ -646,8 +651,9 @@ impl Inner {
 
     /// Keeps one connection per device and returns it. When both devices
     /// dialed at once, both sides keep the connection opened by the device
-    /// with the smaller id, so they agree without talking; the other one
-    /// is closed after a grace period for requests already on it.
+    /// with the smaller id, so they agree without talking; when the same
+    /// device opened both, the newer one. The other one is closed after a
+    /// grace period for requests already on it.
     fn register(
         self: &Arc<Self>,
         peer: DeviceId,
@@ -665,7 +671,10 @@ impl Inner {
             .filter(|(old, _)| old.close_reason().is_none() && old.stable_id() != conn.stable_id())
             .cloned();
         let (keep, extra) = match live_other {
-            Some((old, old_initiator)) if old_initiator <= initiator => (old, Some(conn)),
+            // Both dialed at once: the smaller id's connection wins on both
+            // sides. Same opener twice (an app restart, a re-pair): the new
+            // one wins, the old one is usually dead.
+            Some((old, old_initiator)) if old_initiator < initiator => (old, Some(conn)),
             Some((old, _)) => {
                 conns.insert(peer, (conn.clone(), initiator));
                 (conn, Some(old))
@@ -800,7 +809,20 @@ impl Inner {
     }
 }
 
-/// A handshake slot for one source address, released on drop.
+/// IPv6 hosts usually own a whole /64 (privacy addresses), so they count
+/// per /64; IPv4 per address.
+fn host_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some() => ip,
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+    }
+}
+
+/// A handshake slot for one source host, released on drop.
 struct IpSlot {
     map: Arc<Mutex<HashMap<IpAddr, usize>>>,
     ip: IpAddr,
@@ -808,6 +830,7 @@ struct IpSlot {
 
 impl IpSlot {
     fn take(map: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
+        let ip = host_key(ip);
         let mut m = map.lock().ok()?;
         let n = m.entry(ip).or_insert(0);
         if *n >= MAX_HANDSHAKES_PER_IP {
@@ -859,6 +882,18 @@ mod tests {
         assert!(IpSlot::take(&map, b).is_some(), "other hosts unaffected");
         drop(held);
         assert!(IpSlot::take(&map, a).is_some(), "slots released");
+        let v6: Vec<_> = (1..=MAX_HANDSHAKES_PER_IP as u16)
+            .map(|i| {
+                IpSlot::take(
+                    &map,
+                    std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, i).into(),
+                )
+            })
+            .collect();
+        assert!(v6.iter().all(Option::is_some));
+        let same_64: IpAddr = std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 9, 9, 9, 9).into();
+        assert!(IpSlot::take(&map, same_64).is_none(), "a /64 is one host");
+        drop(v6);
         assert!(map.lock().map(|m| m.is_empty()).unwrap_or(false));
     }
 }

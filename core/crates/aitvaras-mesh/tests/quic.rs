@@ -371,6 +371,43 @@ async fn parallel_calls_share_one_new_connection() {
     server.close().await;
 }
 
+#[tokio::test]
+async fn restarted_device_replaces_its_old_connection() {
+    // The phone app is killed without a close and relaunched with the same
+    // stored identity: the server must switch to the new connection, not
+    // keep the old one that still looks alive.
+    let store = aitvaras_mesh::MemorySecretStore::new();
+    let (server, rx) = listener().await;
+    let _seen = echo(rx);
+    let start_phone = || async {
+        let id = DeviceIdentity::load_or_create(&store).expect("identity");
+        QuicMesh::start(id, TrustStore::new(), QuicConfig::outgoing_only(loopback()))
+            .await
+            .expect("start")
+    };
+    let (old, old_rx) = start_phone().await;
+    old.pair(&link_for(&server)).await.expect("pair");
+    drop(old_rx); // the old app no longer answers anything
+
+    let (new, new_rx) = start_phone().await;
+    let seen_new = echo(new_rx);
+    new.trust().pin(server.local_id());
+    new.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    new.request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await
+        .expect("new connection works");
+
+    let reply = server
+        .request(new.local_id(), b"to-phone".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(
+        reply.expect("server reaches the relaunched phone"),
+        b"echo:to-phone"
+    );
+    assert_eq!(count(&seen_new), 1);
+    server.close().await;
+}
+
 /// A UDP relay between the phone and the server. Records what the phone
 /// sends (for replay) and everything in both directions (to look for
 /// plaintext).

@@ -171,7 +171,7 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   is the job of a VPN in front, which works with no extra setting.
 - **Flood limits** are quinn's standard ones: stateless retry (address
   validation) before any handshake state, a cap on handshakes in flight
-  (overall and per source address), handshake and pairing timeouts, a cap on unpaired connections while a
+  (overall and per source host: an IPv4 address or an IPv6 /64), handshake and pairing timeouts, a cap on unpaired connections while a
   pairing window is open, stream and size limits per connection.
 - **Listening.** Phones never listen; they connect outward, and the other
   side answers over that connection. The server listens. A Mac listens only
