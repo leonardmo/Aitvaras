@@ -29,8 +29,15 @@ impl CoreError {
 
 impl From<StoreError> for CoreError {
     fn from(error: StoreError) -> Self {
-        CoreError::Storage {
-            message: error.to_string(),
+        match error {
+            StoreError::NotFound(what) => CoreError::not_found(what),
+            StoreError::Invalid(message) => CoreError::Invalid { message },
+            StoreError::Refused(message) => CoreError::Invalid {
+                message: message.to_owned(),
+            },
+            error => CoreError::Storage {
+                message: error.to_string(),
+            },
         }
     }
 }

@@ -1195,6 +1195,206 @@ public func FfiConverterTypeChatsListener_lift(_ handle: UInt64) throws -> Chats
 
 
 
+public protocol McpServersListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [McpServersPatch]) 
+    
+}
+open class McpServersListenerImpl: McpServersListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_mcpserverslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_mcpserverslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [McpServersPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_mcpserverslistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeMcpServersPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMcpServersListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceMcpServersListener = UniffiVTableCallbackInterfaceMcpServersListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeMcpServersListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface McpServersListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeMcpServersListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface McpServersListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMcpServersListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeMcpServersPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceMcpServersListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceMcpServersListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitMcpServersListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mcpserverslistener(UniffiCallbackInterfaceMcpServersListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpServersListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<McpServersListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = McpServersListener
+
+    public static func lift(_ handle: UInt64) throws -> McpServersListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return McpServersListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: McpServersListener) -> UInt64 {
+         if let rustImpl = value as? McpServersListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpServersListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: McpServersListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpServersListener_lift(_ handle: UInt64) throws -> McpServersListener {
+    return try FfiConverterTypeMcpServersListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpServersListener_lower(_ value: McpServersListener) -> UInt64 {
+    return FfiConverterTypeMcpServersListener.lower(value)
+}
+
+
+
+
+
+
 public protocol ProjectsListener: AnyObject, Sendable {
     
     func onPatches(patches: [ProjectsPatch]) 
@@ -2008,6 +2208,342 @@ public func FfiConverterTypeChatSummary_lift(_ buf: RustBuffer) throws -> ChatSu
 }
 
 
+public struct McpProjectSwitch: Equatable, Hashable {
+    public var projectId: String
+    public var projectName: String
+    public var on: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(projectId: String, projectName: String, on: Bool) {
+        self.projectId = projectId
+        self.projectName = projectName
+        self.on = on
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpProjectSwitch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpProjectSwitch: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpProjectSwitch {
+        return
+            try McpProjectSwitch(
+                projectId: FfiConverterString.read(from: &buf), 
+                projectName: FfiConverterString.read(from: &buf), 
+                on: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpProjectSwitch, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.projectId, into: &buf)
+        FfiConverterString.write(value.projectName, into: &buf)
+        FfiConverterBool.write(value.on, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpProjectSwitch_lift(_ buf: RustBuffer) throws -> McpProjectSwitch {
+    return try FfiConverterTypeMcpProjectSwitch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpProjectSwitch_lower(_ value: McpProjectSwitch) -> RustBuffer {
+    return FfiConverterTypeMcpProjectSwitch.lower(value)
+}
+
+
+/**
+ * What the user enters to add a server. Secret settings carry no value
+ * here; the app puts it into the secret store.
+ */
+public struct McpServerInput: Equatable, Hashable {
+    public var name: String
+    public var kind: McpServerKind
+    /**
+     * The URL (HTTP) or the command (stdio).
+     */
+    public var target: String
+    /**
+     * Stdio only.
+     */
+    public var args: [String]
+    public var settings: [McpSettingInput]
+    public var runsLocallyOnly: Bool
+    public var allProjects: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, kind: McpServerKind, 
+        /**
+         * The URL (HTTP) or the command (stdio).
+         */target: String, 
+        /**
+         * Stdio only.
+         */args: [String], settings: [McpSettingInput], runsLocallyOnly: Bool, allProjects: Bool) {
+        self.name = name
+        self.kind = kind
+        self.target = target
+        self.args = args
+        self.settings = settings
+        self.runsLocallyOnly = runsLocallyOnly
+        self.allProjects = allProjects
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpServerInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpServerInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpServerInput {
+        return
+            try McpServerInput(
+                name: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterTypeMcpServerKind.read(from: &buf), 
+                target: FfiConverterString.read(from: &buf), 
+                args: FfiConverterSequenceString.read(from: &buf), 
+                settings: FfiConverterSequenceTypeMcpSettingInput.read(from: &buf), 
+                runsLocallyOnly: FfiConverterBool.read(from: &buf), 
+                allProjects: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpServerInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeMcpServerKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.target, into: &buf)
+        FfiConverterSequenceString.write(value.args, into: &buf)
+        FfiConverterSequenceTypeMcpSettingInput.write(value.settings, into: &buf)
+        FfiConverterBool.write(value.runsLocallyOnly, into: &buf)
+        FfiConverterBool.write(value.allProjects, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpServerInput_lift(_ buf: RustBuffer) throws -> McpServerInput {
+    return try FfiConverterTypeMcpServerInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpServerInput_lower(_ value: McpServerInput) -> RustBuffer {
+    return FfiConverterTypeMcpServerInput.lower(value)
+}
+
+
+public struct McpServerRow: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var kind: McpServerKind
+    /**
+     * What runs, shown prominently: the URL, or the exact command and
+     * arguments.
+     */
+    public var target: String
+    /**
+     * Plain HTTP on this device or the home network.
+     */
+    public var unencrypted: Bool
+    public var runsLocallyOnly: Bool
+    /**
+     * On in projects that don't switch it off.
+     */
+    public var allProjects: Bool
+    /**
+     * Every live project with whether the server is on there.
+     */
+    public var projects: [McpProjectSwitch]
+    /**
+     * Names of the settings (environment variables or headers) kept in
+     * the secret store.
+     */
+    public var secretSettings: [String]
+    /**
+     * The user's marks, by tool name. Tools without a mark use the one
+     * their annotations give.
+     */
+    public var marks: [ToolMarkView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, kind: McpServerKind, 
+        /**
+         * What runs, shown prominently: the URL, or the exact command and
+         * arguments.
+         */target: String, 
+        /**
+         * Plain HTTP on this device or the home network.
+         */unencrypted: Bool, runsLocallyOnly: Bool, 
+        /**
+         * On in projects that don't switch it off.
+         */allProjects: Bool, 
+        /**
+         * Every live project with whether the server is on there.
+         */projects: [McpProjectSwitch], 
+        /**
+         * Names of the settings (environment variables or headers) kept in
+         * the secret store.
+         */secretSettings: [String], 
+        /**
+         * The user's marks, by tool name. Tools without a mark use the one
+         * their annotations give.
+         */marks: [ToolMarkView]) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.target = target
+        self.unencrypted = unencrypted
+        self.runsLocallyOnly = runsLocallyOnly
+        self.allProjects = allProjects
+        self.projects = projects
+        self.secretSettings = secretSettings
+        self.marks = marks
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpServerRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpServerRow {
+        return
+            try McpServerRow(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterTypeMcpServerKind.read(from: &buf), 
+                target: FfiConverterString.read(from: &buf), 
+                unencrypted: FfiConverterBool.read(from: &buf), 
+                runsLocallyOnly: FfiConverterBool.read(from: &buf), 
+                allProjects: FfiConverterBool.read(from: &buf), 
+                projects: FfiConverterSequenceTypeMcpProjectSwitch.read(from: &buf), 
+                secretSettings: FfiConverterSequenceString.read(from: &buf), 
+                marks: FfiConverterSequenceTypeToolMarkView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpServerRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeMcpServerKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.target, into: &buf)
+        FfiConverterBool.write(value.unencrypted, into: &buf)
+        FfiConverterBool.write(value.runsLocallyOnly, into: &buf)
+        FfiConverterBool.write(value.allProjects, into: &buf)
+        FfiConverterSequenceTypeMcpProjectSwitch.write(value.projects, into: &buf)
+        FfiConverterSequenceString.write(value.secretSettings, into: &buf)
+        FfiConverterSequenceTypeToolMarkView.write(value.marks, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpServerRow_lift(_ buf: RustBuffer) throws -> McpServerRow {
+    return try FfiConverterTypeMcpServerRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpServerRow_lower(_ value: McpServerRow) -> RustBuffer {
+    return FfiConverterTypeMcpServerRow.lower(value)
+}
+
+
+public struct McpSettingInput: Equatable, Hashable {
+    public var name: String
+    /**
+     * `None` for a secret.
+     */
+    public var value: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * `None` for a secret.
+         */value: String?) {
+        self.name = name
+        self.value = value
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpSettingInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpSettingInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpSettingInput {
+        return
+            try McpSettingInput(
+                name: FfiConverterString.read(from: &buf), 
+                value: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpSettingInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpSettingInput_lift(_ buf: RustBuffer) throws -> McpSettingInput {
+    return try FfiConverterTypeMcpSettingInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpSettingInput_lower(_ value: McpSettingInput) -> RustBuffer {
+    return FfiConverterTypeMcpSettingInput.lower(value)
+}
+
+
 /**
  * Totals since the core started.
  */
@@ -2341,6 +2877,60 @@ public func FfiConverterTypeQuestionView_lift(_ buf: RustBuffer) throws -> Quest
 #endif
 @Sendable public func FfiConverterTypeQuestionView_lower(_ value: QuestionView) -> RustBuffer {
     return FfiConverterTypeQuestionView.lower(value)
+}
+
+
+public struct ToolMarkView: Equatable, Hashable {
+    public var tool: String
+    public var mark: ToolMarkKind
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tool: String, mark: ToolMarkKind) {
+        self.tool = tool
+        self.mark = mark
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ToolMarkView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolMarkView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolMarkView {
+        return
+            try ToolMarkView(
+                tool: FfiConverterString.read(from: &buf), 
+                mark: FfiConverterTypeToolMarkKind.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ToolMarkView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterTypeToolMarkKind.write(value.mark, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolMarkView_lift(_ buf: RustBuffer) throws -> ToolMarkView {
+    return try FfiConverterTypeToolMarkView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeToolMarkView_lower(_ value: ToolMarkView) -> RustBuffer {
+    return FfiConverterTypeToolMarkView.lower(value)
 }
 
 
@@ -3349,6 +3939,172 @@ public func FfiConverterTypeMarkerTone_lift(_ buf: RustBuffer) throws -> MarkerT
 
 
 
+
+public enum McpServerKind: Equatable, Hashable {
+    
+    /**
+     * A command the gateway starts on this device.
+     */
+    case stdio
+    /**
+     * A URL the gateway calls.
+     */
+    case http
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension McpServerKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpServerKind: FfiConverterRustBuffer {
+    typealias SwiftType = McpServerKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpServerKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .stdio
+        
+        case 2: return .http
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: McpServerKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .stdio:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .http:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpServerKind_lift(_ buf: RustBuffer) throws -> McpServerKind {
+    return try FfiConverterTypeMcpServerKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpServerKind_lower(_ value: McpServerKind) -> RustBuffer {
+    return FfiConverterTypeMcpServerKind.lower(value)
+}
+
+
+
+
+public enum McpServersPatch: Equatable, Hashable {
+    
+    case reset(rows: [McpServerRow]
+    )
+    case insert(index: UInt32, row: McpServerRow
+    )
+    case remove(index: UInt32
+    )
+    case update(index: UInt32, row: McpServerRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension McpServersPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpServersPatch: FfiConverterRustBuffer {
+    typealias SwiftType = McpServersPatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpServersPatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(rows: try FfiConverterSequenceTypeMcpServerRow.read(from: &buf)
+        )
+        
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeMcpServerRow.read(from: &buf)
+        )
+        
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeMcpServerRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: McpServersPatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(rows):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeMcpServerRow.write(rows, into: &buf)
+            
+        
+        case let .insert(index,row):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMcpServerRow.write(row, into: &buf)
+            
+        
+        case let .remove(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .update(index,row):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMcpServerRow.write(row, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpServersPatch_lift(_ buf: RustBuffer) throws -> McpServersPatch {
+    return try FfiConverterTypeMcpServersPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpServersPatch_lower(_ value: McpServersPatch) -> RustBuffer {
+    return FfiConverterTypeMcpServersPatch.lower(value)
+}
+
+
+
 /**
  * Applied in order. Indexes refer to the list as it is after the patches
  * before it.
@@ -3443,6 +4199,91 @@ public func FfiConverterTypeProjectsPatch_lift(_ buf: RustBuffer) throws -> Proj
 #endif
 @Sendable public func FfiConverterTypeProjectsPatch_lower(_ value: ProjectsPatch) -> RustBuffer {
     return FfiConverterTypeProjectsPatch.lower(value)
+}
+
+
+
+/**
+ * A tool's mark, as the settings screen offers it.
+ */
+
+public enum ToolMarkKind: Equatable, Hashable {
+    
+    /**
+     * Runs in every mode.
+     */
+    case read
+    /**
+     * Asks in Ask; runs in Auto and Full access.
+     */
+    case change
+    /**
+     * Asks in Ask and Auto; runs in Full access.
+     */
+    case critical
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ToolMarkKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolMarkKind: FfiConverterRustBuffer {
+    typealias SwiftType = ToolMarkKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolMarkKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .read
+        
+        case 2: return .change
+        
+        case 3: return .critical
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ToolMarkKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .read:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .change:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .critical:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolMarkKind_lift(_ buf: RustBuffer) throws -> ToolMarkKind {
+    return try FfiConverterTypeToolMarkKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeToolMarkKind_lower(_ value: ToolMarkKind) -> RustBuffer {
+    return FfiConverterTypeToolMarkKind.lower(value)
 }
 
 
@@ -4131,6 +4972,81 @@ fileprivate struct FfiConverterSequenceTypeChatSummary: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMcpProjectSwitch: FfiConverterRustBuffer {
+    typealias SwiftType = [McpProjectSwitch]
+
+    public static func write(_ value: [McpProjectSwitch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpProjectSwitch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpProjectSwitch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpProjectSwitch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpProjectSwitch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMcpServerRow: FfiConverterRustBuffer {
+    typealias SwiftType = [McpServerRow]
+
+    public static func write(_ value: [McpServerRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpServerRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpServerRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpServerRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpServerRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMcpSettingInput: FfiConverterRustBuffer {
+    typealias SwiftType = [McpSettingInput]
+
+    public static func write(_ value: [McpSettingInput], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpSettingInput.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpSettingInput] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpSettingInput]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpSettingInput.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectRow: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectRow]
 
@@ -4198,6 +5114,31 @@ fileprivate struct FfiConverterSequenceTypeQuestionView: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeQuestionView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer {
+    typealias SwiftType = [ToolMarkView]
+
+    public static func write(_ value: [ToolMarkView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeToolMarkView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ToolMarkView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ToolMarkView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeToolMarkView.read(from: &buf))
         }
         return seq
     }
@@ -4306,6 +5247,31 @@ fileprivate struct FfiConverterSequenceTypeChatsPatch: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMcpServersPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [McpServersPatch]
+
+    public static func write(_ value: [McpServersPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpServersPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpServersPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpServersPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpServersPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectsPatch: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectsPatch]
 
@@ -4377,6 +5343,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_chatslistener_on_patches() != 15583) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_projectslistener_on_patches() != 43108) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4387,6 +5356,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitActivityListener()
     uniffiCallbackInitApprovalsListener()
     uniffiCallbackInitChatsListener()
+    uniffiCallbackInitMcpServersListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitTranscriptListener()
     return InitializationResult.ok

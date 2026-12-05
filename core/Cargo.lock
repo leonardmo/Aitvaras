@@ -134,6 +134,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "uniffi",
+ "uuid",
 ]
 
 [[package]]
