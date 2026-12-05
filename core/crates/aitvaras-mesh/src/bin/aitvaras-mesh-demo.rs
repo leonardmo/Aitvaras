@@ -83,7 +83,7 @@ async fn listen(dir: PathBuf, bind: SocketAddr) -> Result<(), MeshError> {
 }
 
 async fn join(dir: PathBuf, link: Option<String>, bye: bool) -> Result<(), MeshError> {
-    let (mesh, _rx) = start(&dir, QuicConfig::outgoing_only(([127, 0, 0, 1], 0).into())).await?;
+    let (mesh, _rx) = start(&dir, QuicConfig::outgoing_only(([0, 0, 0, 0], 0).into())).await?;
     let to = if let Some(link) = link {
         let link = PairingLink::parse(&link)?;
         mesh.pair(&link).await?;

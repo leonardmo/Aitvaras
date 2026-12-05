@@ -228,6 +228,8 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     let env = Env::new();
     let original = std::fs::read(&env.exe).expect("read");
     let mut server = env.start();
+    // First start with nothing paired: a window opens on its own (D9).
+    server.wait_for_line("pairing window open");
 
     // Pairing from the CLI, then sync through the server process.
     let link = env.pairing_link();

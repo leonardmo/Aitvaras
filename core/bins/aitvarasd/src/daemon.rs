@@ -172,7 +172,11 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         }
     }
     if peers.pinned.is_empty() {
-        tracing::info!("no device paired yet: run `aitvarasd pair`");
+        // First start (features/devices-and-sync.md): a window right away.
+        tracing::info!("no device paired yet; later windows: `aitvarasd pair`");
+        if let Err(e) = open_pairing(&mesh) {
+            tracing::warn!(error = %e, "can't open a pairing window");
+        }
     }
 
     let host = Arc::new(Host {
@@ -341,24 +345,15 @@ async fn start_control(
 
 fn control(command: Control, mesh: &QuicMesh, host: &Host) -> ControlReply {
     match command {
-        Control::Pair => {
-            let addrs = match mesh.reachable_addrs() {
-                Ok(a) => a,
-                Err(e) => {
-                    return ControlReply::Error {
-                        message: e.to_string(),
-                    };
-                }
-            };
-            let link = mesh.open_pairing(addrs).encode();
-            // D9: the server prints the link and the QR code in its log.
-            tracing::info!(link = %link, "pairing window open for one minute");
-            tracing::info!("\n{}", crate::qr::render(&link));
-            ControlReply::Pairing {
+        Control::Pair => match open_pairing(mesh) {
+            Ok(link) => ControlReply::Pairing {
                 link,
                 seconds: aitvaras_mesh::PAIRING_WINDOW.as_secs(),
-            }
-        }
+            },
+            Err(e) => ControlReply::Error {
+                message: e.to_string(),
+            },
+        },
         Control::Status => ControlReply::Status {
             device: mesh_id(mesh),
             port: mesh.local_addr().map(|a| a.port()).unwrap_or(0),
@@ -381,6 +376,15 @@ fn control(command: Control, mesh: &QuicMesh, host: &Host) -> ControlReply {
             },
         },
     }
+}
+
+/// Opens the pairing window (one minute, one use) and, as D9 says, prints
+/// its link and QR code in the log.
+fn open_pairing(mesh: &QuicMesh) -> Result<String, MeshError> {
+    let link = mesh.open_pairing(mesh.reachable_addrs()?).encode();
+    tracing::info!(link = %link, "pairing window open for one minute");
+    tracing::info!("\n{}", crate::qr::render(&link));
+    Ok(link)
 }
 
 fn mesh_id(mesh: &QuicMesh) -> String {
