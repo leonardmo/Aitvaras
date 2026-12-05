@@ -9,7 +9,9 @@
 //!
 //! **Data.**
 //! - [`ops`]: the replicated op log and its per-field last-writer-wins
-//!   registers (projects, grants).
+//!   registers (projects, grants, MCP settings).
+//! - [`mcp`]: MCP servers, their per-project switches and tool marks
+//!   (replicated), and per-turn read roll-ups (owned).
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
@@ -21,6 +23,7 @@ pub mod activity;
 pub mod approvals;
 pub mod chats;
 mod error;
+pub mod mcp;
 mod migrate;
 pub mod ops;
 mod store;

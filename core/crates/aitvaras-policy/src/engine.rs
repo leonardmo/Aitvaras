@@ -169,12 +169,25 @@ impl Engine {
         provenance.device = Some(self.store.device_hex());
         let summary = tool.describe(&call.input);
 
-        if !definition.risk.is_effect() {
-            // Reads run and aren't logged as effects.
-            return Ok(match tool.run(call.input).await {
+        if !definition.risk.is_effect() && !definition.always_asks {
+            // Reads run and aren't logged as effects. A chat's reads are
+            // counted per turn and tool instead, so the log stays small
+            // (D14).
+            let result = match tool.run(call.input).await {
                 Ok(output) => CallResult::Succeeded(output),
                 Err(error) => CallResult::Failed(error.to_string()),
-            });
+            };
+            if let Some(chat) = provenance.chat {
+                let turn = provenance.input.clone().unwrap_or_default();
+                let name = definition.name.clone();
+                // Counting is best effort: a failed count never fails the
+                // read.
+                let _ = self
+                    .store
+                    .write(move |ctx| ctx.record_read(chat, &turn, &name))
+                    .await;
+            }
+            return Ok(result);
         }
 
         let mut guard = EntryGuard {

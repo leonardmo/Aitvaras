@@ -11,9 +11,11 @@
 //! - [`capability`]: what the app implements for the core, such as
 //!   notifications (D5).
 //! - [`record`]: projects, grants, approval cards and activity entries.
+//! - [`mcp`]: MCP server definitions the user set up (#123).
 
 pub mod capability;
 pub mod id;
+pub mod mcp;
 pub mod mode;
 pub mod provenance;
 pub mod record;
@@ -22,6 +24,7 @@ pub mod tool;
 
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
+pub use mcp::{McpServerDefinition, McpTransport, Setting, SettingValue, StoredMark};
 pub use mode::Mode;
 pub use provenance::{Provenance, Trigger};
 pub use record::{

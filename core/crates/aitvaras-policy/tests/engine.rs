@@ -801,3 +801,33 @@ async fn a_changed_mark_keeps_the_grant() {
     assert_eq!(s.decided_by(id), DecidedBy::Grant);
     assert_eq!(changed.runs(), 1);
 }
+
+/// A chat's reads get no entry each; they're counted per turn and tool.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chats_reads_are_counted_not_logged() {
+    let read = FakeTool::new("tracker__search", Risk::Read);
+    let s = setup(std::slice::from_ref(&read)).await;
+    let chat = aitvaras_model::ChatId::new(s.ids.as_ref() as &dyn IdSource);
+    for _ in 0..3 {
+        let mut call = s.call_in("tracker__search", Mode::Auto);
+        call.provenance.chat = Some(chat);
+        call.provenance.input = Some("turn-1".into());
+        s.engine.invoke(s.invocation(), call).await.unwrap();
+    }
+    // The user's own reads (no chat) aren't counted.
+    s.engine
+        .invoke(s.invocation(), s.call_in("tracker__search", Mode::Auto))
+        .await
+        .unwrap();
+    assert!(s.entries().is_empty());
+    let rows = s
+        .store
+        .read(|c| aitvaras_store::mcp::reads(c, chat))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].tool.as_str(), rows[0].count),
+        ("tracker__search", 3)
+    );
+    assert_eq!(read.runs(), 4);
+}

@@ -138,6 +138,10 @@ async fn chat_patches_as_json() {
                         ..
                     }
                 )
+            }) && mirror.window().rows.iter().any(|row| {
+                // The card's row is updated after the denial on its own;
+                // the snapshot below must not race it.
+                matches!(&row.item, TranscriptItem::Approval { answered: true, .. })
             })
         })
         .await;
