@@ -30,14 +30,30 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
 
 /// Applies migrations up to `target` (tests build older schemas with it).
 pub fn migrate_to(conn: &mut Connection, target: u32) -> Result<(), StoreError> {
-    let current: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if current > SCHEMA_VERSION {
+    migrate_list(conn, MIGRATIONS, target)
+}
+
+/// The schema version of an open database.
+pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StoreError> {
+    Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+/// [`migrate_to`] over any list of migrations (tests use a list that
+/// fails part way).
+pub(crate) fn migrate_list(
+    conn: &mut Connection,
+    migrations: &[(&str, &str)],
+    target: u32,
+) -> Result<(), StoreError> {
+    let known = migrations.len() as u32;
+    let current = schema_version(conn)?;
+    if current > known {
         return Err(StoreError::NewerSchema {
             found: current,
-            known: SCHEMA_VERSION,
+            known,
         });
     }
-    for (index, (_, sql)) in MIGRATIONS.iter().enumerate() {
+    for (index, (_, sql)) in migrations.iter().enumerate() {
         let version = index as u32 + 1;
         if version <= current || version > target {
             continue;
