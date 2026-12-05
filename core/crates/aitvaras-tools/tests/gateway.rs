@@ -10,10 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{
-    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, McpServerDefinition, McpTransport, Mode,
-    Outcome, ProjectId, Risk, Setting, SettingValue, StoredMark, Trigger,
+    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, DefinitionHash, Grant,
+    McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting, SettingValue,
+    StoredMark, Trigger,
 };
 use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
@@ -649,4 +651,63 @@ async fn the_helper_connects_a_cli_through_the_socket() {
             .await;
         assert!(connected.is_err(), "{token:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_the_server_changed_loses_its_grant() {
+    let s = setup().await;
+    let mut agent = s.connect(Mode::Ask).await;
+    let peer = agent.client.peer().clone();
+    let first = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__note"))
+            .await
+            .unwrap()
+    });
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap();
+    let granted = card.definition_hash.clone();
+    let has = |s: &Setup, hash: DefinitionHash| {
+        let grant = Grant {
+            project: s.project,
+            tool: "fake__note".into(),
+            definition_hash: hash,
+        };
+        s.store.read(|c| has_grant(c, &grant)).unwrap()
+    };
+    assert!(has(&s, granted.clone()));
+
+    // `grow` is a change too: allow it once.
+    let peer = agent.client.peer().clone();
+    let grow = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__grow"))
+            .await
+            .unwrap()
+    });
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    grow.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), agent.changed.recv())
+        .await
+        .unwrap();
+    names(&agent.client).await;
+
+    // The old grant is turned off, and the changed tool asks again.
+    assert!(!has(&s, granted));
+    let peer = agent.client.peer().clone();
+    let again = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("fake__note"))
+            .await
+            .unwrap()
+    });
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "fake__note");
+    s.engine.deny(card.id, None).await.unwrap();
+    again.await.unwrap();
 }
