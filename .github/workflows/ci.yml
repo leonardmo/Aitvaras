@@ -40,6 +40,9 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           AITVARAS_PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
+          # Lets check-privacy.sh drop Dependabot's fixed sign-off line, only
+          # when GitHub reports both the PR and this push as dependabot[bot].
+          AITVARAS_DEPENDABOT_PR: ${{ github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' }}
           RANGE: origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }}
         run: |
           scripts/check-commits.sh "$RANGE"
