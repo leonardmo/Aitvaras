@@ -39,13 +39,17 @@ const RESET_PROTOCOL: u32 = 5;
 
 /// A server-side handshake that takes longer than this is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// The whole pairing exchange after the handshake.
+/// The whole pairing exchange after the handshake, on the joining side.
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the listener waits for the joiner's proof. The joiner sends it
+/// right after the handshake, so this is short: an unpaired connection
+/// that sends nothing holds a pairing slot only this long.
+const PROOF_WAIT: Duration = Duration::from_secs(3);
 const IDLE_TIMEOUT_MS: u32 = 15_000;
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 const MAX_STREAMS: u32 = 32;
 const INBOX: usize = 256;
-const MAX_PAIRING_CONNECTIONS: usize = 4;
+const MAX_PAIRING_CONNECTIONS: usize = 8;
 
 /// Where and whether to listen.
 #[derive(Debug, Clone)]
@@ -615,7 +619,7 @@ impl Inner {
             let reply = self.pairing.verify(&binding, &joiner, candidate).ok()?;
             Some((send, reply))
         };
-        match timeout(PAIRING_TIMEOUT, exchange).await {
+        match timeout(PROOF_WAIT, exchange).await {
             Ok(Some((mut send, reply))) => {
                 // Pin before answering, so the joiner's first request finds
                 // it pinned.

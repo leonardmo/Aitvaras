@@ -127,6 +127,16 @@ cargo-deny`) to run exactly what CI runs.
 - **The PR job "Core (Rust)"** runs fmt, clippy (`-D warnings`), nextest
   (60-second limit per test) and cargo-deny on Linux. It runs only when
   `core/` or the workflow changed, and reports success without work otherwise.
+- **Dependencies** stay on maintained, current releases (AGENTS.md):
+  Dependabot opens weekly update PRs for the Rust crates, `cargo-deny`
+  checks RustSec advisories on every PR, and the weekly advisory check
+  catches advisories published between PRs.
+- **The mesh** (`aitvaras-mesh`) tests the in-memory mesh and the real
+  QUIC transport separately, on loopback in process and in a two-process
+  run. The attack tests from #108 (unpinned and substituted keys, replay of
+  links, proofs and captured datagrams, TLS 1.2 and classical key exchange
+  downgrades, garbage frames, floods of unpaired devices, plaintext in a
+  capture) stay as regression tests.
 - **The weekly workflow** runs the property tests with 20,000 cases and an
   advisory check, and opens or updates one "Weekly suite failed" issue on
   failure. The live, device and fuzz suites join it as their code and the

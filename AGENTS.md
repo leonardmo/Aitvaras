@@ -84,6 +84,11 @@ also builds with Xcode 26. Both `-skipMacroValidation` and
 - **Secrets** live only in the OS secret store (Keychain, Android Keystore,
   a 0600 file in the server volume), never in the DB, files, logs or test
   output.
+- **Dependencies stay current.** Every dependency stays on a maintained,
+  current release; security-relevant ones (TLS, QUIC, crypto, anything
+  that parses outside input) above all. A RustSec advisory or a security
+  update PR is handled before other work. Prefer widely used, maintained
+  libraries over writing security code yourself.
 - **No setup-specific connectors (D17).** Nothing that ships may be tied to
   one person's institutions, services, places or hosts.
 - **Apple Silicon only** for Mac builds.
