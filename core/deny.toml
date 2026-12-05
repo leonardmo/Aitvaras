@@ -33,6 +33,10 @@ exceptions = [
     { crate = "uniffi_bindgen", allow = ["MPL-2.0"] },
     { crate = "uniffi_parse_rs", allow = ["MPL-2.0"] },
     { crate = "uniffi_udl", allow = ["MPL-2.0"] },
+    # Mozilla's root certificates as data, used by rustls-platform-verifier
+    # where the OS has no store (aitvarasd's update download, #145).
+    # CDLA-Permissive-2.0 is a permissive license for data.
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
 # Workspace crates are not published and carry no open-source license.
 [licenses.private]
