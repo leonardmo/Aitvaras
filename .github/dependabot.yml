@@ -15,6 +15,14 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
+  # Design-system tooling (design/): dev-only, but advisories still count.
+  - package-ecosystem: npm
+    directory: /design
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
   - package-ecosystem: swift
     directory: /
     schedule:
