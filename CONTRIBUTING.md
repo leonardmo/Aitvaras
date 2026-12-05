@@ -36,9 +36,8 @@ Run the app against a throwaway profile, never your real one; see
   institution, city, hostnames, project names) into
   `.git/info/privacy-denylist`, one case-insensitive regex per line; the
   maintainer mirrors theirs into the `PRIVACY_DENYLIST` repository secret so
-  CI checks them without publishing them. Runs that Dependabot triggers see
-  only Dependabot secrets, so the same value is also stored as a Dependabot
-  secret named `PRIVACY_DENYLIST`.
+  CI checks them without publishing them.
+  Dependabot runs don't get it and use the generic checks only.
 
 ## Releases
 
