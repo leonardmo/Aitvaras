@@ -103,9 +103,19 @@ title generation, routine review, drafting a proposal, and the like.
   open. A random token, passed in the environment (never on the command
   line), binds the launch to its chat, project, agent and profile, and dies
   with the launch.
+  - The socket is 0600 in a 0700 directory, and the gateway also checks the
+    connecting process's user. The helper's first line is
+    `aitvaras-mcp/1 <token>`; a wrong, late or malformed line closes the
+    connection without a byte sent back.
+  - A stdio server gets a cleared environment: the basics (`PATH`, `HOME`,
+    locale), its own settings and its secrets. Nothing else from Aitvaras's
+    environment, the launch token included, reaches it.
+  - The tool hints the agent sees (`readOnlyHint`, `destructiveHint`) say
+    what Aitvaras decided, the tool's mark, not what the server claimed.
 - **New tools reach running sessions.** The gateway sends
   `tools/list_changed`. Where an agent doesn't refresh (Codex by default),
-  two gateway tools find and call any current tool, and the adapter adds a
+  two gateway tools, `find_tools` and `call_tool`, find and call any current
+  tool under the same policy, and the adapter adds a
   one-line note about new tools to the next turn.
 - **Policy sits in front of every call** (D14), and everything a server
   returns is data (D19).
