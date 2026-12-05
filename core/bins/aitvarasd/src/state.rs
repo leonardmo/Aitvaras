@@ -41,6 +41,11 @@ impl StateDir {
     pub fn secrets(&self) -> PathBuf {
         self.root.join("secrets")
     }
+    /// Held by the running service, so a second `run` on the same state
+    /// stops before it touches anything.
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("aitvarasd.lock")
+    }
     pub fn control_socket(&self) -> PathBuf {
         self.root.join("control.sock")
     }

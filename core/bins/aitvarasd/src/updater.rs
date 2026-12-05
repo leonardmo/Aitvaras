@@ -25,6 +25,10 @@ pub struct Updater {
     pub exe: PathBuf,
     pub running: String,
     status: Mutex<UpdateStatus>,
+    /// Held while an update runs, so two approved cards can't interleave
+    /// on the same temporary files. Holds the version once installed: until
+    /// the restart, a further approval installs nothing.
+    busy: tokio::sync::Mutex<Option<String>>,
     /// The tool sends here once the new binary is in place.
     restart: mpsc::Sender<()>,
 }
@@ -49,8 +53,9 @@ impl Updater {
             key,
             feed,
             exe,
-            running: env!("CARGO_PKG_VERSION").to_owned(),
+            running: crate::VERSION.to_owned(),
             status: Mutex::new(status),
+            busy: tokio::sync::Mutex::new(None),
             restart,
         })
     }
@@ -86,6 +91,14 @@ impl Updater {
     }
 
     async fn run_update(&self) -> Result<String, UpdateError> {
+        let Ok(mut installed) = self.busy.try_lock() else {
+            return Err(UpdateError::Io("an update is already running".into()));
+        };
+        if let Some(version) = installed.as_ref() {
+            return Err(UpdateError::Io(format!(
+                "already updated to {version}; it starts with the restart"
+            )));
+        }
         let release = self.check().await?.ok_or_else(|| UpdateError::NotNewer {
             offered: "none".into(),
             running: self.running.clone(),
@@ -97,6 +110,7 @@ impl Updater {
         }
         let client = update::http_client(&self.feed)?;
         update::install(&client, &self.feed, &release, &self.exe).await?;
+        *installed = Some(release.version.clone());
         tracing::info!(version = %release.version, "update installed; restarting");
         let _ = self.restart.try_send(());
         Ok(release.version)

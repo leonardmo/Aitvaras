@@ -132,7 +132,7 @@ fn main() -> ExitCode {
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
     match cli.command.unwrap_or(Command::Run) {
         Command::Version => {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+            println!("{}", aitvarasd::VERSION);
             ExitCode::SUCCESS
         }
         Command::Probe => {

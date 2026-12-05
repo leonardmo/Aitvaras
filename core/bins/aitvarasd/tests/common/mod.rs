@@ -16,7 +16,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 
-pub const RUNNING: &str = env!("CARGO_PKG_VERSION");
+pub const RUNNING: &str = aitvarasd::VERSION;
 pub const NEWER: &str = "99.0.0";
 pub const OLDER: &str = "0.0.1";
 

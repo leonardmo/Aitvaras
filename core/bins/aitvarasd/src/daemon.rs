@@ -51,6 +51,8 @@ pub enum DaemonError {
     Store(#[from] StoreError),
     #[error("mesh: {0}")]
     Mesh(#[from] MeshError),
+    #[error("aitvarasd is already running for this state directory")]
+    AlreadyRunning,
 }
 
 /// How the service ended.
@@ -77,7 +79,7 @@ struct Host {
 
 impl PeerHost for Host {
     fn app_version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_owned()
+        crate::VERSION.to_owned()
     }
 
     fn status(&self) -> StatusReport {
@@ -92,6 +94,18 @@ impl PeerHost for Host {
 
 pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, DaemonError> {
     let state = StateDir::open(&options.state_dir)?;
+    // Before anything else: a second instance must not clean update files,
+    // close cards or migrate under the running one. Released on exit.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state.lock_file())?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(DaemonError::AlreadyRunning),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+    }
     let removed = update::clean_leftovers(&options.exe);
     if removed > 0 {
         tracing::warn!(files = removed, "removed files of an interrupted update");
@@ -155,7 +169,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         }
     }
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = crate::VERSION,
         device = %me,
         port = bound.port(),
         paired = peers.pinned.len(),
@@ -225,6 +239,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     tokio::time::sleep(Duration::from_millis(200)).await;
     mesh.close().await;
     tracing::info!(?exit, "aitvarasd stopped");
+    drop(lock);
     Ok(exit)
 }
 

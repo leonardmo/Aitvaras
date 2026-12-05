@@ -262,7 +262,7 @@ pub fn http_client(feed: &Feed) -> Result<reqwest::Client, UpdateError> {
         .timeout(DOWNLOAD_TIMEOUT)
         // Redirects (GitHub sends downloads to its file host) stay on HTTPS.
         .https_only(!feed.allow_http)
-        .user_agent(concat!("aitvarasd/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("aitvarasd/{}", crate::VERSION))
         .build()
         .map_err(|e| UpdateError::Download(e.to_string()))
 }

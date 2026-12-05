@@ -351,6 +351,31 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     assert!(rest.iter().all(|l| !l.contains("Made on")), "{rest:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_run_on_the_same_state_refuses_and_leaves_the_service_alone() {
+    let env = Env::new();
+    let _server = env.start();
+    let link = env.pairing_link();
+    let a = Peer::new().await;
+    a.mesh.pair(&link).await.expect("pair");
+    let client = a.client(&link);
+    env.feed.publish(&env.key, OLDER, good_archive(OLDER));
+    let card = client.start_update().await.expect("card");
+
+    // Someone types `aitvarasd` (run is the default) while the service runs.
+    let out = env.command().output().expect("second run");
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("already running"), "{log}");
+
+    // The live service's card is still pending and can be answered.
+    client
+        .decide(card, false)
+        .await
+        .expect("card still pending");
+    client.status().await.expect("service still answers");
+}
+
 #[test]
 fn a_database_from_a_newer_build_is_left_alone_and_the_service_stops() {
     let env = Env::new();

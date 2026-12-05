@@ -8,3 +8,11 @@ pub mod qr;
 pub mod state;
 pub mod update;
 pub mod updater;
+
+/// This build's version. The release workflow sets `AITVARASD_VERSION` to
+/// the release tag, so the server carries the same version as the apps of
+/// that release; local builds use the crate version.
+pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};

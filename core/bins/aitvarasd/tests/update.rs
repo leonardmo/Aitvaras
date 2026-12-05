@@ -390,3 +390,41 @@ fn leftovers(dir: &std::path::Path) -> Vec<String> {
     names.sort();
     names
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_approved_updates_install_once_and_never_clobber_each_other() {
+    let key = TestKey::generate();
+    let feed = FeedServer::start();
+    feed.publish(&key, NEWER, good_archive(NEWER));
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let (tx, _rx) = tokio::sync::mpsc::channel(2);
+    let updater = Updater::new(
+        InstallKind::Archive,
+        Some(key.public()),
+        feed.feed(),
+        exe.clone(),
+        tx,
+    );
+    let a = UpdateTool::new(Arc::clone(&updater));
+    let b = UpdateTool::new(Arc::clone(&updater));
+    let (ra, rb) = tokio::join!(a.run(serde_json::json!({})), b.run(serde_json::json!({})));
+    assert_eq!(
+        [ra.is_ok(), rb.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "{ra:?} {rb:?}"
+    );
+    let err = ra.err().or(rb.err()).expect("one failed");
+    assert!(err.to_string().contains("already"), "{err}");
+    // A later approval before the restart doesn't install again.
+    let err = a.run(serde_json::json!({})).await.expect_err("again");
+    assert!(err.to_string().contains("already"), "{err}");
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(NEWER));
+    assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+    let downloads = feed
+        .hits()
+        .iter()
+        .filter(|h| h.starts_with("download/"))
+        .count();
+    assert_eq!(downloads, 1);
+}
