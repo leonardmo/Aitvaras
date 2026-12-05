@@ -7,6 +7,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # Rust crates weekly: TLS, QUIC and crypto must stay current (AGENTS.md).
+  - package-ecosystem: cargo
+    directory: /core
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
   - package-ecosystem: swift
     directory: /
     schedule:

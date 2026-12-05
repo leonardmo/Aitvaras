@@ -1,0 +1,899 @@
+//! The real mesh: QUIC (`quinn`) with mutual TLS 1.3 between pinned devices.
+//!
+//! Connections are symmetric once open: a phone connects out to the server
+//! (phones never listen), and the server sends its own requests back over
+//! the same connection. Each request is one bidirectional stream: a kind
+//! byte and the body, then the reply, delimited by the stream's end.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::{Connection, ConnectionError, Endpoint, TransportConfig, VarInt};
+use rustls::pki_types::CertificateDer;
+use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::time::{Instant, timeout};
+
+use crate::mesh::check_size;
+use crate::offline::OfflineTracker;
+use crate::pairing::{EXPORTER_LABEL, PairingState, Role, proof, verify_proof};
+use crate::{
+    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Incoming, MAX_MESSAGE_BYTES, Mesh, MeshError,
+    PairingError, PairingLink, TrustStore, local_addresses, tls,
+};
+
+const KIND_REQUEST: u8 = 0;
+const KIND_ONE_WAY: u8 = 1;
+const KIND_PAIR: u8 = 2;
+
+const CLOSE_NOT_PAIRED: u32 = 1;
+const CLOSE_PAIRING_FAILED: u32 = 2;
+const CLOSE_REVOKED: u32 = 3;
+const CLOSE_SHUTDOWN: u32 = 4;
+const RESET_PROTOCOL: u32 = 5;
+const CLOSE_DUPLICATE: u32 = 6;
+
+/// A server-side handshake that takes longer than this is dropped.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The whole pairing exchange after the handshake, on the joining side.
+const PAIRING_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the listener waits for the joiner's proof. The joiner sends it
+/// right after the handshake, so this is short: an unpaired connection
+/// that sends nothing holds a pairing slot only this long.
+const PROOF_WAIT: Duration = Duration::from_secs(3);
+const IDLE_TIMEOUT_MS: u32 = 15_000;
+const KEEP_ALIVE: Duration = Duration::from_secs(5);
+const MAX_STREAMS: u32 = 32;
+const INBOX: usize = 256;
+const MAX_PAIRING_CONNECTIONS: usize = 8;
+/// Handshakes in flight from one source address. Retry has proven the
+/// address is real, so this keeps one host on the network from taking
+/// every handshake slot.
+const MAX_HANDSHAKES_PER_IP: usize = 4;
+/// How long a duplicate connection stays open for its in-flight requests.
+const DUPLICATE_GRACE: Duration = Duration::from_secs(2);
+
+/// Where and whether to listen.
+#[derive(Debug, Clone)]
+pub struct QuicConfig {
+    /// Default `[::]:0`: every network, with a port the OS picks at random.
+    /// Restricting it to one address (a VPN address) is the user's choice;
+    /// persisting the port so it stays the same is the app's job.
+    pub bind: SocketAddr,
+    /// Phones don't listen (D9): they only connect out.
+    pub listen: bool,
+    /// Handshakes in flight at once; more are refused.
+    pub max_handshakes: usize,
+}
+
+impl QuicConfig {
+    pub fn listener(bind: SocketAddr) -> Self {
+        Self {
+            bind,
+            listen: true,
+            max_handshakes: 32,
+        }
+    }
+
+    pub fn outgoing_only(bind: SocketAddr) -> Self {
+        Self {
+            listen: false,
+            ..Self::listener(bind)
+        }
+    }
+}
+
+impl Default for QuicConfig {
+    fn default() -> Self {
+        Self::listener(SocketAddr::from(([0u16; 8], 0)))
+    }
+}
+
+/// Counted events, for tests and the devices screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QuicStats {
+    /// Authenticated connections to pinned devices (both directions).
+    pub connections: u64,
+    /// Handshakes refused because too many were in flight.
+    pub handshakes_refused: u64,
+    /// Handshakes that failed or timed out (unknown keys land here).
+    pub handshakes_failed: u64,
+    pub pairing_failures: u64,
+    /// Outgoing connection attempts (one per address tried).
+    pub connect_attempts: u64,
+    /// Streams reset for being malformed or too large.
+    pub frames_rejected: u64,
+}
+
+#[derive(Debug, Default)]
+struct Counters {
+    connections: AtomicU64,
+    handshakes_refused: AtomicU64,
+    handshakes_failed: AtomicU64,
+    pairing_failures: AtomicU64,
+    connect_attempts: AtomicU64,
+    frames_rejected: AtomicU64,
+}
+
+fn bump(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
+
+struct Inner {
+    endpoint: Endpoint,
+    identity: DeviceIdentity,
+    trust: TrustStore,
+    pairing: PairingState,
+    peers: Mutex<HashMap<DeviceId, Vec<SocketAddr>>>,
+    /// The one connection per device, with the device that opened it.
+    conns: Mutex<HashMap<DeviceId, (Connection, DeviceId)>>,
+    /// One outgoing dial per device at a time.
+    dials: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
+    handshakes_by_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    offline: OfflineTracker,
+    inbox: mpsc::Sender<Incoming>,
+    transport: Arc<TransportConfig>,
+    handshakes: Arc<Semaphore>,
+    /// Unpinned connections running the pairing exchange at once.
+    pairing_slots: Arc<Semaphore>,
+    counters: Counters,
+}
+
+#[derive(Clone)]
+pub struct QuicMesh {
+    inner: Arc<Inner>,
+}
+
+impl fmt::Debug for QuicMesh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QuicMesh")
+            .field("id", &self.inner.identity.id())
+            .finish_non_exhaustive()
+    }
+}
+
+fn setup_err(e: impl fmt::Display) -> MeshError {
+    MeshError::Setup(e.to_string())
+}
+
+fn transport_config() -> TransportConfig {
+    let mut t = TransportConfig::default();
+    t.max_idle_timeout(Some(VarInt::from_u32(IDLE_TIMEOUT_MS).into()));
+    t.keep_alive_interval(Some(KEEP_ALIVE));
+    t.max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS));
+    t.max_concurrent_uni_streams(VarInt::from_u32(0));
+    let window = u32::try_from(MAX_MESSAGE_BYTES + 64 * 1024).unwrap_or(u32::MAX);
+    t.stream_receive_window(VarInt::from_u32(window));
+    t.receive_window(VarInt::from_u32(window.saturating_mul(4)));
+    t.datagram_receive_buffer_size(None);
+    t
+}
+
+/// The device behind an authenticated connection.
+fn connection_peer(conn: &Connection) -> Option<DeviceId> {
+    let any = conn.peer_identity()?;
+    let certs = any.downcast::<Vec<CertificateDer<'static>>>().ok()?;
+    tls::peer_id(&certs)
+}
+
+fn exporter(conn: &Connection) -> Result<[u8; 32], MeshError> {
+    let mut out = [0u8; 32];
+    conn.export_keying_material(&mut out, EXPORTER_LABEL, b"")
+        .map_err(|_| MeshError::Setup("TLS exporter unavailable".into()))?;
+    Ok(out)
+}
+
+/// QUIC carries TLS alerts as transport error codes 0x100..=0x1ff.
+fn is_crypto(code: quinn::TransportErrorCode) -> bool {
+    (0x100..0x200).contains(&u64::from(code))
+}
+
+/// TLS failures are authentication failures; everything else on connect
+/// means the device isn't reachable.
+fn connection_error(peer: DeviceId, e: &ConnectionError) -> MeshError {
+    match e {
+        // Our verifier refused their key (a substituted key, a MITM).
+        ConnectionError::TransportError(t) if is_crypto(t.code) => MeshError::Authentication(peer),
+        ConnectionError::TransportError(_) => MeshError::Protocol(e.to_string()),
+        // They refused ours: we aren't pinned there (any more).
+        ConnectionError::ConnectionClosed(c) if is_crypto(c.error_code) => {
+            MeshError::NotPaired(peer)
+        }
+        ConnectionError::ApplicationClosed(c)
+            if c.error_code == VarInt::from_u32(CLOSE_NOT_PAIRED)
+                || c.error_code == VarInt::from_u32(CLOSE_REVOKED) =>
+        {
+            MeshError::NotPaired(peer)
+        }
+        ConnectionError::ApplicationClosed(c)
+            if c.error_code == VarInt::from_u32(CLOSE_PAIRING_FAILED) =>
+        {
+            MeshError::Pairing(PairingError::WrongSecret)
+        }
+        _ => MeshError::Offline(peer),
+    }
+}
+
+impl QuicMesh {
+    /// Binds the socket and, if listening, starts accepting connections.
+    pub async fn start(
+        identity: DeviceIdentity,
+        trust: TrustStore,
+        config: QuicConfig,
+    ) -> Result<(Self, mpsc::Receiver<Incoming>), MeshError> {
+        let pairing = PairingState::default();
+        let transport = Arc::new(transport_config());
+        let endpoint = if config.listen {
+            let tls = tls::server_config(&identity, trust.clone(), pairing.clone())?;
+            let crypto = QuicServerConfig::try_from(tls).map_err(setup_err)?;
+            let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+            server.transport_config(transport.clone());
+            server
+                .max_incoming(256)
+                .incoming_buffer_size(64 * 1024)
+                .incoming_buffer_size_total(4 << 20);
+            Endpoint::server(server, config.bind)
+        } else {
+            Endpoint::client(config.bind)
+        }
+        .map_err(setup_err)?;
+
+        let (tx, rx) = mpsc::channel(INBOX);
+        let inner = Arc::new(Inner {
+            endpoint: endpoint.clone(),
+            identity,
+            trust,
+            pairing,
+            peers: Mutex::new(HashMap::new()),
+            conns: Mutex::new(HashMap::new()),
+            dials: Mutex::new(HashMap::new()),
+            handshakes_by_ip: Arc::new(Mutex::new(HashMap::new())),
+            offline: OfflineTracker::default(),
+            inbox: tx,
+            transport,
+            handshakes: Arc::new(Semaphore::new(config.max_handshakes.max(1))),
+            pairing_slots: Arc::new(Semaphore::new(MAX_PAIRING_CONNECTIONS)),
+            counters: Counters::default(),
+        });
+        if config.listen {
+            tokio::spawn(accept_loop(endpoint, Arc::downgrade(&inner)));
+        }
+        Ok((Self { inner }, rx))
+    }
+
+    pub fn trust(&self) -> &TrustStore {
+        &self.inner.trust
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, MeshError> {
+        self.inner.endpoint.local_addr().map_err(setup_err)
+    }
+
+    /// Addresses to put in a pairing link: the bound address, or every
+    /// usable interface address when bound to all networks.
+    pub fn reachable_addrs(&self) -> Result<Vec<SocketAddr>, MeshError> {
+        let local = self.local_addr()?;
+        if !local.ip().is_unspecified() {
+            return Ok(vec![local]);
+        }
+        let v6 = local.is_ipv6();
+        Ok(local_addresses()
+            .into_iter()
+            .filter(|a| v6 || a.ip.is_ipv4())
+            .map(|a| SocketAddr::new(a.ip, local.port()))
+            .collect())
+    }
+
+    /// Opens the pairing window (one minute, one use) and returns the link
+    /// for the QR code.
+    pub fn open_pairing(&self, addrs: Vec<SocketAddr>) -> PairingLink {
+        self.inner.pairing.open(self.inner.identity.id(), addrs)
+    }
+
+    pub fn close_pairing(&self) {
+        self.inner.pairing.close();
+    }
+
+    /// Where to reach a pinned device. Replaces earlier addresses.
+    pub fn set_peer_addrs(&self, id: DeviceId, addrs: Vec<SocketAddr>) {
+        if let Ok(mut peers) = self.inner.peers.lock() {
+            peers.insert(id, addrs);
+        }
+    }
+
+    /// Unpins a device and drops its connection.
+    pub fn revoke(&self, id: &DeviceId) {
+        self.inner.trust.revoke(id);
+        if let Some(conn) = self
+            .inner
+            .conns
+            .lock()
+            .ok()
+            .and_then(|mut c| c.remove(id).map(|(c, _)| c))
+        {
+            conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
+        }
+    }
+
+    pub fn stats(&self) -> QuicStats {
+        let c = &self.inner.counters;
+        let get = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        QuicStats {
+            connections: get(&c.connections),
+            handshakes_refused: get(&c.handshakes_refused),
+            handshakes_failed: get(&c.handshakes_failed),
+            pairing_failures: get(&c.pairing_failures),
+            connect_attempts: get(&c.connect_attempts),
+            frames_rejected: get(&c.frames_rejected),
+        }
+    }
+
+    /// Closes every connection and the socket.
+    pub async fn close(&self) {
+        self.inner
+            .endpoint
+            .close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+        if let Ok(mut conns) = self.inner.conns.lock() {
+            conns.clear();
+        }
+        let _ = timeout(Duration::from_secs(1), self.inner.endpoint.wait_idle()).await;
+    }
+
+    /// Pairs with the device that showed `link`.
+    pub async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
+        let inner = &self.inner;
+        let me = inner.identity.id();
+        let listener = link.listener;
+        let conn = inner
+            .connect_any(listener, &link.addrs)
+            .await
+            .map_err(|e| match e {
+                // An unpinned key is only let in while the window is open.
+                MeshError::NotPaired(_) => PairingError::WindowClosed.into(),
+                other => other,
+            })?;
+        let exchange = async {
+            let binding = exporter(&conn)?;
+            let mine = proof(link.secret(), Role::Joiner, &binding, &me, &listener);
+            let (mut send, mut recv) = conn
+                .open_bi()
+                .await
+                .map_err(|e| connection_error(listener, &e))?;
+            let mut frame = Vec::with_capacity(33);
+            frame.push(KIND_PAIR);
+            frame.extend_from_slice(&mine);
+            send.write_all(&frame)
+                .await
+                .map_err(|e| MeshError::Protocol(e.to_string()))?;
+            let _ = send.finish();
+            let reply = recv.read_to_end(32).await.map_err(|_| {
+                conn.close_reason()
+                    .map(|e| connection_error(listener, &e))
+                    .unwrap_or(PairingError::WrongSecret.into())
+            })?;
+            if !verify_proof(
+                link.secret(),
+                Role::Listener,
+                &binding,
+                &me,
+                &listener,
+                &reply,
+            ) {
+                return Err(PairingError::ListenerNotProven.into());
+            }
+            Ok(())
+        };
+        match timeout(PAIRING_TIMEOUT, exchange).await {
+            Ok(Ok(())) => {
+                inner.trust.pin(listener);
+                self.set_peer_addrs(listener, link.addrs.clone());
+                inner.register(listener, conn, me);
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
+                // In TLS 1.3 the server checks our certificate after our
+                // side of the handshake is done, so its refusal of an
+                // unpinned key (window closed) arrives here.
+                Err(match e {
+                    MeshError::NotPaired(_) => PairingError::WindowClosed.into(),
+                    other => other,
+                })
+            }
+            Err(_) => {
+                conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
+                Err(MeshError::Timeout)
+            }
+        }
+    }
+
+    async fn call(
+        &self,
+        to: DeviceId,
+        kind: u8,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Vec<u8>, MeshError> {
+        check_size(&body)?;
+        let inner = &self.inner;
+        if !inner.trust.is_pinned(&to) {
+            return Err(MeshError::NotPaired(to));
+        }
+        inner.offline.check(&to)?;
+        timeout(deadline, async {
+            let conn = inner.connection(to).await?;
+            let (mut send, mut recv) =
+                conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
+            let lost = |conn: &Connection, fallback: String| {
+                conn.close_reason()
+                    .map(|e| connection_error(to, &e))
+                    .unwrap_or(MeshError::Protocol(fallback))
+            };
+            send.write_all(&[kind])
+                .await
+                .map_err(|e| lost(&conn, e.to_string()))?;
+            send.write_all(&body)
+                .await
+                .map_err(|e| lost(&conn, e.to_string()))?;
+            let _ = send.finish();
+            let reply = recv
+                .read_to_end(MAX_MESSAGE_BYTES)
+                .await
+                .map_err(|e| match e {
+                    quinn::ReadToEndError::TooLong => MeshError::TooLarge {
+                        size: MAX_MESSAGE_BYTES + 1,
+                        max: MAX_MESSAGE_BYTES,
+                    },
+                    other => lost(&conn, other.to_string()),
+                })?;
+            Ok(reply)
+        })
+        .await
+        .map_err(|_| MeshError::Timeout)?
+    }
+
+    #[doc(hidden)]
+    /// Test hook: sends a raw stream (any kind byte, any size) to a pinned
+    /// device and returns the reply, to attack the frame parser.
+    pub async fn send_raw_frame(&self, to: DeviceId, frame: Vec<u8>) -> Result<Vec<u8>, MeshError> {
+        let conn = self.inner.connection(to).await?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
+        send.write_all(&frame)
+            .await
+            .map_err(|e| MeshError::Protocol(e.to_string()))?;
+        let _ = send.finish();
+        recv.read_to_end(MAX_MESSAGE_BYTES)
+            .await
+            .map_err(|e| MeshError::Protocol(e.to_string()))
+    }
+}
+
+#[async_trait]
+impl Mesh for QuicMesh {
+    fn local_id(&self) -> DeviceId {
+        self.inner.identity.id()
+    }
+
+    async fn request(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Vec<u8>, MeshError> {
+        self.call(to, KIND_REQUEST, body, deadline).await
+    }
+
+    async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
+        self.call(to, KIND_ONE_WAY, body, deadline)
+            .await
+            .map(|_| ())
+    }
+}
+
+async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
+    while let Some(incoming) = endpoint.accept().await {
+        let Some(inner) = weak.upgrade() else {
+            incoming.refuse();
+            break;
+        };
+        // Stateless retry first: a spoofed source address never gets a
+        // handshake (and no handshake state is kept for it).
+        if !incoming.remote_address_validated() && incoming.may_retry() {
+            let _ = incoming.retry();
+            continue;
+        }
+        let Some(per_ip) = IpSlot::take(&inner.handshakes_by_ip, incoming.remote_address().ip())
+        else {
+            bump(&inner.counters.handshakes_refused);
+            incoming.refuse();
+            continue;
+        };
+        let Ok(permit) = inner.handshakes.clone().try_acquire_owned() else {
+            bump(&inner.counters.handshakes_refused);
+            incoming.refuse();
+            continue;
+        };
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _per_ip = per_ip;
+            let handshake = timeout(HANDSHAKE_TIMEOUT, async { incoming.accept()?.await }).await;
+            match handshake {
+                Ok(Ok(conn)) => inner.on_connection(conn, true),
+                _ => bump(&inner.counters.handshakes_failed),
+            }
+        });
+    }
+}
+
+impl Inner {
+    fn client_config(&self, expected: DeviceId) -> Result<quinn::ClientConfig, MeshError> {
+        let tls = tls::client_config(&self.identity, expected)?;
+        let crypto = QuicClientConfig::try_from(tls).map_err(setup_err)?;
+        let mut config = quinn::ClientConfig::new(Arc::new(crypto));
+        config.transport_config(self.transport.clone());
+        Ok(config)
+    }
+
+    /// Tries each address in turn within [`CONNECT_TIMEOUT`] in total.
+    async fn connect_any(
+        &self,
+        to: DeviceId,
+        addrs: &[SocketAddr],
+    ) -> Result<Connection, MeshError> {
+        let config = self.client_config(to)?;
+        let started = Instant::now();
+        let mut last = MeshError::Offline(to);
+        for addr in addrs {
+            let remaining = CONNECT_TIMEOUT.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            bump(&self.counters.connect_attempts);
+            // An IP as the server name: rustls sends no SNI for it.
+            let Ok(connecting) =
+                self.endpoint
+                    .connect_with(config.clone(), *addr, &addr.ip().to_string())
+            else {
+                continue;
+            };
+            match timeout(remaining, connecting).await {
+                Ok(Ok(conn)) => return Ok(conn),
+                Ok(Err(e)) => {
+                    last = connection_error(to, &e);
+                    if matches!(last, MeshError::Authentication(_) | MeshError::NotPaired(_)) {
+                        break;
+                    }
+                }
+                Err(_) => last = MeshError::Offline(to),
+            }
+        }
+        Err(last)
+    }
+
+    fn cached(&self, to: &DeviceId) -> Option<Connection> {
+        let conns = self.conns.lock().ok()?;
+        conns
+            .get(to)
+            .map(|(c, _)| c.clone())
+            .filter(|c| c.close_reason().is_none())
+    }
+
+    /// A live connection to a pinned device, opening one if needed. Calls
+    /// that arrive while a dial is running wait for it instead of dialing
+    /// again.
+    async fn connection(self: &Arc<Self>, to: DeviceId) -> Result<Connection, MeshError> {
+        if let Some(conn) = self.cached(&to) {
+            return Ok(conn);
+        }
+        let lock = {
+            let mut dials = self
+                .dials
+                .lock()
+                .map_err(|_| MeshError::Setup("poisoned".into()))?;
+            dials.entry(to).or_default().clone()
+        };
+        let _dialing = lock.lock().await;
+        if let Some(conn) = self.cached(&to) {
+            return Ok(conn);
+        }
+        // The dial we waited for failed: fail the same way, at once.
+        self.offline.check(&to)?;
+        let me = self.identity.id();
+        let addrs = self
+            .peers
+            .lock()
+            .ok()
+            .and_then(|p| p.get(&to).cloned())
+            .unwrap_or_default();
+        match self.connect_any(to, &addrs).await {
+            // Revoked while we were dialing: don't use the new connection.
+            Ok(conn) if !self.trust.is_pinned(&to) => {
+                conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
+                Err(MeshError::NotPaired(to))
+            }
+            Ok(conn) => Ok(self.register(to, conn, me)),
+            Err(e) => {
+                self.offline.mark_failed(to, e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    fn on_connection(self: &Arc<Self>, conn: Connection, inbound: bool) {
+        let Some(peer) = connection_peer(&conn) else {
+            conn.close(VarInt::from_u32(CLOSE_NOT_PAIRED), b"");
+            return;
+        };
+        if self.trust.is_pinned(&peer) {
+            let initiator = if inbound { peer } else { self.identity.id() };
+            self.register(peer, conn, initiator);
+        } else if inbound && self.pairing.is_open() {
+            let Ok(slot) = self.pairing_slots.clone().try_acquire_owned() else {
+                bump(&self.counters.pairing_failures);
+                conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
+                return;
+            };
+            let inner = self.clone();
+            tokio::spawn(async move {
+                inner.serve_pairing(conn, peer).await;
+                drop(slot);
+            });
+        } else {
+            bump(&self.counters.handshakes_failed);
+            conn.close(VarInt::from_u32(CLOSE_NOT_PAIRED), b"");
+        }
+    }
+
+    /// Keeps one connection per device and returns it. When both devices
+    /// dialed at once, both sides keep the connection opened by the device
+    /// with the smaller id, so they agree without talking; when the same
+    /// device opened both, the newer one. The other one is closed after a
+    /// grace period for requests already on it.
+    fn register(
+        self: &Arc<Self>,
+        peer: DeviceId,
+        conn: Connection,
+        initiator: DeviceId,
+    ) -> Connection {
+        bump(&self.counters.connections);
+        self.offline.clear(&peer);
+        tokio::spawn(self.clone().serve(conn.clone(), peer));
+        let Ok(mut conns) = self.conns.lock() else {
+            return conn;
+        };
+        let live_other = conns
+            .get(&peer)
+            .filter(|(old, _)| old.close_reason().is_none() && old.stable_id() != conn.stable_id())
+            .cloned();
+        let (keep, extra) = match live_other {
+            // Both dialed at once: the smaller id's connection wins on both
+            // sides. Same opener twice (an app restart, a re-pair): the new
+            // one wins, the old one is usually dead.
+            Some((old, old_initiator)) if old_initiator < initiator => (old, Some(conn)),
+            Some((old, _)) => {
+                conns.insert(peer, (conn.clone(), initiator));
+                (conn, Some(old))
+            }
+            None => {
+                conns.insert(peer, (conn.clone(), initiator));
+                (conn, None)
+            }
+        };
+        if let Some(extra) = extra {
+            tokio::spawn(async move {
+                tokio::time::sleep(DUPLICATE_GRACE).await;
+                extra.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+            });
+        }
+        keep
+    }
+
+    /// Listener side of pairing, on a connection from an unpinned key. The
+    /// only thing such a connection can do is this one exchange.
+    async fn serve_pairing(self: Arc<Self>, conn: Connection, joiner: DeviceId) {
+        let exchange = async {
+            let (send, mut recv) = conn.accept_bi().await.ok()?;
+            let frame = recv.read_to_end(33).await.ok()?;
+            let (&KIND_PAIR, candidate) = frame.split_first()? else {
+                return None;
+            };
+            let binding = exporter(&conn).ok()?;
+            let reply = self.pairing.verify(&binding, &joiner, candidate).ok()?;
+            Some((send, reply))
+        };
+        match timeout(PROOF_WAIT, exchange).await {
+            Ok(Some((mut send, reply))) => {
+                // Pin before answering, so the joiner's first request finds
+                // it pinned.
+                self.trust.pin(joiner);
+                self.register(joiner, conn, joiner);
+                send_reply(&mut send, &reply).await;
+            }
+            _ => {
+                bump(&self.counters.pairing_failures);
+                conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
+            }
+        }
+    }
+
+    async fn serve(self: Arc<Self>, conn: Connection, peer: DeviceId) {
+        while let Ok((send, recv)) = conn.accept_bi().await {
+            tokio::spawn(self.clone().serve_stream(conn.clone(), peer, send, recv));
+        }
+        if let Ok(mut conns) = self.conns.lock()
+            && conns.get(&peer).map(|(c, _)| c.stable_id()) == Some(conn.stable_id())
+        {
+            conns.remove(&peer);
+        }
+    }
+
+    async fn serve_stream(
+        self: Arc<Self>,
+        conn: Connection,
+        peer: DeviceId,
+        mut send: quinn::SendStream,
+        mut recv: quinn::RecvStream,
+    ) {
+        let reject = |send: &mut quinn::SendStream| {
+            bump(&self.counters.frames_rejected);
+            let _ = send.reset(VarInt::from_u32(RESET_PROTOCOL));
+        };
+        // Kind byte plus at most MAX_MESSAGE_BYTES of body.
+        let Ok(frame) = recv.read_to_end(MAX_MESSAGE_BYTES + 1).await else {
+            reject(&mut send);
+            return;
+        };
+        // Revoked while the connection was open.
+        if !self.trust.is_pinned(&peer) {
+            conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
+            return;
+        }
+        let Some((&kind, body)) = frame.split_first() else {
+            reject(&mut send);
+            return;
+        };
+        match kind {
+            KIND_REQUEST => {
+                let (tx, rx) = oneshot::channel();
+                let msg = Incoming {
+                    from: peer,
+                    body: body.to_vec(),
+                    reply: Some(tx),
+                };
+                if self.inbox.send(msg).await.is_err() {
+                    let _ = send.reset(VarInt::from_u32(CLOSE_SHUTDOWN));
+                    return;
+                }
+                match rx.await {
+                    Ok(reply) if check_size(&reply).is_ok() => {
+                        send_reply(&mut send, &reply).await;
+                    }
+                    _ => {
+                        let _ = send.reset(VarInt::from_u32(RESET_PROTOCOL));
+                    }
+                }
+            }
+            KIND_ONE_WAY => {
+                let msg = Incoming {
+                    from: peer,
+                    body: body.to_vec(),
+                    reply: None,
+                };
+                if self.inbox.send(msg).await.is_err() {
+                    let _ = send.reset(VarInt::from_u32(CLOSE_SHUTDOWN));
+                    return;
+                }
+                send_reply(&mut send, &[]).await;
+            }
+            // Re-pairing a device this one still pins (it removed us on its
+            // side, or lost our proof): same exchange, same window rules.
+            KIND_PAIR if self.pairing.is_open() => {
+                let reply = exporter(&conn)
+                    .ok()
+                    .and_then(|binding| self.pairing.verify(&binding, &peer, body).ok());
+                match reply {
+                    Some(reply) => send_reply(&mut send, &reply).await,
+                    None => {
+                        bump(&self.counters.pairing_failures);
+                        reject(&mut send);
+                    }
+                }
+            }
+            _ => reject(&mut send),
+        }
+    }
+}
+
+/// IPv6 hosts usually own a whole /64 (privacy addresses), so they count
+/// per /64; IPv4 per address.
+fn host_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some() => ip,
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+    }
+}
+
+/// A handshake slot for one source host, released on drop.
+struct IpSlot {
+    map: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl IpSlot {
+    fn take(map: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
+        let ip = host_key(ip);
+        let mut m = map.lock().ok()?;
+        let n = m.entry(ip).or_insert(0);
+        if *n >= MAX_HANDSHAKES_PER_IP {
+            return None;
+        }
+        *n += 1;
+        Some(Self {
+            map: map.clone(),
+            ip,
+        })
+    }
+}
+
+impl Drop for IpSlot {
+    fn drop(&mut self) {
+        if let Ok(mut m) = self.map.lock()
+            && let Some(n) = m.get_mut(&self.ip)
+        {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
+        }
+    }
+}
+
+async fn send_reply(send: &mut quinn::SendStream, reply: &[u8]) {
+    if send.write_all(reply).await.is_ok() {
+        let _ = send.finish();
+        // Wait until the peer has the data, so closing right after doesn't
+        // cut it off.
+        let _ = timeout(Duration::from_secs(2), send.stopped()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_ip_handshake_slots_are_capped_and_released() {
+        let map = Arc::new(Mutex::new(HashMap::new()));
+        let a: IpAddr = [192, 0, 2, 1].into();
+        let b: IpAddr = [192, 0, 2, 2].into();
+        let held: Vec<_> = (0..MAX_HANDSHAKES_PER_IP)
+            .map(|_| IpSlot::take(&map, a).expect("slot"))
+            .collect();
+        assert!(IpSlot::take(&map, a).is_none(), "cap exceeded");
+        assert!(IpSlot::take(&map, b).is_some(), "other hosts unaffected");
+        drop(held);
+        assert!(IpSlot::take(&map, a).is_some(), "slots released");
+        let v6: Vec<_> = (1..=MAX_HANDSHAKES_PER_IP as u16)
+            .map(|i| {
+                IpSlot::take(
+                    &map,
+                    std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 0, 0, 0, i).into(),
+                )
+            })
+            .collect();
+        assert!(v6.iter().all(Option::is_some));
+        let same_64: IpAddr = std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 1, 9, 9, 9, 9).into();
+        assert!(IpSlot::take(&map, same_64).is_none(), "a /64 is one host");
+        drop(v6);
+        assert!(map.lock().map(|m| m.is_empty()).unwrap_or(false));
+    }
+}

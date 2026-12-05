@@ -12,7 +12,7 @@ map is in git history (`docs/ARCHITECTURE.md` at `d89a81e`).
         │ UniFFI               │ UniFFI                │ Rust                 │ UniFFI
         └──────────────────────┴───────────┬───────────┴──────────────────────┘
                                     Rust core (embedded)
-                                           │  QUIC + TLS, pinned device keys (D9)
+                                           │  QUIC + mutual TLS, pinned device keys (D9)
                      ┌─────────────────────┴─────────────────────┐
               other peers (phone, Mac…)                aitvarasd (server, Docker)
                                                         same core, headless
@@ -30,7 +30,7 @@ core/                     Rust workspace
     aitvaras-model/       IDs (UUIDv7), records, operations, capability and tool types
     aitvaras-store/       SQLite schema, migrations, op log, FTS5 + sqlite-vec
     aitvaras-sync/        hybrid logical clock, operation merge, replication protocol
-    aitvaras-mesh/        device identity, pairing, transport trait (quinn/rustls), discovery
+    aitvaras-mesh/        device identity, pairing, Mesh trait, quinn/rustls transport, in-memory mesh
     aitvaras-policy/      risk levels, grants, approvals, activity log, proposals
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
     aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, copilot, opencode, acp

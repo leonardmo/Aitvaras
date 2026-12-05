@@ -1,0 +1,196 @@
+//! An in-process mesh for tests of code built on [`Mesh`] (sync, remote
+//! capability calls). It enforces the same rules as the real one: both
+//! sides must have pinned each other, offline devices fail fast, pairing
+//! uses the same proofs (with a random value standing in for the TLS
+//! exporter). It is never used between real devices.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::mesh::check_size;
+use crate::offline::OfflineTracker;
+use crate::pairing::{PairingState, Role, proof, verify_proof};
+use crate::{DeviceId, Incoming, Mesh, MeshError, PairingError, PairingLink, TrustStore};
+
+const INBOX: usize = 64;
+
+struct Node {
+    inbox: mpsc::Sender<Incoming>,
+    trust: TrustStore,
+    pairing: PairingState,
+    online: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct MemoryNetwork {
+    nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
+}
+
+impl std::fmt::Debug for MemoryNetwork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemoryNetwork")
+    }
+}
+
+impl MemoryNetwork {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a device with an empty trust store.
+    pub fn join(&self, id: DeviceId) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
+        let (tx, rx) = mpsc::channel(INBOX);
+        let trust = TrustStore::new();
+        let pairing = PairingState::default();
+        if let Ok(mut nodes) = self.nodes.lock() {
+            nodes.insert(
+                id,
+                Node {
+                    inbox: tx,
+                    trust: trust.clone(),
+                    pairing: pairing.clone(),
+                    online: true,
+                },
+            );
+        }
+        let mesh = MemoryMesh {
+            net: self.clone(),
+            id,
+            trust,
+            pairing,
+            offline: Arc::new(OfflineTracker::default()),
+        };
+        (mesh, rx)
+    }
+
+    /// Simulates a device going offline or coming back.
+    pub fn set_online(&self, id: DeviceId, online: bool) {
+        if let Ok(mut nodes) = self.nodes.lock()
+            && let Some(node) = nodes.get_mut(&id)
+        {
+            node.online = online;
+        }
+    }
+
+    fn lookup(&self, id: &DeviceId) -> Option<(mpsc::Sender<Incoming>, TrustStore, PairingState)> {
+        let nodes = self.nodes.lock().ok()?;
+        let node = nodes.get(id).filter(|n| n.online)?;
+        Some((node.inbox.clone(), node.trust.clone(), node.pairing.clone()))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MemoryMesh {
+    net: MemoryNetwork,
+    id: DeviceId,
+    trust: TrustStore,
+    pairing: PairingState,
+    offline: Arc<OfflineTracker>,
+}
+
+impl MemoryMesh {
+    pub fn trust(&self) -> &TrustStore {
+        &self.trust
+    }
+
+    /// Opens the pairing window and returns the link to show.
+    pub fn open_pairing(&self) -> PairingLink {
+        let addr: SocketAddr = ([192, 0, 2, 1], 1).into();
+        self.pairing.open(self.id, vec![addr])
+    }
+
+    /// Pairs with the device that showed `link`.
+    pub async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
+        let listener = link.listener;
+        let (_, their_trust, their_pairing) = self
+            .net
+            .lookup(&listener)
+            .ok_or(MeshError::Offline(listener))?;
+        let mut binding = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut binding)
+            .map_err(|_| MeshError::Setup("rng".into()))?;
+        let mine = proof(link.secret(), Role::Joiner, &binding, &self.id, &listener);
+        let reply = their_pairing.verify(&binding, &self.id, &mine)?;
+        if !verify_proof(
+            link.secret(),
+            Role::Listener,
+            &binding,
+            &self.id,
+            &listener,
+            &reply,
+        ) {
+            return Err(PairingError::ListenerNotProven.into());
+        }
+        their_trust.pin(self.id);
+        self.trust.pin(listener);
+        Ok(())
+    }
+
+    async fn call(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+        want_reply: bool,
+    ) -> Result<Vec<u8>, MeshError> {
+        check_size(&body)?;
+        if !self.trust.is_pinned(&to) {
+            return Err(MeshError::NotPaired(to));
+        }
+        self.offline.check(&to)?;
+        let Some((inbox, their_trust, _)) = self.net.lookup(&to) else {
+            self.offline.mark_failed(to, MeshError::Offline(to));
+            return Err(MeshError::Offline(to));
+        };
+        // QUIC reports this state (refused in the handshake) the same way.
+        if !their_trust.is_pinned(&self.id) {
+            return Err(MeshError::NotPaired(to));
+        }
+        let (tx, rx) = oneshot::channel();
+        let msg = Incoming {
+            from: self.id,
+            body,
+            reply: want_reply.then_some(tx),
+        };
+        tokio::time::timeout(deadline, async move {
+            inbox.send(msg).await.map_err(|_| MeshError::Offline(to))?;
+            if !want_reply {
+                return Ok(Vec::new());
+            }
+            let reply = rx
+                .await
+                .map_err(|_| MeshError::Protocol("request dropped".into()))?;
+            check_size(&reply)?;
+            Ok(reply)
+        })
+        .await
+        .map_err(|_| MeshError::Timeout)?
+    }
+}
+
+#[async_trait]
+impl Mesh for MemoryMesh {
+    fn local_id(&self) -> DeviceId {
+        self.id
+    }
+
+    async fn request(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Vec<u8>, MeshError> {
+        self.call(to, body, deadline, true).await
+    }
+
+    async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
+        self.call(to, body, deadline, false).await.map(|_| ())
+    }
+}

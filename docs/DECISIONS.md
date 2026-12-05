@@ -144,38 +144,70 @@ the phone or read the Mac's calendar.
 - The server, being always on, is the natural meeting point. Devices that are
   never online at the same time still converge through it.
 
-### D9: Pairing and transport 🔍
-- Each device has a key pair. Pairing happens once, by QR code or a short code
-  confirmed on an already-paired device. After that, only known keys are
-  trusted.
-- Connections are QUIC (`quinn`) with TLS 1.3 (`rustls`), authenticated by
-  the pinned device keys.
+### D9: Pairing and transport ✅
+Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
+- **Standard parts only, no own crypto.** Each device has a self-signed
+  Ed25519 certificate, created once. Devices pin each other's certificate by
+  its SHA-256 fingerprint (the device id). Connections are QUIC (`quinn`)
+  with mutual TLS 1.3 (`rustls` on `aws-lc-rs`), the common pattern for
+  peer-to-peer apps (libp2p uses it too). Aitvaras only decides which fingerprints are trusted; rustls
+  does the handshake and signatures. Raw public keys (RFC 7250) were
+  considered and left out: newer and less used in rustls, for no real gain.
+- **One secure setting, nothing to downgrade to.** TLS 1.3 only, the
+  post-quantum hybrid key exchange X25519MLKEM768 only (so recorded traffic
+  can't be decrypted later by a quantum computer), Ed25519 only, no 0-RTT,
+  no session tickets. Device keys aren't post-quantum yet; they switch when
+  rustls supports it.
 - **Every network is hostile**, the home network included (a compromised
   device on the LAN is the expected attacker). Security comes from the
-  device keys, never from which network a device is on, so there's no
-  "trusted network" setting.
-- **Nothing answers an unknown device.** A connection proves a pinned device
-  key (mutual TLS) before any application data, and no banner or version is
-  sent before that. A listener stays silent, WireGuard-style, unless the
-  first packet proves a key derived from the pairing. This is always on, not
-  an option: #108 checks that it's feasible; if it isn't, the decision comes
-  back to the user instead of becoming a setting.
-- **As few listeners as possible.** Phones never listen; they connect
-  outward. The server listens. A Mac listens only while other devices need
-  to reach it (no server paired).
-- **Pairing** runs only in a window the user opens, for about a minute. The
-  QR code carries the key, the addresses and a one-time secret; the short
-  code goes through a PAKE, so a captured exchange can't be brute-forced
-  offline.
-- **No public discovery.** Addresses come from the QR code, a manual entry
-  or the user's VPN, and paired devices tell each other new addresses over
-  the mesh. Nothing announces Aitvaras or a device name to the network.
-  #108 checks whether a Mac without a server needs private discovery
-  (identifiers only paired devices recognize). Aitvaras builds no VPN and no
-  relay.
-- Peers never aim to be publicly exposed.
-- The transport sits behind Aitvaras's own interface. `iroh` (NAT traversal,
-  self-hostable relay) is the candidate if "reach my devices without a VPN"
+  device keys, never from which network a device is on.
+- **Unknown devices are rejected in the handshake**, before any app data:
+  a listener answers a TLS handshake like any QUIC server, and its client
+  certificate check refuses every key that isn't pinned. The earlier goal of
+  a listener that stays completely silent needs a custom layer under QUIC;
+  it was dropped for standard behavior. The listener names nothing: no name
+  in the certificate, no SNI (connections go to IP addresses), a neutral
+  ALPN, a random port. A scanner sees "some QUIC server". Full invisibility
+  is the job of a VPN in front, which works with no extra setting.
+- **Flood limits** are quinn's standard ones: stateless retry (address
+  validation) before any handshake state, a cap on handshakes in flight
+  (overall and per source host: an IPv4 address or an IPv6 /64), handshake and pairing timeouts, a cap on unpaired connections while a
+  pairing window is open, stream and size limits per connection.
+- **Listening.** Phones never listen; they connect outward, and the other
+  side answers over that connection. The server listens. A Mac listens only
+  while other devices need to reach it (no server paired). By default a
+  listener is reachable on all networks with no setup (safe, see above).
+  The user can restrict it to chosen addresses: the app lists the device's
+  addresses with labels (local network, likely VPN, public), so no lookup is
+  needed. The port is random on first start and can be changed in settings.
+- **Pairing** runs only in a window the user opens (one minute, one use).
+  The listening device shows a QR code or a link to paste; the server prints
+  both in its log. It carries the listener's fingerprint, its addresses and
+  a fresh 256-bit secret. The joining device connects, pinning the
+  fingerprint, and proves the secret with an HMAC bound to the TLS exporter
+  of that connection (RFC 8446), so a proof can't be replayed or relayed.
+  The listener proves it back, then both pin each other. While a window is
+  open an unknown key may finish the handshake, but that connection can
+  only run this one exchange. Wrong proofs don't close the window (the
+  secret can't be guessed, and a limit would only let others block
+  pairing). Re-pairing a device that is still pinned on one side works the
+  same way. There is no typed short code: a 6-digit code
+  would need a PAKE, more crypto to get right for little gain.
+- **No discovery.** Addresses come from the pairing link, a manual entry or
+  the user's VPN, and paired devices tell each other new addresses over the
+  mesh. Nothing announces Aitvaras or a device name to the network, not on
+  the LAN either. Aitvaras builds no VPN and no relay. Peers never aim to be
+  publicly exposed.
+- **Fail fast.** Connecting gives up after 3 s; every call has the caller's
+  deadline. After a failure, calls to that device fail at once with
+  "offline" for 10 s, or until it connects in.
+- **Keys** live in the OS secret store behind a trait each app implements
+  (a 0600 file on the server). Pins are public and become replicated
+  pairing data.
+- **Dependencies stay current.** TLS, QUIC and crypto crates follow their
+  maintained releases; a security advisory comes first (AGENTS.md).
+- The core uses the `Mesh` trait. `iroh` (NAT traversal, self-hostable
+  relay) can replace quinn behind it if "reach my devices without a VPN"
   becomes a goal.
 - Browsers aren't peers. Browser access to a peer's web UI will use
   passkey-only login, enrolled by approval from a paired device, behind a

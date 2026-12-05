@@ -1,0 +1,587 @@
+//! The real mesh over UDP on loopback: pairing, messaging and the attacks
+//! from the #108 attack pass. Every attack here is a regression test.
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_mesh::{
+    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Incoming, MAX_MESSAGE_BYTES, Mesh, MeshError,
+    PairingError, PairingLink, QuicConfig, QuicMesh, TrustStore,
+};
+use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
+
+const DEADLINE: Duration = Duration::from_secs(5);
+
+fn loopback() -> SocketAddr {
+    ([127, 0, 0, 1], 0).into()
+}
+
+async fn listener() -> (QuicMesh, mpsc::Receiver<Incoming>) {
+    let id = DeviceIdentity::generate().expect("identity");
+    QuicMesh::start(id, TrustStore::new(), QuicConfig::listener(loopback()))
+        .await
+        .expect("start listener")
+}
+
+async fn phone() -> (QuicMesh, mpsc::Receiver<Incoming>) {
+    let id = DeviceIdentity::generate().expect("identity");
+    QuicMesh::start(id, TrustStore::new(), QuicConfig::outgoing_only(loopback()))
+        .await
+        .expect("start phone")
+}
+
+fn link_for(mesh: &QuicMesh) -> PairingLink {
+    mesh.open_pairing(vec![mesh.local_addr().expect("addr")])
+}
+
+/// Answers every request with "echo:" + body and counts every message.
+type Seen = Arc<Mutex<Vec<(DeviceId, Vec<u8>)>>>;
+
+fn echo(mut rx: mpsc::Receiver<Incoming>) -> Seen {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if let Ok(mut log) = log.lock() {
+                log.push((msg.from, msg.body.clone()));
+            }
+            let mut reply = b"echo:".to_vec();
+            reply.extend_from_slice(&msg.body);
+            msg.reply(reply);
+        }
+    });
+    seen
+}
+
+fn count(seen: &Seen) -> usize {
+    seen.lock().map(|s| s.len()).unwrap_or(usize::MAX)
+}
+
+#[tokio::test]
+async fn pair_and_exchange_both_ways_over_one_outgoing_connection() {
+    let (server, rx_s) = listener().await;
+    let (phone, rx_p) = phone().await;
+    let seen_s = echo(rx_s);
+    let seen_p = echo(rx_p);
+
+    phone.pair(&link_for(&server)).await.expect("pair");
+    assert!(server.trust().is_pinned(&phone.local_id()));
+    assert!(phone.trust().is_pinned(&server.local_id()));
+
+    let reply = phone
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("phone->server"), b"echo:hi");
+    // The phone doesn't listen: the server reaches it over the phone's
+    // own connection.
+    let reply = server
+        .request(phone.local_id(), b"yo".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("server->phone"), b"echo:yo");
+    phone
+        .send(server.local_id(), b"note".to_vec(), DEADLINE)
+        .await
+        .expect("one-way");
+
+    // Senders are the authenticated keys.
+    let s = seen_s.lock().expect("lock").clone();
+    assert!(s.iter().all(|(from, _)| *from == phone.local_id()));
+    assert_eq!(s.len(), 2);
+    assert_eq!(count(&seen_p), 1);
+    assert_eq!(phone.stats().connect_attempts, 1, "one connection reused");
+    server.close().await;
+    phone.close().await;
+}
+
+#[tokio::test]
+async fn wrong_secret_then_right_secret() {
+    let (server, _rx) = listener().await;
+    let (phone, _rx_p) = phone().await;
+    let link = link_for(&server);
+
+    let err = phone.pair(&link.with_random_secret()).await;
+    assert_eq!(err, Err(MeshError::Pairing(PairingError::WrongSecret)));
+    assert!(!server.trust().is_pinned(&phone.local_id()));
+    assert!(!phone.trust().is_pinned(&server.local_id()));
+    assert_eq!(server.stats().pairing_failures, 1);
+
+    // A few failures don't close the window for the real device.
+    phone.pair(&link).await.expect("pair with the right secret");
+    server.close().await;
+}
+
+#[tokio::test]
+async fn closed_window_and_reused_link_are_refused() {
+    let (server, _rx) = listener().await;
+    let (a, _ra) = phone().await;
+    let (b, _rb) = phone().await;
+    let link = link_for(&server);
+    a.pair(&link).await.expect("pair");
+
+    // Single use: replaying the link from the QR code later gets nowhere,
+    // not even through the handshake.
+    let err = b.pair(&link).await;
+    assert_eq!(err, Err(MeshError::Pairing(PairingError::WindowClosed)));
+
+    let link = link_for(&server);
+    server.close_pairing();
+    let err = b.pair(&link).await;
+    assert_eq!(err, Err(MeshError::Pairing(PairingError::WindowClosed)));
+    assert!(!server.trust().is_pinned(&b.local_id()));
+    server.close().await;
+}
+
+#[tokio::test]
+async fn unpinned_device_gets_no_answer_beyond_the_handshake() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (stranger, _r) = phone().await;
+    // The stranger knows the server's fingerprint and address, and pins it.
+    stranger.trust().pin(server.local_id());
+    stranger.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+
+    let err = stranger
+        .request(server.local_id(), b"x".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(err, Err(MeshError::NotPaired(server.local_id())));
+    assert_eq!(count(&seen), 0);
+    assert_eq!(server.stats().connections, 0);
+    assert!(server.stats().handshakes_failed >= 1);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn substituted_key_is_rejected_after_pairing_and_during_pairing() {
+    let (server, _rx) = listener().await;
+    let (phone, _rp) = phone().await;
+    let (attacker, _ra) = listener().await;
+    let attacker_addr = attacker.local_addr().expect("addr");
+
+    // MITM during pairing: the attacker sits at the address from the QR
+    // code. The phone expects the fingerprint from the QR code.
+    let attacker_link = attacker.open_pairing(vec![attacker_addr]);
+    let mut link = link_for(&server);
+    link.addrs = vec![attacker_addr];
+    let err = phone.pair(&link).await;
+    assert_eq!(err, Err(MeshError::Authentication(server.local_id())));
+    assert!(!phone.trust().is_pinned(&attacker.local_id()));
+    drop(attacker_link);
+
+    // After pairing: the attacker takes over the server's address.
+    let mut link = link_for(&server);
+    phone.pair(&link).await.expect("pair");
+    link.addrs = vec![attacker_addr];
+    phone.close().await;
+    let (phone2, _r2) = {
+        // A fresh endpoint with the same pins, so nothing is cached.
+        let id = DeviceIdentity::generate().expect("id");
+        QuicMesh::start(id, TrustStore::new(), QuicConfig::outgoing_only(loopback()))
+            .await
+            .expect("start")
+    };
+    phone2.trust().pin(server.local_id());
+    phone2.set_peer_addrs(server.local_id(), link.addrs.clone());
+    let err = phone2.request(server.local_id(), vec![], DEADLINE).await;
+    assert_eq!(err, Err(MeshError::Authentication(server.local_id())));
+    assert_eq!(attacker.stats().connections, 0);
+    server.close().await;
+    attacker.close().await;
+}
+
+#[tokio::test]
+async fn offline_peer_fails_within_the_connect_timeout_then_at_once() {
+    let (server, _rx) = listener().await;
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    let server_id = server.local_id();
+    server.close().await;
+    drop(server);
+    phone.close().await;
+
+    // A fresh phone with the pin but no live connection.
+    let (phone, _rp) = self::phone().await;
+    phone.trust().pin(server_id);
+    // Nothing listens here (TEST-NET address: packets go nowhere).
+    phone.set_peer_addrs(server_id, vec!["192.0.2.1:9".parse().expect("addr")]);
+
+    let started = tokio::time::Instant::now();
+    let err = phone
+        .request(server_id, vec![], Duration::from_secs(30))
+        .await;
+    assert_eq!(err, Err(MeshError::Offline(server_id)));
+    assert!(started.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(1));
+    let attempts = phone.stats().connect_attempts;
+
+    // In the back-off: no new connection attempt at all.
+    let err = phone
+        .request(server_id, vec![], Duration::from_secs(30))
+        .await;
+    assert_eq!(err, Err(MeshError::Offline(server_id)));
+    assert_eq!(phone.stats().connect_attempts, attempts);
+
+    // A deadline shorter than the connect timeout wins.
+    let other = DeviceIdentity::generate().expect("id").id();
+    phone.trust().pin(other);
+    phone.set_peer_addrs(other, vec!["192.0.2.2:9".parse().expect("addr")]);
+    let err = phone
+        .request(other, vec![], Duration::from_millis(200))
+        .await;
+    assert_eq!(err, Err(MeshError::Timeout));
+}
+
+#[tokio::test]
+async fn garbage_frames_are_reset_and_the_connection_survives() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    let to = server.local_id();
+
+    assert!(
+        phone.send_raw_frame(to, vec![]).await.is_err(),
+        "empty frame"
+    );
+    assert!(
+        phone.send_raw_frame(to, vec![9, 1, 2]).await.is_err(),
+        "unknown kind"
+    );
+    assert!(
+        phone.send_raw_frame(to, vec![2; 33]).await.is_err(),
+        "pairing frame on a mesh connection"
+    );
+    let mut big = vec![0u8; MAX_MESSAGE_BYTES + 2];
+    big[0] = 0;
+    assert!(phone.send_raw_frame(to, big).await.is_err(), "oversized");
+
+    assert_eq!(server.stats().frames_rejected, 4);
+    assert_eq!(count(&seen), 0, "no garbage reached the app");
+    let reply = phone.request(to, b"ok".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("still works"), b"echo:ok");
+    server.close().await;
+}
+
+#[tokio::test]
+async fn revoked_device_is_cut_off() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    phone
+        .request(server.local_id(), vec![], DEADLINE)
+        .await
+        .expect("paired");
+
+    server.revoke(&phone.local_id());
+    assert!(!server.trust().is_pinned(&phone.local_id()));
+    // The open connection is closed and a reconnect fails in the handshake.
+    let err = phone
+        .request(server.local_id(), b"after".to_vec(), DEADLINE)
+        .await;
+    assert!(err.is_err(), "revoked device was served");
+    let err = phone
+        .request(server.local_id(), b"after".to_vec(), DEADLINE)
+        .await;
+    assert!(err.is_err(), "revoked device was served");
+    assert_eq!(count(&seen), 1);
+    server.close().await;
+}
+
+type Capture = Arc<Mutex<Vec<Vec<u8>>>>;
+
+#[tokio::test]
+async fn pin_removed_from_the_trust_store_cuts_off_an_open_connection() {
+    // Later, revocations arrive as synced pairing data and change the trust
+    // store directly, without `QuicMesh::revoke`.
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    phone
+        .request(server.local_id(), b"before".to_vec(), DEADLINE)
+        .await
+        .expect("paired");
+
+    server.trust().revoke(&phone.local_id());
+    let err = phone
+        .request(server.local_id(), b"after".to_vec(), DEADLINE)
+        .await;
+    assert!(
+        err.is_err(),
+        "served over the open connection after unpinning"
+    );
+    assert_eq!(count(&seen), 1);
+    // And the server no longer sends to it either.
+    let err = server.request(phone.local_id(), vec![], DEADLINE).await;
+    assert_eq!(err, Err(MeshError::NotPaired(phone.local_id())));
+    server.close().await;
+}
+
+#[tokio::test]
+async fn re_pairing_works_when_the_listener_still_pins_the_joiner() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+
+    // The phone removes the server on its side only, then scans a new code.
+    phone.revoke(&server.local_id());
+    assert!(server.trust().is_pinned(&phone.local_id()));
+    phone.pair(&link_for(&server)).await.expect("re-pair");
+    let reply = phone
+        .request(server.local_id(), b"back".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("works again"), b"echo:back");
+    assert_eq!(count(&seen), 1);
+
+    // A wrong secret on that path is still refused.
+    phone.revoke(&server.local_id());
+    let err = phone.pair(&link_for(&server).with_random_secret()).await;
+    assert!(err.is_err(), "re-pair with a wrong secret succeeded");
+    assert!(!phone.trust().is_pinned(&server.local_id()));
+    server.close().await;
+}
+
+#[tokio::test]
+async fn parallel_calls_share_one_new_connection() {
+    let (server, rx) = listener().await;
+    let _seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    // Drop the phone's connection, keep both pins.
+    phone.revoke(&server.local_id());
+    phone.trust().pin(server.local_id());
+    phone.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    let attempts = phone.stats().connect_attempts;
+    let connections = server.stats().connections;
+
+    let calls: Vec<_> = (0..8)
+        .map(|i| {
+            let phone = phone.clone();
+            let to = server.local_id();
+            tokio::spawn(async move { phone.request(to, vec![i], DEADLINE).await })
+        })
+        .collect();
+    for call in calls {
+        call.await.expect("join").expect("request");
+    }
+    assert_eq!(phone.stats().connect_attempts, attempts + 1);
+    assert_eq!(server.stats().connections, connections + 1);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn restarted_device_replaces_its_old_connection() {
+    // The phone app is killed without a close and relaunched with the same
+    // stored identity: the server must switch to the new connection, not
+    // keep the old one that still looks alive.
+    let store = aitvaras_mesh::MemorySecretStore::new();
+    let (server, rx) = listener().await;
+    let _seen = echo(rx);
+    let start_phone = || async {
+        let id = DeviceIdentity::load_or_create(&store).expect("identity");
+        QuicMesh::start(id, TrustStore::new(), QuicConfig::outgoing_only(loopback()))
+            .await
+            .expect("start")
+    };
+    let (old, old_rx) = start_phone().await;
+    old.pair(&link_for(&server)).await.expect("pair");
+    drop(old_rx); // the old app no longer answers anything
+
+    let (new, new_rx) = start_phone().await;
+    let seen_new = echo(new_rx);
+    new.trust().pin(server.local_id());
+    new.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    new.request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await
+        .expect("new connection works");
+
+    let reply = server
+        .request(new.local_id(), b"to-phone".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(
+        reply.expect("server reaches the relaunched phone"),
+        b"echo:to-phone"
+    );
+    assert_eq!(count(&seen_new), 1);
+    server.close().await;
+}
+
+/// A UDP relay between the phone and the server. Records what the phone
+/// sends (for replay) and everything in both directions (to look for
+/// plaintext).
+async fn recording_relay(target: SocketAddr) -> (SocketAddr, Capture, Capture) {
+    let sock = UdpSocket::bind(loopback()).await.expect("relay");
+    let addr = sock.local_addr().expect("addr");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let rec = log.clone();
+    let rec_all = all.clone();
+    tokio::spawn(async move {
+        let mut client: Option<SocketAddr> = None;
+        let mut buf = vec![0u8; 65_536];
+        while let Ok((n, from)) = sock.recv_from(&mut buf).await {
+            if let Ok(mut all) = rec_all.lock() {
+                all.push(buf[..n].to_vec());
+            }
+            if from == target {
+                if let Some(c) = client {
+                    let _ = sock.send_to(&buf[..n], c).await;
+                }
+            } else {
+                client = Some(from);
+                if let Ok(mut rec) = rec.lock() {
+                    rec.push(buf[..n].to_vec());
+                }
+                let _ = sock.send_to(&buf[..n], target).await;
+            }
+        }
+    });
+    (addr, log, all)
+}
+
+#[tokio::test]
+async fn replayed_datagrams_create_nothing() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    let (relay, recorded, both_ways) = recording_relay(server.local_addr().expect("addr")).await;
+
+    let link = server.open_pairing(vec![relay]);
+    phone.pair(&link).await.expect("pair through the relay");
+    let reply = phone
+        .request(server.local_id(), b"once".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("request"), b"echo:once");
+    let connections = server.stats().connections;
+    assert_eq!(count(&seen), 1);
+
+    // Replay the whole capture (handshake, pairing, request) from another
+    // address.
+    let replayer = UdpSocket::bind(loopback()).await.expect("replayer");
+    let capture = recorded.lock().expect("lock").clone();
+    for datagram in &capture {
+        replayer
+            .send_to(datagram, server.local_addr().expect("addr"))
+            .await
+            .expect("send");
+    }
+    // A real request after the replay: if the replay had done anything,
+    // it would show up before this one.
+    let reply = phone
+        .request(server.local_id(), b"twice".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("still works"), b"echo:twice");
+    assert_eq!(
+        server.stats().connections,
+        connections,
+        "replay opened a connection"
+    );
+    let bodies: Vec<Vec<u8>> = seen
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert_eq!(
+        bodies,
+        vec![b"once".to_vec(), b"twice".to_vec()],
+        "replay was delivered"
+    );
+    assert!(!server.trust().is_pinned(&DeviceId::from_bytes([0; 32])));
+
+    // Traffic capture: no message, reply, fingerprint or app name in clear.
+    let wire = both_ways.lock().expect("lock").concat();
+    let server_fp = server.local_id();
+    for needle in [
+        &b"once"[..],
+        b"echo:",
+        b"aitvaras",
+        b"Aitvaras",
+        server_fp.as_bytes(),
+        phone.local_id().as_bytes(),
+    ] {
+        assert!(
+            !wire.windows(needle.len()).any(|w| w == needle),
+            "plaintext on the wire: {:?}",
+            String::from_utf8_lossy(needle)
+        );
+    }
+    server.close().await;
+}
+
+#[tokio::test]
+async fn flood_of_unpaired_devices_does_not_lock_out_a_paired_one() {
+    let id = DeviceIdentity::generate().expect("identity");
+    let mut config = QuicConfig::listener(loopback());
+    config.max_handshakes = 2;
+    let (server, rx) = QuicMesh::start(id, TrustStore::new(), config)
+        .await
+        .expect("start");
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    let addr = server.local_addr().expect("addr");
+
+    let mut strangers = Vec::new();
+    for _ in 0..24 {
+        let server_id = server.local_id();
+        strangers.push(tokio::spawn(async move {
+            let (s, _r) = self::phone().await;
+            s.trust().pin(server_id);
+            s.set_peer_addrs(server_id, vec![addr]);
+            let r = s.request(server_id, b"spam".to_vec(), DEADLINE).await;
+            s.close().await;
+            r
+        }));
+    }
+    for s in strangers {
+        let r = s.await.expect("join");
+        assert!(r.is_err(), "a stranger got through");
+    }
+    let stats = server.stats();
+    assert!(
+        stats.handshakes_failed + stats.handshakes_refused >= 24,
+        "{stats:?}"
+    );
+    let reply = phone
+        .request(server.local_id(), b"me".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("paired device still served"), b"echo:me");
+    assert_eq!(count(&seen), 1);
+    server.close().await;
+}
+
+#[tokio::test]
+async fn strangers_during_an_open_window_cannot_pair_or_talk() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let link = link_for(&server);
+
+    // Strangers without the secret try while the window is open.
+    // More wrong proofs than any small failure limit would allow.
+    for _ in 0..6 {
+        let (s, _r) = phone().await;
+        let err = s.pair(&link.with_random_secret()).await;
+        assert_eq!(err, Err(MeshError::Pairing(PairingError::WrongSecret)));
+        // And a request on the same footing goes nowhere either.
+        s.trust().pin(server.local_id());
+        s.set_peer_addrs(server.local_id(), link.addrs.clone());
+        assert!(
+            s.request(server.local_id(), vec![], DEADLINE)
+                .await
+                .is_err()
+        );
+        s.close().await;
+    }
+    assert_eq!(count(&seen), 0);
+    assert!(server.trust().pinned().is_empty());
+
+    let (phone, _rp) = phone().await;
+    phone
+        .pair(&link)
+        .await
+        .expect("the real device still pairs");
+    server.close().await;
+}

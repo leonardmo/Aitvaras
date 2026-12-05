@@ -6,20 +6,29 @@ Decisions: D1, D5, D7, D8, D9, D11.
 
 - **First device.** It creates the user's device group.
 - **Adding a device.**
-  - Scan its QR code, or type the short code it shows, on any paired device.
-  - The new device gets the group's replicated data, and its own key is
-    pinned by everyone.
-- **Server.** `aitvarasd` prints a one-time pairing code in its log on first
-  start.
-- **Removing a device** revokes its key everywhere. Its owned chats stay on
-  it, and their mirrors stay readable.
-- **Addresses** come from the QR code, a manual entry or the user's VPN, and
-  paired devices tell each other new addresses over the mesh. Nothing
-  announces Aitvaras on the network, there's no relay, and no public
-  exposure (D9).
+  - On a paired device (or the server), open the pairing window. It shows a
+    QR code and a link to copy, valid for one minute and one use.
+  - On the new device, scan the code or paste the link. The two devices
+    prove the one-time secret to each other and pin each other's keys.
+  - The new device gets the group's replicated data, and its key is pinned
+    by everyone.
+- **Server.** `aitvarasd` prints the pairing link and its QR code in its log
+  on first start, and on request.
+- **Removing a device** revokes its key everywhere and drops its open
+  connections. Its owned chats stay on it, and their mirrors stay readable.
+- **Addresses** come from the pairing link, a manual entry or the user's
+  VPN, and paired devices tell each other new addresses over the mesh.
+  Nothing announces Aitvaras on the network, there's no discovery, no relay
+  and no public exposure (D9).
 - **Listening.** Phones only connect outward. The server listens, and a Mac
-  listens only while other devices need to reach it. A listener stays
-  silent towards anything that doesn't prove a paired key.
+  listens only while other devices need to reach it.
+  - By default a listener is reachable on all networks, with no setup. Only
+    paired keys get past the handshake.
+  - **Reachable on** (device settings): all networks, or only chosen
+    addresses. The list shows each address with a label (local network,
+    likely VPN, public), so the user can pick the VPN address without
+    looking anything up.
+  - **Port:** random on first start, kept, and changeable in settings.
 
 ## Capabilities and the mesh
 
@@ -34,7 +43,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - **Provenance:** every call is logged on both sides, with the calling chat
     and device.
   - **Unreachable device:** a call to an offline device fails fast with a
-    clear "device offline" result. It never hangs a turn.
+    clear "device offline" result: connecting gives up after 3 seconds, and
+    for 10 seconds after that, calls fail at once. It never hangs a turn.
 - **Phones in the background.** Android keeps a lightweight connection while
   allowed. iOS (later) is woken by Apple push for a request and answers within
   its background window. Some capabilities, like file access, may need the app
