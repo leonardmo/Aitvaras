@@ -149,8 +149,9 @@ impl MemoryMesh {
             self.offline.mark_failed(to, MeshError::Offline(to));
             return Err(MeshError::Offline(to));
         };
+        // QUIC reports this state (refused in the handshake) the same way.
         if !their_trust.is_pinned(&self.id) {
-            return Err(MeshError::Authentication(to));
+            return Err(MeshError::NotPaired(to));
         }
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {

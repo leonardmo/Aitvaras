@@ -24,8 +24,6 @@ use crate::{DeviceId, PairingError};
 
 /// How long a pairing window stays open.
 pub const PAIRING_WINDOW: Duration = Duration::from_secs(60);
-/// Wrong proofs before the window closes early.
-pub const MAX_PAIRING_FAILURES: u32 = 5;
 
 const LINK_PREFIX: &str = "aitvaras-pair:1:";
 const MAX_LINK_ADDRS: usize = 16;
@@ -205,7 +203,6 @@ struct Window {
     secret: Secret,
     listener: DeviceId,
     closes_at: Instant,
-    failures: u32,
 }
 
 /// The listening side's pairing window. Clones share state.
@@ -236,7 +233,6 @@ impl PairingState {
                 secret,
                 listener,
                 closes_at: Instant::now() + PAIRING_WINDOW,
-                failures: 0,
             });
         }
         link
@@ -263,8 +259,9 @@ impl PairingState {
     }
 
     /// Checks the joiner's proof. On success the window closes (one use)
-    /// and the listener's proof is returned; each failure counts towards
-    /// [`MAX_PAIRING_FAILURES`].
+    /// and the listener's proof is returned. Wrong proofs don't close it:
+    /// a 256-bit secret can't be guessed, and closing on failures would only
+    /// let anyone on the network block pairing.
     pub(crate) fn verify(
         &self,
         binding: &Binding,
@@ -292,10 +289,6 @@ impl PairingState {
             *w = None;
             Ok(reply)
         } else {
-            win.failures += 1;
-            if win.failures >= MAX_PAIRING_FAILURES {
-                *w = None;
-            }
             Err(PairingError::WrongSecret)
         }
     }
@@ -390,20 +383,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn window_closes_after_too_many_failures() {
+    async fn wrong_proofs_do_not_close_the_window() {
         let state = PairingState::default();
         let link = state.open(id(1), vec![addr()]);
-        for _ in 0..MAX_PAIRING_FAILURES {
+        for _ in 0..100 {
             assert_eq!(
                 state.verify(&[0; 32], &id(2), &[0; 32]),
                 Err(PairingError::WrongSecret)
             );
         }
         let good = proof(link.secret(), Role::Joiner, &[0; 32], &id(2), &id(1));
-        assert_eq!(
-            state.verify(&[0; 32], &id(2), &good),
-            Err(PairingError::WindowClosed)
-        );
+        assert!(state.verify(&[0; 32], &id(2), &good).is_ok());
     }
 
     #[tokio::test(start_paused = true)]

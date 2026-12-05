@@ -88,10 +88,10 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(kind("en0", "100.101.102.103"), Some(AddressKind::Vpn));
+        assert_eq!(kind("en0", "100.64.0.1"), Some(AddressKind::Vpn));
         assert_eq!(kind("utun4", "fd00::1"), Some(AddressKind::Vpn));
-        assert_eq!(kind("wg0", "10.8.0.2"), Some(AddressKind::Vpn));
-        assert_eq!(kind("en0", "192.168.1.20"), Some(AddressKind::Local));
+        assert_eq!(kind("wg0", "10.0.0.2"), Some(AddressKind::Vpn));
+        assert_eq!(kind("en0", "192.168.0.20"), Some(AddressKind::Local));
         assert_eq!(kind("en0", "fd00::5"), Some(AddressKind::Local));
         assert_eq!(kind("en0", "192.0.2.7"), Some(AddressKind::Public));
         assert_eq!(kind("lo0", "127.0.0.1"), None);

@@ -170,8 +170,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   ALPN, a random port. A scanner sees "some QUIC server". Full invisibility
   is the job of a VPN in front, which works with no extra setting.
 - **Flood limits** are quinn's standard ones: stateless retry (address
-  validation) before any handshake state, a cap on handshakes in flight,
-  handshake and pairing timeouts, a cap on unpaired connections while a
+  validation) before any handshake state, a cap on handshakes in flight
+  (overall and per source address), handshake and pairing timeouts, a cap on unpaired connections while a
   pairing window is open, stream and size limits per connection.
 - **Listening.** Phones never listen; they connect outward, and the other
   side answers over that connection. The server listens. A Mac listens only
@@ -188,7 +188,10 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   of that connection (RFC 8446), so a proof can't be replayed or relayed.
   The listener proves it back, then both pin each other. While a window is
   open an unknown key may finish the handshake, but that connection can
-  only run this one exchange. There is no typed short code: a 6-digit code
+  only run this one exchange. Wrong proofs don't close the window (the
+  secret can't be guessed, and a limit would only let others block
+  pairing). Re-pairing a device that is still pinned on one side works the
+  same way. There is no typed short code: a 6-digit code
   would need a PAKE, more crypto to get right for little gain.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the

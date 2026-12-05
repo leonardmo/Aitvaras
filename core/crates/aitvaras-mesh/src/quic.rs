@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,6 +36,7 @@ const CLOSE_PAIRING_FAILED: u32 = 2;
 const CLOSE_REVOKED: u32 = 3;
 const CLOSE_SHUTDOWN: u32 = 4;
 const RESET_PROTOCOL: u32 = 5;
+const CLOSE_DUPLICATE: u32 = 6;
 
 /// A server-side handshake that takes longer than this is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,6 +51,12 @@ const KEEP_ALIVE: Duration = Duration::from_secs(5);
 const MAX_STREAMS: u32 = 32;
 const INBOX: usize = 256;
 const MAX_PAIRING_CONNECTIONS: usize = 8;
+/// Handshakes in flight from one source address. Retry has proven the
+/// address is real, so this keeps one host on the network from taking
+/// every handshake slot.
+const MAX_HANDSHAKES_PER_IP: usize = 4;
+/// How long a duplicate connection stays open for its in-flight requests.
+const DUPLICATE_GRACE: Duration = Duration::from_secs(2);
 
 /// Where and whether to listen.
 #[derive(Debug, Clone)]
@@ -123,7 +130,11 @@ struct Inner {
     trust: TrustStore,
     pairing: PairingState,
     peers: Mutex<HashMap<DeviceId, Vec<SocketAddr>>>,
-    conns: Mutex<HashMap<DeviceId, Connection>>,
+    /// The one connection per device, with the device that opened it.
+    conns: Mutex<HashMap<DeviceId, (Connection, DeviceId)>>,
+    /// One outgoing dial per device at a time.
+    dials: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
+    handshakes_by_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
     offline: OfflineTracker,
     inbox: mpsc::Sender<Incoming>,
     transport: Arc<TransportConfig>,
@@ -240,6 +251,8 @@ impl QuicMesh {
             pairing,
             peers: Mutex::new(HashMap::new()),
             conns: Mutex::new(HashMap::new()),
+            dials: Mutex::new(HashMap::new()),
+            handshakes_by_ip: Arc::new(Mutex::new(HashMap::new())),
             offline: OfflineTracker::default(),
             inbox: tx,
             transport,
@@ -296,7 +309,13 @@ impl QuicMesh {
     /// Unpins a device and drops its connection.
     pub fn revoke(&self, id: &DeviceId) {
         self.inner.trust.revoke(id);
-        if let Some(conn) = self.inner.conns.lock().ok().and_then(|mut c| c.remove(id)) {
+        if let Some(conn) = self
+            .inner
+            .conns
+            .lock()
+            .ok()
+            .and_then(|mut c| c.remove(id).map(|(c, _)| c))
+        {
             conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
         }
     }
@@ -373,7 +392,7 @@ impl QuicMesh {
             Ok(Ok(())) => {
                 inner.trust.pin(listener);
                 self.set_peer_addrs(listener, link.addrs.clone());
-                inner.register(listener, conn);
+                inner.register(listener, conn, me);
                 Ok(())
             }
             Ok(Err(e)) => {
@@ -488,6 +507,12 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
             let _ = incoming.retry();
             continue;
         }
+        let Some(per_ip) = IpSlot::take(&inner.handshakes_by_ip, incoming.remote_address().ip())
+        else {
+            bump(&inner.counters.handshakes_refused);
+            incoming.refuse();
+            continue;
+        };
         let Ok(permit) = inner.handshakes.clone().try_acquire_owned() else {
             bump(&inner.counters.handshakes_refused);
             incoming.refuse();
@@ -495,6 +520,7 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
         };
         tokio::spawn(async move {
             let _permit = permit;
+            let _per_ip = per_ip;
             let handshake = timeout(HANDSHAKE_TIMEOUT, async { incoming.accept()?.await }).await;
             match handshake {
                 Ok(Ok(conn)) => inner.on_connection(conn, true),
@@ -549,12 +575,35 @@ impl Inner {
         Err(last)
     }
 
-    /// A live connection to a pinned device, opening one if needed.
+    fn cached(&self, to: &DeviceId) -> Option<Connection> {
+        let conns = self.conns.lock().ok()?;
+        conns
+            .get(to)
+            .map(|(c, _)| c.clone())
+            .filter(|c| c.close_reason().is_none())
+    }
+
+    /// A live connection to a pinned device, opening one if needed. Calls
+    /// that arrive while a dial is running wait for it instead of dialing
+    /// again.
     async fn connection(self: &Arc<Self>, to: DeviceId) -> Result<Connection, MeshError> {
-        let cached = self.conns.lock().ok().and_then(|c| c.get(&to).cloned());
-        if let Some(conn) = cached.filter(|c| c.close_reason().is_none()) {
+        if let Some(conn) = self.cached(&to) {
             return Ok(conn);
         }
+        let lock = {
+            let mut dials = self
+                .dials
+                .lock()
+                .map_err(|_| MeshError::Setup("poisoned".into()))?;
+            dials.entry(to).or_default().clone()
+        };
+        let _dialing = lock.lock().await;
+        if let Some(conn) = self.cached(&to) {
+            return Ok(conn);
+        }
+        // The dial we waited for failed: fail the same way, at once.
+        self.offline.check(&to)?;
+        let me = self.identity.id();
         let addrs = self
             .peers
             .lock()
@@ -562,10 +611,7 @@ impl Inner {
             .and_then(|p| p.get(&to).cloned())
             .unwrap_or_default();
         match self.connect_any(to, &addrs).await {
-            Ok(conn) => {
-                self.register(to, conn.clone());
-                Ok(conn)
-            }
+            Ok(conn) => Ok(self.register(to, conn, me)),
             Err(e) => {
                 self.offline.mark_failed(to, e.clone());
                 Err(e)
@@ -579,7 +625,8 @@ impl Inner {
             return;
         };
         if self.trust.is_pinned(&peer) {
-            self.register(peer, conn);
+            let initiator = if inbound { peer } else { self.identity.id() };
+            self.register(peer, conn, initiator);
         } else if inbound && self.pairing.is_open() {
             let Ok(slot) = self.pairing_slots.clone().try_acquire_owned() else {
                 bump(&self.counters.pairing_failures);
@@ -597,13 +644,44 @@ impl Inner {
         }
     }
 
-    fn register(self: &Arc<Self>, peer: DeviceId, conn: Connection) {
+    /// Keeps one connection per device and returns it. When both devices
+    /// dialed at once, both sides keep the connection opened by the device
+    /// with the smaller id, so they agree without talking; the other one
+    /// is closed after a grace period for requests already on it.
+    fn register(
+        self: &Arc<Self>,
+        peer: DeviceId,
+        conn: Connection,
+        initiator: DeviceId,
+    ) -> Connection {
         bump(&self.counters.connections);
         self.offline.clear(&peer);
-        if let Ok(mut conns) = self.conns.lock() {
-            conns.insert(peer, conn.clone());
+        tokio::spawn(self.clone().serve(conn.clone(), peer));
+        let Ok(mut conns) = self.conns.lock() else {
+            return conn;
+        };
+        let live_other = conns
+            .get(&peer)
+            .filter(|(old, _)| old.close_reason().is_none() && old.stable_id() != conn.stable_id())
+            .cloned();
+        let (keep, extra) = match live_other {
+            Some((old, old_initiator)) if old_initiator <= initiator => (old, Some(conn)),
+            Some((old, _)) => {
+                conns.insert(peer, (conn.clone(), initiator));
+                (conn, Some(old))
+            }
+            None => {
+                conns.insert(peer, (conn.clone(), initiator));
+                (conn, None)
+            }
+        };
+        if let Some(extra) = extra {
+            tokio::spawn(async move {
+                tokio::time::sleep(DUPLICATE_GRACE).await;
+                extra.close(VarInt::from_u32(CLOSE_DUPLICATE), b"");
+            });
         }
-        tokio::spawn(self.clone().serve(conn, peer));
+        keep
     }
 
     /// Listener side of pairing, on a connection from an unpinned key. The
@@ -624,7 +702,7 @@ impl Inner {
                 // Pin before answering, so the joiner's first request finds
                 // it pinned.
                 self.trust.pin(joiner);
-                self.register(joiner, conn);
+                self.register(joiner, conn, joiner);
                 send_reply(&mut send, &reply).await;
             }
             _ => {
@@ -639,7 +717,7 @@ impl Inner {
             tokio::spawn(self.clone().serve_stream(conn.clone(), peer, send, recv));
         }
         if let Ok(mut conns) = self.conns.lock()
-            && conns.get(&peer).map(Connection::stable_id) == Some(conn.stable_id())
+            && conns.get(&peer).map(|(c, _)| c.stable_id()) == Some(conn.stable_id())
         {
             conns.remove(&peer);
         }
@@ -703,7 +781,55 @@ impl Inner {
                 }
                 send_reply(&mut send, &[]).await;
             }
+            // Re-pairing a device this one still pins (it removed us on its
+            // side, or lost our proof): same exchange, same window rules.
+            KIND_PAIR if self.pairing.is_open() => {
+                let reply = exporter(&conn)
+                    .ok()
+                    .and_then(|binding| self.pairing.verify(&binding, &peer, body).ok());
+                match reply {
+                    Some(reply) => send_reply(&mut send, &reply).await,
+                    None => {
+                        bump(&self.counters.pairing_failures);
+                        reject(&mut send);
+                    }
+                }
+            }
             _ => reject(&mut send),
+        }
+    }
+}
+
+/// A handshake slot for one source address, released on drop.
+struct IpSlot {
+    map: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl IpSlot {
+    fn take(map: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Self> {
+        let mut m = map.lock().ok()?;
+        let n = m.entry(ip).or_insert(0);
+        if *n >= MAX_HANDSHAKES_PER_IP {
+            return None;
+        }
+        *n += 1;
+        Some(Self {
+            map: map.clone(),
+            ip,
+        })
+    }
+}
+
+impl Drop for IpSlot {
+    fn drop(&mut self) {
+        if let Ok(mut m) = self.map.lock()
+            && let Some(n) = m.get_mut(&self.ip)
+        {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
         }
     }
 }
@@ -714,5 +840,25 @@ async fn send_reply(send: &mut quinn::SendStream, reply: &[u8]) {
         // Wait until the peer has the data, so closing right after doesn't
         // cut it off.
         let _ = timeout(Duration::from_secs(2), send.stopped()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_ip_handshake_slots_are_capped_and_released() {
+        let map = Arc::new(Mutex::new(HashMap::new()));
+        let a: IpAddr = [192, 0, 2, 1].into();
+        let b: IpAddr = [192, 0, 2, 2].into();
+        let held: Vec<_> = (0..MAX_HANDSHAKES_PER_IP)
+            .map(|_| IpSlot::take(&map, a).expect("slot"))
+            .collect();
+        assert!(IpSlot::take(&map, a).is_none(), "cap exceeded");
+        assert!(IpSlot::take(&map, b).is_some(), "other hosts unaffected");
+        drop(held);
+        assert!(IpSlot::take(&map, a).is_some(), "slots released");
+        assert!(map.lock().map(|m| m.is_empty()).unwrap_or(false));
     }
 }

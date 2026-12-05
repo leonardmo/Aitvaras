@@ -290,6 +290,87 @@ async fn revoked_device_is_cut_off() {
 
 type Capture = Arc<Mutex<Vec<Vec<u8>>>>;
 
+#[tokio::test]
+async fn pin_removed_from_the_trust_store_cuts_off_an_open_connection() {
+    // Later, revocations arrive as synced pairing data and change the trust
+    // store directly, without `QuicMesh::revoke`.
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    phone
+        .request(server.local_id(), b"before".to_vec(), DEADLINE)
+        .await
+        .expect("paired");
+
+    server.trust().revoke(&phone.local_id());
+    let err = phone
+        .request(server.local_id(), b"after".to_vec(), DEADLINE)
+        .await;
+    assert!(
+        err.is_err(),
+        "served over the open connection after unpinning"
+    );
+    assert_eq!(count(&seen), 1);
+    // And the server no longer sends to it either.
+    let err = server.request(phone.local_id(), vec![], DEADLINE).await;
+    assert_eq!(err, Err(MeshError::NotPaired(phone.local_id())));
+    server.close().await;
+}
+
+#[tokio::test]
+async fn re_pairing_works_when_the_listener_still_pins_the_joiner() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+
+    // The phone removes the server on its side only, then scans a new code.
+    phone.revoke(&server.local_id());
+    assert!(server.trust().is_pinned(&phone.local_id()));
+    phone.pair(&link_for(&server)).await.expect("re-pair");
+    let reply = phone
+        .request(server.local_id(), b"back".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("works again"), b"echo:back");
+    assert_eq!(count(&seen), 1);
+
+    // A wrong secret on that path is still refused.
+    phone.revoke(&server.local_id());
+    let err = phone.pair(&link_for(&server).with_random_secret()).await;
+    assert!(err.is_err(), "re-pair with a wrong secret succeeded");
+    assert!(!phone.trust().is_pinned(&server.local_id()));
+    server.close().await;
+}
+
+#[tokio::test]
+async fn parallel_calls_share_one_new_connection() {
+    let (server, rx) = listener().await;
+    let _seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    // Drop the phone's connection, keep both pins.
+    phone.revoke(&server.local_id());
+    phone.trust().pin(server.local_id());
+    phone.set_peer_addrs(server.local_id(), vec![server.local_addr().expect("addr")]);
+    let attempts = phone.stats().connect_attempts;
+    let connections = server.stats().connections;
+
+    let calls: Vec<_> = (0..8)
+        .map(|i| {
+            let phone = phone.clone();
+            let to = server.local_id();
+            tokio::spawn(async move { phone.request(to, vec![i], DEADLINE).await })
+        })
+        .collect();
+    for call in calls {
+        call.await.expect("join").expect("request");
+    }
+    assert_eq!(phone.stats().connect_attempts, attempts + 1);
+    assert_eq!(server.stats().connections, connections + 1);
+    server.close().await;
+}
+
 /// A UDP relay between the phone and the server. Records what the phone
 /// sends (for replay) and everything in both directions (to look for
 /// plaintext).
@@ -442,7 +523,8 @@ async fn strangers_during_an_open_window_cannot_pair_or_talk() {
     let link = link_for(&server);
 
     // Strangers without the secret try while the window is open.
-    for _ in 0..3 {
+    // More wrong proofs than any small failure limit would allow.
+    for _ in 0..6 {
         let (s, _r) = phone().await;
         let err = s.pair(&link.with_random_secret()).await;
         assert_eq!(err, Err(MeshError::Pairing(PairingError::WrongSecret)));

@@ -135,8 +135,9 @@ cargo-deny`) to run exactly what CI runs.
   QUIC transport separately, on loopback in process and in a two-process
   run. The attack tests from #108 (unpinned and substituted keys, replay of
   links, proofs and captured datagrams, TLS 1.2 and classical key exchange
-  downgrades, garbage frames, floods of unpaired devices, plaintext in a
-  capture) stay as regression tests.
+  downgrades, garbage frames, floods of unpaired devices, junk proofs
+  against an open window, re-pairing with a one-sided pin, revocation on an
+  open connection, plaintext in a capture) stay as regression tests.
 - **The weekly workflow** runs the property tests with 20,000 cases and an
   advisory check, and opens or updates one "Weekly suite failed" issue on
   failure. The live, device and fuzz suites join it as their code and the

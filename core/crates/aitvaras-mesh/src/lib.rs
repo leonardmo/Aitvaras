@@ -31,7 +31,7 @@ pub use id::DeviceId;
 pub use identity::DeviceIdentity;
 pub use memory::{MemoryMesh, MemoryNetwork};
 pub use mesh::{CONNECT_TIMEOUT, Incoming, MAX_MESSAGE_BYTES, Mesh, OFFLINE_BACKOFF};
-pub use pairing::{MAX_PAIRING_FAILURES, PAIRING_WINDOW, PairingLink};
+pub use pairing::{PAIRING_WINDOW, PairingLink};
 pub use quic::{QuicConfig, QuicMesh, QuicStats};
 pub use secrets::{FileSecretStore, MemorySecretStore, SecretStore};
 pub use trust::TrustStore;

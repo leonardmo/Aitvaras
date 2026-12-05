@@ -70,7 +70,7 @@ async fn wrong_secret_reused_link_and_unpaired_calls_fail() {
     // One-sided pin (C pins A without A pinning C) is refused.
     c.trust().pin(a.local_id());
     let err = c.request(a.local_id(), vec![], DEADLINE).await;
-    assert_eq!(err, Err(MeshError::Authentication(a.local_id())));
+    assert_eq!(err, Err(MeshError::NotPaired(a.local_id())));
 }
 
 #[tokio::test(start_paused = true)]
