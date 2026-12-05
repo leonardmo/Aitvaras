@@ -102,7 +102,7 @@ impl Launcher for CliLauncher {
             AgentKind::Claude => claude::arguments(&spec, &start),
             AgentKind::Codex => codex::arguments(&spec),
         };
-        let mut env = launch::child_env(kind, &self.parent_env, &spec.profile);
+        let mut env = launch::child_env(kind, &self.parent_env, &spec);
         let path = self.child_path(&program);
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".to_owned(), path));
@@ -115,9 +115,11 @@ impl Launcher for CliLauncher {
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);
         let agent: Arc<dyn Agent> = match kind {
-            AgentKind::Claude => {
-                Arc::new(claude::ClaudeAdapter::new(transport, cwd, None).with_policy(spec.policy))
-            }
+            AgentKind::Claude => Arc::new(
+                claude::ClaudeAdapter::new(transport, cwd, None)
+                    .with_policy(spec.policy)
+                    .with_mcp_reach(spec.mcp_reach()),
+            ),
             AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec)),
         };
         if let Err(error) = agent.start(start).await {

@@ -42,25 +42,25 @@ expression: snapshot(&run)
       "text": "ok"
     },
     {
-      "cache_read_tokens": 6784,
+      "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14927,
+      "context_tokens": 14925,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14922,
+      "input_tokens": 14920,
       "output_tokens": 5
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -110,25 +110,25 @@ expression: snapshot(&run)
       "text": "kiwi"
     },
     {
-      "cache_read_tokens": 14720,
+      "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14954,
+      "context_tokens": 14952,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14948,
+      "input_tokens": 14946,
       "output_tokens": 6
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {

@@ -2,17 +2,35 @@
 
 use std::path::{Path, PathBuf};
 
-use aitvaras_agents::launch::{LaunchSpec, McpServer, Profile, child_env, locate};
+use aitvaras_agents::launch::{
+    Gateway, LaunchSpec, LaunchToken, McpReach, Profile, TOKEN_ENV, child_env, locate,
+};
 use aitvaras_agents::{AgentKind, PermissionPolicy, SessionStart, claude, codex};
+use serde_json::{Value, json};
+
+const TOKEN: &str = "launch-token-0123";
 
 fn spec(policy: PermissionPolicy) -> LaunchSpec {
     let mut spec = LaunchSpec::new("/tmp/project", Profile::default_home("default"));
     spec.policy = policy;
-    spec.mcp_servers = vec![McpServer::Http {
-        name: "aitvaras".into(),
-        url: "http://127.0.0.1:9/mcp".into(),
-    }];
+    spec.gateway = Some(Gateway {
+        helper: "/opt/aitvaras/aitvaras-mcp".into(),
+        args: vec!["--socket".into(), "/tmp/gateway.sock".into()],
+        token: LaunchToken::new(TOKEN),
+    });
     spec
+}
+
+fn with_reach(policy: PermissionPolicy, reach: McpReach) -> LaunchSpec {
+    let mut spec = spec(policy);
+    spec.profile.mcp = reach;
+    spec
+}
+
+fn value_after(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2)
+        .find(|pair| pair[0] == flag)
+        .map(|pair| pair[1].clone())
 }
 
 fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
@@ -59,10 +77,66 @@ fn claude_is_strict_about_mcp_servers() {
         );
     }
     let mut none = spec(PermissionPolicy::Auto);
-    none.mcp_servers.clear();
+    none.gateway = None;
     let args = claude::arguments(&none, &SessionStart::New);
     assert!(args.iter().any(|a| a == "--strict-mcp-config"));
     assert!(!args.iter().any(|a| a == "--mcp-config"));
+}
+
+/// Each launch's MCP config has exactly the gateway entry, and no secret.
+#[test]
+fn claude_mcp_config_is_only_the_gateway() {
+    let args = claude::arguments(&spec(PermissionPolicy::Auto), &SessionStart::New);
+    let config: Value = serde_json::from_str(&value_after(&args, "--mcp-config").unwrap()).unwrap();
+    assert_eq!(
+        config,
+        json!({ "mcpServers": { "aitvaras": {
+            "type": "stdio",
+            "command": "/opt/aitvaras/aitvaras-mcp",
+            "args": ["--socket", "/tmp/gateway.sock"],
+        } } })
+    );
+}
+
+/// The Sensitive setting loads the CLI's own servers; lockdown and
+/// one-shot runs stay strict whatever the profile says.
+#[test]
+fn claude_sensitive_profile_drops_strict_except_in_lockdown() {
+    let sensitive = McpReach {
+        cli_servers: true,
+        ..McpReach::default()
+    };
+    let args = claude::arguments(
+        &with_reach(PermissionPolicy::Auto, sensitive.clone()),
+        &SessionStart::New,
+    );
+    assert!(!args.iter().any(|a| a == "--strict-mcp-config"));
+    let args = claude::arguments(
+        &with_reach(PermissionPolicy::Lockdown, sensitive.clone()),
+        &SessionStart::New,
+    );
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+    let mut one_shot = with_reach(PermissionPolicy::Auto, sensitive);
+    one_shot.one_shot = true;
+    let args = claude::arguments(&one_shot, &SessionStart::New);
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+}
+
+/// The token reaches the helper through the environment only.
+#[test]
+fn the_token_is_never_on_a_command_line() {
+    for policy in [PermissionPolicy::Auto, PermissionPolicy::Lockdown] {
+        let spec = spec(policy);
+        let claude_args = claude::arguments(&spec, &SessionStart::New);
+        let codex_args = codex::arguments(&spec);
+        for arg in claude_args.iter().chain(&codex_args) {
+            assert!(!arg.contains(TOKEN), "{arg}");
+        }
+    }
+    assert_eq!(
+        format!("{:?}", spec(PermissionPolicy::Auto).gateway.unwrap().token),
+        "LaunchToken(…)"
+    );
 }
 
 #[test]
@@ -127,28 +201,35 @@ fn claude_resume_fork_and_hook_points() {
 fn codex_arguments() {
     let args = codex::arguments(&spec(PermissionPolicy::Auto));
     assert_eq!(args.last().map(String::as_str), Some("app-server"));
-    assert!(has_pair(
-        &args,
-        "-c",
-        "mcp_servers.aitvaras.url=\"http://127.0.0.1:9/mcp\""
-    ));
+    for expected in [
+        "mcp_servers.aitvaras.command=\"/opt/aitvaras/aitvaras-mcp\"",
+        "mcp_servers.aitvaras.args=[\"--socket\",\"/tmp/gateway.sock\"]",
+        "mcp_servers.aitvaras.env_vars=[\"AITVARAS_MCP_TOKEN\"]",
+        "mcp_servers.aitvaras.tool_timeout_sec=86400",
+    ] {
+        assert!(has_pair(&args, "-c", expected), "{expected}: {args:?}");
+    }
+    // Codex's apps are account connectors: off by default.
     assert!(has_pair(&args, "-c", "features.apps=false"));
     assert!(!args.iter().any(|a| a.starts_with("features.shell")));
     let args = codex::arguments(&spec(PermissionPolicy::Lockdown));
     assert!(has_pair(&args, "-c", "features.shell_tool=false"));
     assert!(has_pair(&args, "-c", "web_search=\"live\""));
-    let mut odd = spec(PermissionPolicy::Auto);
-    odd.mcp_servers = vec![McpServer::Stdio {
-        name: "my server".into(),
-        command: "srv".into(),
-        args: vec!["--x".into()],
-    }];
-    let args = codex::arguments(&odd);
-    assert!(has_pair(
-        &args,
-        "-c",
-        "mcp_servers.\"my server\".command=\"srv\""
-    ));
+    let connectors = McpReach {
+        account_connectors: true,
+        ..McpReach::default()
+    };
+    let args = codex::arguments(&with_reach(PermissionPolicy::Auto, connectors.clone()));
+    assert!(has_pair(&args, "-c", "features.apps=true"));
+    let args = codex::arguments(&with_reach(PermissionPolicy::Lockdown, connectors));
+    assert!(has_pair(&args, "-c", "features.apps=false"));
+    let mut none = spec(PermissionPolicy::Auto);
+    none.gateway = None;
+    assert!(
+        !codex::arguments(&none)
+            .iter()
+            .any(|a| a.starts_with("mcp_servers"))
+    );
 }
 
 #[test]
@@ -165,30 +246,67 @@ fn child_environment_drops_keys_and_overrides() {
     ]
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .into();
-    let profile = Profile {
+    let mut launch = spec(PermissionPolicy::Auto);
+    launch.profile = Profile {
         name: "second".into(),
         home: Some(PathBuf::from("/home/user/.claude-second")),
         env: vec![],
+        mcp: McpReach::default(),
     };
-    let env = child_env(AgentKind::Claude, &parent, &profile);
+    let env = child_env(AgentKind::Claude, &parent, &launch);
     let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys, ["CLAUDE_CONFIG_DIR", "HOME", "LC_ALL", "PATH"]);
+    assert_eq!(
+        keys,
+        [
+            "AITVARAS_MCP_TOKEN",
+            "CLAUDE_CONFIG_DIR",
+            "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "HOME",
+            "LC_ALL",
+            "MCP_TOOL_TIMEOUT",
+            "PATH"
+        ]
+    );
+    assert!(env.contains(&(TOKEN_ENV.into(), TOKEN.into())));
+    assert!(env.contains(&("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "false".into())));
+    assert!(env.contains(&("MCP_TOOL_TIMEOUT".into(), "86400000".into())));
     assert!(env.contains(&(
         "CLAUDE_CONFIG_DIR".into(),
         "/home/user/.claude-second".into()
     )));
     // A profile's own variables are the only way in.
-    let profile = Profile {
+    launch.profile = Profile {
         name: "api".into(),
         home: None,
-        env: vec![("ANTHROPIC_BASE_URL".into(), "http://gw.invalid".into())],
+        env: vec![
+            ("ANTHROPIC_BASE_URL".into(), "http://gw.invalid".into()),
+            (TOKEN_ENV.into(), "forged".into()),
+        ],
+        mcp: McpReach::default(),
     };
-    let env = child_env(AgentKind::Codex, &parent, &profile);
+    let env = child_env(AgentKind::Codex, &parent, &launch);
     assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://gw.invalid".into())));
     assert!(
         !env.iter()
             .any(|(k, _)| k == "CODEX_HOME" || k == "CLAUDE_CONFIG_DIR")
     );
+    // A profile variable can't replace the launch's token.
+    let tokens: Vec<&str> = env
+        .iter()
+        .filter(|(k, _)| k == TOKEN_ENV)
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(tokens, [TOKEN]);
+    // Claude-only settings stay out of Codex.
+    assert!(!env.iter().any(|(k, _)| k == "ENABLE_CLAUDEAI_MCP_SERVERS"));
+    // Account connectors switched on: Claude gets no override.
+    launch.profile.mcp.account_connectors = true;
+    let env = child_env(AgentKind::Claude, &parent, &launch);
+    assert!(!env.iter().any(|(k, _)| k == "ENABLE_CLAUDEAI_MCP_SERVERS"));
+    // Without a gateway there is no token.
+    launch.gateway = None;
+    let env = child_env(AgentKind::Claude, &parent, &launch);
+    assert!(!env.iter().any(|(k, _)| k == TOKEN_ENV));
 }
 
 #[test]

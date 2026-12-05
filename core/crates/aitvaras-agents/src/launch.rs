@@ -1,9 +1,12 @@
 //! How a CLI is started: where it is, its account profile, its environment,
 //! and the launch-wide settings (MCP servers, instructions, policy).
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentKind, PermissionPolicy};
 
@@ -16,6 +19,8 @@ pub struct Profile {
     /// Variables the user set for this profile. Credential and endpoint
     /// overrides reach the CLI only through here.
     pub env: Vec<(String, String)>,
+    /// Which MCP servers besides Aitvaras's gateway this profile loads.
+    pub mcp: McpReach,
 }
 
 impl Profile {
@@ -24,6 +29,7 @@ impl Profile {
             name: name.into(),
             home: None,
             env: Vec::new(),
+            mcp: McpReach::default(),
         }
     }
 }
@@ -31,28 +37,111 @@ impl Profile {
 /// The name of Aitvaras's own MCP gateway server in every CLI.
 pub const GATEWAY_SERVER: &str = "aitvaras";
 
-/// An MCP server passed to the CLI at launch. With Aitvaras owning MCP
-/// servers (strict by default), these are the only servers the CLI loads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum McpServer {
-    Stdio {
-        name: String,
-        command: String,
-        args: Vec<String>,
-    },
-    Http {
-        name: String,
-        url: String,
-    },
+/// The variable that carries a launch's token to `aitvaras-mcp`. It is set
+/// in the CLI's environment, never on its command line, and the CLI passes
+/// it on to the helper.
+pub const TOKEN_ENV: &str = "AITVARAS_MCP_TOKEN";
+
+/// How long a CLI waits for one gateway tool call. Approval cards wait until
+/// the user answers (D14), so this is long; the CLIs' defaults (Codex 60 s)
+/// would fail a call while its card is still open.
+pub const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The random token that binds one launch to its chat, project, agent and
+/// profile at the gateway. It never appears in `Debug` output or logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LaunchToken(String);
+
+impl LaunchToken {
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+
+    /// The token itself, for the child's environment only.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
 }
 
-impl McpServer {
-    pub fn name(&self) -> &str {
-        match self {
-            McpServer::Stdio { name, .. } | McpServer::Http { name, .. } => name,
+impl fmt::Debug for LaunchToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LaunchToken(…)")
+    }
+}
+
+/// Aitvaras's MCP gateway as one launch sees it: the `aitvaras-mcp` helper
+/// the CLI starts over stdio, and the token it presents. Every server the
+/// user set up runs behind it, so a launch's MCP config has this one entry
+/// and never a secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gateway {
+    pub helper: PathBuf,
+    /// Arguments for the helper, such as the gateway's socket path. Never
+    /// the token.
+    pub args: Vec<String>,
+    pub token: LaunchToken,
+}
+
+/// Which MCP servers a profile loads besides the gateway (strict by
+/// default, #123).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpReach {
+    /// The agent's built-in servers (IDE, browser, computer use) stay on.
+    pub builtins: bool,
+    /// Built-ins switched off one by one, by server or plugin name.
+    pub builtins_off: BTreeSet<String>,
+    /// Connectors set up on the provider's website (claude.ai connectors,
+    /// Codex's apps). Outside Aitvaras policy, only this account.
+    pub account_connectors: bool,
+    /// The Sensitive setting: also load the servers configured in the CLI
+    /// itself (its config files and plugins), outside Aitvaras policy.
+    pub cli_servers: bool,
+}
+
+impl Default for McpReach {
+    fn default() -> Self {
+        Self {
+            builtins: true,
+            builtins_off: BTreeSet::new(),
+            account_connectors: false,
+            cli_servers: false,
         }
     }
+}
+
+impl McpReach {
+    /// Only the gateway: lockdown and one-shot runs.
+    pub fn gateway_only() -> Self {
+        Self {
+            builtins: false,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a server of this origin, with this name, stays on.
+    pub fn allows(&self, origin: McpOrigin, name: &str) -> bool {
+        match origin {
+            McpOrigin::Aitvaras => true,
+            McpOrigin::BuiltIn => self.builtins && !self.builtins_off.contains(name),
+            McpOrigin::AccountConnector => self.account_connectors,
+            McpOrigin::Cli => self.cli_servers,
+        }
+    }
+}
+
+/// Where an MCP server a CLI loaded comes from. The reach view labels every
+/// origin except Aitvaras "outside Aitvaras policy".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpOrigin {
+    /// The gateway.
+    Aitvaras,
+    /// Part of the agent itself (IDE, browser, computer use).
+    BuiltIn,
+    /// Set up on the provider's website for this account.
+    AccountConnector,
+    /// Configured in the CLI: its config files and plugins.
+    Cli,
 }
 
 /// Everything that is fixed for the lifetime of one CLI process.
@@ -63,8 +152,8 @@ pub struct LaunchSpec {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub policy: PermissionPolicy,
-    /// Aitvaras's MCP servers (the gateway and per-launch stdio servers).
-    pub mcp_servers: Vec<McpServer>,
+    /// Aitvaras's MCP gateway; `None` launches without it.
+    pub gateway: Option<Gateway>,
     /// Appended to the agent's own instructions, for example what the chat
     /// can display.
     pub instructions: Option<String>,
@@ -81,10 +170,20 @@ impl LaunchSpec {
             model: None,
             effort: None,
             policy: PermissionPolicy::Auto,
-            mcp_servers: Vec::new(),
+            gateway: None,
             instructions: None,
             one_shot: false,
             extra_dirs: Vec::new(),
+        }
+    }
+
+    /// The MCP reach this launch actually gets: lockdown and one-shot runs
+    /// load only the gateway, whatever the profile says.
+    pub fn mcp_reach(&self) -> McpReach {
+        if self.one_shot || self.policy == PermissionPolicy::Lockdown {
+            McpReach::gateway_only()
+        } else {
+            self.profile.mcp.clone()
         }
     }
 }
@@ -99,8 +198,9 @@ const INHERITED: &[&str] = &[
 pub fn child_env(
     kind: AgentKind,
     parent: &[(String, String)],
-    profile: &Profile,
+    spec: &LaunchSpec,
 ) -> Vec<(String, String)> {
+    let profile = &spec.profile;
     let mut env: Vec<(String, String)> = parent
         .iter()
         .filter(|(key, _)| INHERITED.contains(&key.as_str()) || key.starts_with("LC_"))
@@ -113,9 +213,23 @@ pub fn child_env(
         };
         env.push((key.to_owned(), home.to_string_lossy().into_owned()));
     }
+    if kind == AgentKind::Claude {
+        if !spec.mcp_reach().account_connectors {
+            env.push(("ENABLE_CLAUDEAI_MCP_SERVERS".to_owned(), "false".to_owned()));
+        }
+        env.push((
+            "MCP_TOOL_TIMEOUT".to_owned(),
+            GATEWAY_TOOL_TIMEOUT.as_millis().to_string(),
+        ));
+    }
     for (key, value) in &profile.env {
         env.retain(|(existing, _)| existing != key);
         env.push((key.clone(), value.clone()));
+    }
+    // Last, so no profile variable can replace it.
+    env.retain(|(key, _)| key != TOKEN_ENV);
+    if let Some(gateway) = &spec.gateway {
+        env.push((TOKEN_ENV.to_owned(), gateway.token.expose().to_owned()));
     }
     env.sort();
     env

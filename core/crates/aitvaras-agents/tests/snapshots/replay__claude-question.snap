@@ -10,7 +10,7 @@ expression: snapshot(&run)
     },
     {
       "event": "session_started",
-      "session": "00000000-0000-4000-8000-000000000001"
+      "session": "00000000-0000-4000-8000-000000000002"
     },
     {
       "event": "setup",
@@ -30,7 +30,7 @@ expression: snapshot(&run)
       "text": "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
         "questions": [
@@ -39,11 +39,11 @@ expression: snapshot(&run)
             "multiSelect": false,
             "options": [
               {
-                "description": "Choose red",
+                "description": "Choose red as your preference.",
                 "label": "Red"
               },
               {
-                "description": "Choose blue",
+                "description": "Choose blue as your preference.",
                 "label": "Blue"
               }
             ],
@@ -54,9 +54,9 @@ expression: snapshot(&run)
       "name": "AskUserQuestion"
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "request",
-      "id": "00000000-0000-4000-8000-000000000027",
+      "id": "00000000-0000-4000-8000-000000000029",
       "kind": {
         "questions": {
           "questions": [
@@ -66,11 +66,11 @@ expression: snapshot(&run)
               "multiple": false,
               "options": [
                 {
-                  "description": "Choose red",
+                  "description": "Choose red as your preference.",
                   "label": "Red"
                 },
                 {
-                  "description": "Choose blue",
+                  "description": "Choose blue as your preference.",
                   "label": "Blue"
                 }
               ],
@@ -82,16 +82,16 @@ expression: snapshot(&run)
     },
     {
       "event": "request_resolved",
-      "id": "00000000-0000-4000-8000-000000000027"
+      "id": "00000000-0000-4000-8000-000000000029"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
+      "resets_at": 1796467800,
+      "window": "five_hour"
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
       "output": "Your questions have been answered: \"Do you prefer red or blue?\"=\"Red\". You can now continue with these answers in mind.",
       "status": "succeeded"
@@ -104,23 +104,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000039",
+      "item": "00000000-0000-4000-8000-000000000041",
       "role": "assistant",
       "text": "You prefer red."
     },
     {
-      "cache_read_tokens": 32816,
-      "cache_write_tokens": 11028,
-      "context_tokens": 22024,
+      "cache_read_tokens": 33052,
+      "cache_write_tokens": 11046,
+      "context_tokens": 22155,
       "context_window": 1000000,
-      "cost_usd": 0.0026041600000000003,
+      "cost_usd": 0.0026141199999999997,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 140
+      "output_tokens": 148
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000039",
+      "fork_point": "00000000-0000-4000-8000-000000000041",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -136,7 +136,7 @@ expression: snapshot(&run)
       "text": "Use the AskUserQuestion tool to ask me whether I prefer red or blue, then state my answer."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "input": {
         "questions": [
           {
@@ -144,11 +144,11 @@ expression: snapshot(&run)
             "multiSelect": false,
             "options": [
               {
-                "description": "Choose red",
+                "description": "Choose red as your preference.",
                 "label": "Red"
               },
               {
-                "description": "Choose blue",
+                "description": "Choose blue as your preference.",
                 "label": "Blue"
               }
             ],
@@ -163,7 +163,7 @@ expression: snapshot(&run)
     },
     {
       "answered": true,
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "kind": {
         "questions": {
           "questions": [
@@ -173,11 +173,11 @@ expression: snapshot(&run)
               "multiple": false,
               "options": [
                 {
-                  "description": "Choose red",
+                  "description": "Choose red as your preference.",
                   "label": "Red"
                 },
                 {
-                  "description": "Choose blue",
+                  "description": "Choose blue as your preference.",
                   "label": "Blue"
                 }
               ],
@@ -186,12 +186,12 @@ expression: snapshot(&run)
           ]
         }
       },
-      "request": "00000000-0000-4000-8000-000000000027",
+      "request": "00000000-0000-4000-8000-000000000029",
       "row": "card"
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000039",
+      "item": "00000000-0000-4000-8000-000000000041",
       "row": "assistant",
       "text": "You prefer red."
     }

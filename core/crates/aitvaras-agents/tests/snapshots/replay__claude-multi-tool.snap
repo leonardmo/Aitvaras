@@ -10,7 +10,7 @@ expression: snapshot(&run)
     },
     {
       "event": "session_started",
-      "session": "00000000-0000-4000-8000-000000000001"
+      "session": "00000000-0000-4000-8000-000000000002"
     },
     {
       "event": "setup",
@@ -30,7 +30,7 @@ expression: snapshot(&run)
       "text": "Read a.txt and b.txt with two separate Read tool calls in one message, then name both fruits in one sentence."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
         "file_path": "/tmp/project/a.txt"
@@ -38,13 +38,13 @@ expression: snapshot(&run)
       "name": "Read"
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
       "output": "1\tapple\n2\t",
       "status": "succeeded"
     },
     {
-      "call": "toolu_000000000000000000000019",
+      "call": "toolu_000000000000000000000020",
       "event": "tool_started",
       "input": {
         "file_path": "/tmp/project/b.txt"
@@ -52,42 +52,42 @@ expression: snapshot(&run)
       "name": "Read"
     },
     {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
-    },
-    {
-      "call": "toolu_000000000000000000000019",
+      "call": "toolu_000000000000000000000020",
       "event": "tool_finished",
       "output": "1\tbanana\n2\t",
       "status": "succeeded"
     },
     {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796467800,
+      "window": "five_hour"
+    },
+    {
       "event": "text_delta",
-      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+      "text": "Both files contain a fruit: a.txt says \"apple\" and b.txt says \"banana\"."
     },
     {
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000047",
+      "item": "00000000-0000-4000-8000-000000000048",
       "role": "assistant",
-      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+      "text": "Both files contain a fruit: a.txt says \"apple\" and b.txt says \"banana\"."
     },
     {
-      "cache_read_tokens": 32827,
-      "cache_write_tokens": 11080,
-      "context_tokens": 22076,
+      "cache_read_tokens": 33063,
+      "cache_write_tokens": 11090,
+      "context_tokens": 22199,
       "context_window": 1000000,
-      "cost_usd": 0.00264017,
+      "cost_usd": 0.00263903,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 191
+      "output_tokens": 180
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000047",
+      "fork_point": "00000000-0000-4000-8000-000000000048",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -103,7 +103,7 @@ expression: snapshot(&run)
       "text": "Read a.txt and b.txt with two separate Read tool calls in one message, then name both fruits in one sentence."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "input": {
         "file_path": "/tmp/project/a.txt"
       },
@@ -113,7 +113,7 @@ expression: snapshot(&run)
       "state": "succeeded"
     },
     {
-      "call": "toolu_000000000000000000000019",
+      "call": "toolu_000000000000000000000020",
       "input": {
         "file_path": "/tmp/project/b.txt"
       },
@@ -124,9 +124,9 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000047",
+      "item": "00000000-0000-4000-8000-000000000048",
       "row": "assistant",
-      "text": "Both files are read: a.txt contains \"apple\" and b.txt contains \"banana\", so the two fruits are apple and banana."
+      "text": "Both files contain a fruit: a.txt says \"apple\" and b.txt says \"banana\"."
     }
   ]
 }

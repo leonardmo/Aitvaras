@@ -47,23 +47,23 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 15078,
+      "context_tokens": 14991,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15032,
+      "input_tokens": 14945,
       "output_tokens": 46
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -84,23 +84,23 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 14848,
       "cache_write_tokens": null,
-      "context_tokens": 15149,
+      "context_tokens": 15062,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15103,
+      "input_tokens": 15016,
       "output_tokens": 46
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -116,25 +116,25 @@ expression: snapshot(&run)
       "text": "The fruits are apple and banana."
     },
     {
-      "cache_read_tokens": 11392,
+      "cache_read_tokens": 14848,
       "cache_write_tokens": null,
-      "context_tokens": 15185,
+      "context_tokens": 15098,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15174,
+      "input_tokens": 15087,
       "output_tokens": 11
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {

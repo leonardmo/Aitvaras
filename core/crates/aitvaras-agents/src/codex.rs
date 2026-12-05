@@ -23,7 +23,7 @@ use crate::event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
-use crate::launch::{LaunchSpec, McpServer};
+use crate::launch::{GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, TOKEN_ENV};
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
 
@@ -47,9 +47,9 @@ fn support(feature: Feature) -> Support {
         Feature::WakeUps => Support::Generic,
         Feature::LiveCommandOutput => Support::Native("item/commandExecution/outputDelta"),
         Feature::Effort => Support::Native("turn/start effort"),
-        Feature::Mcp => {
-            Support::Native("-c mcp_servers.*; the home's own servers disabled per thread")
-        }
+        Feature::Mcp => Support::Native(
+            "-c mcp_servers.aitvaras; the home's servers and plugins off per thread",
+        ),
         Feature::Interrupt => Support::Native("turn/interrupt"),
         Feature::SlashCommands => Support::Native("/compact; skills from skills/list"),
         Feature::InTextMentions => {
@@ -62,27 +62,25 @@ fn support(feature: Feature) -> Support {
     }
 }
 
-/// `-c` overrides for `codex app-server`. Aitvaras's MCP servers are added
-/// here; the CLI home's own servers are disabled per thread (strict).
+/// `-c` overrides for `codex app-server`. The gateway is added here; the
+/// CLI home's own servers and plugins are switched off per thread (strict).
 pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
     let mut args = Vec::new();
     let mut set = |key: String, value: Value| {
         args.push("-c".to_owned());
         args.push(format!("{key}={value}"));
     };
-    for server in &spec.mcp_servers {
-        let key = format!("mcp_servers.{}", toml_key(server.name()));
-        match server {
-            McpServer::Stdio { command, args, .. } => {
-                set(format!("{key}.command"), json!(command));
-                set(format!("{key}.args"), json!(args));
-            }
-            McpServer::Http { url, .. } => set(format!("{key}.url"), json!(url)),
+    if let Some(entry) = gateway_entry(spec) {
+        for (field, value) in entry {
+            set(format!("mcp_servers.{GATEWAY_SERVER}.{field}"), value);
         }
     }
-    // Strict MCP: the account's built-in connector server (`codex_apps`)
-    // is off too, like claude.ai connectors under `--strict-mcp-config`.
-    set("features.apps".into(), json!(false));
+    // Codex's apps (the `codex_apps` server) are ChatGPT connectors on the
+    // account: off unless the profile switches account connectors on.
+    set(
+        "features.apps".into(),
+        json!(spec.mcp_reach().account_connectors),
+    );
     if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
         set("features.shell_tool".into(), json!(false));
         set("features.unified_exec".into(), json!(false));
@@ -94,17 +92,89 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
     args
 }
 
-/// A TOML bare key, or a quoted one. JSON string escaping is valid TOML.
-fn toml_key(name: &str) -> String {
-    if !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+/// The gateway's `mcp_servers` entry. Codex starts stdio servers with a
+/// minimal environment, so `env_vars` passes the token through by name;
+/// its value never appears in a config or on the command line.
+fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
+    let gateway = spec.gateway.as_ref()?;
+    let mut entry = Map::new();
+    entry.insert("command".into(), json!(gateway.helper.to_string_lossy()));
+    entry.insert("args".into(), json!(gateway.args));
+    entry.insert("env_vars".into(), json!([TOKEN_ENV]));
+    entry.insert(
+        "tool_timeout_sec".into(),
+        json!(GATEWAY_TOOL_TIMEOUT.as_secs()),
+    );
+    Some(entry)
+}
+
+/// The thread config that makes a launch strict: the home's own servers
+/// and plugins the profile doesn't allow are off for this thread.
+///
+/// The `mcp_servers` table here replaces the launch's whole table, so it
+/// carries the gateway entry again; without it the thread would lose the
+/// gateway whenever the home has servers of its own. A `plugins` table
+/// merges, so it lists only the plugins switched off.
+fn strict_overrides(spec: &LaunchSpec, config: &Value) -> Map<String, Value> {
+    let reach = spec.mcp_reach();
+    let mut servers = Map::new();
+    for name in config["mcp_servers"]
+        .as_object()
+        .into_iter()
+        .flat_map(|servers| servers.keys())
     {
-        name.to_owned()
-    } else {
-        json!(name).to_string()
+        if name != GATEWAY_SERVER && !reach.allows(McpOrigin::Cli, name) {
+            servers.insert(name.clone(), json!({ "enabled": false }));
+        }
     }
+    let mut plugins = Map::new();
+    for (id, plugin) in config["plugins"].as_object().into_iter().flatten() {
+        let origin = if is_built_in_plugin(id) {
+            McpOrigin::BuiltIn
+        } else {
+            McpOrigin::Cli
+        };
+        if plugin["enabled"] != false && !reach.allows(origin, plugin_name(id)) {
+            plugins.insert(id.clone(), json!({ "enabled": false }));
+        }
+    }
+    let mut overrides = Map::new();
+    if !servers.is_empty() {
+        if let Some(entry) = gateway_entry(spec) {
+            servers.insert(GATEWAY_SERVER.to_owned(), Value::Object(entry));
+        }
+        overrides.insert("mcp_servers".into(), Value::Object(servers));
+    }
+    if !plugins.is_empty() {
+        overrides.insert("plugins".into(), Value::Object(plugins));
+    }
+    overrides
+}
+
+/// Plugin marketplaces that ship with Codex. Their plugins (computer use,
+/// browser, documents) are the agent's built-ins; plugins from any other
+/// marketplace are the user's own setup.
+const BUILT_IN_MARKETPLACES: &[&str] = &["openai-bundled", "openai-primary-runtime"];
+
+/// Where a server or plugin Codex reports comes from. `plugin` is the
+/// plugin ID (`name@marketplace`) when the server belongs to one.
+pub fn origin(name: &str, plugin: Option<&str>) -> McpOrigin {
+    match plugin {
+        _ if name == GATEWAY_SERVER && plugin.is_none() => McpOrigin::Aitvaras,
+        _ if name == "codex_apps" && plugin.is_none() => McpOrigin::AccountConnector,
+        Some(id) if is_built_in_plugin(id) => McpOrigin::BuiltIn,
+        _ => McpOrigin::Cli,
+    }
+}
+
+fn is_built_in_plugin(id: &str) -> bool {
+    id.rsplit_once('@')
+        .is_some_and(|(_, marketplace)| BUILT_IN_MARKETPLACES.contains(&marketplace))
+}
+
+/// A plugin's name without its marketplace, as the reach settings name it.
+fn plugin_name(id: &str) -> &str {
+    id.rsplit_once('@').map_or(id, |(name, _)| name)
 }
 
 fn approval_policy(policy: PermissionPolicy) -> &'static str {
@@ -155,6 +225,33 @@ impl CodexAdapter {
             spec,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// What the thread actually loaded: every server that isn't off, with
+    /// its origin (#123 reach view). A failed status read reports nothing
+    /// rather than failing the start.
+    async fn loaded_servers(&self, thread: &str) -> Vec<McpServerInfo> {
+        let status = self
+            .rpc("mcpServerStatus/list", json!({ "threadId": thread }))
+            .await
+            .unwrap_or(Value::Null);
+        status["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|server| server["runtimeStatus"] != "disabled")
+            .filter_map(|server| {
+                let name = server["name"].as_str()?.to_owned();
+                Some(McpServerInfo {
+                    origin: origin(&name, server["pluginId"].as_str()),
+                    status: server["runtimeStatus"]
+                        .as_str()
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                    name,
+                })
+            })
+            .collect()
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Value, AgentError> {
@@ -285,24 +382,12 @@ impl Agent for CodexAdapter {
             None => return Err(AgentError::SignedOut),
         }
         let cwd = self.spec.cwd.to_string_lossy().into_owned();
-        // Strict MCP: the CLI home's own servers are off for this thread;
-        // only the servers Aitvaras passed at launch run.
         let config = self.rpc("config/read", json!({ "cwd": cwd })).await?;
-        let ours: HashSet<&str> = self.spec.mcp_servers.iter().map(McpServer::name).collect();
-        let mut disabled = Map::new();
-        for name in config["config"]["mcp_servers"]
-            .as_object()
-            .into_iter()
-            .flat_map(|servers| servers.keys())
-        {
-            if !ours.contains(name.as_str()) {
-                disabled.insert(name.clone(), json!({ "enabled": false }));
-            }
-        }
         let policy = self.link.with(|p| p.policy);
         let mut params = json!({ "cwd": cwd, "approvalPolicy": approval_policy(policy), "sandbox": sandbox_mode(policy) });
-        if !disabled.is_empty() {
-            params["config"] = json!({ "mcp_servers": disabled });
+        let overrides = strict_overrides(&self.spec, &config["config"]);
+        if !overrides.is_empty() {
+            params["config"] = Value::Object(overrides);
         }
         if let Some(model) = &self.spec.model {
             params["model"] = json!(model);
@@ -334,6 +419,7 @@ impl Agent for CodexAdapter {
             .as_str()
             .ok_or(AgentError::Protocol("no thread ID"))?
             .to_owned();
+        let mcp_servers = self.loaded_servers(&thread).await;
         let skills = self
             .rpc("skills/list", json!({ "cwds": [cwd] }))
             .await
@@ -374,13 +460,7 @@ impl Agent for CodexAdapter {
             model: result["model"].as_str().map(String::from),
             tools: Vec::new(),
             commands: commands.clone(),
-            mcp_servers: ours
-                .iter()
-                .map(|name| McpServerInfo {
-                    name: (*name).to_owned(),
-                    status: "configured".into(),
-                })
-                .collect(),
+            mcp_servers,
         };
         self.link.with(|p| {
             p.thread = Some(thread.clone());

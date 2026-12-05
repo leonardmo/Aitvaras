@@ -47,7 +47,7 @@ expression: snapshot(&run)
           "input": {
             "command": "/bin/zsh -lc 'curl -sI https://example.com'",
             "cwd": "/tmp/project",
-            "reason": "May I run curl against example.com to perform the requested network check?"
+            "reason": "May I run curl -sI https://example.com with network access as requested?"
           },
           "tool": "shell"
         }
@@ -60,29 +60,29 @@ expression: snapshot(&run)
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
       "event": "tool_finished",
-      "output": "HTTP/2 200 \r\ndate: Wed, 02 Dec 2026 14:45:41 GMT\r\ncontent-type: text/html; charset=utf-8\r\nserver: cloudflare\r\nlast-modified: Tue, 01 Dec 2026 17:44:20 GMT\r\nallow: GET, HEAD\r\naccept-ranges: bytes\r\nage: 2992\r\ncf-cache-status: HIT\r\ncf-ray: a63b1de3bb77e0da-MUC\r\nalt-svc: h3=\":443\"; ma=86400\r\n\r\n",
+      "output": "HTTP/2 200 \r\ndate: Sat, 05 Dec 2026 09:09:12 GMT\r\ncontent-type: text/html; charset=utf-8\r\nserver: cloudflare\r\nlast-modified: Fri, 04 Dec 2026 18:02:55 GMT\r\nallow: GET, HEAD\r\naccept-ranges: bytes\r\nage: 8\r\ncf-cache-status: HIT\r\ncf-ray: a651e9221e3a4927-FRA\r\nalt-svc: h3=\":443\"; ma=86400\r\n\r\n",
       "status": "succeeded"
     },
     {
-      "cache_read_tokens": 11392,
+      "cache_read_tokens": 7936,
       "cache_write_tokens": null,
-      "context_tokens": 15085,
+      "context_tokens": 15013,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15026,
-      "output_tokens": 59
+      "input_tokens": 14939,
+      "output_tokens": 74
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -100,23 +100,23 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 14848,
       "cache_write_tokens": null,
-      "context_tokens": 15230,
+      "context_tokens": 15156,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15224,
+      "input_tokens": 15150,
       "output_tokens": 6
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -143,7 +143,7 @@ expression: snapshot(&run)
         "cwd": "/tmp/project"
       },
       "name": "shell",
-      "output": "HTTP/2 200 \r\ndate: Wed, 02 Dec 2026 14:45:41 GMT\r\ncontent-type: text/html; charset=utf-8\r\nserver: cloudflare\r\nlast-modified: Tue, 01 Dec 2026 17:44:20 GMT\r\nallow: GET, HEAD\r\naccept-ranges: bytes\r\nage: 2992\r\ncf-cache-status: HIT\r\ncf-ray: a63b1de3bb77e0da-MUC\r\nalt-svc: h3=\":443\"; ma=86400\r\n\r\n",
+      "output": "HTTP/2 200 \r\ndate: Sat, 05 Dec 2026 09:09:12 GMT\r\ncontent-type: text/html; charset=utf-8\r\nserver: cloudflare\r\nlast-modified: Fri, 04 Dec 2026 18:02:55 GMT\r\nallow: GET, HEAD\r\naccept-ranges: bytes\r\nage: 8\r\ncf-cache-status: HIT\r\ncf-ray: a651e9221e3a4927-FRA\r\nalt-svc: h3=\":443\"; ma=86400\r\n\r\n",
       "row": "tool",
       "state": "succeeded"
     },
@@ -155,7 +155,7 @@ expression: snapshot(&run)
           "input": {
             "command": "/bin/zsh -lc 'curl -sI https://example.com'",
             "cwd": "/tmp/project",
-            "reason": "May I run curl against example.com to perform the requested network check?"
+            "reason": "May I run curl -sI https://example.com with network access as requested?"
           },
           "tool": "shell"
         }

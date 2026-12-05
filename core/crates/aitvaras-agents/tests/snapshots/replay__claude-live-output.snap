@@ -10,7 +10,7 @@ expression: snapshot(&run)
     },
     {
       "event": "session_started",
-      "session": "00000000-0000-4000-8000-000000000001"
+      "session": "00000000-0000-4000-8000-000000000002"
     },
     {
       "event": "setup",
@@ -30,22 +30,22 @@ expression: snapshot(&run)
       "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with 2-second pauses"
+        "description": "Print three ticks with two-second pauses"
       },
       "name": "Bash"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
+      "resets_at": 1796467800,
+      "window": "five_hour"
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
       "output": "tick 1\ntick 2\ntick 3",
       "status": "succeeded"
@@ -58,23 +58,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000036",
+      "item": "00000000-0000-4000-8000-000000000035",
       "role": "assistant",
       "text": "Done."
     },
     {
-      "cache_read_tokens": 32830,
-      "cache_write_tokens": 10990,
-      "context_tokens": 21986,
+      "cache_read_tokens": 33066,
+      "cache_write_tokens": 10999,
+      "context_tokens": 22108,
       "context_window": 1000000,
-      "cost_usd": 0.0025817,
+      "cost_usd": 0.0025853600000000005,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 110
+      "output_tokens": 109
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000036",
+      "fork_point": "00000000-0000-4000-8000-000000000035",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -90,10 +90,10 @@ expression: snapshot(&run)
       "text": "Run this with the Bash tool: `for i in 1 2 3; do echo tick $i; sleep 2; done`. Then say done."
     },
     {
-      "call": "toolu_000000000000000000000008",
+      "call": "toolu_000000000000000000000009",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with 2-second pauses"
+        "description": "Print three ticks with two-second pauses"
       },
       "name": "Bash",
       "output": "tick 1\ntick 2\ntick 3",
@@ -102,7 +102,7 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000036",
+      "item": "00000000-0000-4000-8000-000000000035",
       "row": "assistant",
       "text": "Done."
     }

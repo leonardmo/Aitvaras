@@ -44,23 +44,23 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 15012,
+      "context_tokens": 14925,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15007,
+      "input_tokens": 14920,
       "output_tokens": 5
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {
@@ -83,7 +83,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 0,
       "cache_write_tokens": null,
-      "context_tokens": 18075,
+      "context_tokens": 17997,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
@@ -93,13 +93,13 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796240025,
+      "resets_at": 1796477665,
       "window": "primary"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796826825,
+      "resets_at": 1796894021,
       "window": "secondary"
     },
     {

@@ -10,7 +10,7 @@ expression: snapshot(&run)
     },
     {
       "event": "session_started",
-      "session": "00000000-0000-4000-8000-000000000001"
+      "session": "00000000-0000-4000-8000-000000000002"
     },
     {
       "event": "setup",
@@ -37,29 +37,29 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000011",
+      "item": "00000000-0000-4000-8000-000000000013",
       "role": "assistant",
       "text": "pong"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796241600,
-      "window": "seven_day"
+      "resets_at": 1796467800,
+      "window": "five_hour"
     },
     {
-      "cache_read_tokens": 10994,
-      "cache_write_tokens": 10807,
-      "context_tokens": 21803,
+      "cache_read_tokens": 11107,
+      "cache_write_tokens": 10817,
+      "context_tokens": 21926,
       "context_window": 1000000,
-      "cost_usd": 0.0022735400000000005,
+      "cost_usd": 0.00227667,
       "event": "usage",
       "input_tokens": 2,
       "output_tokens": 4
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000011",
+      "fork_point": "00000000-0000-4000-8000-000000000013",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -76,7 +76,7 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000011",
+      "item": "00000000-0000-4000-8000-000000000013",
       "row": "assistant",
       "text": "pong"
     }
