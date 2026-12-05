@@ -244,10 +244,17 @@ fn hostile_or_broken_archives_leave_the_binary_alone() {
         let path = dir.path().join("a.tar.gz");
         std::fs::write(&path, bytes).expect("write");
         let err = update::install_archive(&path, NEWER, &exe).expect_err(name);
-        assert!(
-            matches!(err, UpdateError::Archive(_) | UpdateError::NewBinary(_)),
-            "{name}: {err}"
-        );
+        // Each case must fail at its own check, not only at a later one.
+        let expected = match name {
+            "symlink" => {
+                matches!(&err, UpdateError::Archive(m) if m.contains("not a regular file"))
+            }
+            "twice" => matches!(&err, UpdateError::Archive(m) if m.contains("twice")),
+            "missing" => matches!(&err, UpdateError::Archive(m) if m.contains("no bin/aitvarasd")),
+            "wrong version" => matches!(err, UpdateError::NewBinary(_)),
+            _ => matches!(err, UpdateError::Archive(_)),
+        };
+        assert!(expected, "{name}: {err}");
         assert_eq!(std::fs::read(&exe).expect("read"), before, "{name}");
         assert!(
             !dir.path().join("bin/aitvarasd.previous").exists(),
