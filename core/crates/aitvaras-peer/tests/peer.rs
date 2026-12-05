@@ -221,7 +221,6 @@ async fn an_update_waits_for_a_card_and_a_replayed_answer_runs_nothing_twice() {
     // The same answer again (a replay) is refused and runs nothing.
     let err = mac_client.decide(card, true).await.expect_err("replay");
     assert!(err.to_string().contains("already answered"), "{err}");
-    tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(server.update.runs(), 1);
 
     // A denied card never runs.

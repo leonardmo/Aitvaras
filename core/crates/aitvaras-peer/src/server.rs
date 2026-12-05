@@ -96,7 +96,7 @@ impl PeerServer {
             Request::SyncPush { ops } => self.push(ops).await,
             Request::Status => Ok(Response::Status(self.status())),
             Request::StartUpdate => self.start_update(from).await,
-            Request::Decide { card, approve } => self.decide(CardId(card), approve).await,
+            Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
         };
         result.unwrap_or_else(|e| error(&e.to_string()))
     }
@@ -196,13 +196,17 @@ impl PeerServer {
         }
     }
 
-    async fn decide(&self, card: CardId, approve: bool) -> Result<Response, ProtocolError> {
+    async fn decide(
+        &self,
+        from: MeshDeviceId,
+        card: CardId,
+        approve: bool,
+    ) -> Result<Response, ProtocolError> {
+        let reason = format!("denied on device {}", short(&from));
         let result = if approve {
             self.engine.approve(card, ApprovalScope::Once).await
         } else {
-            self.engine
-                .deny(card, Some("denied from another device".into()))
-                .await
+            self.engine.deny(card, Some(reason)).await
         };
         match result {
             Ok(()) => Ok(Response::Decided),
