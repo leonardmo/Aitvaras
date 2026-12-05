@@ -14,7 +14,7 @@ map is in git history (`docs/ARCHITECTURE.md` at `d89a81e`).
                                     Rust core (embedded)
                                            │  QUIC + mutual TLS, pinned device keys (D9)
                      ┌─────────────────────┴─────────────────────┐
-              other peers (phone, Mac…)                aitvarasd (server, Docker)
+              other peers (phone, Mac…)                aitvarasd (server, Linux)
                                                         same core, headless
 ```
 
@@ -44,7 +44,7 @@ core/                     Rust workspace
     aitvaras-ffi/         UniFFI surface for Swift and Kotlin
     aitvaras-testkit/     fakes: capabilities, agents, clock, network, CLI recordings
   bins/
-    aitvarasd/            headless peer (server, Docker)
+    aitvarasd/            headless peer (server, Linux service)
 apps/
   macos/                  Mac app (arm64): AitvarasMac package (bindings, screens,
                           Apple capability implementations) + XcodeGen entry point
@@ -55,7 +55,7 @@ design/
   tokens/                 W3C design tokens (source of truth)
   components/             one short spec per component
   catalog/                visual catalog (web) + reference screenshots
-deploy/                   Dockerfile and compose file for aitvarasd
+deploy/                   systemd unit, .deb packaging, optional Dockerfile
 docs/
 ```
 
@@ -111,10 +111,27 @@ like any other owned state.
 
 ## Server peer
 
-`aitvarasd` is the core without a UI. It runs in Docker with volumes for
-state, agent CLI homes and projects.
-- **Setup.** Pairing works by code (logged once at start). Agent sign-in is
-  done once, inside the container, through each CLI's own login.
-- **Users.** One container serves one user. Several containers can share a
+`aitvarasd` is the core without a UI, installed natively (D5): one Linux
+binary (amd64, arm64) running as a systemd user service, ideally under a
+dedicated Linux user, which limits what its agents can reach. Agents use the
+machine's own toolchains. A Docker image is optional, built only by the
+release workflow (or a manual run), with pinned CLI versions.
+- **Install and update.** A release archive into the service user's own
+  folder (updates itself, D32), or a `.deb`, or the image.
+- **Setup.** Pairing by QR code or link (D9; the server prints both). The
+  user installs the agent CLIs with their official installers; the server
+  checks for them and shows the install command when one is missing.
+  Signing in starts from any paired device (D13).
+- **Configuration** comes from the paired apps; flags and environment
+  variables cover only the state directory, the port and the log level.
+- **Projects** are linked folders, git clones or folders that live on the
+  server. The user can pick the path for each, with defaults under
+  `~/Aitvaras/Projects`, through a folder picker that browses the server
+  over the mesh.
+- **Operations.** One UDP port, reached over the LAN or a VPN, never meant
+  to be public. The database is backed up before each migration (last 3
+  kept). Status shows on the Devices page; logs go to the journal (or
+  `docker logs`) and hold no chat content.
+- **Users.** One Linux user (or container) per person. Several can share a
   host, and ideally one local model server.
 - **Web UI.** From milestone 4, it also serves the web UI (D9).

@@ -18,7 +18,7 @@ and everything keeps working with local models only.
 
 Aitvaras is being rebuilt on a new architecture: a Rust core with native apps
 per platform (SwiftUI on Mac, Kotlin on Android), and the same core as a
-headless server peer in Docker. The plan:
+headless server peer (a native Linux service; Docker optional). The plan:
 
 - [Decisions](docs/DECISIONS.md): what was decided and why.
 - [Architecture](docs/ARCHITECTURE.md): core, apps, peers, repository layout.

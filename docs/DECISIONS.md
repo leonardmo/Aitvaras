@@ -22,7 +22,8 @@ Aitvaras is a personal agent app for one person who uses several devices: a
 Mac, a phone, a Linux server, later Windows, Linux desktops and iOS. No device
 is second-class. A feature is limited only by what a device can physically do
 (D5), never by being "the mobile version". Several people means several
-server containers or installations, not accounts inside one (D5).
+installations (on a shared server, one Linux user each), not accounts inside
+one (D5).
 
 ### D2: Project-first, plus one Aitvaras chat ✅
 - **Agent work happens in projects.** Every chat that works belongs to a
@@ -74,8 +75,15 @@ written in Swift now would have to be carried over again later.
   - **iOS:** later.
   - **Windows/Linux desktop:** a Tauri app with the web UI. Tauri embeds the
     core, so it's a full peer.
-  - **Server:** a headless peer in Docker. Several containers on one host
-    serve several users.
+  - **Server:** `aitvarasd`, a headless peer installed natively: one Linux
+    binary (amd64 and arm64) running as a systemd user service. A Docker
+    image is an optional way to run it for people who want a container,
+    never required. Several people on one host means one Linux user (or one
+    container) each.
+- **One core per user per machine.** An app that starts where that user's
+  `aitvarasd` already runs connects to it instead of starting a second core.
+  The Linux desktop app comes after the Mac app and the server; whether it
+  ships with `aitvarasd` or embeds the core is decided in M4.
 - **Capabilities.** Each device advertises what it can do: calendar,
   microphone, CLI agents, local models, files, location… The UI and the core
   gate features by capability, never by platform name. A device that lacks a
@@ -201,6 +209,10 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
 - **Fail fast.** Connecting gives up after 3 s; every call has the caller's
   deadline. After a failure, calls to that device fail at once with
   "offline" for 10 s, or until it connects in.
+- **Versions.** Peers exchange their protocol version when they connect.
+  Same major version: they work together, and the older one shows "update
+  available". Different major: they connect only to say "update needed",
+  sync nothing, and the Devices page offers the update (D32).
 - **Keys** live in the OS secret store behind a trait each app implements
   (a 0600 file on the server). Pins are public and become replicated
   pairing data.
@@ -276,8 +288,18 @@ format (UUIDv7) and ownership and version fields from the start.
 - API keys are allowed when the user adds one for a model or an agent. They're
   never required and never a silent fallback.
 - All secrets live in the operating system's secret store (macOS Keychain,
-  Android Keystore, a 0600 file in the container volume on the server). They
+  Android Keystore, a 0600 file in the state directory on the server). They
   never go into the database, files, logs or test output.
+- **Signing in from another device.** A login on the server starts from any
+  paired device: the server runs the CLI's own login and sends the link to
+  the device the user is at, where tapping it is enough. Device-code logins
+  finish there; a login that calls back to `localhost` is forwarded over the
+  mesh to the CLI, with pasting a code into the card as the fallback.
+  Aitvaras passes that one-time code or callback through without storing or
+  logging it; the tokens stay in the CLI's own store. Starting a remote
+  login is `confirmable` and only paired devices can do it. MCP servers and
+  accounts use the same flow (features/agents.md). `aitvarasd login <cli>`
+  on the server works too.
 
 ### D14: Policy, approvals and the activity log ✅
 - Every side effect, on every device and from every agent, passes the core's
@@ -355,6 +377,23 @@ command comes with something they can judge.
 - Explanations only inform. Warnings decide only through the risk level
   they give a command in Auto; the policy itself decides by mode, risk level
   and grants (D14).
+
+### D31: Every agent runs in Aitvaras's sandbox 🔍
+- **One sandbox, for every provider.** Every agent process Aitvaras starts
+  runs in Aitvaras's own OS sandbox: Claude Code, Codex, opencode, the
+  built-in agent's tools and any later CLI, on local and cloud models
+  alike. It writes only in the project folders; reads outside them and
+  network access follow the mode's preset. Seatbelt on macOS, Landlock plus
+  namespaces on Linux; Android follows its spike.
+- **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
+  for processes it launches (nested Seatbelt doesn't work on macOS), so the
+  same boundary holds whatever the provider does.
+- **Leaving it is visible.** An agent can ask to run one command outside
+  the sandbox: that always shows a card with its warnings (D30), in every
+  mode, Full access included, and is logged. Full access turns the sandbox
+  off for a whole chat, only in chats the user started, and the chat header
+  says so. Background jobs and the Aitvaras chat never leave it.
+- Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅
 Per task type (conversation, voice, triage, summarizing, extraction, planning,
@@ -530,3 +569,34 @@ background process, or a job that runs on a schedule or a trigger.
 - **The public-repository rules stay** (`AGENTS.md`): no private data
   anywhere, privacy and rule checks in hooks and CI, commits under the
   maintainer's noreply identity, no attribution lines.
+- **CI tests what changed.** PRs test the changed crates and the crates
+  that depend on them; the two-peer server test runs when mesh, sync, store
+  or `aitvarasd` change. Pushes to `main` and the weekly run test
+  everything.
+
+### D32: Updates with one button, no update server 🔍
+- **Feed:** GitHub Releases. There is no Aitvaras update server.
+- **Signed:** every update is checked against one Ed25519 update key before
+  it installs; a failed check installs nothing. The key is a GitHub Actions
+  secret only the release workflow can use; the public key ships in the
+  apps.
+- **Never silent:** an update installs when the user presses the button, or
+  automatically only where they turned that on for the device. A device
+  can be pinned to its version. Updating another device over the mesh is a
+  `confirmable` call, and every update is in the activity log.
+- **Per platform:**
+  - **Server:** the release archive installs `aitvarasd` into the service
+    user's own folder, so it replaces its binary and restarts through
+    systemd. The `.deb` (package manager in charge) and the Docker image
+    (pull) show "update available" with the command instead.
+  - **Mac:** Sparkle. Builds are signed with one stable certificate, so
+    permissions and Keychain access survive updates: self-signed until the
+    first public release, then Developer ID with notarization. The
+    certificate is a release-workflow secret with an offline backup; local
+    builds use the same one.
+  - **Android:** outside a store, the app downloads the APK and hands it
+    to the system installer; store builds update through the store.
+  - **iOS:** App Store or TestFlight only.
+  - **Windows/Linux desktop:** decided in M4.
+- **Mixed versions** follow D9.
+- Release signing is security-relevant (AGENTS.md).
