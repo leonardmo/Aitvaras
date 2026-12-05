@@ -49,22 +49,6 @@ added_lines() {
     '
 }
 
-# Dependabot ends every commit message with a fixed sign-off naming GitHub's
-# support address. CI sets AITVARAS_DEPENDABOT_PR=true only when both the PR
-# and the push come from dependabot[bot]; then, for commits authored by
-# Dependabot and committed by GitHub, exactly that one line is dropped. Every
-# other line, address and check still applies.
-DEPENDABOT_AUTHOR='49699333+dependabot[bot]@users.noreply.github.com'
-DEPENDABOT_SIGNOFF='Signed-off-by: dependabot[bot] <support@github.com>'
-dependabot_signoff() {
-    if [[ "${AITVARAS_DEPENDABOT_PR:-}" == true \
-        && "$(git log -1 --format='%ae %ce' "$1")" == "$DEPENDABOT_AUTHOR noreply@github.com" ]]; then
-        grep -v -x -F -e "$DEPENDABOT_SIGNOFF" || true
-    else
-        cat
-    fi
-}
-
 # Writes "file:line:text" records for everything under scan to stdout.
 scan_input() {
     case "$MODE" in
@@ -79,7 +63,7 @@ scan_input() {
         commits)
             local sha
             for sha in $(git rev-list "$@"); do
-                git log -1 --format=%B "$sha" | dependabot_signoff "$sha" | sed "s|^|commit ${sha:0:12} message:0:|"
+                git log -1 --format=%B "$sha" | sed "s|^|commit ${sha:0:12} message:0:|"
                 git -c core.quotePath=false diff-tree --root -m -r --no-commit-id --name-only --diff-filter=ACMRT "$sha" | sed "s/^/commit ${sha:0:12} path:0:/"
                 git show -m --no-color -U0 --no-ext-diff --format= "$sha" | added_lines
             done ;;
@@ -131,9 +115,10 @@ if hits=$(grep -E '[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}' "
 fi
 
 # Email addresses must use reserved example domains (RFC 2606/6761) or the
-# GitHub noreply addresses. URL userinfo (https://user@host) is not an address.
+# GitHub noreply addresses, plus GitHub's public support address, which
+# Dependabot puts in the sign-off of every commit. URL userinfo (https://user@host) is not an address.
 ADDRESS='(^|[^/:A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
-ALLOWED='@([A-Za-z0-9-]+\.)*(example\.(com|org|net|edu)|example|invalid|test|localhost)$|@users\.noreply\.github\.com$|^noreply@github\.com$|\.(png|jpe?g|gif|svg|webp|pdf)$'
+ALLOWED='@([A-Za-z0-9-]+\.)*(example\.(com|org|net|edu)|example|invalid|test|localhost)$|@users\.noreply\.github\.com$|^(noreply|support)@github\.com$|\.(png|jpe?g|gif|svg|webp|pdf)$'
 hits=$(grep -E "$ADDRESS" "$GENERIC_INPUT" | while IFS= read -r record; do
     text=${record#*:}; text=${text#*:}
     if grep -o -E "$ADDRESS" <<<"$text" | sed -E 's/^[^A-Za-z0-9._%+-]//' \
