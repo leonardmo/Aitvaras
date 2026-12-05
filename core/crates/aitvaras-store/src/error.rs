@@ -16,6 +16,9 @@ pub enum StoreError {
     NotFound(&'static str),
     #[error("{0}")]
     Refused(&'static str),
+    /// Input that fails validation, with the reason for the user.
+    #[error("{0}")]
+    Invalid(String),
     #[error("a write panicked: {0}")]
     WritePanicked(String),
 }

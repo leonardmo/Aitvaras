@@ -1,4 +1,5 @@
-//! The replicated op log (D8) and what it materializes: projects and grants.
+//! The replicated op log (D8) and what it materializes: projects, grants,
+//! MCP servers, their per-project switches and tool marks.
 //!
 //! Every change is an [`Op`] that sets one field of one entity, stamped with
 //! a hybrid-logical-clock timestamp. A field's value is the one from the op
@@ -6,6 +7,12 @@
 //! same ops in any order, any number of times, gives the same registers.
 //! Deleting an entity sets its `deleted` field to `true`: a tombstone that
 //! merges like any other field.
+//!
+//! **Bounded size.** For settings kinds ([`EntityKind::keeps_history`] is
+//! false) only the newest op per field is kept: under last-writer-wins an
+//! older op can never change a register again, so a peer that gets only the
+//! newest converges all the same. Their op count grows with the number of
+//! servers, tools and grants, never with how long the app is used.
 
 use aitvaras_model::{DefinitionHash, Grant, Project, ProjectId};
 use aitvaras_sync::{DeviceId, Timestamp};
@@ -22,6 +29,11 @@ use crate::store::{Change, WriteCtx};
 pub enum EntityKind {
     Project,
     Grant,
+    McpServer,
+    /// One server's switch in one project.
+    McpServerProject,
+    /// The user's mark for one MCP tool.
+    ToolMark,
 }
 
 impl EntityKind {
@@ -29,13 +41,25 @@ impl EntityKind {
         match self {
             EntityKind::Project => "project",
             EntityKind::Grant => "grant",
+            EntityKind::McpServer => "mcpServer",
+            EntityKind::McpServerProject => "mcpServerProject",
+            EntityKind::ToolMark => "toolMark",
         }
+    }
+
+    /// Whether every op stays in the log (history, D8), or only the newest
+    /// per field. Projects keep their history; settings don't need it.
+    pub fn keeps_history(self) -> bool {
+        matches!(self, EntityKind::Project)
     }
 
     fn parse(text: &str) -> Result<Self, StoreError> {
         match text {
             "project" => Ok(EntityKind::Project),
             "grant" => Ok(EntityKind::Grant),
+            "mcpServer" => Ok(EntityKind::McpServer),
+            "mcpServerProject" => Ok(EntityKind::McpServerProject),
+            "toolMark" => Ok(EntityKind::ToolMark),
             other => Err(StoreError::Corrupt(format!(
                 "unknown entity kind {other:?}"
             ))),
@@ -46,6 +70,9 @@ impl EntityKind {
         match self {
             EntityKind::Project => Change::Projects,
             EntityKind::Grant => Change::Grants,
+            EntityKind::McpServer | EntityKind::McpServerProject | EntityKind::ToolMark => {
+                Change::McpServers
+            }
         }
     }
 }
@@ -62,7 +89,7 @@ pub struct Op {
 }
 
 /// Field names. Kept in one place so a typo can't create a second field.
-mod field {
+pub(crate) mod field {
     pub const DELETED: &str = "deleted";
     pub const NAME: &str = "name";
     pub const CREATED_MS: &str = "createdMs";
@@ -70,6 +97,11 @@ mod field {
     pub const TOOL: &str = "tool";
     pub const DEFINITION_HASH: &str = "definitionHash";
     pub const ACTIVE: &str = "active";
+    pub const DEFINITION: &str = "definition";
+    pub const ALL_PROJECTS: &str = "allProjects";
+    pub const SERVER: &str = "server";
+    pub const ENABLED: &str = "enabled";
+    pub const MARK: &str = "mark";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that
@@ -115,6 +147,25 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
             device.as_slice(),
         ],
     )?;
+    if !op.kind.keeps_history() {
+        // Only the newest op per field stays: the one the register holds.
+        if updated > 0 {
+            conn.execute(
+                "DELETE FROM ops WHERE kind = ?1 AND entity = ?2 AND field = ?3 AND id != ?4",
+                params![
+                    op.kind.as_str(),
+                    op.entity.as_bytes().as_slice(),
+                    op.field,
+                    op.id.as_bytes().as_slice(),
+                ],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM ops WHERE id = ?1",
+                [op.id.as_bytes().as_slice()],
+            )?;
+        }
+    }
     Ok(updated > 0)
 }
 
@@ -262,7 +313,7 @@ pub fn has_grant(conn: &Connection, grant: &Grant) -> Result<bool, StoreError> {
 }
 
 /// Whether the project exists here (has a name) and isn't deleted.
-fn project_is_live(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+pub(crate) fn project_is_live(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
          AND field IN (?2, ?3)",
@@ -418,10 +469,13 @@ pub fn registers_digest(
     Ok(digest)
 }
 
-type Fields = Vec<(String, Value)>;
+pub(crate) type Fields = Vec<(String, Value)>;
 
 /// The current fields of every entity of `kind`, in entity order.
-fn entities(conn: &Connection, kind: EntityKind) -> Result<Vec<(Uuid, Fields)>, StoreError> {
+pub(crate) fn entities(
+    conn: &Connection,
+    kind: EntityKind,
+) -> Result<Vec<(Uuid, Fields)>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT entity, field, value FROM registers WHERE kind = ?1 ORDER BY entity, field",
     )?;
@@ -445,7 +499,7 @@ fn entities(conn: &Connection, kind: EntityKind) -> Result<Vec<(Uuid, Fields)>, 
     Ok(entities)
 }
 
-fn field_value<'a>(fields: &'a Fields, name: &str) -> Option<&'a Value> {
+pub(crate) fn field_value<'a>(fields: &'a Fields, name: &str) -> Option<&'a Value> {
     fields
         .iter()
         .find(|(field, _)| field == name)

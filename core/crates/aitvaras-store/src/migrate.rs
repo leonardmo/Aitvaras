@@ -13,6 +13,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0001_initial.sql"),
     ),
     ("0002_chats", include_str!("../migrations/0002_chats.sql")),
+    (
+        "0003_mcp_settings",
+        include_str!("../migrations/0003_mcp_settings.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

@@ -2,15 +2,9 @@
 //! the risk levels `read`, `reversibleWrite` and `confirmable`. The mode
 //! decides what each mark means for one call ([`crate::decide`]).
 
-use aitvaras_model::{DefinitionHash, Risk, ToolDefinition};
+pub use aitvaras_model::StoredMark;
+use aitvaras_model::{Risk, ToolDefinition};
 use serde_json::Value;
-
-/// The mark a user set for one tool, and the definition it was set for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoredMark {
-    pub risk: Risk,
-    pub definition_hash: DefinitionHash,
-}
 
 /// The starting mark from a server's annotations. Only an explicit `true`
 /// counts: `readOnlyHint` makes it a read, `destructiveHint` makes it
