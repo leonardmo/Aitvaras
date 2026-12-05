@@ -38,6 +38,14 @@ impl MemorySecrets {
     }
 }
 
+impl MemorySecrets {
+    pub fn remove(&self, server: Uuid, setting: &str) {
+        if let Ok(mut values) = self.values.lock() {
+            values.remove(&(server, setting.to_owned()));
+        }
+    }
+}
+
 impl fmt::Debug for MemorySecrets {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("MemorySecrets(…)")

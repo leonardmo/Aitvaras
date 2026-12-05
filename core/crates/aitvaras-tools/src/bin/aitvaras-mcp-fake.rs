@@ -8,6 +8,10 @@
 //!
 //! `--stall-list`: answers the handshake but never `tools/list`; writes
 //! the file `stalled` in its folder when that request arrives.
+//! `--slow-list`: the same, but answers once the file `release` exists.
+//!
+//! Every start appends the process id to `pids` in its folder, so tests
+//! can check which servers still run.
 //! `--per-folder`: the description of `note` names the working folder, as
 //! a server whose tools depend on the project does.
 
@@ -26,6 +30,7 @@ use serde_json::{Map, Value, json};
 struct Fake {
     grown: AtomicBool,
     stall_list: bool,
+    slow_list: bool,
     per_folder: bool,
 }
 
@@ -79,6 +84,12 @@ impl ServerHandler for Fake {
             // Tells the test the request arrived, then never answers.
             let _ = std::fs::write("stalled", b"");
             std::future::pending::<()>().await;
+        }
+        if self.slow_list {
+            let _ = std::fs::write("stalled", b"");
+            while !std::path::Path::new("release").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
         }
         let grown = self.grown.load(Ordering::SeqCst);
         let mut note = tool("note", None, None);
@@ -137,8 +148,17 @@ impl ServerHandler for Fake {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Ok(mut pids) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("pids")
+    {
+        use std::io::Write;
+        let _ = writeln!(pids, "{}", std::process::id());
+    }
     let fake = Fake {
         stall_list: args.iter().any(|a| a == "--stall-list"),
+        slow_list: args.iter().any(|a| a == "--slow-list"),
         per_folder: args.iter().any(|a| a == "--per-folder"),
         ..Fake::default()
     };

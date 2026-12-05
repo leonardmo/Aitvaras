@@ -503,6 +503,12 @@ async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
         cwd.canonicalize().unwrap(),
         s.workdir.path().canonicalize().unwrap()
     );
+
+    // A removed secret stops the server that has it.
+    s.secrets.remove(s.server, "API_KEY");
+    let gone = env("API_KEY").await;
+    assert_eq!(gone.is_error, Some(true));
+    all_exit(s.workdir.path()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -803,6 +809,7 @@ async fn a_stalled_server_holds_up_nothing_else() {
     let timeouts = Timeouts {
         start: Duration::from_secs(10),
         list: Duration::from_secs(600),
+        ..Timeouts::default()
     };
     let s = setup_full(&[], vec![], timeouts).await;
     let stall = fake_server("stall", &["--stall-list"], vec![]);
@@ -840,6 +847,7 @@ async fn listing_gives_up_on_a_stalled_server() {
     let timeouts = Timeouts {
         start: Duration::from_secs(10),
         list: Duration::from_millis(500),
+        ..Timeouts::default()
     };
     let s = setup_full(&[], vec![], timeouts).await;
     let stall = fake_server("stall", &["--stall-list"], vec![]);
@@ -853,4 +861,93 @@ async fn listing_gives_up_on_a_stalled_server() {
         .expect("listing waited for the stalled server");
     assert!(tools.contains(&"fake__echo".to_owned()));
     assert!(!tools.iter().any(|t| t.starts_with("stall__")));
+}
+
+/// The process ids of every fake server started in `dir`.
+fn pids(dir: &std::path::Path) -> Vec<u32> {
+    std::fs::read_to_string(dir.join("pids"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.parse().ok())
+        .collect()
+}
+
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Waits until every fake server started in `dir` has exited. They're other
+/// processes, so the only signal is polling them.
+async fn all_exit(dir: &std::path::Path) {
+    let started = pids(dir);
+    assert!(!started.is_empty());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while started.iter().any(|pid| alive(*pid)) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a server kept running");
+}
+
+async fn wait_for_file(path: std::path::PathBuf) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !path.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the server never got the request");
+}
+
+/// A server deleted while it's starting is stopped once its start ends,
+/// with its secrets.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_deleted_while_starting_is_stopped() {
+    let s = setup_full(&["--slow-list"], vec![], Timeouts::default()).await;
+    let a = s.connect(Mode::FullAccess).await;
+    let peer = a.client.peer().clone();
+    let listing = tokio::spawn(async move { peer.list_all_tools().await });
+    wait_for_file(s.workdir.path().join("stalled")).await;
+
+    let server = s.server;
+    s.store
+        .write(move |ctx| ctx.delete_mcp_server(server))
+        .await
+        .unwrap();
+    std::fs::write(s.workdir.path().join("release"), b"").unwrap();
+    listing.await.unwrap().unwrap();
+    all_exit(s.workdir.path()).await;
+}
+
+/// A server that fails to start is tried once, not by every listing that
+/// waits for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_start_is_reused_by_waiting_listings() {
+    let timeouts = Timeouts {
+        start: Duration::from_secs(10),
+        list: Duration::from_millis(300),
+        retry: Duration::from_secs(600),
+    };
+    let s = setup_full(&["--stall-list"], vec![], timeouts).await;
+    let a = s.connect(Mode::FullAccess).await;
+    let b = s.connect(Mode::FullAccess).await;
+    let c = s.connect(Mode::FullAccess).await;
+    let (x, y, z) = tokio::join!(names(&a.client), names(&b.client), names(&c.client));
+    for tools in [x, y, z] {
+        assert_eq!(tools, ["call_tool", "find_tools"]);
+    }
+    assert_eq!(pids(s.workdir.path()).len(), 1, "started once");
+    // A call gets the same error without another start.
+    let failed = call(&a.client, "fake__echo", json!({})).await;
+    assert!(
+        text(&failed).contains("didn't answer in time"),
+        "{}",
+        text(&failed)
+    );
+    assert_eq!(pids(s.workdir.path()).len(), 1);
 }

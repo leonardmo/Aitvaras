@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aitvaras_model::{McpServerDefinition, McpTransport, SettingValue};
 use aitvaras_store::mcp::McpServerRecord;
@@ -40,6 +40,9 @@ pub struct Timeouts {
     pub start: Duration,
     /// Answering `tools/list` (all pages).
     pub list: Duration,
+    /// How long a failed start is remembered: listings in that time get
+    /// its error at once instead of starting the server again.
+    pub retry: Duration,
 }
 
 impl Default for Timeouts {
@@ -47,6 +50,7 @@ impl Default for Timeouts {
         Self {
             start: Duration::from_secs(30),
             list: Duration::from_secs(30),
+            retry: Duration::from_secs(30),
         }
     }
 }
@@ -159,7 +163,29 @@ pub(crate) fn exposable(server: &str, tool: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-type Slot = Arc<Mutex<Option<Arc<Upstream>>>>;
+type Slot = Arc<Mutex<State>>;
+
+/// One slot's server, or its last failed start.
+#[derive(Default)]
+struct State {
+    upstream: Option<Arc<Upstream>>,
+    failure: Option<Failure>,
+}
+
+struct Failure {
+    at: Instant,
+    definition: McpServerDefinition,
+    secrets: [u8; 32],
+    error: UpstreamError,
+}
+
+impl State {
+    fn stop(&mut self) {
+        if let Some(old) = self.upstream.take() {
+            old.service.cancellation_token().cancel();
+        }
+    }
+}
 
 /// The running servers of one gateway. Each server and folder has its own
 /// slot, locked only while that server starts, so a slow or stalled server
@@ -202,50 +228,102 @@ impl Upstreams {
             server: record.id,
             cwd: cwd.to_owned(),
         };
-        let environment = environment(record, secrets)?;
         let slot = self.slot(&key);
         // Held while this one server starts, so it isn't started twice.
-        let mut current = slot.lock().await;
-        if let Some(upstream) = current.as_ref()
+        let mut state = slot.lock().await;
+        let environment = match environment(record, secrets) {
+            Ok(environment) => environment,
+            Err(error) => {
+                // A removed secret also stops the process that has it.
+                state.stop();
+                return Err(error);
+            }
+        };
+        if let Some(upstream) = state.upstream.as_ref()
             && upstream.definition == record.definition
             && upstream.secrets == environment.digest
             && !upstream.is_closed()
         {
             return Ok(upstream.clone());
         }
-        if let Some(old) = current.take() {
-            old.service.cancellation_token().cancel();
+        if let Some(failure) = &state.failure
+            && failure.definition == record.definition
+            && failure.secrets == environment.digest
+            && failure.at.elapsed() < self.timeouts.retry
+        {
+            return Err(failure.error.clone());
         }
-        let upstream =
-            Arc::new(start(record, &key, environment, self.timeouts, changes.clone()).await?);
-        if let Err(error) = upstream.refetch().await {
-            upstream.service.cancellation_token().cancel();
-            return Err(error);
+        state.stop();
+        let digest = environment.digest;
+        let started = match start(record, &key, environment, self.timeouts, changes.clone()).await {
+            Ok(upstream) => {
+                let upstream = Arc::new(upstream);
+                match upstream.refetch().await {
+                    Ok(_) => Ok(upstream),
+                    Err(error) => {
+                        upstream.service.cancellation_token().cancel();
+                        Err(error)
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        };
+        match started {
+            Ok(upstream) => {
+                state.upstream = Some(upstream.clone());
+                state.failure = None;
+                Ok(upstream)
+            }
+            Err(error) => {
+                state.failure = Some(Failure {
+                    at: Instant::now(),
+                    definition: record.definition.clone(),
+                    secrets: digest,
+                    error: error.clone(),
+                });
+                Err(error)
+            }
         }
-        *current = Some(upstream.clone());
-        Ok(upstream)
     }
 
     pub(crate) async fn find(&self, key: &Key) -> Option<Arc<Upstream>> {
         let slot = self.lock_slots().get(key).cloned()?;
-        let current = slot.lock().await;
-        current.clone()
+        let state = slot.lock().await;
+        state.upstream.clone()
     }
 
     /// Stops servers that aren't defined any more or whose definition
     /// changed; they start again with the new one when next needed. A
-    /// server that's starting right now is checked when it's next used.
+    /// server that's starting right now is checked as soon as its start
+    /// ends. Call it inside a Tokio runtime.
     pub(crate) fn retain(&self, live: &[McpServerRecord]) {
+        let live: Arc<Vec<(Uuid, McpServerDefinition)>> =
+            Arc::new(live.iter().map(|r| (r.id, r.definition.clone())).collect());
+        let still_live = |server: Uuid, state: &State| {
+            state.upstream.as_ref().is_some_and(|upstream| {
+                live.iter()
+                    .any(|(id, definition)| *id == server && *definition == upstream.definition)
+            })
+        };
         self.lock_slots().retain(|key, slot| {
-            let Ok(mut current) = slot.try_lock() else {
+            let Ok(mut state) = slot.try_lock() else {
+                let (slot, server, live) = (slot.clone(), key.server, live.clone());
+                tokio::spawn(async move {
+                    let mut state = slot.lock().await;
+                    let keep = state.upstream.as_ref().is_some_and(|upstream| {
+                        live.iter().any(|(id, definition)| {
+                            *id == server && *definition == upstream.definition
+                        })
+                    });
+                    if !keep {
+                        state.stop();
+                    }
+                });
                 return true;
             };
-            let keep = current.as_ref().is_some_and(|upstream| {
-                live.iter()
-                    .any(|r| r.id == key.server && r.definition == upstream.definition)
-            });
-            if !keep && let Some(old) = current.take() {
-                old.service.cancellation_token().cancel();
+            let keep = still_live(key.server, &state);
+            if !keep {
+                state.stop();
             }
             keep
         });
