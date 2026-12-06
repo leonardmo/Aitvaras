@@ -23,6 +23,29 @@ becomes a milestone. Nothing here may be specific to one user's setup (D17).
   from travel time and weather at departure. Providers are configured by the
   user; none are shipped.
 
+## Android assistant experiments
+
+- **Meeting assistant.** Start a room-mic session, transcribe on the phone,
+  and surface a summary or follow-up suggestions. Explore handing a selected
+  transcript excerpt to Claude Code or Codex for further help.
+- **On-demand screen assistant.** Open a small Aitvaras overlay to ask about
+  the current screen, for example which options are available. Screen
+  capture, recognition and inference run on the phone.
+- **Proactive screen suggestions.** Explore an opt-in mode that periodically
+  checks the foreground screen on-device. When a question or meeting offers
+  a clear opportunity to help, a small Aitvaras bubble could offer to draft
+  an answer, start meeting capture, or suggest a follow-up. The user chooses
+  whether to act on the suggestion.
+
+The feasibility work for #110 tested local processing of a short audio
+fixture and a user-invoked screen query on an emulator. Live room speech on
+a handset and periodic screen checks remain untested.
+
+Run a `grill-me` session with the maintainer and confirm the design before
+implementing any of these ideas. Open questions include capture scope and
+consent, when periodic checks run and stop, how often the bubble should
+appear, and what accuracy and battery use are acceptable on a handset.
+
 ## Learning
 
 - **Learned shortcuts.** After three identical successful runs of the same
