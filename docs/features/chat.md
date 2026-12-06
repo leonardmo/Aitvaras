@@ -77,8 +77,19 @@ issues from that app that are still wanted.
 ## Composer
 
 - **One rounded card.** The input sits on top, with one control row below it:
-  attach, project, agent/account, model, effort, permission policy, context
-  gauge, Send/Stop.
+  attach, project, then four chips, context gauge, Send/Stop. The chips
+  read like `Server · Sonnet 5.5 · Auto · Plan`:
+  - **Device:** where the chat runs (agent, commands, files). Each entry
+    shows what that device can run. It starts at the project's "New chats
+    run on"; changing it in a running chat is a Move
+    ([devices-and-sync.md](devices-and-sync.md)).
+  - **Model:** agent, account, model and effort. It lists the cloud agents
+    installed on the chosen device plus local models on every device (D7).
+  - **Mode:** Ask / Auto / Full access.
+  - **How:** Plan today; goals and later ways of working go here.
+  - A chip with only one possible choice is hidden. The exact look is
+    designed in the design system (catalog component and screenshots)
+    before it's built, so the row never feels crowded.
   - At narrow widths, controls collapse into icon menus. They never wrap or
     scroll.
   - Unsupported controls keep their space empty, so nothing jumps.

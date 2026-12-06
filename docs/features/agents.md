@@ -75,6 +75,8 @@ title generation, routine review, drafting a proposal, and the like.
   embeddings), the user chooses a provider + model with a local fallback.
 - **Local model sources:** the built-in MLX engine on the Mac, plus Ollama, LM
   Studio and llama.cpp servers on loopback. On Android, LiteRT or llama.cpp.
+  Paired devices offer theirs over the mesh (`inference`, D7), usable by the
+  built-in agent and opencode; they count as local.
   - Each source reports its models and status.
   - Nothing is downloaded or bundled without the user asking.
 - **The router enforces scopes:** a task that touches local-only data never
@@ -117,6 +119,12 @@ title generation, routine review, drafting a proposal, and the like.
   two gateway tools, `find_tools` and `call_tool`, find and call any current
   tool under the same policy, and the adapter adds a
   one-line note about new tools to the next turn.
+- **Where the agent runs.** Each turn carries one line built from facts:
+  "You run on Server (Linux, arm64) in `<project path>`; devices: Mac
+  (online), Phone (offline)." The gateway tool `aitvaras_devices` (a read)
+  gives current details: devices, online state, capabilities and models.
+  In local-only mode it lists only local models. Addresses, ports and keys
+  never appear.
 - **Policy sits in front of every call** (D14), and everything a server
   returns is data (D19).
   - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
