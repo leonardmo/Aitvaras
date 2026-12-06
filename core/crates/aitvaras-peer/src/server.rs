@@ -1,0 +1,249 @@
+//! Answers other peers' requests (the server side of [`crate::protocol`]).
+//!
+//! The sender is always the pinned key the mesh connection proved
+//! ([`aitvaras_mesh::Incoming::from`]), so an unpaired or revoked device
+//! never gets here: the mesh refuses it in the handshake or drops its
+//! connection. Side effects still pass this peer's own policy: an update
+//! request becomes an approval card here, answered by a paired device.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_mesh::DeviceId as MeshDeviceId;
+use aitvaras_model::{ApprovalScope, CardId, CardState, InvocationId, Mode, Provenance, Trigger};
+use aitvaras_policy::{DecisionError, Engine, ToolCall};
+use aitvaras_store::Store;
+use aitvaras_store::approvals;
+use aitvaras_store::replication::{ops_missing, version_vector};
+use serde_json::json;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::protocol::{
+    Compatibility, Envelope, PROTOCOL, ProtocolError, Request, Response, StatusReport, VersionOnly,
+    WireOp, compatibility, vector_from_wire, vector_to_wire,
+};
+
+/// The tool an update request runs through the policy. Registered by the
+/// peer that can update itself (`aitvarasd`).
+pub const UPDATE_TOOL: &str = "device.update";
+
+/// Ops per sync batch before the size budget.
+const BATCH_OPS: usize = 256;
+/// Serialized batch size kept well under the mesh's message limit.
+const BATCH_BYTES: usize = aitvaras_mesh::MAX_MESSAGE_BYTES / 2;
+/// How long a `StartUpdate` waits for its card to exist.
+const CARD_WAIT: Duration = Duration::from_secs(5);
+
+/// What only the hosting app knows: its version and its status.
+pub trait PeerHost: Send + Sync + fmt::Debug {
+    fn app_version(&self) -> String;
+    fn status(&self) -> StatusReport;
+}
+
+pub struct PeerServer {
+    store: Store,
+    engine: Arc<Engine>,
+    host: Arc<dyn PeerHost>,
+}
+
+impl fmt::Debug for PeerServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PeerServer").finish_non_exhaustive()
+    }
+}
+
+impl PeerServer {
+    pub fn new(store: Store, engine: Arc<Engine>, host: Arc<dyn PeerHost>) -> Self {
+        PeerServer {
+            store,
+            engine,
+            host,
+        }
+    }
+
+    /// Answers one request from `from`. Never panics on garbage: a body that
+    /// doesn't parse gets an error reply.
+    pub async fn handle(&self, from: MeshDeviceId, body: &[u8]) -> Vec<u8> {
+        let response = self.respond(from, body).await;
+        Envelope::new(response).encode()
+    }
+
+    async fn respond(&self, from: MeshDeviceId, body: &[u8]) -> Response {
+        let Ok(version) = serde_json::from_slice::<VersionOnly>(body) else {
+            return error("not a peer message");
+        };
+        let compat = compatibility(PROTOCOL, version.protocol);
+        let request = match serde_json::from_slice::<Envelope<Request>>(body) {
+            Ok(envelope) => envelope.body,
+            Err(_) if compat == Compatibility::UpdateNeeded => {
+                return Response::UpdateNeeded { protocol: PROTOCOL };
+            }
+            Err(_) => return error("malformed request"),
+        };
+        if compat == Compatibility::UpdateNeeded
+            && !matches!(request, Request::Hello { .. } | Request::Status)
+        {
+            return Response::UpdateNeeded { protocol: PROTOCOL };
+        }
+        let result = match request {
+            Request::Hello { .. } => Ok(Response::Hello {
+                app_version: self.host.app_version(),
+                // Seen from the caller: our version relative to theirs.
+                compatibility: compatibility(version.protocol, PROTOCOL),
+            }),
+            Request::SyncPull { vector } => self.pull(&vector).await,
+            Request::SyncPush { ops } => self.push(ops).await,
+            Request::Status => Ok(Response::Status(self.status())),
+            Request::StartUpdate => self.start_update(from).await,
+            Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
+        };
+        result.unwrap_or_else(|e| error(&e.to_string()))
+    }
+
+    fn status(&self) -> StatusReport {
+        let mut report = self.host.status();
+        report.app_version = self.host.app_version();
+        report
+    }
+
+    async fn pull(
+        &self,
+        vector: &[crate::protocol::WireTimestamp],
+    ) -> Result<Response, ProtocolError> {
+        let theirs = vector_from_wire(vector)?;
+        let store = self.store.clone();
+        let (ops, more, ours) = blocking(move || {
+            store.read(|conn| {
+                let (ops, more) = ops_missing(conn, &theirs, BATCH_OPS)?;
+                Ok((ops, more, version_vector(conn)?))
+            })
+        })
+        .await?;
+        let mut wire = Vec::with_capacity(ops.len());
+        let mut size = 0;
+        let mut more = more;
+        for op in &ops {
+            let w = WireOp::from(op);
+            size += serde_json::to_vec(&w).map(|b| b.len()).unwrap_or(0);
+            // Always send at least one op, so a big one can't stall sync.
+            if size > BATCH_BYTES && !wire.is_empty() {
+                more = true;
+                break;
+            }
+            wire.push(w);
+        }
+        Ok(Response::SyncBatch {
+            ops: wire,
+            more,
+            vector: vector_to_wire(&ours),
+        })
+    }
+
+    async fn push(&self, wire: Vec<WireOp>) -> Result<Response, ProtocolError> {
+        let ops = wire
+            .iter()
+            .map(TryInto::try_into)
+            .collect::<Result<Vec<_>, _>>()?;
+        let applied = self.store.write(move |ctx| ctx.merge_remote(&ops)).await?;
+        Ok(Response::Pushed { applied })
+    }
+
+    /// Runs the update tool through the policy in the background and
+    /// answers with its card once it exists. The tool itself runs only
+    /// after a paired device approves that card.
+    async fn start_update(&self, from: MeshDeviceId) -> Result<Response, ProtocolError> {
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        let call = ToolCall {
+            tool: UPDATE_TOOL.to_owned(),
+            input: json!({}),
+            project: None,
+            provenance: Provenance {
+                input: Some(format!("request from device {}", short(&from))),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            // The executing peer picks the mode, never the caller: an
+            // update always asks (`confirmable` in Ask).
+            mode: Mode::Ask,
+        };
+        let mut changes = self.store.subscribe();
+        let engine = self.engine.clone();
+        let task = tokio::spawn(async move { engine.invoke(invocation, call).await });
+
+        let deadline = tokio::time::Instant::now() + CARD_WAIT;
+        loop {
+            let store = self.store.clone();
+            let card =
+                blocking(move || store.read(|conn| approvals::by_invocation(conn, invocation)))
+                    .await?;
+            if let Some(card) = card {
+                return Ok(Response::CardCreated { card: card.id.0 });
+            }
+            if task.is_finished() {
+                return Err(ProtocolError::Remote(match task.await {
+                    Ok(Ok(result)) => result.message_for_agent(),
+                    Ok(Err(e)) => e.to_string(),
+                    Err(e) => e.to_string(),
+                }));
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(RecvError::Lagged(_))) => {}
+                Ok(Err(RecvError::Closed)) | Err(_) => {
+                    return Err(ProtocolError::Remote("no approval card appeared".into()));
+                }
+            }
+        }
+    }
+
+    async fn decide(
+        &self,
+        from: MeshDeviceId,
+        card: CardId,
+        approve: bool,
+    ) -> Result<Response, ProtocolError> {
+        let reason = format!("denied on device {}", short(&from));
+        let result = if approve {
+            self.engine.approve(card, ApprovalScope::Once).await
+        } else {
+            self.engine.deny(card, Some(reason)).await
+        };
+        match result {
+            Ok(()) => Ok(Response::Decided),
+            Err(DecisionError::AlreadyDecided(state)) => Err(ProtocolError::Remote(format!(
+                "this card was already answered ({})",
+                state_name(&state)
+            ))),
+            Err(e) => Err(ProtocolError::Remote(e.to_string())),
+        }
+    }
+}
+
+fn state_name(state: &CardState) -> &'static str {
+    match state {
+        CardState::Pending => "pending",
+        CardState::Approved { .. } => "approved",
+        CardState::Denied { .. } => "denied",
+        CardState::Cancelled => "cancelled",
+        CardState::Interrupted => "interrupted",
+    }
+}
+
+fn short(id: &MeshDeviceId) -> String {
+    id.to_hex().chars().take(12).collect()
+}
+
+fn error(message: &str) -> Response {
+    Response::Error {
+        message: message.to_owned(),
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, aitvaras_store::StoreError> + Send + 'static,
+) -> Result<T, ProtocolError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ProtocolError::Remote(e.to_string()))?
+        .map_err(ProtocolError::from)
+}

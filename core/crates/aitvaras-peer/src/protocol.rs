@@ -1,0 +1,271 @@
+//! The messages peers exchange over the mesh, as JSON.
+//!
+//! Every request travels in an [`Envelope`] with the sender's protocol
+//! version, and the first request on a connection is [`Request::Hello`],
+//! which answers with the other side's version (D9, "Versions"). A peer
+//! whose major version differs gets [`Response::UpdateNeeded`] for
+//! everything except `Hello` and `Status`, so it syncs nothing.
+
+use aitvaras_store::StoreError;
+use aitvaras_store::ops::{EntityKind, Op};
+use aitvaras_store::replication::VersionVector;
+use aitvaras_sync::{DeviceId, Timestamp};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// This build's peer protocol. Major changes break compatibility (no sync,
+/// "update needed"); minor changes only add things the other side may
+/// ignore ("update available" on the older side).
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ProtocolVersion {
+    pub major: u32,
+    pub minor: u32,
+}
+
+/// How two peers relate, seen from the local one (D9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Compatibility {
+    Same,
+    /// Same major; the other side is newer, so this one shows "update
+    /// available".
+    UpdateAvailable,
+    /// Same major; the other side is older (it shows "update available").
+    OtherIsOlder,
+    /// Different major: connect only to say so, sync nothing.
+    UpdateNeeded,
+}
+
+pub fn compatibility(local: ProtocolVersion, remote: ProtocolVersion) -> Compatibility {
+    if local.major != remote.major {
+        Compatibility::UpdateNeeded
+    } else if remote.minor > local.minor {
+        Compatibility::UpdateAvailable
+    } else if remote.minor < local.minor {
+        Compatibility::OtherIsOlder
+    } else {
+        Compatibility::Same
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Envelope<T> {
+    pub protocol: ProtocolVersion,
+    pub body: T,
+}
+
+impl<T: Serialize> Envelope<T> {
+    pub fn new(body: T) -> Self {
+        Envelope {
+            protocol: PROTOCOL,
+            body,
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+}
+
+/// Only the protocol field, so a message from a newer major version can
+/// still be answered with "update needed" even if its body doesn't parse.
+#[derive(Deserialize)]
+pub(crate) struct VersionOnly {
+    pub protocol: ProtocolVersion,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Request {
+    /// The first request on a connection: who is there, at which version.
+    Hello { app_version: String },
+    /// "These are the newest ops I have per author; send what I lack."
+    SyncPull { vector: Vec<WireTimestamp> },
+    /// Ops the receiver lacks, from the sender's last pull reply.
+    SyncPush { ops: Vec<WireOp> },
+    /// The receiving peer's status for the Devices page.
+    Status,
+    /// Asks the receiving peer to update itself. A `confirmable` call: it
+    /// becomes an approval card on the receiving peer.
+    StartUpdate,
+    /// Answers an approval card on the receiving peer.
+    Decide { card: Uuid, approve: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Response {
+    Hello {
+        app_version: String,
+        compatibility: Compatibility,
+    },
+    SyncBatch {
+        ops: Vec<WireOp>,
+        /// More ops remain; pull again.
+        more: bool,
+        /// The responder's vector, so the requester can push what it lacks.
+        vector: Vec<WireTimestamp>,
+    },
+    Pushed {
+        applied: usize,
+    },
+    Status(StatusReport),
+    /// The approval card that now waits on the receiving peer.
+    CardCreated {
+        card: Uuid,
+    },
+    Decided,
+    /// The major versions differ; nothing but `Hello` and `Status` works.
+    UpdateNeeded {
+        protocol: ProtocolVersion,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// What the Devices page shows for a peer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusReport {
+    pub app_version: String,
+    pub schema_version: u32,
+    /// Agent CLIs found on this peer, and how to install missing ones.
+    pub tools: Vec<ToolProbe>,
+    pub update: UpdateStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolProbe {
+    pub name: String,
+    pub found: bool,
+    /// The official install command, when missing.
+    pub install: Option<String>,
+    /// Where the official instructions are.
+    pub docs: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum UpdateStatus {
+    /// Not checked yet, or no newer version.
+    #[default]
+    UpToDate,
+    /// This install updates itself through the button (archive install).
+    Available { version: String },
+    /// The package manager or the image is in charge: the command to run.
+    AvailableManual { version: String, command: String },
+    /// This build can't update itself (no update key, unknown install).
+    Unsupported { reason: String },
+}
+
+/// A timestamp on the wire. The device is hex, so JSON keeps all 128 bits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTimestamp {
+    pub wall: u64,
+    pub counter: u32,
+    pub device: String,
+}
+
+impl From<Timestamp> for WireTimestamp {
+    fn from(ts: Timestamp) -> Self {
+        WireTimestamp {
+            wall: ts.wall_ms,
+            counter: ts.counter,
+            device: format!("{:032x}", ts.device.0),
+        }
+    }
+}
+
+impl TryFrom<&WireTimestamp> for Timestamp {
+    type Error = ProtocolError;
+
+    fn try_from(w: &WireTimestamp) -> Result<Self, Self::Error> {
+        if w.device.len() != 32 {
+            return Err(ProtocolError::Malformed("device id".into()));
+        }
+        let device = u128::from_str_radix(&w.device, 16)
+            .map_err(|_| ProtocolError::Malformed("device id".into()))?;
+        Ok(Timestamp {
+            wall_ms: w.wall,
+            counter: w.counter,
+            device: DeviceId(device),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WireOp {
+    pub id: Uuid,
+    pub ts: WireTimestamp,
+    pub kind: String,
+    pub entity: Uuid,
+    pub field: String,
+    pub value: serde_json::Value,
+}
+
+impl From<&Op> for WireOp {
+    fn from(op: &Op) -> Self {
+        WireOp {
+            id: op.id,
+            ts: op.ts.into(),
+            kind: op.kind.as_str().to_owned(),
+            entity: op.entity,
+            field: op.field.clone(),
+            value: op.value.clone(),
+        }
+    }
+}
+
+impl TryFrom<&WireOp> for Op {
+    type Error = ProtocolError;
+
+    fn try_from(w: &WireOp) -> Result<Self, Self::Error> {
+        if w.field.is_empty() || w.field.len() > 64 {
+            return Err(ProtocolError::Malformed("field name".into()));
+        }
+        Ok(Op {
+            id: w.id,
+            ts: (&w.ts).try_into()?,
+            kind: EntityKind::parse(&w.kind)
+                .map_err(|_| ProtocolError::Malformed("entity kind".into()))?,
+            entity: w.entity,
+            field: w.field.clone(),
+            value: w.value.clone(),
+        })
+    }
+}
+
+pub fn vector_to_wire(vector: &VersionVector) -> Vec<WireTimestamp> {
+    let mut wire: Vec<WireTimestamp> = vector.values().map(|ts| (*ts).into()).collect();
+    wire.sort_by(|a, b| a.device.cmp(&b.device));
+    wire
+}
+
+pub fn vector_from_wire(wire: &[WireTimestamp]) -> Result<VersionVector, ProtocolError> {
+    let mut vector = VersionVector::new();
+    for w in wire {
+        let ts = Timestamp::try_from(w)?;
+        vector.insert(ts.device, ts);
+    }
+    Ok(vector)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProtocolError {
+    #[error("malformed message: {0}")]
+    Malformed(String),
+    #[error("the other device needs an update first (its protocol {0:?})")]
+    UpdateNeeded(ProtocolVersion),
+    #[error("the other device answered: {0}")]
+    Remote(String),
+    #[error("unexpected answer")]
+    Unexpected,
+    #[error(transparent)]
+    Mesh(#[from] aitvaras_mesh::MeshError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}

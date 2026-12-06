@@ -1,0 +1,46 @@
+# Optional container image of aitvarasd (D5). Built only by the release
+# workflow or a manual run, never on pull requests. The binary comes from
+# the release build (the build context holds `aitvarasd` for this arch).
+#
+#   docker run -d --name aitvarasd -p 7443:7443/udp \
+#     -v aitvarasd:/var/lib/aitvarasd ghcr.io/leonardmo/aitvarasd:<version>
+#   docker exec aitvarasd aitvarasd pair
+#
+# The agent CLIs are pinned here; the image updates by pulling a new tag
+# (aitvarasd shows the command, D32). Sign-ins stay in the volume's home.
+FROM node:22-bookworm-slim
+
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CODEX_VERSION=0.174.0
+ARG GH_VERSION=2.106.1
+ARG TARGETARCH
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git \
+ && rm -rf /var/lib/apt/lists/*
+
+# gh from its official release archive, checked against its checksums.
+RUN set -eu; \
+    file="gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
+    cd /tmp; \
+    curl -fsSLO "$base/$file"; \
+    curl -fsSL "$base/gh_${GH_VERSION}_checksums.txt" | grep " $file\$" | sha256sum -c -; \
+    tar xzf "$file"; \
+    install -m 0755 "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" /usr/local/bin/gh; \
+    rm -rf /tmp/gh_*
+
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
+ && npm cache clean --force
+
+COPY aitvarasd /usr/local/bin/aitvarasd
+
+RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
+USER aitvaras
+ENV HOME=/var/lib/aitvarasd \
+    AITVARASD_STATE_DIR=/var/lib/aitvarasd/state \
+    AITVARASD_PORT=7443
+VOLUME ["/var/lib/aitvarasd"]
+EXPOSE 7443/udp
+ENTRYPOINT ["/usr/local/bin/aitvarasd"]
+CMD ["run"]

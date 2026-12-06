@@ -15,17 +15,21 @@
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
+//! - [`replication`]: what a peer sends another so op logs converge.
+//! - [`backup`]: a copy before each migration, restored if one fails.
 //!
 //! **Changes.** After every commit the writer broadcasts what changed
 //! ([`Change`]), so view models recompute only what they show.
 
 pub mod activity;
 pub mod approvals;
+pub mod backup;
 pub mod chats;
 mod error;
 pub mod mcp;
 mod migrate;
 pub mod ops;
+pub mod replication;
 mod store;
 mod writer;
 

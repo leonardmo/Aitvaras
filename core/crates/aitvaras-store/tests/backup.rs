@@ -1,0 +1,145 @@
+//! Backups before migrations: a copy before each migration run, the newest
+//! three kept, and a failed migration restores the copy.
+
+use aitvaras_store::backup::{
+    KEEP_BACKUPS, MigrationOutcome, list_backups, migrate_list_with_backup, migrate_with_backup,
+};
+use aitvaras_store::{MIGRATIONS, StoreError};
+use rusqlite::Connection;
+
+const V1: (&str, &str) = ("0001", "CREATE TABLE notes (text TEXT NOT NULL);");
+const V2: (&str, &str) = (
+    "0002",
+    "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+);
+const V3_BROKEN: (&str, &str) = ("0003", "ALTER TABLE missing_table ADD COLUMN x INTEGER;");
+
+fn db_at(dir: &std::path::Path, migrations: &[(&str, &str)]) -> std::path::PathBuf {
+    let db = dir.join("aitvaras.db");
+    let mut conn = Connection::open(&db).expect("open");
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .expect("wal");
+    for (i, (_, sql)) in migrations.iter().enumerate() {
+        let tx = conn.transaction().expect("tx");
+        tx.execute_batch(sql).expect("migration");
+        tx.pragma_update(None, "user_version", i as u32 + 1)
+            .expect("version");
+        tx.commit().expect("commit");
+    }
+    conn.execute("INSERT INTO notes (text) VALUES ('keep me')", [])
+        .expect("insert");
+    db
+}
+
+fn version(db: &std::path::Path) -> u32 {
+    Connection::open(db)
+        .expect("open")
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .expect("version")
+}
+
+#[test]
+fn a_new_or_current_database_is_not_backed_up() {
+    let dir = tempfile::tempdir().expect("dir");
+    let backups = dir.path().join("backups");
+    let missing = dir.path().join("none.db");
+    assert_eq!(
+        migrate_with_backup(&missing, &backups).expect("ok"),
+        MigrationOutcome::UpToDate
+    );
+    let db = db_at(dir.path(), &[V1]);
+    assert_eq!(
+        migrate_list_with_backup(&db, &backups, &[V1]).expect("ok"),
+        MigrationOutcome::UpToDate
+    );
+    assert!(list_backups(&db, &backups).expect("list").is_empty());
+}
+
+#[test]
+fn migrating_backs_up_first_and_keeps_the_newest_three() {
+    let dir = tempfile::tempdir().expect("dir");
+    let backups = dir.path().join("backups");
+    let db = db_at(dir.path(), &[V1]);
+    let outcome = migrate_list_with_backup(&db, &backups, &[V1, V2]).expect("migrate");
+    let MigrationOutcome::Migrated { from, to, backup } = outcome else {
+        panic!("not migrated: {outcome:?}");
+    };
+    assert_eq!((from, to), (1, 2));
+    assert_eq!(version(&db), 2);
+    // The copy is the database as it was: version 1, with its data.
+    assert_eq!(version(&backup), 1);
+    let text: String = Connection::open(&backup)
+        .expect("open")
+        .query_row("SELECT text FROM notes", [], |r| r.get(0))
+        .expect("row");
+    assert_eq!(text, "keep me");
+
+    // More runs: only the newest three stay.
+    for _ in 0..4 {
+        let conn = Connection::open(&db).expect("open");
+        conn.pragma_update(None, "user_version", 1)
+            .expect("downgrade marker");
+        drop(conn);
+        // Re-running V2 on a table that has the column fails; use a no-op.
+        migrate_list_with_backup(&db, &backups, &[V1, ("0002", "SELECT 1;")]).expect("migrate");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let kept = list_backups(&db, &backups).expect("list");
+    assert_eq!(kept.len(), KEEP_BACKUPS);
+}
+
+#[test]
+fn a_failed_migration_restores_the_backup() {
+    let dir = tempfile::tempdir().expect("dir");
+    let backups = dir.path().join("backups");
+    let db = db_at(dir.path(), &[V1]);
+    let error = migrate_list_with_backup(&db, &backups, &[V1, V2, V3_BROKEN])
+        .expect_err("broken migration");
+    assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+    // V2 had committed before V3 failed; the restore undoes it too.
+    assert_eq!(version(&db), 1);
+    let conn = Connection::open(&db).expect("open");
+    let columns: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name = 'pinned'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("columns");
+    assert_eq!(columns, 0);
+    let text: String = conn
+        .query_row("SELECT text FROM notes", [], |r| r.get(0))
+        .expect("data survived");
+    assert_eq!(text, "keep me");
+    assert_eq!(list_backups(&db, &backups).expect("list").len(), 1);
+}
+
+#[test]
+fn a_database_from_a_newer_app_is_refused_untouched() {
+    let dir = tempfile::tempdir().expect("dir");
+    let backups = dir.path().join("backups");
+    let db = db_at(dir.path(), &[V1, V2]);
+    let error = migrate_list_with_backup(&db, &backups, &[V1]).expect_err("newer");
+    assert!(matches!(
+        error,
+        StoreError::NewerSchema { found: 2, known: 1 }
+    ));
+    assert_eq!(version(&db), 2);
+    assert!(list_backups(&db, &backups).expect("list").is_empty());
+}
+
+#[test]
+fn the_real_migrations_back_up_an_older_store() {
+    let dir = tempfile::tempdir().expect("dir");
+    let backups = dir.path().join("backups");
+    let db = dir.path().join("aitvaras.db");
+    let mut conn = Connection::open(&db).expect("open");
+    aitvaras_store::migrate_to(&mut conn, 1).expect("v1");
+    drop(conn);
+    let outcome = migrate_with_backup(&db, &backups).expect("migrate");
+    assert!(matches!(
+        outcome,
+        MigrationOutcome::Migrated { from: 1, .. }
+    ));
+    assert_eq!(version(&db), MIGRATIONS.len() as u32);
+}

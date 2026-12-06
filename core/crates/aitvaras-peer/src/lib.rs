@@ -1,0 +1,21 @@
+//! What peers say to each other over the mesh (D8, D9).
+//!
+//! - [`protocol`]: the messages, with a protocol version on every request
+//!   and a `Hello` exchange first (D9, "Versions").
+//! - [`server`]: answers requests: op-log replication, status, and remote
+//!   calls, which pass this peer's own policy (D14).
+//! - [`client`]: the calling side, used by apps and tests.
+//!
+//! The mesh authenticates every sender ([`aitvaras_mesh::Incoming::from`]);
+//! nothing in a message body is trusted as identity.
+
+pub mod client;
+pub mod protocol;
+pub mod server;
+
+pub use client::{PeerClient, SyncSummary};
+pub use protocol::{
+    Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolProbe, UpdateStatus,
+    compatibility,
+};
+pub use server::{PeerHost, PeerServer, UPDATE_TOOL};

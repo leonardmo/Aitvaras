@@ -1,0 +1,11 @@
+Package: aitvarasd
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Aitvaras <aitvaras@example.invalid>
+Section: net
+Priority: optional
+Homepage: https://github.com/leonardmo/Aitvaras
+Description: Aitvaras server peer
+ The headless peer of Aitvaras, a personal agent app. Runs as a systemd
+ user service: enable it with `systemctl --user enable --now aitvarasd`
+ as the user it should run as, then pair a device with `aitvarasd pair`.

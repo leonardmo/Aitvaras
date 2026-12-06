@@ -53,7 +53,7 @@ impl EntityKind {
         matches!(self, EntityKind::Project)
     }
 
-    fn parse(text: &str) -> Result<Self, StoreError> {
+    pub fn parse(text: &str) -> Result<Self, StoreError> {
         match text {
             "project" => Ok(EntityKind::Project),
             "grant" => Ok(EntityKind::Grant),

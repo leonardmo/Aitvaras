@@ -212,7 +212,9 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
 - **Versions.** Peers exchange their protocol version when they connect.
   Same major version: they work together, and the older one shows "update
   available". Different major: they connect only to say "update needed",
-  sync nothing, and the Devices page offers the update (D32).
+  sync nothing, and the Devices page offers the update (D32). The
+  exchange is a `Hello` in the peer protocol (`aitvaras-peer`), and every
+  request carries the version too.
 - **Keys** live in the OS secret store behind a trait each app implements
   (a 0600 file on the server). Pins are public and become replicated
   pairing data.
@@ -579,7 +581,9 @@ background process, or a job that runs on a schedule or a trigger.
 - **Signed:** every update is checked against one Ed25519 update key before
   it installs; a failed check installs nothing. The key is a GitHub Actions
   secret only the release workflow can use; the public key ships in the
-  apps.
+  apps. The signed manifest names each archive's SHA-256, and a version
+  that isn't newer than the running one is refused, so an old signed
+  release can't be replayed as a downgrade.
 - **Never silent:** an update installs when the user presses the button, or
   automatically only where they turned that on for the device. A device
   can be pinned to its version. Updating another device over the mesh is a

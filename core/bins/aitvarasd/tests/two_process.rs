@@ -1,0 +1,428 @@
+//! `aitvarasd` as a real separate process (docs/TESTING.md, "End-to-end
+//! mesh"): pairing from its CLI, sync between two headless peers through
+//! it, pins that survive a restart, the setup probe, unpairing, and remote
+//! updates with the attacks on them (unpaired and revoked keys, a replayed
+//! answer, a downgrade) before a good update replaces the binary.
+
+mod common;
+
+use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use aitvaras_mesh::{DeviceIdentity, Mesh, PairingLink, QuicConfig, QuicMesh, TrustStore};
+use aitvaras_model::RandomIds;
+use aitvaras_peer::{Compatibility, PeerClient, ProtocolError};
+use aitvaras_store::ops::list_projects;
+use aitvaras_store::{Store, StoreConfig};
+use aitvaras_sync::SystemClock;
+use common::*;
+
+const BIN: &str = env!("CARGO_BIN_EXE_aitvarasd");
+const WAIT: Duration = Duration::from_secs(20);
+const DEADLINE: Duration = Duration::from_secs(10);
+
+/// Kills the server if the test fails, so no process outlives the test.
+struct Server {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn wait_for_line(&self, needle: &str) -> String {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(needle) => return line,
+                Ok(_) => {}
+                Err(_) => panic!("server never logged {needle:?}"),
+            }
+        }
+    }
+
+    fn wait_exit(&mut self) -> i32 {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait") {
+                return status.code().unwrap_or(-1);
+            }
+            assert!(Instant::now() < deadline, "server did not exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn terminate(&mut self) -> i32 {
+        let pid = self.child.id().to_string();
+        let ok = Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .expect("kill");
+        assert!(ok.success());
+        self.wait_exit()
+    }
+}
+
+struct Env {
+    _root: tempfile::TempDir,
+    exe: PathBuf,
+    state: PathBuf,
+    home: PathBuf,
+    feed: FeedServer,
+    key: TestKey,
+}
+
+impl Env {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("dir");
+        let bin = root.path().join("install/bin");
+        std::fs::create_dir_all(&bin).expect("dir");
+        // A copy, so an update replaces this one and not cargo's build.
+        let exe = bin.join("aitvarasd");
+        std::fs::copy(BIN, &exe).expect("copy");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home).expect("dir");
+        Env {
+            state: root.path().join("state"),
+            exe,
+            home,
+            feed: FeedServer::start(),
+            key: TestKey::generate(),
+            _root: root,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.exe);
+        cmd.env_clear()
+            // No agent CLIs on this PATH: the probe reports them missing.
+            .env("PATH", self.home.join("empty-path"))
+            .env("HOME", &self.home)
+            .env("AITVARASD_STATE_DIR", &self.state)
+            .env("AITVARASD_TEST_UPDATE_KEY", self.key.public_base64())
+            .env("AITVARASD_TEST_UPDATE_FEED", &self.feed.base);
+        cmd
+    }
+
+    fn start(&self) -> Server {
+        let mut child = self
+            .command()
+            .arg("run")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn aitvarasd");
+        let stderr = child.stderr.take().expect("stderr");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let server = Server { child, lines: rx };
+        server.wait_for_line("aitvarasd started");
+        let socket = self.state.join("control.sock");
+        let deadline = Instant::now() + WAIT;
+        while !socket.exists() {
+            assert!(Instant::now() < deadline, "no control socket");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        server
+    }
+
+    fn cli(&self, args: &[&str]) -> (bool, String) {
+        let out = self.command().args(args).output().expect("run cli");
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        (out.status.success(), text)
+    }
+
+    fn port(&self) -> u16 {
+        std::fs::read_to_string(self.state.join("port"))
+            .expect("port file")
+            .trim()
+            .parse()
+            .expect("port")
+    }
+
+    /// Opens a pairing window through the CLI and returns its link, aimed
+    /// at loopback (the link lists the machine's real interfaces).
+    fn pairing_link(&self) -> PairingLink {
+        let (ok, out) = self.cli(&["pair"]);
+        assert!(ok, "{out}");
+        let line = out
+            .lines()
+            .find(|l| l.starts_with("aitvaras"))
+            .unwrap_or_else(|| panic!("no link in: {out}"));
+        let mut link = PairingLink::parse(line).expect("link");
+        link.addrs = vec![SocketAddr::from(([127, 0, 0, 1], self.port()))];
+        link
+    }
+}
+
+/// A headless peer in this process: its own identity, store and mesh.
+struct Peer {
+    _dir: tempfile::TempDir,
+    store: Store,
+    mesh: QuicMesh,
+}
+
+impl Peer {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("aitvaras.db"),
+            clock: Arc::new(SystemClock),
+            ids: Arc::new(RandomIds),
+            readers: 2,
+        })
+        .expect("store");
+        let (mesh, _rx) = QuicMesh::start(
+            DeviceIdentity::generate().expect("identity"),
+            TrustStore::new(),
+            QuicConfig::outgoing_only(([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .expect("mesh");
+        Peer {
+            _dir: dir,
+            store,
+            mesh,
+        }
+    }
+
+    fn client(&self, link: &PairingLink) -> PeerClient {
+        PeerClient::new(Arc::new(self.mesh.clone()), link.listener, DEADLINE)
+    }
+
+    fn projects(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .store
+            .read(list_projects)
+            .expect("projects")
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_process_pairs_syncs_and_updates_only_with_approval() {
+    let env = Env::new();
+    let original = std::fs::read(&env.exe).expect("read");
+    let mut server = env.start();
+    // First start with nothing paired: a window opens on its own (D9).
+    server.wait_for_line("pairing window open");
+
+    // Pairing from the CLI, then sync through the server process.
+    let link = env.pairing_link();
+    let a = Peer::new().await;
+    a.mesh.pair(&link).await.expect("pair a");
+    let to_server = a.client(&link);
+    let (version, compat) = to_server.hello("0.0.0").await.expect("hello");
+    assert_eq!((version.as_str(), compat), (RUNNING, Compatibility::Same));
+
+    let status = to_server.status().await.expect("status");
+    assert_eq!(status.tools.len(), 3);
+    for tool in &status.tools {
+        assert!(!tool.found, "{tool:?}");
+        assert!(tool.install.is_some() || tool.docs.starts_with("https://"));
+    }
+
+    a.store
+        .write(|ctx| ctx.create_project("Made on A").map(drop))
+        .await
+        .expect("write");
+    to_server.sync(&a.store).await.expect("sync a");
+
+    let b_link = env.pairing_link();
+    let b = Peer::new().await;
+    b.mesh.pair(&b_link).await.expect("pair b");
+    b.store
+        .write(|ctx| ctx.create_project("Made on B").map(drop))
+        .await
+        .expect("write");
+    let b_to_server = b.client(&b_link);
+    b_to_server.sync(&b.store).await.expect("sync b");
+    to_server.sync(&a.store).await.expect("sync a again");
+    let both = vec!["Made on A".to_owned(), "Made on B".to_owned()];
+    assert_eq!(a.projects(), both);
+    assert_eq!(b.projects(), both);
+
+    // A pairing window is single use: a second device can't reuse the link.
+    let late = Peer::new().await;
+    assert!(late.mesh.pair(&b_link).await.is_err());
+
+    // Restart: pins and data survive, no new pairing.
+    assert_eq!(server.terminate(), 0);
+    drop(server);
+    let mut server = env.start();
+    let peers: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(env.state.join("peers.json")).expect("peers"))
+            .expect("json");
+    assert_eq!(peers["pinned"].as_array().map(Vec::len), Some(2));
+    a.mesh.set_peer_addrs(link.listener, link.addrs.clone());
+    let c = Peer::new().await;
+    let c_link = env.pairing_link();
+    c.mesh.pair(&c_link).await.expect("pair c");
+    c.client(&c_link).sync(&c.store).await.expect("sync c");
+    assert_eq!(
+        c.projects(),
+        both,
+        "the server kept the data across restarts"
+    );
+
+    // Attack: a device that was never paired can't even ask.
+    let stranger = Peer::new().await;
+    stranger.mesh.trust().pin(link.listener);
+    stranger
+        .mesh
+        .set_peer_addrs(link.listener, link.addrs.clone());
+    let err = stranger
+        .client(&link)
+        .start_update()
+        .await
+        .expect_err("stranger");
+    assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+
+    // Attack: an unpaired (revoked) device is cut off.
+    let b_id = b.mesh.local_id().to_hex();
+    let (ok, out) = env.cli(&["unpair", &b_id]);
+    assert!(ok, "{out}");
+    let err = b_to_server.start_update().await.expect_err("revoked");
+    assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+
+    // Attack: an older signed release (a downgrade or a replayed
+    // manifest) is refused after approval; nothing changes.
+    env.feed.publish(&env.key, OLDER, good_archive(OLDER));
+    let card = to_server.start_update().await.expect("card");
+    to_server.decide(card, true).await.expect("approve");
+    wait_until(|| {
+        env.feed
+            .hits()
+            .iter()
+            .any(|h| h.ends_with(aitvarasd::update::SIGNATURE_NAME))
+    });
+    to_server.status().await.expect("still running");
+    assert_eq!(std::fs::read(&env.exe).expect("read"), original);
+    // Replaying the approval runs nothing again.
+    let err = to_server.decide(card, true).await.expect_err("replay");
+    assert!(err.to_string().contains("already answered"), "{err}");
+    assert!(env.feed.hits().iter().all(|h| !h.starts_with("download/")));
+
+    // A good update: nothing happens until the card is approved, then the
+    // binary is replaced and the service exits for systemd to restart it.
+    env.feed.publish(&env.key, NEWER, good_archive(NEWER));
+    let card = to_server.start_update().await.expect("card");
+    assert_eq!(
+        std::fs::read(&env.exe).expect("read"),
+        original,
+        "not before approval"
+    );
+    to_server.decide(card, true).await.expect("approve");
+    assert_eq!(
+        server.wait_exit(),
+        i32::from(aitvarasd::updater::RESTART_EXIT_CODE)
+    );
+    assert_eq!(std::fs::read(&env.exe).expect("read"), fake_binary(NEWER));
+    assert_eq!(
+        std::fs::read(env.exe.with_file_name("aitvarasd.previous")).expect("previous"),
+        original
+    );
+    // The logs never carried what was synced.
+    let rest: Vec<String> = server.lines.try_iter().collect();
+    assert!(rest.iter().all(|l| !l.contains("Made on")), "{rest:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_run_on_the_same_state_refuses_and_leaves_the_service_alone() {
+    let env = Env::new();
+    let _server = env.start();
+    let link = env.pairing_link();
+    let a = Peer::new().await;
+    a.mesh.pair(&link).await.expect("pair");
+    let client = a.client(&link);
+    env.feed.publish(&env.key, OLDER, good_archive(OLDER));
+    let card = client.start_update().await.expect("card");
+
+    // Someone types `aitvarasd` (run is the default) while the service runs.
+    let out = env.command().output().expect("second run");
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("already running"), "{log}");
+
+    // The live service's card is still pending and can be answered.
+    client
+        .decide(card, false)
+        .await
+        .expect("card still pending");
+    client.status().await.expect("service still answers");
+}
+
+#[test]
+fn a_database_from_a_newer_build_is_left_alone_and_the_service_stops() {
+    let env = Env::new();
+    std::fs::create_dir_all(&env.state).expect("dir");
+    let db = env.state.join("aitvaras.db");
+    // A database from a newer build: refused, untouched.
+    let conn = rusqlite_open(&db);
+    drop(conn);
+    let out = env.command().arg("run").output().expect("run");
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("newer aitvarasd"), "{log}");
+    assert_eq!(user_version(&db), 999);
+}
+
+#[test]
+fn the_cli_explains_when_the_service_is_not_running() {
+    let env = Env::new();
+    let (ok, out) = env.cli(&["pair"]);
+    assert!(!ok);
+    assert!(out.contains("isn't running"), "{out}");
+    let (ok, out) = env.cli(&["version"]);
+    assert!(ok);
+    assert_eq!(out.trim(), RUNNING);
+    let (ok, out) = env.cli(&["probe"]);
+    assert!(!ok, "missing CLIs exit non-zero");
+    assert!(out.contains("claude.ai/install.sh"), "{out}");
+}
+
+fn rusqlite_open(path: &Path) -> rusqlite::Connection {
+    let conn = rusqlite::Connection::open(path).expect("open");
+    conn.pragma_update(None, "user_version", 999)
+        .expect("version");
+    conn
+}
+
+fn user_version(path: &Path) -> u32 {
+    rusqlite::Connection::open(path)
+        .expect("open")
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .expect("version")
+}
+
+fn wait_until(mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "condition not reached");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
