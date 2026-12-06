@@ -1,0 +1,44 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: replies
+---
+[
+  {
+    "type": "done"
+  },
+  {
+    "type": "loginRequested",
+    "login": "l",
+    "card": "c"
+  },
+  {
+    "type": "folder",
+    "listing": {
+      "path": "/home/user",
+      "parent": "/home",
+      "home": "/home/user",
+      "isGit": false,
+      "folders": [
+        {
+          "name": "repo",
+          "path": "/home/user/repo",
+          "isGit": true
+        }
+      ],
+      "truncated": false
+    }
+  },
+  {
+    "type": "kept",
+    "unknown": [
+      2
+    ]
+  },
+  {
+    "type": "failed",
+    "error": {
+      "kind": "unreachable",
+      "message": "Server is offline."
+    }
+  }
+]

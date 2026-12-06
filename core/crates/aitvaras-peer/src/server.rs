@@ -41,10 +41,22 @@ pub trait PeerHost: Send + Sync + fmt::Debug {
     fn status(&self) -> StatusReport;
 }
 
+/// Answers [`Request::App`]: screens and actions, which live above this
+/// crate (`aitvaras-viewmodels`). `from` is the authenticated sender.
+#[async_trait::async_trait]
+pub trait AppHandler: Send + Sync + fmt::Debug {
+    async fn handle(
+        &self,
+        from: MeshDeviceId,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, String>;
+}
+
 pub struct PeerServer {
     store: Store,
     engine: Arc<Engine>,
     host: Arc<dyn PeerHost>,
+    app: Option<Arc<dyn AppHandler>>,
 }
 
 impl fmt::Debug for PeerServer {
@@ -59,7 +71,15 @@ impl PeerServer {
             store,
             engine,
             host,
+            app: None,
         }
+    }
+
+    /// Also answers app messages (screens and actions) with `app`.
+    #[must_use]
+    pub fn with_app(mut self, app: Arc<dyn AppHandler>) -> Self {
+        self.app = Some(app);
+        self
     }
 
     /// Answers one request from `from`. Never panics on garbage: a body that
@@ -97,6 +117,16 @@ impl PeerServer {
             Request::Status => Ok(Response::Status(self.status())),
             Request::StartUpdate => self.start_update(from).await,
             Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
+            Request::App { body } => match &self.app {
+                Some(app) => app
+                    .handle(from, body)
+                    .await
+                    .map(|body| Response::App { body })
+                    .map_err(ProtocolError::Remote),
+                None => Err(ProtocolError::Remote(
+                    "this device doesn't offer screens".into(),
+                )),
+            },
         };
         result.unwrap_or_else(|e| error(&e.to_string()))
     }

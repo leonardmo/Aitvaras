@@ -2,8 +2,13 @@ use aitvaras_policy::{DecisionError, PolicyError};
 use aitvaras_store::StoreError;
 
 /// Errors an app sees. Each carries a message fit to show.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum CoreError {
     /// The thing doesn't exist (or the ID is malformed).
     #[error("{message}")]
@@ -17,6 +22,9 @@ pub enum CoreError {
     /// Storage failed; the message is for the log.
     #[error("{message}")]
     Storage { message: String },
+    /// Another device didn't answer (offline, not paired, or too old).
+    #[error("{message}")]
+    Unreachable { message: String },
 }
 
 impl CoreError {

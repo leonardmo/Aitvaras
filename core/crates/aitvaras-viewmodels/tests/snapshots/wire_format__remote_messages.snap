@@ -1,0 +1,82 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: messages
+---
+[
+  {
+    "type": "subscribe",
+    "sub": 1,
+    "screen": {
+      "type": "transcript",
+      "chat": "c",
+      "window": {
+        "type": "tail",
+        "rows": 50
+      }
+    }
+  },
+  {
+    "type": "subscribe",
+    "sub": 2,
+    "screen": {
+      "type": "device"
+    }
+  },
+  {
+    "type": "setWindow",
+    "sub": 1,
+    "window": {
+      "type": "around",
+      "seq": 9,
+      "before": 2,
+      "after": 2
+    }
+  },
+  {
+    "type": "unsubscribe",
+    "sub": 1
+  },
+  {
+    "type": "keep",
+    "subs": [
+      1,
+      2
+    ]
+  },
+  {
+    "type": "batch",
+    "sub": 1,
+    "seq": 1,
+    "patches": []
+  },
+  {
+    "type": "ended",
+    "sub": 2
+  },
+  {
+    "type": "opsChanged"
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "startLogin",
+      "cli": "claudeCode"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "loginCallback",
+      "login": "l",
+      "target": "/callback?code=x&state=y"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "listFolder",
+      "path": "/home/user",
+      "hidden": false
+    }
+  }
+]

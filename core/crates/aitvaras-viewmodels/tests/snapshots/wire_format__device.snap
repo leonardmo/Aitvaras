@@ -1,0 +1,48 @@
+---
+source: crates/aitvaras-viewmodels/tests/wire_format.rs
+expression: device
+---
+[
+  {
+    "type": "reset",
+    "details": {
+      "name": "Server",
+      "appVersion": "1.0.0",
+      "update": {
+        "state": "upToDate"
+      },
+      "tools": [
+        {
+          "name": "codex",
+          "found": false,
+          "install": "npm install -g @openai/codex",
+          "docs": "https://example.org/docs"
+        }
+      ],
+      "clis": [
+        {
+          "cli": "codex",
+          "title": "Codex",
+          "state": "signedOut"
+        }
+      ],
+      "logins": [
+        {
+          "id": "l",
+          "cli": "codex",
+          "title": "Codex",
+          "stage": "waiting",
+          "link": "https://auth.example.org/device",
+          "linkHost": "auth.example.org",
+          "fallbackLink": null,
+          "deviceCode": "ABCD-1234",
+          "relaysCallback": false,
+          "acceptsCode": false,
+          "callbackPort": null,
+          "message": null,
+          "expiresMs": 1700000000000
+        }
+      ]
+    }
+  }
+]

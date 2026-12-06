@@ -1,0 +1,646 @@
+//! This device's side of other devices' screens: remote subscriptions,
+//! actions, sync, the Devices list, and relaying a sign-in's browser
+//! callback (agents.md, "Signing in from another device").
+//!
+//! A remote subscription looks exactly like a local one to the app (D6):
+//! the same listener gets a `Reset`, then patches. When the other device
+//! goes away or a batch goes missing, the subscription quietly subscribes
+//! again and starts over with a fresh `Reset`.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_mesh::{DeviceId, Mesh, MeshError};
+use aitvaras_peer::{Compatibility, PeerClient, Peers, ProtocolError};
+use aitvaras_store::{Change, Store};
+use serde::de::DeserializeOwned;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::time::Instant;
+
+use crate::activity::WindowRequest;
+use crate::error::CoreError;
+use crate::logins::LOGIN_WINDOW;
+use crate::remote::devices::{DeviceLink, DeviceRow};
+use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
+use crate::subscription::Subscription;
+
+/// Deadline for a screen request or an action.
+const CALL_DEADLINE: Duration = Duration::from_secs(10);
+/// Deadline for a sync round with one device.
+const SYNC_DEADLINE: Duration = Duration::from_secs(20);
+/// How often a remote subscription checks it's still served.
+const KEEP_EVERY: Duration = Duration::from_secs(15);
+/// The slowest retry after a failed subscription.
+const RETRY_MAX: Duration = Duration::from_secs(10);
+/// Sync and status at least this often while nothing else asks.
+const SYNC_EVERY: Duration = Duration::from_secs(60);
+/// Batches waiting for the app before the subscription starts over.
+const ROUTE_QUEUE: usize = 64;
+
+enum Event {
+    Batch {
+        seq: u64,
+        patches: serde_json::Value,
+    },
+    Ended,
+}
+
+struct Route {
+    device: DeviceId,
+    tx: mpsc::Sender<Event>,
+}
+
+/// The remote half of this device's core.
+pub struct RemoteClient {
+    mesh: Arc<dyn Mesh>,
+    store: Store,
+    app_version: String,
+    peers_file: PathBuf,
+    peers: Mutex<Peers>,
+    routes: Mutex<HashMap<u64, Route>>,
+    next_sub: AtomicU64,
+    devices: watch::Sender<Vec<DeviceRow>>,
+    kick: Notify,
+}
+
+impl std::fmt::Debug for RemoteClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteClient").finish_non_exhaustive()
+    }
+}
+
+fn short(id: &DeviceId) -> String {
+    id.to_hex().chars().take(8).collect()
+}
+
+impl RemoteClient {
+    pub(crate) fn new(
+        mesh: Arc<dyn Mesh>,
+        store: Store,
+        app_version: String,
+        peers_file: PathBuf,
+    ) -> Arc<Self> {
+        let peers = Peers::load(&peers_file);
+        let rows = peers
+            .devices()
+            .iter()
+            .map(|id| DeviceRow {
+                id: id.to_hex(),
+                name: short(id),
+                link: DeviceLink::Connecting,
+                app_version: None,
+                newer: false,
+            })
+            .collect();
+        Arc::new(RemoteClient {
+            mesh,
+            store,
+            app_version,
+            peers_file,
+            peers: Mutex::new(peers),
+            routes: Mutex::new(HashMap::new()),
+            next_sub: AtomicU64::new(1),
+            devices: watch::channel(rows).0,
+            kick: Notify::new(),
+        })
+    }
+
+    fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Route>> {
+        self.routes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn peers(&self) -> Peers {
+        self.peers.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn devices(&self) -> watch::Receiver<Vec<DeviceRow>> {
+        self.devices.subscribe()
+    }
+
+    pub(crate) fn paired(&self) -> Vec<DeviceId> {
+        self.peers().devices()
+    }
+
+    /// Records a newly paired device and where it was reached.
+    pub(crate) fn add_device(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let hex = id.to_hex();
+        if !peers.pinned.contains(&hex) {
+            peers.pinned.push(hex.clone());
+            peers.pinned.sort();
+        }
+        peers.addrs.insert(hex.clone(), addrs);
+        peers
+            .save(&self.peers_file)
+            .map_err(|e| CoreError::Storage {
+                message: e.to_string(),
+            })?;
+        drop(peers);
+        self.devices.send_modify(|rows| {
+            if !rows.iter().any(|r| r.id == hex) {
+                rows.push(DeviceRow {
+                    id: hex.clone(),
+                    name: short(&id),
+                    link: DeviceLink::Connecting,
+                    app_version: None,
+                    newer: false,
+                });
+            }
+        });
+        self.kick.notify_one();
+        Ok(())
+    }
+
+    pub(crate) fn remove_device(&self, id: &DeviceId) -> Result<(), CoreError> {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let hex = id.to_hex();
+        peers.pinned.retain(|p| p != &hex);
+        peers.addrs.remove(&hex);
+        peers
+            .save(&self.peers_file)
+            .map_err(|e| CoreError::Storage {
+                message: e.to_string(),
+            })?;
+        drop(peers);
+        self.devices
+            .send_modify(|rows| rows.retain(|r| r.id != hex));
+        let routes: Vec<u64> = self
+            .routes()
+            .iter()
+            .filter(|(_, r)| r.device == *id)
+            .map(|(s, _)| *s)
+            .collect();
+        for sub in routes {
+            self.routes().remove(&sub);
+        }
+        Ok(())
+    }
+
+    fn set_link(&self, device: &DeviceId, link: DeviceLink) {
+        let hex = device.to_hex();
+        self.devices
+            .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                Some(row) if row.link != link => {
+                    row.link = link;
+                    true
+                }
+                _ => false,
+            });
+    }
+
+    fn name_of(&self, device: &DeviceId) -> String {
+        let hex = device.to_hex();
+        self.devices
+            .borrow()
+            .iter()
+            .find(|r| r.id == hex)
+            .map_or_else(|| "The other device".to_owned(), |r| r.name.clone())
+    }
+
+    fn unreachable(&self, device: &DeviceId, error: &ProtocolError) -> CoreError {
+        let name = self.name_of(device);
+        let message = match error {
+            ProtocolError::UpdateNeeded(_) => {
+                self.set_link(device, DeviceLink::UpdateNeeded);
+                format!("{name} needs an update first.")
+            }
+            ProtocolError::Mesh(MeshError::NotPaired(_)) => {
+                format!("{name} isn't paired with this device any more.")
+            }
+            ProtocolError::Mesh(_) => {
+                self.set_link(device, DeviceLink::Offline);
+                format!("{name} is offline.")
+            }
+            other => format!("{name} didn't answer: {other}"),
+        };
+        CoreError::Unreachable { message }
+    }
+
+    async fn call(&self, device: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
+        if !self.paired().contains(&device) {
+            return Err(CoreError::not_found("device"));
+        }
+        let body = serde_json::to_value(message).map_err(|e| CoreError::Invalid {
+            message: e.to_string(),
+        })?;
+        let reply = PeerClient::new(self.mesh.clone(), device, CALL_DEADLINE)
+            .app(body)
+            .await
+            .map_err(|e| self.unreachable(&device, &e))?;
+        self.set_link(&device, DeviceLink::Online);
+        serde_json::from_value(reply).map_err(|_| CoreError::Unreachable {
+            message: format!(
+                "{} sent an answer this version can't read.",
+                self.name_of(&device)
+            ),
+        })
+    }
+
+    /// Runs an action on `device`.
+    pub(crate) async fn act(&self, device: DeviceId, action: Action) -> Result<Reply, CoreError> {
+        match self.call(device, &AppMessage::Action { action }).await? {
+            Reply::Failed { error } => Err(error),
+            reply => Ok(reply),
+        }
+    }
+
+    /// Handles a host's message to this device. `from` is authenticated;
+    /// a batch for a subscription held with another device is refused.
+    pub(crate) fn receive(&self, from: DeviceId, message: AppMessage) -> Result<Reply, String> {
+        match message {
+            AppMessage::Batch { sub, seq, patches } => {
+                self.route(from, sub, Event::Batch { seq, patches });
+                Ok(Reply::Done)
+            }
+            AppMessage::Ended { sub } => {
+                self.route(from, sub, Event::Ended);
+                Ok(Reply::Done)
+            }
+            AppMessage::OpsChanged => {
+                self.kick.notify_one();
+                Ok(Reply::Done)
+            }
+            _ => Err("this device doesn't serve screens".into()),
+        }
+    }
+
+    fn route(&self, from: DeviceId, sub: u64, event: Event) {
+        let mut routes = self.routes();
+        let Some(route) = routes.get(&sub) else {
+            return;
+        };
+        if route.device != from {
+            return;
+        }
+        if route.tx.try_send(event).is_err() {
+            // The app fell behind: start over with a fresh Reset.
+            routes.remove(&sub);
+        }
+    }
+
+    /// Subscribes to a screen on `device`; `deliver` gets its batches.
+    pub(crate) fn subscribe<P, F>(
+        self: &Arc<Self>,
+        device: DeviceId,
+        spec: ScreenSpec,
+        window: Option<watch::Receiver<WindowRequest>>,
+        deliver: F,
+    ) -> Subscription
+    where
+        P: DeserializeOwned + Send + 'static,
+        F: Fn(Vec<P>) + Send + Sync + 'static,
+    {
+        let task = tokio::spawn(run_subscription(
+            self.clone(),
+            device,
+            spec,
+            window,
+            deliver,
+        ));
+        Subscription::from_task(task)
+    }
+
+    /// Syncs with every paired device now and whenever something changes:
+    /// a local change to replicated data, a hint from a host, a new pairing,
+    /// and at least every minute. Also refreshes the Devices list.
+    pub(crate) fn start_background(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let client = self.clone();
+        let changes = self.store.subscribe();
+        tokio::spawn(async move { client.background(changes).await })
+    }
+
+    async fn background(self: Arc<Self>, mut changes: broadcast::Receiver<Change>) {
+        loop {
+            for device in self.paired() {
+                self.check(device).await;
+            }
+            let tick = tokio::time::sleep(SYNC_EVERY);
+            tokio::select! {
+                () = tick => {}
+                () = self.kick.notified() => {}
+                change = changes.recv() => match change {
+                    Ok(Change::Projects | Change::Grants | Change::McpServers)
+                    | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        while changes.try_recv().is_ok() {}
+                    }
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
+            }
+        }
+    }
+
+    /// Versions, status (for the name) and a sync round with `device`.
+    async fn check(&self, device: DeviceId) {
+        let client = PeerClient::new(self.mesh.clone(), device, SYNC_DEADLINE);
+        let compat = match client.hello(&self.app_version).await {
+            Ok((version, compat)) => {
+                let hex = device.to_hex();
+                self.devices.send_modify(|rows| {
+                    if let Some(row) = rows.iter_mut().find(|r| r.id == hex) {
+                        row.app_version = Some(version.clone());
+                        row.newer = compat == Compatibility::UpdateAvailable;
+                    }
+                });
+                compat
+            }
+            Err(e) => {
+                let _ = self.unreachable(&device, &e);
+                return;
+            }
+        };
+        if compat == Compatibility::UpdateNeeded {
+            self.set_link(&device, DeviceLink::UpdateNeeded);
+            return;
+        }
+        if let Ok(report) = client.status().await
+            && !report.name.trim().is_empty()
+        {
+            let hex = device.to_hex();
+            let name: String = report.name.trim().chars().take(64).collect();
+            self.devices.send_modify(|rows| {
+                if let Some(row) = rows.iter_mut().find(|r| r.id == hex) {
+                    row.name = name.clone();
+                }
+            });
+        }
+        match client.sync(&self.store).await {
+            Ok(_) => self.set_link(&device, DeviceLink::Online),
+            Err(e) => {
+                let _ = self.unreachable(&device, &e);
+            }
+        }
+    }
+
+    /// Relays the browser's callback for `login` on `device`: listens on
+    /// this device's loopback at `port` while the login's window is open,
+    /// takes the first request that carries a `state`, hands it over and
+    /// closes. Other requests get a 404 and go nowhere.
+    pub(crate) async fn relay_login(
+        self: Arc<Self>,
+        device: DeviceId,
+        login: String,
+        port: u16,
+    ) -> Result<(), CoreError> {
+        let busy = || CoreError::Invalid {
+            message: format!(
+                "Port {port} is in use on this Mac, so the sign-in can't come back here. Use the \
+                 code instead."
+            ),
+        };
+        let v4 = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|_| busy())?;
+        // Browsers may try `localhost` as ::1 first.
+        let v6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
+        tokio::spawn(async move {
+            let deadline = Instant::now() + LOGIN_WINDOW;
+            loop {
+                let accepted = tokio::select! {
+                    a = v4.accept() => a,
+                    a = async {
+                        match &v6 { Some(l) => l.accept().await, None => std::future::pending().await }
+                    } => a,
+                    () = tokio::time::sleep_until(deadline) => return,
+                };
+                let Ok((stream, _)) = accepted else { continue };
+                if self.answer_callback(stream, device, &login).await {
+                    return;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// One browser request; true when the sign-in was relayed.
+    async fn answer_callback(
+        &self,
+        mut stream: tokio::net::TcpStream,
+        device: DeviceId,
+        login: &str,
+    ) -> bool {
+        let Some(target) = read_request_target(&mut stream).await else {
+            respond(&mut stream, 404, "Not found").await;
+            return false;
+        };
+        let action = Action::LoginCallback {
+            login: login.to_owned(),
+            target,
+        };
+        match self.act(device, action).await {
+            Ok(_) => {
+                respond(&mut stream, 200, "Signed in. You can close this tab.").await;
+                true
+            }
+            Err(error) => {
+                // The host decides; this listener only stops on success or
+                // when the login's window closes.
+                respond(&mut stream, 400, &error.to_string()).await;
+                false
+            }
+        }
+    }
+}
+
+/// The request target of a browser's `GET`, if it carries a `state`.
+async fn read_request_target(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut head = Vec::with_capacity(1024);
+    let mut buf = [0u8; 1024];
+    let read = async {
+        while !head.windows(2).any(|w| w == b"\r\n") && head.len() < 8192 {
+            let n = stream.read(&mut buf).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            head.extend_from_slice(&buf[..n]);
+        }
+        Some(())
+    };
+    tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .ok()??;
+    parse_request_line(&head)
+}
+
+pub(crate) fn parse_request_line(head: &[u8]) -> Option<String> {
+    let end = head.windows(2).position(|w| w == b"\r\n")?;
+    let line = std::str::from_utf8(&head[..end]).ok()?;
+    let mut parts = line.split(' ');
+    let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || method != "GET" || !version.starts_with("HTTP/1.") {
+        return None;
+    }
+    if !target.starts_with('/') || target.len() > 8192 || !target.contains("state=") {
+        return None;
+    }
+    Some(target.to_owned())
+}
+
+async fn respond(stream: &mut tokio::net::TcpStream, status: u16, text: &str) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        _ => "Not Found",
+    };
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Aitvaras</title>\
+         <p style=\"font:16px system-ui;margin:3em\">{}</p>",
+        html_escape(text)
+    );
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+fn html_escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '<' => "&lt;".to_owned(),
+            '>' => "&gt;".to_owned(),
+            '&' => "&amp;".to_owned(),
+            '"' => "&quot;".to_owned(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// Sends `Unsubscribe` when a remote subscription stops.
+struct Unsubscribe {
+    client: Arc<RemoteClient>,
+    device: DeviceId,
+    sub: u64,
+}
+
+impl Drop for Unsubscribe {
+    fn drop(&mut self) {
+        self.client.routes().remove(&self.sub);
+        let client = self.client.clone();
+        let (device, sub) = (self.device, self.sub);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = client.call(device, &AppMessage::Unsubscribe { sub }).await;
+            });
+        }
+    }
+}
+
+async fn run_subscription<P, F>(
+    client: Arc<RemoteClient>,
+    device: DeviceId,
+    spec: ScreenSpec,
+    mut window: Option<watch::Receiver<WindowRequest>>,
+    deliver: F,
+) where
+    P: DeserializeOwned + Send + 'static,
+    F: Fn(Vec<P>) + Send + Sync + 'static,
+{
+    let mut retry = Duration::from_millis(250);
+    loop {
+        let sub = client.next_sub.fetch_add(1, Ordering::Relaxed);
+        let (tx, mut rx) = mpsc::channel(ROUTE_QUEUE);
+        client.routes().insert(sub, Route { device, tx });
+        let guard = Unsubscribe {
+            client: client.clone(),
+            device,
+            sub,
+        };
+        let mut screen = spec.clone();
+        if let (ScreenSpec::Transcript { window: w, .. }, Some(current)) =
+            (&mut screen, &mut window)
+        {
+            *w = *current.borrow_and_update();
+        }
+        let subscribed = client
+            .call(device, &AppMessage::Subscribe { sub, screen })
+            .await;
+        if matches!(subscribed, Ok(Reply::Done)) {
+            retry = Duration::from_millis(250);
+            let mut expected = 1u64;
+            let mut keep = tokio::time::interval_at(Instant::now() + KEEP_EVERY, KEEP_EVERY);
+            loop {
+                tokio::select! {
+                    event = rx.recv() => match event {
+                        Some(Event::Batch { seq, patches }) if seq == expected => {
+                            expected += 1;
+                            match serde_json::from_value::<Vec<P>>(patches) {
+                                Ok(patches) => deliver(patches),
+                                Err(_) => break,
+                            }
+                        }
+                        _ => break,
+                    },
+                    changed = async {
+                        match &mut window { Some(w) => w.changed().await, None => std::future::pending().await }
+                    } => {
+                        if changed.is_err() {
+                            window = None;
+                            continue;
+                        }
+                        let next = window.as_mut().map(|w| *w.borrow_and_update());
+                        if let Some(next) = next {
+                            match client.call(device, &AppMessage::SetWindow { sub, window: next }).await {
+                                Ok(Reply::Done) => {}
+                                _ => break,
+                            }
+                        }
+                    }
+                    _ = keep.tick() => {
+                        match client.call(device, &AppMessage::Keep { subs: vec![sub] }).await {
+                            Ok(Reply::Kept { unknown }) if unknown.is_empty() => {}
+                            _ => break,
+                        }
+                    }
+                }
+            }
+        }
+        drop(guard);
+        tokio::time::sleep(retry).await;
+        retry = (retry * 2).min(RETRY_MAX);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_get_with_a_state_is_relayed() {
+        assert_eq!(
+            parse_request_line(b"GET /callback?code=a&state=b HTTP/1.1\r\nHost: x\r\n\r\n"),
+            Some("/callback?code=a&state=b".into())
+        );
+        for bad in [
+            &b"POST /callback?state=b HTTP/1.1\r\n"[..],
+            b"GET /favicon.ico HTTP/1.1\r\n",
+            b"GET http://evil.example/?state=b HTTP/1.1\r\n",
+            b"GET /a?state=b HTTP/1.1 extra\r\n",
+            b"GET /a?state=b SMTP\r\n",
+            b"GET /a?state=b HTTP/1.1",
+        ] {
+            assert_eq!(
+                parse_request_line(bad),
+                None,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn page_text_is_escaped() {
+        assert_eq!(
+            html_escape("<a href=\"x\">&"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;"
+        );
+    }
+}

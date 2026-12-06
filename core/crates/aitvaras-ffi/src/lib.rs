@@ -14,11 +14,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{Notification, NotificationKind, Notifier};
+use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatsListener,
-    Core, CoreConfig, CoreError, DemoAction, McpServerInput, McpServersListener, MetricsSnapshot,
-    ProjectRow, ProjectsListener, QuestionAnswer, Subscription, TranscriptListener, WindowRequest,
-    WindowSubscription,
+    Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
+    FolderListing, LoginRequest, McpServerInput, McpServersListener, MetricsSnapshot, ProjectRow,
+    ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
+    WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -371,6 +373,264 @@ impl AitvarasCore {
 
     pub fn metrics(&self) -> MetricsSnapshot {
         self.core.metrics()
+    }
+
+    // MARK: Other devices (#146)
+
+    /// Connects to paired devices: the device key from the app's secret
+    /// store (`keys`), paired devices from `peers_path`. Returns this
+    /// device's id. Once per core.
+    pub async fn connect_devices(
+        &self,
+        keys: Arc<dyn DeviceKeyStore>,
+        peers_path: String,
+        device_name: String,
+        app_version: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        let info: Arc<dyn PeerHost> = Arc::new(AppInfo {
+            name: device_name,
+            version: app_version,
+        });
+        self.run(async move { core.connect_devices(keys, peers_path.into(), info).await })
+            .await
+    }
+
+    /// Pairs with the device that showed `link`; returns its id.
+    pub async fn pair(&self, link: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.pair(&link).await }).await
+    }
+
+    /// Stops trusting a paired device on this one.
+    pub fn unpair(&self, device: String) -> Result<(), CoreError> {
+        self.core.unpair(&device)
+    }
+
+    /// The paired devices and how they're reached.
+    pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_devices(listener), &self.runtime)
+    }
+
+    /// Another device's screens and actions.
+    pub fn device(&self, device: String) -> Result<Arc<RemoteCore>, CoreError> {
+        Ok(Arc::new(RemoteCore {
+            remote: self.core.on(&device)?,
+            runtime: self.runtime.clone(),
+        }))
+    }
+
+    /// This device's folders (the folder picker for a local project).
+    pub async fn list_folder(
+        &self,
+        path: Option<String>,
+        hidden: bool,
+    ) -> Result<FolderListing, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.list_folder(path, hidden).await })
+            .await
+    }
+}
+
+/// What this app tells paired devices about itself.
+#[derive(Debug)]
+struct AppInfo {
+    name: String,
+    version: String,
+}
+
+impl PeerHost for AppInfo {
+    fn app_version(&self) -> String {
+        self.version.clone()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.name.clone(),
+            app_version: self.version.clone(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+/// A paired device's screens and actions, the same listeners as this
+/// device's (D6).
+#[derive(Debug, uniffi::Object)]
+pub struct RemoteCore {
+    remote: RemoteDevice,
+    runtime: Arc<CoreRuntime>,
+}
+
+impl RemoteCore {
+    async fn run<T: Send + 'static>(
+        &self,
+        future: impl Future<Output = Result<T, CoreError>> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        self.runtime
+            .spawn(future)
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "the core is shutting down".into(),
+            })?
+    }
+}
+
+#[uniffi::export]
+impl RemoteCore {
+    pub fn id(&self) -> String {
+        self.remote.id()
+    }
+
+    pub fn subscribe_projects(
+        &self,
+        listener: Arc<dyn ProjectsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.remote.subscribe_projects(listener), &self.runtime)
+    }
+
+    pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.remote.subscribe_chats(listener), &self.runtime)
+    }
+
+    pub fn subscribe_approvals(
+        &self,
+        listener: Arc<dyn ApprovalsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.remote.subscribe_approvals(listener), &self.runtime)
+    }
+
+    /// The device's own page: status, agent CLIs, sign-ins.
+    pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.remote.subscribe_device(listener), &self.runtime)
+    }
+
+    pub fn subscribe_transcript(
+        &self,
+        chat_id: String,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Arc<WindowScreenSubscription> {
+        WindowScreenSubscription::new(
+            self.remote.subscribe_transcript(&chat_id, window, listener),
+            &self.runtime,
+        )
+    }
+
+    pub async fn start_chat(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.start_chat(&project_id, agent, &text).await })
+            .await
+    }
+
+    pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.send_message(&chat_id, &text).await })
+            .await
+    }
+
+    pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.stop_chat(&chat_id).await }).await
+    }
+
+    pub async fn answer_plan(
+        &self,
+        chat_id: String,
+        request: String,
+        approve: bool,
+        feedback: Option<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.answer_plan(&chat_id, &request, approve, feedback).await })
+            .await
+    }
+
+    pub async fn answer_questions(
+        &self,
+        chat_id: String,
+        request: String,
+        answers: Vec<QuestionAnswer>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.answer_questions(&chat_id, &request, answers).await })
+            .await
+    }
+
+    pub async fn mark_chat_seen(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.mark_chat_seen(&chat_id).await })
+            .await
+    }
+
+    pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.approve(&card_id, for_project).await })
+            .await
+    }
+
+    pub async fn deny(&self, card_id: String, reason: Option<String>) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.deny(&card_id, reason).await })
+            .await
+    }
+
+    /// Sets the project's folder on that device.
+    pub async fn set_project_folder(
+        &self,
+        project_id: String,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.set_project_folder(&project_id, folder).await })
+            .await
+    }
+
+    /// Lists that device's folders (the folder picker).
+    pub async fn list_folder(
+        &self,
+        path: Option<String>,
+        hidden: bool,
+    ) -> Result<FolderListing, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.list_folder(path, hidden).await })
+            .await
+    }
+
+    /// Creates `~/Aitvaras/Projects/<name>` there and uses it.
+    pub async fn create_project_folder(&self, project_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.create_project_folder(&project_id).await })
+            .await
+    }
+
+    /// Asks that device to sign `cli` in; its approval card waits there.
+    pub async fn start_login(&self, cli: SignInCli) -> Result<LoginRequest, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.start_login(cli).await }).await
+    }
+
+    /// Listens on this device's `localhost:<port>` for the login's browser
+    /// callback and relays it. Fails when the port is taken.
+    pub async fn relay_login(&self, login: String, port: u16) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.relay_login(&login, port).await })
+            .await
+    }
+
+    pub async fn paste_login_code(&self, login: String, code: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.paste_login_code(&login, &code).await })
+            .await
+    }
+
+    pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.cancel_login(&login).await }).await
     }
 }
 
