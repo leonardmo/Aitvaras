@@ -135,6 +135,15 @@ the phone or read the Mac's calendar.
   approvals show on whichever device the user is at.
 - Per device and per capability: always / ask / never. Per project: which
   devices a chat may run on and whose capabilities it may use.
+- **Local models are a capability too** (`inference`). A chat can use a
+  model on another device (MLX on the Mac, a model server on the Linux box)
+  without running there; only the prompts cross the mesh, and nothing
+  changes on that device. They count as local models (D4, D20). Cloud
+  agents always run where the chat runs: using them from another device
+  without its files has no use.
+- **Agents know where they run:** a one-line note per turn (device, OS,
+  project path, which devices are online) and a read-only gateway tool for
+  details. Never addresses, ports or keys.
 
 ### D8: Ownership and sync ✅
 - **Replicated to every paired device** through a conflict-free operation log:
@@ -243,7 +252,12 @@ format (UUIDv7) and ownership and version fields from the start.
   files or agent session state, and very large tool outputs are shortened in
   them.
 - **Move** hands a chat over completely (transcript, files, ownership) while
-  both devices are online.
+  both devices are online and the chat is idle. The source stays the owner
+  until the target confirms it has everything, so a failure leaves the chat
+  where it was. The target starts a fresh native session with a catch-up;
+  provider session files are never copied (they're specific to a provider
+  and its version). The catch-up says where the chat came from and lists
+  what didn't move.
 - **Continue from mirror** is for when the owner is offline. It starts a new,
   linked chat on this device, seeded from the mirror. Two devices never write
   to the same chat, and nothing fails over automatically.

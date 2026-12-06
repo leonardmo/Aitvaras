@@ -71,12 +71,40 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **The owner runs the chat.** Every other device subscribes to its view
   models remotely, with the same UI as a local chat.
 - **Mirrors.** Read-only transcripts are kept per the project's mirror
-  setting. An offline owner's chats stay readable everywhere.
-- **Move.** Both devices online. It transfers:
-  - the transcript,
-  - the files (per storage mode),
-  - agent session state where the agent supports resuming elsewhere.
-  Otherwise the target starts a new native session with a catch-up.
+  setting (default: all devices). An offline owner's chats stay readable
+  everywhere.
+  - A mirror is the chat's own append-only stream, pulled from the owner or
+    the server, not part of the replicated operation log.
+  - Tool outputs over about 16 KB are shortened; attachments are references,
+    fetched when opened.
+  - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
+    chats stay readable on the phone.
+  - Deleting a chat deletes its mirrors everywhere.
+- **Move.** Both devices online, the chat idle. While a turn runs, the
+  action reads "Move when this turn ends"; a waiting card must be answered
+  first. It can be started from any device; the source's policy checks it
+  (`reversibleWrite`) and both sides log it.
+  - **Handover.** The source freezes the chat, sends the transcript and
+    files, and the target confirms. Only then does the source write the
+    ownership change. A failure or timeout unfreezes the source, which stays
+    the owner, and the target drops what it received.
+  - **Files** per storage mode ([projects.md](projects.md)).
+  - **Chat state** that is Aitvaras's own moves with it: mode, grants for
+    this chat, queue, wake-ups.
+  - **Agent session:** the target starts a fresh native session. Provider
+    session files are never copied.
+  - **Catch-up note.** The first turn on the target gets a short note,
+    built only from facts, and the transcript shows it as a system row:
+    where the chat came from and where it runs now, and what didn't move
+    (files that differed or were left out, processes the chat had running).
 - **Continue from mirror.** Owner offline. It creates a linked new chat on
-  this device, seeded from the mirror. The original stays untouched.
-- **Long-running work** defaults to the server where a project says so.
+  this device, seeded from the mirror. The original stays untouched, both
+  chats link to each other, and nothing merges automatically.
+  - In a git project the new chat branches from the newest copy of the
+    original chat's branch this device has (from an earlier Move or a
+    push), otherwise from the default branch, and its first message says
+    which.
+- **Where chats run.** Each project's "New chats run on" setting (this
+  device, the server, or ask) preselects the composer's Device picker, so
+  long-running work starts on the server and never needs moving. Nothing
+  moves automatically when a Mac sleeps.
