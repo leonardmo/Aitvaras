@@ -55,6 +55,39 @@ Decisions: D4, D12, D13, D14, D15, D17.
 - **The sandbox** is Aitvaras's own, the same for every agent and provider
   (D31).
 
+## Signing in from another device
+
+The server (or any peer) signs its CLIs in without anyone typing on it
+(D13). One mechanism for agent CLIs, and later MCP OAuth and accounts.
+
+- **Start.** The device page of the peer (Devices in the Mac app) has a
+  Sign In button per CLI. Starting a login is `confirmable`: the peer
+  makes an approval card, and its CLI runs only after a paired device
+  approves it. `aitvarasd login <cli>` on the server keeps working.
+- **The card** shows the link's host in large type, so a wrong site stands
+  out, and opens the link in the default browser only on a tap. Only
+  `https` links with a host are shown. There is no host allowlist:
+  providers move sign-in hosts, and passkeys and password managers already
+  refuse the wrong domain.
+- **What each CLI does** (spike, December 2026):
+
+  | CLI | Command | How it finishes |
+  |---|---|---|
+  | Claude Code | `claude auth login` | Opens `BROWSER` with a link whose `redirect_uri` is `http://localhost:<port>/callback` and listens there. The device the user is at listens on the same port on its loopback and relays the callback over the mesh. The CLI also prints a page that shows a code to paste: the fallback when the port is taken. |
+  | Codex | `codex login --device-auth` | Prints a link and a one-time code; the login finishes in the browser. |
+  | GitHub CLI | `gh auth login --web` | The same, with its device code. |
+
+- **Relaying a callback.** The device listens only while the login's window
+  (10 minutes) is open, takes the first request that carries the `state`
+  the CLI put in its link, hands it over once and stops. Other requests
+  get a 404 and go nowhere. A callback from an unpaired device, a replayed
+  one, or one after the window closed never reaches the CLI.
+- **Secrets.** The one-time code, the callback and pasted codes are never
+  stored or logged. The CLI keeps its tokens in its own store; Aitvaras
+  never reads them.
+- **MCP OAuth** uses the same relay once the gateway has OAuth servers
+  (#157); until then it's only the extension point.
+
 ## Background jobs
 
 Jobs nobody watches use **one-shot isolated runs**: memory consolidation,

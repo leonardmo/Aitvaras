@@ -133,6 +133,7 @@ Jobs run in parallel and each is required:
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
 | `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
 | `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move and mirrors later) |
+| `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 

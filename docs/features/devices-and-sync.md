@@ -37,6 +37,13 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **The Devices page** shows every device, its capabilities, online status,
   and the per-capability switch: always / ask / never for requests from other
   devices.
+  - It also pairs: paste the link a device or `aitvarasd pair` shows.
+  - Each online device's own page: version and update, its agent CLIs
+    and whether they're signed in, sign-ins in progress
+    ([agents.md](agents.md), "Signing in from another device"), and its
+    waiting approval cards.
+  - The Mac keeps its device key in the Keychain, one per state directory;
+    isolated test profiles keep it in memory.
 - **Remote capability calls**
   - **Policy:** the owning device's policy applies. Approval cards appear on
     whichever device the user is at.
@@ -121,3 +128,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
   device, the server, or ask) preselects the composer's Device picker, so
   long-running work starts on the server and never needs moving. Nothing
   moves automatically when a Mac sleeps.
+- **Until #162** a new chat runs on the device that has the project's
+  folder. When this Mac and another device both have one, the composer
+  offers a plain "This Mac / <device>" choice, with this Mac first. The
+  sidebar shows every device's chats under their project, marked with the
+  device.
