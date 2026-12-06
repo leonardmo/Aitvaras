@@ -18,7 +18,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-markdown", exact: "0.9.0"),
-        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.7.3"),
+        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.0"),
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
         // Declared here as well as in project.yml so `swift test` and the
         // generated app project share one stable Package.resolved graph.
