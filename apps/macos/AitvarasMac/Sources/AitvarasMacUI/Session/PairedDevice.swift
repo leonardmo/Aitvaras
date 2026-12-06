@@ -1,0 +1,181 @@
+import AitvarasCore
+import Foundation
+import Observation
+
+/// Which device runs a chat or holds a folder: this Mac or a paired one.
+public enum Place: Hashable, Sendable {
+    case mac
+    case device(String)
+
+    public var deviceId: String? {
+        if case .device(let id) = self { id } else { nil }
+    }
+}
+
+/// A paired device as the window sees it: its row in the Devices list and,
+/// over the mesh, its projects (with its own folders), chats, approval
+/// cards and its own page (status, agent CLIs, sign-ins). The same view
+/// models as this Mac's (D6); the device runs the chats, this Mac only
+/// shows them and sends actions.
+@MainActor
+@Observable
+public final class PairedDevice {
+    public let id: String
+    public private(set) var row: DeviceRow
+    public let projects = KeyedList<ProjectsPatch>()
+    public let chats = KeyedList<ChatsPatch>()
+    public let approvals = KeyedList<ApprovalsPatch>()
+    /// Its own page, once it sent one.
+    public private(set) var details: DeviceDetails?
+    /// The approval card each sign-in this Mac started waits on.
+    public private(set) var loginCards: [String: String] = [:]
+    /// Sign-ins whose browser callback this Mac listens for.
+    public private(set) var relaying: Set<String> = []
+
+    @ObservationIgnored let remote: RemoteCore
+    /// Runs after its chats or approval cards changed.
+    @ObservationIgnored var onChange: () -> Void = {}
+    @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
+
+    init(row: DeviceRow, remote: RemoteCore) {
+        id = row.id
+        self.row = row
+        self.remote = remote
+        subscriptions.append(remote.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
+            self?.projects.apply($0)
+        }))
+        subscriptions.append(remote.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
+            self?.chats.apply($0)
+            self?.onChange()
+        }))
+        subscriptions.append(remote.subscribeApprovals(listener: PatchFeed<ApprovalsPatch> { [weak self] in
+            self?.approvals.apply($0)
+            self?.onChange()
+        }))
+        subscriptions.append(remote.subscribeDevice(listener: PatchFeed<DevicePatch> { [weak self] patches in
+            guard let self else { return }
+            for case .reset(let details) in patches { self.details = details }
+        }))
+    }
+
+    public var name: String { row.name }
+    public var isOnline: Bool { row.link == .online }
+
+    func update(_ row: DeviceRow) {
+        if row != self.row { self.row = row }
+    }
+
+    /// This device's folder for `project`, if one was chosen there.
+    public func folder(for project: String) -> String? {
+        projects.rows.first { $0.id == project }?.folder
+    }
+
+    func remember(login: LoginRequest) {
+        loginCards[login.login] = login.card
+    }
+
+    func markRelaying(_ login: String) {
+        relaying.insert(login)
+    }
+
+    /// The approval card a sign-in waits on, while it waits.
+    public func card(forLogin login: String) -> ApprovalCardView? {
+        guard let card = loginCards[login] else { return nil }
+        return approvals.rows.first { $0.id == card }
+    }
+
+    func close() async {
+        for subscription in subscriptions { await subscription.close() }
+        subscriptions = []
+    }
+}
+
+/// The core that runs a chat's actions: this Mac's or a paired device's.
+/// Both have the same calls; this picks one without the views knowing.
+enum ChatTarget: @unchecked Sendable {
+    case mac(AitvarasCore)
+    case device(RemoteCore)
+
+    func startChat(project: String, agent: ChatAgent, text: String) async throws -> String {
+        switch self {
+        case .mac(let c): try await c.startChat(projectId: project, agent: agent, text: text)
+        case .device(let r): try await r.startChat(projectId: project, agent: agent, text: text)
+        }
+    }
+
+    func send(chat: String, text: String) async throws {
+        switch self {
+        case .mac(let c): try await c.sendMessage(chatId: chat, text: text)
+        case .device(let r): try await r.sendMessage(chatId: chat, text: text)
+        }
+    }
+
+    func stop(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.stopChat(chatId: chat)
+        case .device(let r): try await r.stopChat(chatId: chat)
+        }
+    }
+
+    func markSeen(chat: String) async throws {
+        switch self {
+        case .mac(let c): try await c.markChatSeen(chatId: chat)
+        case .device(let r): try await r.markChatSeen(chatId: chat)
+        }
+    }
+
+    func approve(card: String, forProject: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.approve(cardId: card, forProject: forProject)
+        case .device(let r): try await r.approve(cardId: card, forProject: forProject)
+        }
+    }
+
+    func deny(card: String) async throws {
+        switch self {
+        case .mac(let c): try await c.deny(cardId: card, reason: nil)
+        case .device(let r): try await r.deny(cardId: card, reason: nil)
+        }
+    }
+
+    func answerPlan(chat: String, request: String, approve: Bool) async throws {
+        switch self {
+        case .mac(let c):
+            try await c.answerPlan(chatId: chat, request: request, approve: approve, feedback: nil)
+        case .device(let r):
+            try await r.answerPlan(chatId: chat, request: request, approve: approve, feedback: nil)
+        }
+    }
+
+    func answerQuestions(chat: String, request: String, answers: [QuestionAnswer]) async throws {
+        switch self {
+        case .mac(let c): try await c.answerQuestions(chatId: chat, request: request, answers: answers)
+        case .device(let r): try await r.answerQuestions(chatId: chat, request: request, answers: answers)
+        }
+    }
+
+    func setFolder(project: String, folder: String?) async throws {
+        switch self {
+        case .mac(let c): try await c.setProjectFolder(projectId: project, folder: folder)
+        case .device(let r): try await r.setProjectFolder(projectId: project, folder: folder)
+        }
+    }
+
+    func subscribeTranscript(
+        chat: String, window: WindowRequest, listener: TranscriptListener
+    ) throws -> WindowScreenSubscription {
+        switch self {
+        case .mac(let c): try c.subscribeTranscript(chatId: chat, window: window, listener: listener)
+        case .device(let r): r.subscribeTranscript(chatId: chat, window: window, listener: listener)
+        }
+    }
+}
+
+/// An approval card and the device it waits on.
+public struct PlacedCard: Identifiable, Hashable {
+    public let place: Place
+    public let card: ApprovalCardView
+    public let deviceName: String?
+
+    public var id: String { "\(place.deviceId ?? "mac")/\(card.id)" }
+}

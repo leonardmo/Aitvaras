@@ -1,3 +1,4 @@
+import AitvarasCore
 import AitvarasTokens
 import AppKit
 import SwiftUI
@@ -23,18 +24,36 @@ public final class AppController: NSObject, NSApplicationDelegate {
         Task {
             do {
                 // File system work stays off the main thread.
-                let database = try await Task.detached(priority: .userInitiated) {
-                    try StateDirectory.resolve().appendingPathComponent("core.sqlite")
+                let directory = try await Task.detached(priority: .userInitiated) {
+                    try StateDirectory.resolve()
                 }.value
-                let session = try await AppSession.open(database: database, notifier: notifier)
+                let session = try await AppSession.open(
+                    database: directory.appendingPathComponent("core.sqlite"), notifier: notifier)
                 self.session = session
                 // Screens that load later fill in when they arrive.
                 await session.firstContent(within: Self.firstContentLimit)
                 showWindow(session)
+                await connectDevices(session, directory: directory)
             } catch {
                 fail(error)
             }
         }
+    }
+
+    /// Reaches paired devices (outgoing only) with this Mac's key from the
+    /// Keychain, one key per state directory. Isolated profiles
+    /// (`AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1`) keep it in memory, so a
+    /// test run never writes to the Keychain.
+    private func connectDevices(_ session: AppSession, directory: URL) async {
+        let keys: DeviceKeyStore = AppSession.agentsAllowed
+            ? KeychainKeyStore(account: directory.path)
+            : MemoryKeyStore()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        await session.connectDevices(
+            keys: keys,
+            peersFile: directory.appendingPathComponent("peers.json"),
+            name: Host.current().localizedName ?? "Mac",
+            version: version)
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

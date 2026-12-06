@@ -25,8 +25,11 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             List(selection: selection) {
                 Label("Activity", systemImage: "list.bullet.rectangle")
-                    .badge(session.approvals.rows.count)
+                    .badge(session.allApprovals.count)
                     .tag(SidebarSelection.activity)
+                Label("Devices", systemImage: "laptopcomputer.and.iphone")
+                    .badge(session.devices.filter { $0.row.link == .updateNeeded }.count)
+                    .tag(SidebarSelection.devices)
                 ForEach(session.projects.rows, id: \.id) { project in
                     Section {
                         projectChats(project)
@@ -64,8 +67,12 @@ struct SidebarView: View {
         let all = session.chats(in: project.id)
         let shown = Self.visible(
             all, showAll: expanded.contains(project.id), selected: selectedChat)
-        ForEach(shown, id: \.id) { chat in
-            ChatRow(chat: chat).tag(SidebarSelection.chat(chat.id))
+        ForEach(shown) { placed in
+            ChatRow(
+                chat: placed.chat,
+                device: placed.place.deviceId.flatMap { session.device($0) }
+            )
+            .tag(SidebarSelection.chat(placed.chat.id, on: placed.place))
         }
         if all.count > Self.recentChats {
             let showingAll = expanded.contains(project.id)
@@ -78,17 +85,17 @@ struct SidebarView: View {
         }
     }
 
-    private var selectedChat: String? {
-        if case .chat(let id) = session.selection { id } else { nil }
+    private var selectedChat: (String, Place)? {
+        if case .chat(let id, let place) = session.selection { (id, place) } else { nil }
     }
 
     /// The five most recent, plus running or waiting ones and the selected
     /// chat, in the list's order.
-    static func visible(_ chats: [ChatSummary], showAll: Bool, selected: String?) -> [ChatSummary] {
+    static func visible(_ chats: [PlacedChat], showAll: Bool, selected: (String, Place)?) -> [PlacedChat] {
         if showAll { return chats }
-        return chats.enumerated().filter { index, chat in
-            index < recentChats || chat.state == .running || chat.state == .needsYou
-                || chat.id == selected
+        return chats.enumerated().filter { index, placed in
+            index < recentChats || placed.chat.state == .running || placed.chat.state == .needsYou
+                || (placed.chat.id == selected?.0 && placed.place == selected?.1)
         }.map(\.element)
     }
 }
@@ -96,6 +103,13 @@ struct SidebarView: View {
 private struct ProjectHeader: View {
     let project: ProjectRow
     let session: AppSession
+    /// The device whose folder picker is open.
+    @State private var picking: PairedDevice?
+
+    /// Folders on paired devices, for the tooltip.
+    private var otherFolders: [(String, String)] {
+        session.devices.compactMap { device in device.folder(for: project.id).map { (device.name, $0) } }
+    }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.xs) {
@@ -104,14 +118,34 @@ private struct ProjectHeader: View {
                 Image(systemName: "folder")
                     .help(project.folder ?? "")
             }
+            if !otherFolders.isEmpty {
+                Image(systemName: "server.rack")
+                    .help(otherFolders.map { "\($0.0): \($0.1)" }.joined(separator: "\n"))
+            }
             Spacer()
             Menu {
-                Button("Choose Folder…") { chooseFolder() }
-                if let folder = project.folder {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
+                Section("This Mac") {
+                    Button("Choose Folder…") { chooseFolder() }
+                    if let folder = project.folder {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
+                        }
+                        Button("Remove Folder") { session.setFolder(nil, for: project.id) }
                     }
-                    Button("Remove Folder") { session.setFolder(nil, for: project.id) }
+                }
+                ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
+                    Section(device.name) {
+                        Button("Choose Folder…") { picking = device }
+                        if device.folder(for: project.id) == nil {
+                            Button("Use ~/Aitvaras/Projects/\(project.name)") {
+                                session.createDefaultFolder(for: project.id, on: device)
+                            }
+                        } else {
+                            Button("Remove Folder") {
+                                session.setFolder(nil, for: project.id, on: .device(device.id))
+                            }
+                        }
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -129,6 +163,9 @@ private struct ProjectHeader: View {
             .buttonStyle(.plain)
             .help("New chat in \(project.name)")
         }
+        .sheet(item: $picking) { device in
+            FolderPicker(session: session, project: project, device: device) { picking = nil }
+        }
     }
 
     private func chooseFolder() {
@@ -145,6 +182,8 @@ private struct ProjectHeader: View {
 
 private struct ChatRow: View {
     let chat: ChatSummary
+    /// The paired device that runs it; `nil` for this Mac.
+    let device: PairedDevice?
 
     /// Bold when something happened; grey when there's nothing new.
     private var emphasis: (weight: Font.Weight, color: Color) {
@@ -162,10 +201,18 @@ private struct ChatRow: View {
                 .foregroundStyle(emphasis.color)
                 .lineLimit(1)
             Spacer(minLength: 0)
+            if let device {
+                Image(systemName: "server.rack")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            }
             ChatStateIcon(state: chat.state)
                 .font(.system(size: AitvarasTokens.Text.footnote))
         }
         .frame(height: AitvarasTokens.Layout.rowHeight)
-        .help("\(chat.title) · \(chat.agentTitle)")
+        .opacity(device.map { $0.isOnline ? 1 : 0.5 } ?? 1)
+        .help(device.map {
+            "\(chat.title) · \(chat.agentTitle) · on \($0.name)\($0.isOnline ? "" : " (offline)")"
+        } ?? "\(chat.title) · \(chat.agentTitle)")
     }
 }

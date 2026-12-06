@@ -1,0 +1,141 @@
+import AitvarasCore
+import AppKit
+import XCTest
+@testable import AitvarasMacUI
+
+/// This Mac and other devices (#146) against the real core: the device key
+/// from the app's key store, pairing, and where chats run. Screens served
+/// by a real server are covered in the core's `remote` and
+/// `remote_signin` suites; these check the app's half.
+@MainActor
+final class DevicesTests: XCTestCase {
+    private var directory: URL!
+    private var session: AppSession!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-devices-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        session = try await open()
+    }
+
+    override func tearDown() async throws {
+        await session?.close()
+        session = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func open() async throws -> AppSession {
+        let session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+        await session.firstContent(within: .seconds(10))
+        return session
+    }
+
+    private var peers: URL { directory.appendingPathComponent("peers.json") }
+
+    private func connect(_ session: AppSession, keys: DeviceKeyStore) async {
+        await session.connectDevices(keys: keys, peersFile: peers, name: "Test Mac", version: "0.0.0")
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// The key comes from the app's store and stays: reconnecting with the
+    /// same store is the same device.
+    func testTheDeviceKeyComesFromTheKeyStoreAndStays() async throws {
+        let keys = MemoryKeyStore()
+        await connect(session, keys: keys)
+        let id = try XCTUnwrap(session.deviceId, session.devicesProblem ?? "")
+        XCTAssertEqual(id.count, 64)
+        XCTAssertNil(session.devicesProblem)
+        XCTAssertTrue(session.devices.isEmpty)
+
+        await session.close()
+        session = try await open()
+        await connect(session, keys: keys)
+        XCTAssertEqual(session.deviceId, id)
+
+        // A new store is a new device.
+        let other = try await open()
+        await connect(other, keys: MemoryKeyStore())
+        XCTAssertNotEqual(other.deviceId, id)
+        await other.close()
+    }
+
+    /// A locked Keychain shows on the Devices page; local chats still work
+    /// and pairing says why it can't.
+    func testALockedKeychainSaysSoAndLocalWorkGoesOn() async throws {
+        let keys = MemoryKeyStore()
+        keys.refuses = true
+        await connect(session, keys: keys)
+        XCTAssertNil(session.deviceId)
+        let problem = try XCTUnwrap(session.devicesProblem)
+        XCTAssertTrue(problem.contains("locked"), problem)
+
+        let paired = await session.pair(link: "aitvaras://pair/whatever")
+        XCTAssertFalse(paired)
+        XCTAssertEqual(session.lastError, problem)
+
+        try await until("General") { session.generalProjectId != nil }
+        let started = await session.startChat(in: nil, agent: .codex, text: "Still works")
+        XCTAssertTrue(started)
+    }
+
+    /// Garbage and empty links pair nothing and write no peer.
+    func testABadPairingLinkPairsNothing() async throws {
+        await connect(session, keys: MemoryKeyStore())
+        let empty = await session.pair(link: "   ")
+        XCTAssertFalse(empty)
+        XCTAssertNil(session.lastError, "an empty field isn't an error")
+
+        let paired = await session.pair(link: "https://example.invalid/not-a-pairing-link")
+        XCTAssertFalse(paired)
+        XCTAssertEqual(session.lastError, "That isn't a pairing link.")
+        XCTAssertTrue(session.devices.isEmpty)
+        let written = (try? String(contentsOf: peers, encoding: .utf8)) ?? ""
+        XCTAssertFalse(written.contains("example.invalid"))
+    }
+
+    /// A chat on a device that isn't paired opens nothing.
+    func testAChatOnAnUnknownDeviceOpensNothing() async throws {
+        await connect(session, keys: MemoryKeyStore())
+        let stranger = String(repeating: "ab", count: 32)
+        session.select(.chat("some-chat", on: .device(stranger)))
+        XCTAssertNil(session.openChat)
+        XCTAssertNotNil(session.lastError)
+        let started = await session.startChat(in: nil, on: .device(stranger), agent: .codex, text: "Hi")
+        XCTAssertFalse(started)
+    }
+
+    /// Where a new chat runs (Q17's minimal rule): this Mac unless only
+    /// other devices have the project's folder; a choice when several do.
+    func testWhereANewChatRuns() {
+        let server = Place.device("server")
+        XCTAssertEqual(AppSession.places(macHasFolder: false, isGeneral: false, others: []), [.mac])
+        XCTAssertEqual(AppSession.places(macHasFolder: false, isGeneral: false, others: [server]), [server])
+        XCTAssertEqual(AppSession.places(macHasFolder: true, isGeneral: false, others: [server]), [.mac, server])
+        XCTAssertEqual(AppSession.places(macHasFolder: false, isGeneral: true, others: [server]), [.mac, server])
+        XCTAssertEqual(AppSession.places(macHasFolder: true, isGeneral: false, others: []), [.mac])
+    }
+
+    /// Without paired devices, every project's chats run on this Mac.
+    func testWithoutDevicesEverythingRunsHere() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        XCTAssertEqual(session.places(for: nil), [.mac])
+        session.createProject(named: "Garden")
+        try await until("the project") { session.projects.rows.count == 2 }
+        XCTAssertEqual(session.places(for: session.projects.rows[1].id), [.mac])
+        XCTAssertEqual(session.name(of: .mac), "This Mac")
+    }
+}

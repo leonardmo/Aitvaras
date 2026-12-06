@@ -19,9 +19,11 @@ public struct RootView: View {
                     ideal: AitvarasTokens.Layout.sidebarWidth,
                     max: AitvarasTokens.Layout.sidebarWidth * 1.5)
         } detail: {
-            if session.selection == .activity {
+            if session.selection == .devices {
+                DevicesPane(session: session)
+            } else if session.selection == .activity {
                 VStack(spacing: 0) {
-                    if !session.approvals.rows.isEmpty {
+                    if !session.allApprovals.isEmpty {
                         ApprovalCardsView(session: session)
                         Divider()
                     }
