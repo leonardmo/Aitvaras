@@ -262,7 +262,13 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     let b_to_server = b.client(&b_link);
     b_to_server.sync(&b.store).await.expect("sync b");
     to_server.sync(&a.store).await.expect("sync a again");
-    let both = vec!["Made on A".to_owned(), "Made on B".to_owned()];
+    // The server runs the full core, so its built-in General project comes
+    // along (the same fixed id on every device).
+    let both = vec![
+        "General".to_owned(),
+        "Made on A".to_owned(),
+        "Made on B".to_owned(),
+    ];
     assert_eq!(a.projects(), both);
     assert_eq!(b.projects(), both);
 

@@ -47,7 +47,7 @@ impl StateDir {
     pub fn control_socket(&self) -> PathBuf {
         self.root.join("control.sock")
     }
-    fn peers_file(&self) -> PathBuf {
+    pub fn peers_file(&self) -> PathBuf {
         self.root.join("peers.json")
     }
     fn port_file(&self) -> PathBuf {
