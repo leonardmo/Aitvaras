@@ -62,6 +62,19 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Peers exchange missing operations** whenever they connect. The server, as
   an always-on peer, carries changes between devices that are never online
   together.
+- **Clock is off.** When a received operation is more than one minute ahead
+  of local time, the receiver saves it in a local quarantine and continues
+  applying the rest of the batch. Quarantined operations affect neither
+  registers nor the receiving clock, and the receiver does not relay them.
+  The Devices status reports the authors with pending operations so the
+  Devices page can mark them as "Clock is off".
+  - The receiver retries on sync, on a Devices status refresh, and while its
+    store is open, including offline. It clears an author's warning after
+    applying the last pending operation.
+  - Correcting a clock does not rewrite existing operation timestamps. If
+    the sender already issued a future timestamp, its logical clock stays
+    monotonic, and those operations become eligible as the receiving clock
+    approaches their original timestamps.
 - **Semantic contradictions** (two facts that disagree) go to the memory
   consolidator. It decides and notifies (D20). Users never see a sync conflict
   screen.

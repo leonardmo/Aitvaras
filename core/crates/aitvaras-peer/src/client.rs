@@ -23,7 +23,7 @@ const PUSH_OPS: usize = 256;
 pub struct SyncSummary {
     /// Ops received that changed a register here.
     pub pulled: usize,
-    /// Ops sent that the other peer lacked.
+    /// Ops sent beyond the other peer’s advertised version vector.
     pub pushed: usize,
 }
 
@@ -100,6 +100,7 @@ impl PeerClient {
     /// Pulls what this store lacks, then pushes what the other peer lacks.
     pub async fn sync(&self, store: &Store) -> Result<SyncSummary, ProtocolError> {
         let mut summary = SyncSummary::default();
+        store.retry_sync_quarantine().await?;
         let reader = store.clone();
         let mut ours = blocking(move || reader.read(version_vector)).await?;
         let theirs = loop {
@@ -116,6 +117,8 @@ impl PeerClient {
                 .map(Op::try_from)
                 .collect::<Result<Vec<_>, _>>()?;
             if !ops.is_empty() {
+                // This cursor is only for pagination. The write must
+                // succeed before the next request can use it.
                 observe(&mut ours, &ops);
                 summary.pulled += store.write(move |ctx| ctx.merge_remote(&ops)).await?;
             }

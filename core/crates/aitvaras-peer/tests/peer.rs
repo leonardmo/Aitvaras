@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
 use aitvaras_model::{CardState, NoNotifier, Risk};
-use aitvaras_peer::protocol::{Envelope, ProtocolVersion, Request, Response};
+use aitvaras_peer::protocol::{Envelope, ProtocolVersion, Request, Response, WireOp};
 use aitvaras_peer::{
     Compatibility, PROTOCOL, PeerClient, PeerHost, PeerServer, ProtocolError, StatusReport,
     UPDATE_TOOL, compatibility,
 };
 use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::ops::list_projects;
+use aitvaras_store::replication::clock_off_devices;
 use aitvaras_store::{Store, StoreConfig, approvals};
 use aitvaras_testkit::{FakeTool, ManualClock, SequentialIds};
 
@@ -37,6 +38,7 @@ impl PeerHost for Host {
 struct Node {
     _dir: tempfile::TempDir,
     store: Store,
+    clock: Arc<ManualClock>,
     mesh: MemoryMesh,
     engine: Arc<Engine>,
     update: Arc<FakeTool>,
@@ -51,9 +53,10 @@ fn node(
     n: u8,
 ) -> (Node, tokio::sync::mpsc::Receiver<aitvaras_mesh::Incoming>) {
     let dir = tempfile::tempdir().expect("dir");
+    let clock = ManualClock::new();
     let store = Store::open(StoreConfig {
         path: dir.path().join("aitvaras.db"),
-        clock: ManualClock::new(),
+        clock: clock.clone(),
         ids: SequentialIds::with_prefix(u64::from(n)),
         readers: 2,
     })
@@ -67,6 +70,7 @@ fn node(
         Node {
             _dir: dir,
             store,
+            clock,
             mesh,
             engine,
             update,
@@ -158,6 +162,103 @@ async fn two_devices_converge_through_the_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn quarantine_keeps_pull_and_push_moving_across_batches() {
+    let net = MemoryNetwork::new();
+    let (sender, sender_rx) = node(&net, 1);
+    serve(&sender, sender_rx);
+    let (receiver, receiver_rx) = node(&net, 2);
+    serve(&receiver, receiver_rx);
+    let (healthy, _healthy_rx) = node(&net, 3);
+    pair(&receiver, &sender).await;
+    pair(&healthy, &sender).await;
+
+    healthy
+        .store
+        .write(|ctx| ctx.create_project("Healthy"))
+        .await
+        .unwrap();
+    client(&healthy, &sender)
+        .sync(&healthy.store)
+        .await
+        .unwrap();
+    // Two ops per project. Force a second page even though the receiver
+    // can't apply any of the future ops on the first page.
+    let jump_ms = 3 * 3_600_000;
+    sender.clock.advance_ms(jump_ms);
+    sender
+        .store
+        .write(|ctx| {
+            for i in 0..130 {
+                ctx.create_project(&format!("Future {i}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let receiver_to_sender = client(&receiver, &sender);
+    assert_eq!(
+        receiver_to_sender
+            .sync(&receiver.store)
+            .await
+            .unwrap()
+            .pulled,
+        2
+    );
+    assert_eq!(project_names(&receiver.store), vec!["Healthy"]);
+    assert_eq!(
+        receiver.store.read(clock_off_devices).unwrap(),
+        vec![sender.store.device()]
+    );
+
+    // Replayed pushes have no effect on the registers or warning.
+    let sender_to_receiver = client(&sender, &receiver);
+    assert_eq!(
+        sender_to_receiver.sync(&sender.store).await.unwrap().pushed,
+        260
+    );
+    let report = sender_to_receiver.status().await.unwrap();
+    assert_eq!(report.sync_device, Some(receiver.store.device_hex()));
+    assert_eq!(report.clock_off_devices, vec![sender.store.device_hex()]);
+
+    // An unrepresentable wall time is malformed, independent of skew.
+    let mut invalid = WireOp::from(&sender.store.read(aitvaras_store::ops::all_ops).unwrap()[0]);
+    invalid.ts.wall = u64::MAX;
+    let reply = sender
+        .mesh
+        .request(
+            receiver.mesh.local_id(),
+            Envelope::new(Request::SyncPush { ops: vec![invalid] }).encode(),
+            DEADLINE,
+        )
+        .await
+        .unwrap();
+    let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+    assert!(
+        matches!(reply.body, Response::Error { message } if message.contains("operation wall time"))
+    );
+
+    receiver.clock.advance_ms(jump_ms);
+    assert!(
+        sender_to_receiver
+            .status()
+            .await
+            .unwrap()
+            .clock_off_devices
+            .is_empty()
+    );
+    assert_eq!(project_names(&receiver.store), project_names(&sender.store));
+    assert_eq!(
+        receiver_to_sender
+            .sync(&receiver.store)
+            .await
+            .unwrap()
+            .pulled,
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_unpaired_or_revoked_device_gets_nothing_and_creates_no_card() {
     let net = MemoryNetwork::new();
     let (server, rx) = node(&net, 1);
@@ -168,23 +269,16 @@ async fn an_unpaired_or_revoked_device_gets_nothing_and_creates_no_card() {
 
     // Pins on the stranger's side alone don't help: the server refuses it.
     stranger.mesh.trust().pin(server.mesh.local_id());
-    let err = client(&stranger, &server)
-        .start_update()
-        .await
-        .expect_err("stranger");
-    assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
-
     server.mesh.trust().revoke(&old.mesh.local_id());
-    let err = client(&old, &server)
-        .start_update()
-        .await
-        .expect_err("revoked");
-    assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
-    let err = client(&old, &server)
-        .sync(&old.store)
-        .await
-        .expect_err("revoked");
-    assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+    for peer in [&stranger, &old] {
+        let client = client(peer, &server);
+        let err = client.start_update().await.expect_err("update");
+        assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+        let err = client.sync(&peer.store).await.expect_err("sync");
+        assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+        let err = client.status().await.expect_err("status");
+        assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+    }
 
     let pending = server.store.read(approvals::pending).expect("pending");
     assert!(pending.is_empty());

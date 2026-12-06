@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, oneshot};
 
 use crate::error::StoreError;
 use crate::migrate::migrate;
+use crate::replication::sync_wall_limit;
 use crate::writer::{Job, Writer, WriterState};
 
 /// What changed in a commit. View models listen and recompute only the
@@ -27,6 +28,8 @@ pub enum Change {
     Chats,
     /// MCP server definitions, their per-project switches and tool marks.
     McpServers,
+    /// Devices with incoming operations waiting for the local clock.
+    SyncClock,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -35,13 +38,14 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 6] = [
+    pub const ALL: [Change; 7] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
         Change::Activity,
         Change::Chats,
         Change::McpServers,
+        Change::SyncClock,
     ];
 }
 
@@ -108,8 +112,8 @@ impl WriteCtx<'_> {
     /// Merges a timestamp received from another peer into this device's
     /// clock.
     pub fn observe_timestamp(&mut self, remote: Timestamp) -> Result<(), StoreError> {
-        *self.clock_used = true;
         self.clock.observe(remote)?;
+        *self.clock_used = true;
         Ok(())
     }
 
@@ -270,6 +274,27 @@ impl Store {
             readers.push(conn);
         }
         result
+    }
+
+    /// Retries eligible quarantined ops before a sync or status read.
+    /// The empty fast path leaves the writer idle.
+    pub async fn retry_sync_quarantine(&self) -> Result<(), StoreError> {
+        let store = self.clone();
+        let eligible = tokio::task::spawn_blocking(move || {
+            store.read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM quarantined_ops WHERE wall <= ?1)",
+                    [sync_wall_limit(store.now_ms())],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+        })
+        .await
+        .map_err(|error| StoreError::Corrupt(error.to_string()))??;
+        if eligible {
+            self.write(|ctx| ctx.retry_quarantined()).await?;
+        }
+        Ok(())
     }
 
     /// Queues `f` on the writer thread and waits for its commit.
