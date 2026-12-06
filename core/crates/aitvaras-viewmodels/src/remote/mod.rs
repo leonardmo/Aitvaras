@@ -1,0 +1,88 @@
+//! Screens and actions across devices (D6, D29; devices-and-sync.md,
+//! "Chats across devices").
+//!
+//! - [`wire`]: the app messages inside the peer protocol.
+//! - [`host`]: serving this device's screens and actions to paired ones.
+//! - [`client`]: subscribing to another device's screens, acting there,
+//!   syncing, and relaying a sign-in's browser callback.
+//! - [`devices`]: the Devices screens.
+
+pub mod client;
+pub mod devices;
+pub mod host;
+pub mod wire;
+
+use std::sync::Arc;
+
+use aitvaras_mesh::{DeviceId, MemoryMesh, Mesh, MeshError, PairingLink, QuicMesh};
+use aitvaras_peer::AppHandler;
+use async_trait::async_trait;
+
+use crate::remote::client::RemoteClient;
+use crate::remote::host::ScreenHost;
+use crate::remote::wire::AppMessage;
+
+/// The mesh as the core uses it: calls, plus pairing and unpairing.
+#[async_trait]
+pub trait Network: Mesh {
+    /// Pairs with the device that showed `link` (D9).
+    async fn pair(&self, link: &PairingLink) -> Result<(), MeshError>;
+    /// Stops trusting `id` and drops its connections.
+    fn revoke(&self, id: &DeviceId);
+    /// Remembers where `id` can be reached.
+    fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
+}
+
+#[async_trait]
+impl Network for QuicMesh {
+    async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
+        QuicMesh::pair(self, link).await
+    }
+    fn revoke(&self, id: &DeviceId) {
+        QuicMesh::revoke(self, id);
+    }
+    fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
+        self.set_peer_addrs(id, addrs);
+    }
+}
+
+#[async_trait]
+impl Network for MemoryMesh {
+    async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
+        MemoryMesh::pair(self, link).await
+    }
+    fn revoke(&self, id: &DeviceId) {
+        self.trust().revoke(id);
+    }
+    fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
+}
+
+/// Hands app messages to the host (requests from other devices) or the
+/// client (batches for this device's remote subscriptions).
+#[derive(Debug)]
+pub(crate) struct AppRouter {
+    pub(crate) host: Option<Arc<ScreenHost>>,
+    pub(crate) client: Arc<RemoteClient>,
+}
+
+#[async_trait]
+impl AppHandler for AppRouter {
+    async fn handle(
+        &self,
+        from: DeviceId,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let message: AppMessage =
+            serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
+        let reply = match message {
+            m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
+                self.client.receive(from, m)?
+            }
+            m => match &self.host {
+                Some(host) => host.handle(from, m).await?,
+                None => return Err("this device doesn't serve screens".into()),
+            },
+        };
+        serde_json::to_value(reply).map_err(|e| e.to_string())
+    }
+}

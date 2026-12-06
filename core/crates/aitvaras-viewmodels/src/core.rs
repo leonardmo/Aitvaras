@@ -20,15 +20,29 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
+use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
+use crate::chats::ChatsPatch;
 use crate::chats::{ChatAgent, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
+use crate::folders::{self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing};
+use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli};
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::metrics::{Metrics, MetricsSnapshot};
+use crate::projects::ProjectsPatch;
 use crate::projects::{ProjectRow, ProjectsListener, ProjectsScreen};
+use crate::remote::client::RemoteClient;
+use crate::remote::devices::{DeviceListener, DevicePatch, DevicesListener, DevicesPatch};
+use crate::remote::host::ScreenHost;
+use crate::remote::wire::{Action, Reply, ScreenSpec};
+use crate::remote::{AppRouter, Network};
 use crate::subscription::{Subscription, WindowSubscription, spawn};
+use crate::transcript::TranscriptPatch;
 use crate::transcript::{TranscriptListener, TranscriptScreen};
+use aitvaras_mesh::{DeviceId, Incoming, PairingLink};
+use aitvaras_peer::{PeerHost, PeerServer};
+use std::sync::OnceLock;
 
 /// Longest project name, in characters.
 pub const MAX_PROJECT_NAME: usize = 200;
@@ -52,6 +66,13 @@ pub struct CoreConfig {
     pub workspace: Option<PathBuf>,
     /// How agents start.
     pub agents: AgentSource,
+    /// How CLI sign-ins run; the installed CLIs when `None`.
+    pub logins: Option<Arc<dyn LoginRunner>>,
+    /// How long a sign-in may take ([`LOGIN_WINDOW`] by default).
+    pub login_window: Duration,
+    /// This user's home folder: where the folder picker starts and
+    /// `~/Aitvaras/Projects` is. `HOME` when `None`.
+    pub home: Option<PathBuf>,
 }
 
 /// Where chats get their agents.
@@ -97,6 +118,9 @@ impl CoreConfig {
             ids: None,
             workspace: None,
             agents: AgentSource::Installed,
+            logins: None,
+            login_window: LOGIN_WINDOW,
+            home: None,
         }
     }
 }
@@ -120,6 +144,47 @@ pub struct Core {
     metrics: Arc<Metrics>,
     /// Numbers demo calls ("Note 3"), so their entries can be told apart.
     demo_count: AtomicU64,
+    logins: Arc<Logins>,
+    home: PathBuf,
+    /// Other devices, once the app attached the mesh.
+    link: OnceLock<MeshLink>,
+}
+
+struct MeshLink {
+    network: Arc<dyn Network>,
+    client: Arc<RemoteClient>,
+    host: Option<Arc<ScreenHost>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for MeshLink {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+/// What [`Core::attach_mesh`] needs.
+pub struct MeshSetup {
+    pub network: Arc<dyn Network>,
+    pub inbox: tokio::sync::mpsc::Receiver<Incoming>,
+    /// The paired-devices file (public pins and addresses).
+    pub peers_file: PathBuf,
+    /// This device's version and status, for other devices.
+    pub info: Arc<dyn PeerHost>,
+    /// Serve this device's screens and actions to paired devices (the
+    /// server does; the Mac doesn't need to yet, #159).
+    pub serve_screens: bool,
+}
+
+impl fmt::Debug for MeshSetup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MeshSetup")
+            .field("peers_file", &self.peers_file)
+            .field("serve_screens", &self.serve_screens)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Core {
@@ -141,6 +206,10 @@ impl Core {
                 .parent()
                 .map_or_else(|| PathBuf::from("projects"), |dir| dir.join("projects"))
         });
+        let scratch = config
+            .db_path
+            .parent()
+            .map_or_else(|| PathBuf::from("logins"), |dir| dir.join("logins"));
         let store_config = StoreConfig {
             path: config.db_path,
             clock: config.clock.unwrap_or_else(|| Arc::new(SystemClock)),
@@ -156,6 +225,13 @@ impl Core {
         for tool in DemoTool::all() {
             tools.register(Arc::new(tool));
         }
+        let home = config.home.unwrap_or_else(folders::home_from_environment);
+        tools.register(CreateFolderTool::new(store.clone(), home.clone()));
+        let runner = config
+            .logins
+            .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
+        let logins = Logins::new(runner, scratch, config.login_window);
+        tools.register(LoginTool::new(logins.clone()));
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
@@ -185,7 +261,195 @@ impl Core {
             frame: config.frame,
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
+            logins,
+            link: OnceLock::new(),
+            home,
         }))
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    pub fn logins(&self) -> &Arc<Logins> {
+        &self.logins
+    }
+
+    /// Adds a tool only this peer has (the server's `device.update`).
+    pub fn register_tool(&self, tool: Arc<dyn aitvaras_model::Tool>) {
+        self.engine.register_tool(tool);
+    }
+
+    /// Connects the core to the mesh: answers other devices' requests from
+    /// `inbox`, syncs with paired devices, and (with `serve_screens`)
+    /// serves this device's screens. Once per core.
+    pub fn attach_mesh(self: &Arc<Self>, setup: MeshSetup) -> Result<(), CoreError> {
+        if self.link.get().is_some() {
+            return Err(CoreError::Invalid {
+                message: "The mesh is already attached.".into(),
+            });
+        }
+        let mesh: Arc<dyn aitvaras_mesh::Mesh> = setup.network.clone();
+        let client = RemoteClient::new(
+            mesh.clone(),
+            self.store.clone(),
+            setup.info.app_version(),
+            setup.peers_file,
+        );
+        for (id, addrs) in &client.peers().addrs {
+            if let Some(id) = DeviceId::from_hex(id) {
+                setup.network.set_addrs(id, addrs.clone());
+            }
+        }
+        let host = setup
+            .serve_screens
+            .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
+        let server = Arc::new(
+            PeerServer::new(self.store.clone(), self.engine.clone(), setup.info).with_app(
+                Arc::new(AppRouter {
+                    host: host.clone(),
+                    client: client.clone(),
+                }),
+            ),
+        );
+        let mut inbox = setup.inbox;
+        let serve = self.runtime.spawn(async move {
+            while let Some(incoming) = inbox.recv().await {
+                let server = server.clone();
+                tokio::spawn(async move {
+                    let reply = server.handle(incoming.from, &incoming.body).await;
+                    incoming.reply(reply);
+                });
+            }
+        });
+        let background = {
+            let _guard = self.runtime.enter();
+            client.start_background()
+        };
+        let link = MeshLink {
+            network: setup.network,
+            client,
+            host,
+            tasks: vec![serve, background],
+        };
+        self.link.set(link).map_err(|_| CoreError::Invalid {
+            message: "The mesh is already attached.".into(),
+        })
+    }
+
+    fn mesh_link(&self) -> Result<&MeshLink, CoreError> {
+        self.link.get().ok_or_else(|| CoreError::Invalid {
+            message: "This device isn't connected to other devices.".into(),
+        })
+    }
+
+    /// Pairs with the device that showed `link` (a pasted link, D9).
+    pub async fn pair(&self, link: &str) -> Result<String, CoreError> {
+        let mesh = self.mesh_link()?;
+        let parsed = PairingLink::parse(link.trim()).map_err(|_| CoreError::Invalid {
+            message: "That isn't a pairing link.".into(),
+        })?;
+        mesh.network
+            .pair(&parsed)
+            .await
+            .map_err(|e| CoreError::Invalid {
+                message: format!("Pairing didn't work: {e}"),
+            })?;
+        mesh.network
+            .set_addrs(parsed.listener, parsed.addrs.clone());
+        mesh.client
+            .add_device(parsed.listener, parsed.addrs.clone())?;
+        Ok(parsed.listener.to_hex())
+    }
+
+    /// Stops trusting a paired device on this one.
+    pub fn unpair(&self, device: &str) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        mesh.network.revoke(&id);
+        if let Some(host) = &mesh.host {
+            host.forget(&id);
+        }
+        mesh.client.remove_device(&id)
+    }
+
+    /// The paired devices and how they're reached.
+    pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Subscription {
+        let Some(mesh) = self.link.get() else {
+            listener.on_patches(vec![DevicesPatch::Reset { devices: vec![] }]);
+            return Subscription::from_task(self.runtime.spawn(async {}));
+        };
+        let mut rows = mesh.client.devices();
+        Subscription::from_task(self.runtime.spawn(async move {
+            loop {
+                let devices = rows.borrow_and_update().clone();
+                listener.on_patches(vec![DevicesPatch::Reset { devices }]);
+                if rows.changed().await.is_err() {
+                    return;
+                }
+            }
+        }))
+    }
+
+    /// Another device's screens and actions.
+    pub fn on(&self, device: &str) -> Result<RemoteDevice, CoreError> {
+        let mesh = self.mesh_link()?;
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        if !mesh.client.paired().contains(&id) {
+            return Err(CoreError::not_found("device"));
+        }
+        Ok(RemoteDevice {
+            client: mesh.client.clone(),
+            device: id,
+            runtime: self.runtime.clone(),
+        })
+    }
+
+    /// Lists folders on this device (the folder picker).
+    pub async fn list_folder(
+        &self,
+        path: Option<String>,
+        hidden: bool,
+    ) -> Result<FolderListing, CoreError> {
+        folders::list(path, hidden, self.home.clone()).await
+    }
+
+    /// Creates `~/Aitvaras/Projects/<name>` here and makes it the project's
+    /// folder on this device: a change, so it passes the policy.
+    pub async fn create_project_folder(
+        &self,
+        project: &str,
+        requested_by: &DeviceId,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let call = ToolCall {
+            tool: CREATE_FOLDER_TOOL.to_owned(),
+            input: serde_json::json!({ "project": project }),
+            project: Some(project),
+            provenance: Provenance {
+                input: Some(format!(
+                    "request from device {}",
+                    requested_by.to_hex().chars().take(12).collect::<String>()
+                )),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            mode: Mode::Auto,
+        };
+        match self.engine.invoke(id, call).await {
+            Ok(aitvaras_policy::CallResult::Succeeded(_)) => Ok(()),
+            Ok(other) => Err(CoreError::Invalid {
+                message: other.message_for_agent(),
+            }),
+            Err(e) => Err(CoreError::Invalid {
+                message: e.to_string(),
+            }),
+        }
     }
 
     pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
@@ -581,4 +845,265 @@ impl From<ChatError> for CoreError {
 
 fn project_id(id: &str) -> Result<ProjectId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("project"))
+}
+
+/// Another paired device's screens and actions, as [`Core::on`] gives
+/// them. The same listeners as for this device's screens (D6).
+#[derive(Clone)]
+pub struct RemoteDevice {
+    client: Arc<RemoteClient>,
+    device: DeviceId,
+    runtime: Handle,
+}
+
+impl fmt::Debug for RemoteDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteDevice")
+            .field("device", &self.device)
+            .finish()
+    }
+}
+
+/// What a login request answered: the login and its approval card.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub login: String,
+    pub card: String,
+}
+
+fn unexpected() -> CoreError {
+    CoreError::Unreachable {
+        message: "The other device gave an unexpected answer.".into(),
+    }
+}
+
+impl RemoteDevice {
+    pub fn id(&self) -> String {
+        self.device.to_hex()
+    }
+
+    fn plain<P, L>(&self, spec: ScreenSpec, listener: Arc<L>, call: fn(&L, Vec<P>)) -> Subscription
+    where
+        P: serde::de::DeserializeOwned + Send + 'static,
+        L: ?Sized + Send + Sync + 'static,
+    {
+        let _guard = self.runtime.enter();
+        self.client
+            .subscribe(self.device, spec, None, move |patches| {
+                call(&listener, patches)
+            })
+    }
+
+    pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
+        self.plain::<ProjectsPatch, _>(ScreenSpec::Projects, listener, |l, p| l.on_patches(p))
+    }
+
+    pub fn subscribe_chats(&self, listener: Arc<dyn ChatsListener>) -> Subscription {
+        self.plain::<ChatsPatch, _>(ScreenSpec::Chats, listener, |l, p| l.on_patches(p))
+    }
+
+    pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
+        self.plain::<ApprovalsPatch, _>(ScreenSpec::Approvals, listener, |l, p| l.on_patches(p))
+    }
+
+    /// The device's own page: status, agent CLIs, sign-ins.
+    pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Subscription {
+        self.plain::<DevicePatch, _>(ScreenSpec::Device, listener, |l, p| l.on_patches(p))
+    }
+
+    pub fn subscribe_transcript(
+        &self,
+        chat: &str,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> WindowSubscription {
+        let (sender, request) = watch::channel(window);
+        let spec = ScreenSpec::Transcript {
+            chat: chat.to_owned(),
+            window,
+        };
+        let _guard = self.runtime.enter();
+        let subscription = self.client.subscribe::<TranscriptPatch, _>(
+            self.device,
+            spec,
+            Some(request),
+            move |patches| listener.on_patches(patches),
+        );
+        WindowSubscription::new(subscription, sender)
+    }
+
+    async fn act(&self, action: Action) -> Result<Reply, CoreError> {
+        let client = self.client.clone();
+        let device = self.device;
+        self.runtime
+            .spawn(async move { client.act(device, action).await })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "the core is shutting down".into(),
+            })?
+    }
+
+    async fn done(&self, action: Action) -> Result<(), CoreError> {
+        match self.act(action).await? {
+            Reply::Done => Ok(()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn start_chat(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+    ) -> Result<String, CoreError> {
+        match self
+            .act(Action::StartChat {
+                project: project.to_owned(),
+                agent,
+                text: text.to_owned(),
+            })
+            .await?
+        {
+            Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        self.done(Action::SendMessage {
+            chat: chat.to_owned(),
+            text: text.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::StopChat {
+            chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn answer_plan(
+        &self,
+        chat: &str,
+        request: &str,
+        approve: bool,
+        feedback: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::AnswerPlan {
+            chat: chat.to_owned(),
+            request: request.to_owned(),
+            approve,
+            feedback,
+        })
+        .await
+    }
+
+    pub async fn answer_questions(
+        &self,
+        chat: &str,
+        request: &str,
+        answers: Vec<QuestionAnswer>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::AnswerQuestions {
+            chat: chat.to_owned(),
+            request: request.to_owned(),
+            answers,
+        })
+        .await
+    }
+
+    pub async fn mark_chat_seen(&self, chat: &str) -> Result<(), CoreError> {
+        self.done(Action::MarkChatSeen {
+            chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
+        self.done(Action::Approve {
+            card: card.to_owned(),
+            for_project,
+        })
+        .await
+    }
+
+    pub async fn deny(&self, card: &str, reason: Option<String>) -> Result<(), CoreError> {
+        self.done(Action::Deny {
+            card: card.to_owned(),
+            reason,
+        })
+        .await
+    }
+
+    pub async fn set_project_folder(
+        &self,
+        project: &str,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::SetProjectFolder {
+            project: project.to_owned(),
+            folder,
+        })
+        .await
+    }
+
+    pub async fn list_folder(
+        &self,
+        path: Option<String>,
+        hidden: bool,
+    ) -> Result<FolderListing, CoreError> {
+        match self.act(Action::ListFolder { path, hidden }).await? {
+            Reply::Folder { listing } => Ok(listing),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn create_project_folder(&self, project: &str) -> Result<(), CoreError> {
+        self.done(Action::CreateProjectFolder {
+            project: project.to_owned(),
+        })
+        .await
+    }
+
+    /// Asks the device to sign `cli` in; an approval card waits there.
+    pub async fn start_login(&self, cli: SignInCli) -> Result<LoginRequest, CoreError> {
+        match self.act(Action::StartLogin { cli }).await? {
+            Reply::LoginRequested { login, card } => Ok(LoginRequest { login, card }),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Listens on this device's `localhost:<port>` for the login's browser
+    /// callback and relays it. Fails when the port is taken (the card then
+    /// offers the code instead).
+    pub async fn relay_login(&self, login: &str, port: u16) -> Result<(), CoreError> {
+        let client = self.client.clone();
+        let device = self.device;
+        let login = login.to_owned();
+        self.runtime
+            .spawn(async move { client.relay_login(device, login, port).await })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "the core is shutting down".into(),
+            })?
+    }
+
+    pub async fn paste_login_code(&self, login: &str, code: &str) -> Result<(), CoreError> {
+        self.done(Action::PasteLoginCode {
+            login: login.to_owned(),
+            code: code.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn cancel_login(&self, login: &str) -> Result<(), CoreError> {
+        self.done(Action::CancelLogin {
+            login: login.to_owned(),
+        })
+        .await
+    }
 }

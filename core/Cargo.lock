@@ -196,7 +196,9 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
  "aitvaras-chat",
+ "aitvaras-mesh",
  "aitvaras-model",
+ "aitvaras-peer",
  "aitvaras-policy",
  "aitvaras-store",
  "aitvaras-sync",
@@ -211,6 +213,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "uniffi",
+ "url",
  "uuid",
 ]
 

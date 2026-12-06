@@ -47,6 +47,10 @@ pub struct Subscription {
 }
 
 impl Subscription {
+    pub(crate) fn from_task(task: JoinHandle<()>) -> Self {
+        Subscription { task: Some(task) }
+    }
+
     /// Stops the subscription. When this returns, the listener won't be
     /// called again.
     pub async fn close(mut self) {
@@ -71,6 +75,15 @@ impl Drop for Subscription {
 pub struct WindowSubscription {
     pub(crate) subscription: Subscription,
     pub(crate) window: watch::Sender<WindowRequest>,
+}
+
+impl WindowSubscription {
+    pub(crate) fn new(subscription: Subscription, window: watch::Sender<WindowRequest>) -> Self {
+        WindowSubscription {
+            subscription,
+            window,
+        }
+    }
 }
 
 impl WindowSubscription {

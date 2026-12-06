@@ -1,0 +1,295 @@
+//! The folder picker's data: a peer's folders, listed for another device
+//! (projects.md, "Storage modes"; ARCHITECTURE.md, "Server peer").
+//!
+//! Listing is a read, limited to what the peer's own user can read. Only
+//! folders are listed, never file names or contents. A link to a folder
+//! outside the listed one is left out, so the picker can't be walked out
+//! of a folder through a symlink. Creating the default project folder
+//! (`~/Aitvaras/Projects/<name>`) is a change and passes the policy.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use aitvaras_model::{ProjectId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_store::{Store, chats, ops};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreError;
+
+/// Most folders in one listing.
+pub const MAX_ENTRIES: usize = 2000;
+/// The policy tool that creates a project's default folder.
+pub const CREATE_FOLDER_TOOL: &str = "files.create_project_folder";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderEntry {
+    pub name: String,
+    pub path: String,
+    /// A git repository (has `.git`).
+    pub is_git: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct FolderListing {
+    /// The listed folder, with links resolved.
+    pub path: String,
+    pub parent: Option<String>,
+    /// The peer user's home folder.
+    pub home: String,
+    pub is_git: bool,
+    pub folders: Vec<FolderEntry>,
+    /// More folders than [`MAX_ENTRIES`] were there.
+    pub truncated: bool,
+}
+
+/// This peer user's home folder.
+pub fn home_from_environment() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+fn cant_open() -> CoreError {
+    CoreError::Invalid {
+        message: "That folder can't be opened.".into(),
+    }
+}
+
+/// Lists the folders in `path` (`home` when `None`).
+pub async fn list(
+    path: Option<String>,
+    hidden: bool,
+    home: PathBuf,
+) -> Result<FolderListing, CoreError> {
+    tokio::task::spawn_blocking(move || list_blocking(path, hidden, &home))
+        .await
+        .map_err(|_| cant_open())?
+}
+
+fn list_blocking(
+    path: Option<String>,
+    hidden: bool,
+    home: &Path,
+) -> Result<FolderListing, CoreError> {
+    let requested = path.map_or_else(|| home.to_owned(), PathBuf::from);
+    if !requested.is_absolute() {
+        return Err(cant_open());
+    }
+    let folder = requested.canonicalize().map_err(|_| cant_open())?;
+    if !folder.is_dir() {
+        return Err(cant_open());
+    }
+    let mut folders = Vec::new();
+    let mut truncated = false;
+    for entry in std::fs::read_dir(&folder).map_err(|_| cant_open())? {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !hidden && name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        let path = if kind.is_symlink() {
+            // Only links that stay inside this folder.
+            match path.canonicalize() {
+                Ok(target) if target.starts_with(&folder) && target.is_dir() => target,
+                _ => continue,
+            }
+        } else if kind.is_dir() {
+            path
+        } else {
+            continue;
+        };
+        if folders.len() == MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        folders.push(FolderEntry {
+            is_git: path.join(".git").exists(),
+            path: path.to_string_lossy().into_owned(),
+            name,
+        });
+    }
+    folders.sort_by_key(|f| f.name.to_lowercase());
+    Ok(FolderListing {
+        is_git: folder.join(".git").exists(),
+        parent: folder.parent().map(|p| p.to_string_lossy().into_owned()),
+        path: folder.to_string_lossy().into_owned(),
+        home: home.to_string_lossy().into_owned(),
+        folders,
+        truncated,
+    })
+}
+
+/// `~/Aitvaras/Projects/<name>`, with the name made safe for a folder.
+pub fn default_folder(home: &Path, project_name: &str) -> PathBuf {
+    let mut name: String = project_name
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .chars()
+        .take(100)
+        .collect();
+    if name.trim().is_empty() {
+        name = "Project".into();
+    }
+    home.join("Aitvaras").join("Projects").join(name)
+}
+
+/// `files.create_project_folder`: creates the project's default folder on
+/// this peer and makes it the project's folder here.
+#[derive(Debug)]
+pub struct CreateFolderTool {
+    store: Store,
+    home: PathBuf,
+    definition: ToolDefinition,
+}
+
+impl CreateFolderTool {
+    pub fn new(store: Store, home: PathBuf) -> Arc<Self> {
+        Arc::new(CreateFolderTool {
+            store,
+            home,
+            definition: ToolDefinition {
+                name: CREATE_FOLDER_TOOL.to_owned(),
+                title: "Create a project folder".to_owned(),
+                description: "Creates ~/Aitvaras/Projects/<project> on this device and uses it \
+                              as the project's folder here."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {"project": {"type": "string"}}
+                }),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct CreateInput {
+    project: ProjectId,
+}
+
+#[async_trait]
+impl Tool for CreateFolderTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        "Create the project's folder in ~/Aitvaras/Projects".to_owned()
+    }
+
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let input: CreateInput =
+            serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(e.to_string()))?;
+        let store = self.store.clone();
+        let project = input.project;
+        let found =
+            tokio::task::spawn_blocking(move || store.read(|conn| ops::get_project(conn, project)))
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?
+                .map_err(|e| ToolError::Failed(e.to_string()))?
+                .ok_or_else(|| ToolError::Failed("There's no such project.".into()))?;
+        let folder = default_folder(&self.home, &found.name);
+        tokio::fs::create_dir_all(&folder)
+            .await
+            .map_err(|_| ToolError::Failed("The folder can't be created.".into()))?;
+        let path = folder.to_string_lossy().into_owned();
+        let stored = path.clone();
+        self.store
+            .write(move |ctx| chats::set_folder(ctx, project, Some(&stored)))
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(ToolOutput {
+            summary: format!("Created {path}"),
+            detail: Some(path),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn default_folders_are_one_safe_name_under_aitvaras_projects() {
+        let home = Path::new("/home/user");
+        assert_eq!(
+            default_folder(home, "Studium"),
+            Path::new("/home/user/Aitvaras/Projects/Studium")
+        );
+        assert_eq!(
+            default_folder(home, "../../etc"),
+            Path::new("/home/user/Aitvaras/Projects/-..-etc")
+        );
+        assert_eq!(
+            default_folder(home, " .. "),
+            Path::new("/home/user/Aitvaras/Projects/Project")
+        );
+    }
+
+    #[test]
+    fn listing_shows_folders_only_and_skips_links_that_leave_the_folder() {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("repo")).unwrap();
+        std::fs::create_dir(root.join("repo/.git")).unwrap();
+        std::fs::create_dir(root.join("plain")).unwrap();
+        std::fs::create_dir(root.join(".hidden")).unwrap();
+        std::fs::write(root.join("file.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("escape")).unwrap();
+        std::os::unix::fs::symlink(root.join("plain"), root.join("inside")).unwrap();
+
+        let listing = list_blocking(Some(root.to_string_lossy().into()), false, root).unwrap();
+        let names: Vec<&str> = listing.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["inside", "plain", "repo"]);
+        assert!(
+            listing
+                .folders
+                .iter()
+                .find(|f| f.name == "repo")
+                .unwrap()
+                .is_git
+        );
+
+        let with_hidden = list_blocking(Some(root.to_string_lossy().into()), true, root).unwrap();
+        assert!(with_hidden.folders.iter().any(|f| f.name == ".hidden"));
+
+        assert!(list_blocking(Some("relative/path".into()), false, root).is_err());
+        assert!(
+            list_blocking(
+                Some(root.join("file.txt").to_string_lossy().into()),
+                false,
+                root
+            )
+            .is_err()
+        );
+        assert!(
+            list_blocking(
+                Some(root.join("missing").to_string_lossy().into()),
+                false,
+                root
+            )
+            .is_err()
+        );
+    }
+}

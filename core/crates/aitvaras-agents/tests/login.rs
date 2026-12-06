@@ -69,7 +69,11 @@ async fn exit(session: &mut login::LoginSession) -> bool {
 async fn browser_link_and_fallback_reach_the_prompt_and_a_pasted_code_signs_in() {
     let dir = tempfile::tempdir().unwrap();
     let program = fake(dir.path(), FAKE_CLAUDE);
-    let cmd = command(dir.path(), program, vec![("FAKE_PORT".into(), "41234".into())]);
+    let cmd = command(
+        dir.path(),
+        program,
+        vec![("FAKE_PORT".into(), "41234".into())],
+    );
     let mut session = login::start(&cmd).unwrap();
     let prompt = prompt_with_callback(&mut session).await;
     assert_eq!(
@@ -77,7 +81,10 @@ async fn browser_link_and_fallback_reach_the_prompt_and_a_pasted_code_signs_in()
         Some("https://claude.invalid/oauth/authorize?paste")
     );
     let callback = prompt.callback.unwrap();
-    assert_eq!((callback.port, callback.path.as_str()), (41234, "/callback"));
+    assert_eq!(
+        (callback.port, callback.path.as_str()),
+        (41234, "/callback")
+    );
     assert_eq!(callback.state, "st4te");
     session.paste("good").await.unwrap();
     assert!(exit(&mut session).await);
@@ -88,7 +95,11 @@ async fn browser_link_and_fallback_reach_the_prompt_and_a_pasted_code_signs_in()
 async fn a_wrong_code_fails_and_bad_pastes_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let program = fake(dir.path(), FAKE_CLAUDE);
-    let cmd = command(dir.path(), program, vec![("FAKE_PORT".into(), "41235".into())]);
+    let cmd = command(
+        dir.path(),
+        program,
+        vec![("FAKE_PORT".into(), "41235".into())],
+    );
     let mut session = login::start(&cmd).unwrap();
     prompt_with_callback(&mut session).await;
     assert!(session.paste("").await.is_err());
@@ -100,7 +111,10 @@ async fn a_wrong_code_fails_and_bad_pastes_are_refused() {
 #[tokio::test]
 async fn cancel_ends_the_cli() {
     let dir = tempfile::tempdir().unwrap();
-    let program = fake(dir.path(), "#!/bin/sh\necho https://x.invalid/device\nsleep 60\n");
+    let program = fake(
+        dir.path(),
+        "#!/bin/sh\necho https://x.invalid/device\nsleep 60\n",
+    );
     let mut cmd = command(dir.path(), program, vec![]);
     cmd.cli = LoginCli::Codex;
     let mut session = login::start(&cmd).unwrap();
@@ -114,7 +128,9 @@ async fn cancel_ends_the_cli() {
 
 #[tokio::test]
 async fn a_relayed_callback_reaches_the_cli_port_with_its_query() {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
@@ -133,7 +149,15 @@ async fn a_relayed_callback_reaches_the_cli_port_with_its_query() {
     let request = server.await.unwrap();
     assert!(request.starts_with("GET /callback?code=c0de&state=st4te HTTP/1.1\r\n"));
 
-    assert!(login::relay_callback(port, "http://elsewhere.invalid/").await.is_err());
+    assert!(
+        login::relay_callback(port, "http://elsewhere.invalid/")
+            .await
+            .is_err()
+    );
     assert!(login::relay_callback(port, "/a b").await.is_err());
-    assert!(login::relay_callback(port, "/x\r\nHost: evil").await.is_err());
+    assert!(
+        login::relay_callback(port, "/x\r\nHost: evil")
+            .await
+            .is_err()
+    );
 }
