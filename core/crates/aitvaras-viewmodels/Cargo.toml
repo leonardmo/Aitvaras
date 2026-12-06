@@ -32,6 +32,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net"] }
 url.workspace = true
 uuid.workspace = true
+zeroize = "1"
 uniffi = { workspace = true, optional = true }
 
 [dev-dependencies]

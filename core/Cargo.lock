@@ -57,6 +57,7 @@ name = "aitvaras-ffi"
 version = "0.1.0"
 dependencies = [
  "aitvaras-model",
+ "aitvaras-peer",
  "aitvaras-viewmodels",
  "tempfile",
  "tokio",
@@ -215,6 +216,7 @@ dependencies = [
  "uniffi",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

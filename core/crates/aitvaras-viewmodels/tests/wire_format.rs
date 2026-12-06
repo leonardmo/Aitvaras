@@ -182,3 +182,136 @@ async fn chat_patches_as_json() {
     insta::assert_json_snapshot!("transcript_later", later);
     core.shutdown().await;
 }
+
+/// The app messages between peers and the Devices screens (#146), pinned
+/// the same way: a change here is a protocol change.
+#[test]
+fn remote_messages_as_json() {
+    use aitvaras_viewmodels::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
+    use aitvaras_viewmodels::{
+        CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate,
+        DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli, SignInState,
+        ToolRow,
+    };
+
+    let messages = vec![
+        AppMessage::Subscribe {
+            sub: 1,
+            screen: ScreenSpec::Transcript {
+                chat: "c".into(),
+                window: WindowRequest::Tail { rows: 50 },
+            },
+        },
+        AppMessage::Subscribe {
+            sub: 2,
+            screen: ScreenSpec::Device,
+        },
+        AppMessage::SetWindow {
+            sub: 1,
+            window: WindowRequest::Around {
+                seq: 9,
+                before: 2,
+                after: 2,
+            },
+        },
+        AppMessage::Unsubscribe { sub: 1 },
+        AppMessage::Keep { subs: vec![1, 2] },
+        AppMessage::Batch {
+            sub: 1,
+            seq: 1,
+            patches: serde_json::json!([]),
+        },
+        AppMessage::Ended { sub: 2 },
+        AppMessage::OpsChanged,
+        AppMessage::Action {
+            action: Action::StartLogin {
+                cli: SignInCli::ClaudeCode,
+            },
+        },
+        AppMessage::Action {
+            action: Action::LoginCallback {
+                login: "l".into(),
+                target: "/callback?code=x&state=y".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::ListFolder {
+                path: Some("/home/user".into()),
+                hidden: false,
+            },
+        },
+    ];
+    let replies = vec![
+        Reply::Done,
+        Reply::LoginRequested {
+            login: "l".into(),
+            card: "c".into(),
+        },
+        Reply::Folder {
+            listing: FolderListing {
+                path: "/home/user".into(),
+                parent: Some("/home".into()),
+                home: "/home/user".into(),
+                is_git: false,
+                folders: vec![FolderEntry {
+                    name: "repo".into(),
+                    path: "/home/user/repo".into(),
+                    is_git: true,
+                }],
+                truncated: false,
+            },
+        },
+        Reply::Kept { unknown: vec![2] },
+        Reply::Failed {
+            error: CoreError::Unreachable {
+                message: "Server is offline.".into(),
+            },
+        },
+    ];
+    let devices = vec![DevicesPatch::Reset {
+        devices: vec![DeviceRow {
+            id: "ab".repeat(32),
+            name: "Server".into(),
+            link: DeviceLink::Online,
+            app_version: Some("1.0.0".into()),
+            newer: false,
+        }],
+    }];
+    let device = vec![DevicePatch::Reset {
+        details: DeviceDetails {
+            name: "Server".into(),
+            app_version: "1.0.0".into(),
+            update: DeviceUpdate::UpToDate,
+            tools: vec![ToolRow {
+                name: "codex".into(),
+                found: false,
+                install: Some("npm install -g @openai/codex".into()),
+                docs: "https://example.org/docs".into(),
+            }],
+            clis: vec![CliRow {
+                cli: SignInCli::Codex,
+                title: "Codex".into(),
+                state: SignInState::SignedOut,
+            }],
+            logins: vec![LoginRow {
+                id: "l".into(),
+                cli: SignInCli::Codex,
+                title: "Codex".into(),
+                stage: LoginStage::Waiting,
+                link: Some("https://auth.example.org/device".into()),
+                link_host: Some("auth.example.org".into()),
+                fallback_link: None,
+                device_code: Some("ABCD-1234".into()),
+                relays_callback: false,
+                accepts_code: false,
+                callback_port: None,
+                message: None,
+                expires_ms: 1_700_000_000_000,
+            }],
+        },
+    }];
+    insta::assert_json_snapshot!("remote_messages", messages);
+    insta::assert_json_snapshot!("remote_replies", replies);
+    insta::assert_json_snapshot!("devices", devices);
+    insta::assert_json_snapshot!("device", device);
+}

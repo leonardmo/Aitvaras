@@ -341,6 +341,43 @@ impl Core {
         })
     }
 
+    /// Starts this device's mesh the way an app does: its identity from the
+    /// OS secret store, outgoing connections only (a Mac with a server
+    /// doesn't listen, D9), paired devices from `peers_file`.
+    pub async fn connect_devices(
+        self: &Arc<Self>,
+        keys: Arc<dyn crate::remote::keys::DeviceKeyStore>,
+        peers_file: PathBuf,
+        info: Arc<dyn PeerHost>,
+    ) -> Result<String, CoreError> {
+        use aitvaras_mesh::{DeviceIdentity, QuicConfig, QuicMesh};
+        let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
+            message: format!("Can't connect to other devices: {e}"),
+        };
+        let secrets = crate::remote::keys::AppSecrets(keys);
+        let identity =
+            tokio::task::spawn_blocking(move || DeviceIdentity::load_or_create(&secrets))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "cancelled".into(),
+                })?
+                .map_err(failed)?;
+        let me = identity.id().to_hex();
+        let trust = aitvaras_peer::Peers::load(&peers_file).trust();
+        let bind = std::net::SocketAddr::from(([0u16; 8], 0));
+        let (mesh, inbox) = QuicMesh::start(identity, trust, QuicConfig::outgoing_only(bind))
+            .await
+            .map_err(failed)?;
+        self.attach_mesh(MeshSetup {
+            network: Arc::new(mesh),
+            inbox,
+            peers_file,
+            info,
+            serve_screens: false,
+        })?;
+        Ok(me)
+    }
+
     fn mesh_link(&self) -> Result<&MeshLink, CoreError> {
         self.link.get().ok_or_else(|| CoreError::Invalid {
             message: "This device isn't connected to other devices.".into(),

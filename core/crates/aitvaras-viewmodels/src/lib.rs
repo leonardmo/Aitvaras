@@ -60,6 +60,7 @@ pub use remote::devices::{
     DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,
     DevicesListener, DevicesPatch, ToolRow,
 };
+pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem, TranscriptListener,
