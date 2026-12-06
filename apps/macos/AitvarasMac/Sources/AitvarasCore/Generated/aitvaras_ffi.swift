@@ -493,11 +493,11 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
-    typealias FfiType = UInt32
-    typealias SwiftType = UInt32
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
         return try lift(readInt(&buf))
     }
 
@@ -509,11 +509,11 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
-    typealias FfiType = UInt64
-    typealias SwiftType = UInt64
+fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
+    typealias FfiType = UInt32
+    typealias SwiftType = UInt32
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
         return try lift(readInt(&buf))
     }
 
@@ -596,216 +596,6 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 /**
- * Presents the local approval card for a retention request.
- */
-public protocol ActivityClearListener: AnyObject, Sendable {
-    
-    func confirm(cardId: String, summary: String) 
-    
-}
-/**
- * Presents the local approval card for a retention request.
- */
-open class ActivityClearListenerImpl: ActivityClearListener, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_activityclearlistener(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_aitvaras_ffi_fn_free_activityclearlistener(handle, $0) }
-    }
-
-    
-
-    
-open func confirm(cardId: String, summary: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_aitvaras_ffi_fn_method_activityclearlistener_confirm(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(cardId),
-        FfiConverterString.lower(summary),uniffiCallStatus
-    )
-}
-}
-    
-
-    
-}
-
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceActivityClearListener {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // Store the vtable directly.
-    static let vtable: UniffiVTableCallbackInterfaceActivityClearListener = UniffiVTableCallbackInterfaceActivityClearListener(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterTypeActivityClearListener.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface ActivityClearListener: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterTypeActivityClearListener.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface ActivityClearListener: handle missing in uniffiClone")
-            }
-        },
-        confirm: { (
-            uniffiHandle: UInt64,
-            cardId: RustBuffer,
-            summary: RustBuffer,
-            uniffiOutReturn: UnsafeMutableRawPointer,
-            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
-        ) in
-            nonisolated(unsafe) let cardId = cardId
-            nonisolated(unsafe) let summary = summary
-
-            let makeCall: @Sendable () throws -> () = {
-                () throws -> () in
-                guard let uniffiObj = try? FfiConverterTypeActivityClearListener.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return uniffiObj.confirm(
-                     cardId: try FfiConverterString.lift(cardId),
-                     summary: try FfiConverterString.lift(summary)
-                )
-            }
-
-            
-            let writeReturn = { () }
-            uniffiTraitInterfaceCall(
-                callStatus: uniffiCallStatus,
-                makeCall: makeCall,
-                writeReturn: writeReturn
-            )
-        }
-    )
-
-    // Rust stores this pointer for future callback invocations, so it must live
-    // for the process lifetime (not just for the init function call).
-    //
-    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
-    // This is safe because the pointee is initialized once during static init
-    // and never mutated by either side of the FFI.  Its fields are C function pointers.
-    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceActivityClearListener> = {
-        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceActivityClearListener>.allocate(capacity: 1)
-        ptr.initialize(to: vtable)
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func uniffiCallbackInitActivityClearListener() {
-    uniffi_aitvaras_ffi_fn_init_callback_vtable_activityclearlistener(UniffiCallbackInterfaceActivityClearListener.vtablePtr)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeActivityClearListener: FfiConverter {
-    fileprivate static let handleMap = UniffiHandleMap<ActivityClearListener>()
-
-    typealias FfiType = UInt64
-    typealias SwiftType = ActivityClearListener
-
-    public static func lift(_ handle: UInt64) throws -> ActivityClearListener {
-        if ((handle & 1) == 0) {
-            // Rust-generated handle, construct a new class that uses the handle to implement the
-            // interface
-            return ActivityClearListenerImpl(unsafeFromHandle: handle)
-        } else {
-            // Swift-generated handle, get the object from the handle map
-            return try handleMap.remove(handle: handle)
-        }
-    }
-
-    public static func lower(_ value: ActivityClearListener) -> UInt64 {
-         if let rustImpl = value as? ActivityClearListenerImpl {
-             // Rust-implemented object.  Clone the handle and return it
-            return rustImpl.uniffiCloneHandle()
-         } else {
-            // Swift object, generate a new vtable handle and return that.
-            return handleMap.insert(obj: value)
-         }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityClearListener {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: ActivityClearListener, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeActivityClearListener_lift(_ handle: UInt64) throws -> ActivityClearListener {
-    return try FfiConverterTypeActivityClearListener.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeActivityClearListener_lower(_ value: ActivityClearListener) -> UInt64 {
-    return FfiConverterTypeActivityClearListener.lower(value)
-}
-
-
-
-
-
-
-/**
  * One per app process.
  */
 public protocol AitvarasCoreProtocol: AnyObject, Sendable {
@@ -826,9 +616,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
-     * Requests a local approval and waits for the retention result.
+     * Connects to paired devices: the device key from the app's secret
+     * store (`keys`), paired devices from `peers_path`. Returns this
+     * device's id. Once per core.
      */
-    func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
+    func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) async throws  -> String
     
     func createProject(name: String) async throws  -> ProjectRow
     
@@ -837,11 +629,26 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func deny(cardId: String, reason: String?) async throws 
     
     /**
+     * Another device's screens and actions.
+     */
+    func device(device: String) throws  -> RemoteCore
+    
+    /**
+     * This device's folders (the folder picker for a local project).
+     */
+    func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
+    
+    /**
      * The user looked at the chat.
      */
     func markChatSeen(chatId: String) async throws 
     
     func metrics()  -> MetricsSnapshot
+    
+    /**
+     * Pairs with the device that showed `link`; returns its id.
+     */
+    func pair(link: String) async throws  -> String
     
     /**
      * Starts a demo tool call; returns its invocation ID.
@@ -895,6 +702,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
     
     /**
+     * The paired devices and how they're reached.
+     */
+    func subscribeDevices(listener: DevicesListener)  -> ScreenSubscription
+    
+    /**
      * Settings → MCP servers.
      */
     func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
@@ -905,6 +717,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * One chat's transcript as a window.
      */
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) throws  -> WindowScreenSubscription
+    
+    /**
+     * Stops trusting a paired device on this one.
+     */
+    func unpair(device: String) throws 
     
 }
 /**
@@ -1049,20 +866,22 @@ open func approve(cardId: String, forProject: Bool)async throws   {
 }
     
     /**
-     * Requests a local approval and waits for the retention result.
+     * Connects to paired devices: the device key from the app's secret
+     * store (`keys`), paired devices from `peers_path`. Returns this
+     * device's id. Once per core.
      */
-open func clearActivity(days: UInt32, listener: ActivityClearListener)async throws  -> UInt64?  {
+open func connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(
-                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(days),FfiConverterTypeActivityClearListener_lower(listener)
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_connect_devices(
+                        self.uniffiCloneHandle(),FfiConverterTypeDeviceKeyStore_lower(keys),FfiConverterString.lower(peersPath),FfiConverterString.lower(deviceName),FfiConverterString.lower(appVersion)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionUInt64.lift,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1116,6 +935,38 @@ open func deny(cardId: String, reason: String?)async throws   {
 }
     
     /**
+     * Another device's screens and actions.
+     */
+open func device(device: String)throws  -> RemoteCore  {
+    return try  FfiConverterTypeRemoteCore_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_device(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(device),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * This device's folders (the folder picker for a local project).
+     */
+open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_list_folder(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(path),FfiConverterBool.lower(hidden)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFolderListing_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The user looked at the chat.
      */
 open func markChatSeen(chatId: String)async throws   {
@@ -1141,6 +992,25 @@ open func metrics() -> MetricsSnapshot  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Pairs with the device that showed `link`; returns its id.
+     */
+open func pair(link: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_pair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(link)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
     /**
@@ -1342,6 +1212,19 @@ open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
 }
     
     /**
+     * The paired devices and how they're reached.
+     */
+open func subscribeDevices(listener: DevicesListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_devices(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDevicesListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Settings → MCP servers.
      */
 open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscription  {
@@ -1377,6 +1260,18 @@ open func subscribeTranscript(chatId: String, window: WindowRequest, listener: T
         FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Stops trusting a paired device on this one.
+     */
+open func unpair(device: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(device),uniffiCallStatus
+    )
+}
 }
     
 
@@ -1630,6 +1525,501 @@ public func FfiConverterTypeNotificationSink_lift(_ handle: UInt64) throws -> No
 #endif
 @Sendable public func FfiConverterTypeNotificationSink_lower(_ value: NotificationSink) -> UInt64 {
     return FfiConverterTypeNotificationSink.lower(value)
+}
+
+
+
+
+
+
+/**
+ * A paired device's screens and actions, the same listeners as this
+ * device's (D6).
+ */
+public protocol RemoteCoreProtocol: AnyObject, Sendable {
+    
+    func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
+    
+    func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
+    
+    func approve(cardId: String, forProject: Bool) async throws 
+    
+    func cancelLogin(login: String) async throws 
+    
+    /**
+     * Creates `~/Aitvaras/Projects/<name>` there and uses it.
+     */
+    func createProjectFolder(projectId: String) async throws 
+    
+    func deny(cardId: String, reason: String?) async throws 
+    
+    func id()  -> String
+    
+    /**
+     * Lists that device's folders (the folder picker).
+     */
+    func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
+    
+    func markChatSeen(chatId: String) async throws 
+    
+    func pasteLoginCode(login: String, code: String) async throws 
+    
+    /**
+     * Listens on this device's `localhost:<port>` for the login's browser
+     * callback and relays it. Fails when the port is taken.
+     */
+    func relayLogin(login: String, port: UInt16) async throws 
+    
+    func sendMessage(chatId: String, text: String) async throws 
+    
+    /**
+     * Sets the project's folder on that device.
+     */
+    func setProjectFolder(projectId: String, folder: String?) async throws 
+    
+    func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
+    
+    /**
+     * Asks that device to sign `cli` in; its approval card waits there.
+     */
+    func startLogin(cli: SignInCli) async throws  -> LoginRequest
+    
+    func stopChat(chatId: String) async throws 
+    
+    func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
+    
+    func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
+    
+    /**
+     * The device's own page: status, agent CLIs, sign-ins.
+     */
+    func subscribeDevice(listener: DeviceListener)  -> ScreenSubscription
+    
+    func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
+    
+    func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)  -> WindowScreenSubscription
+    
+}
+/**
+ * A paired device's screens and actions, the same listeners as this
+ * device's (D6).
+ */
+open class RemoteCore: RemoteCoreProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_remotecore(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_remotecore(handle, $0) }
+    }
+
+    
+
+    
+open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_answer_plan(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(request),FfiConverterBool.lower(approve),FfiConverterOptionString.lower(feedback)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_answer_questions(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(request),FfiConverterSequenceTypeQuestionAnswer.lower(answers)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func approve(cardId: String, forProject: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterBool.lower(forProject)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func cancelLogin(login: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_cancel_login(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(login)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Creates `~/Aitvaras/Projects/<name>` there and uses it.
+     */
+open func createProjectFolder(projectId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_create_project_folder(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func deny(cardId: String, reason: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_deny(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterOptionString.lower(reason)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func id() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_id(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Lists that device's folders (the folder picker).
+     */
+open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(path),FfiConverterBool.lower(hidden)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFolderListing_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func markChatSeen(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func pasteLoginCode(login: String, code: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_paste_login_code(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(login),FfiConverterString.lower(code)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Listens on this device's `localhost:<port>` for the login's browser
+     * callback and relays it. Fails when the port is taken.
+     */
+open func relayLogin(login: String, port: UInt16)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_relay_login(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(login),FfiConverterUInt16.lower(port)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func sendMessage(chatId: String, text: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_send_message(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets the project's folder on that device.
+     */
+open func setProjectFolder(projectId: String, folder: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func startChat(projectId: String, agent: ChatAgent, text: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_start_chat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Asks that device to sign `cli` in; its approval card waits there.
+     */
+open func startLogin(cli: SignInCli)async throws  -> LoginRequest  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_start_login(
+                        self.uniffiCloneHandle(),FfiConverterTypeSignInCli_lower(cli)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeLoginRequest_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func stopChat(chatId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_stop_chat(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func subscribeApprovals(listener: ApprovalsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_approvals(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeApprovalsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_chats(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeChatsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The device's own page: status, agent CLIs, sign-ins.
+     */
+open func subscribeDevice(listener: DeviceListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_device(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDeviceListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+open func subscribeProjects(listener: ProjectsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_projects(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeProjectsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+open func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) -> WindowScreenSubscription  {
+    return try!  FfiConverterTypeWindowScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_transcript(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(chatId),
+        FfiConverterTypeWindowRequest_lower(window),
+        FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteCore: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = RemoteCore
+
+    public static func lift(_ handle: UInt64) throws -> RemoteCore {
+        return RemoteCore(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: RemoteCore) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteCore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RemoteCore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteCore_lift(_ handle: UInt64) throws -> RemoteCore {
+    return try FfiConverterTypeRemoteCore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteCore_lower(_ value: RemoteCore) -> UInt64 {
+    return FfiConverterTypeRemoteCore.lower(value)
 }
 
 
@@ -2120,30 +2510,6 @@ fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
-    typealias SwiftType = UInt64?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterUInt64.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterUInt64.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2253,9 +2619,6 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm() != 38570) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2268,7 +2631,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 2409) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() != 10686) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_connect_devices() != 49384) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project() != 16511) {
@@ -2280,10 +2643,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny() != 38163) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device() != 63352) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics() != 62130) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair() != 56358) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
@@ -2322,6 +2694,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_chats() != 28959) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() != 46758) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2331,7 +2706,73 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 55835) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan() != 5420) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_questions() != 64984) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve() != 24522) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login() != 38792) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder() != 37196) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_id() != 20622) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder() != 14900) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() != 32763) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code() != 46685) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_relay_login() != 31185) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message() != 24716) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() != 49248) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat() != 47860) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() != 8326) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat() != 32951) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals() != 44576) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_chats() != 27524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_device() != 5976) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects() != 27010) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() != 48962) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {
@@ -2347,7 +2788,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
-    uniffiCallbackInitActivityClearListener()
     uniffiCallbackInitNotificationSink()
     uniffiEnsureAitvarasViewmodelsInitialized()
     return InitializationResult.ok
