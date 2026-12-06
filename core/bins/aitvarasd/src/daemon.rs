@@ -1,5 +1,6 @@
-//! The service: store, policy, mesh listener, peer protocol, local control
-//! socket, update check. Logs go to stderr, which systemd puts in the
+//! The service: the core without a UI (chats, policy, sign-ins, the
+//! screens paired apps subscribe to), the mesh listener, the local control
+//! socket and the update check. Logs go to stderr, which systemd puts in the
 //! journal; they name devices, versions and outcomes, never message or
 //! chat content.
 
@@ -9,12 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, DeviceIdentity, FileSecretStore, MeshError, QuicConfig, QuicMesh};
-use aitvaras_model::{NoNotifier, RandomIds};
-use aitvaras_peer::{PeerHost, PeerServer, StatusReport};
-use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_model::NoNotifier;
+use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::backup::{MigrationOutcome, migrate_with_backup};
-use aitvaras_store::{SCHEMA_VERSION, Store, StoreConfig, StoreError};
-use aitvaras_sync::SystemClock;
+use aitvaras_store::{SCHEMA_VERSION, StoreError};
+use aitvaras_viewmodels::{Core, CoreConfig, MeshSetup};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -51,6 +51,8 @@ pub enum DaemonError {
     Store(#[from] StoreError),
     #[error("mesh: {0}")]
     Mesh(#[from] MeshError),
+    #[error("core: {0}")]
+    Core(String),
     #[error("aitvarasd is already running for this state directory")]
     AlreadyRunning,
 }
@@ -126,13 +128,6 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             return Err(e.into());
         }
     }
-    let store = Store::open(StoreConfig {
-        path: state.database(),
-        clock: Arc::new(SystemClock),
-        ids: Arc::new(RandomIds),
-        readers: 2,
-    })?;
-
     let kind = install::detect(&options.exe, root);
     let (restart_tx, mut restart_rx) = mpsc::channel(1);
     let updater = Updater::new(
@@ -142,16 +137,15 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         options.exe.clone(),
         restart_tx,
     );
-    let mut tools = ToolRegistry::new();
-    tools.register(UpdateTool::new(updater.clone()));
-    let engine = Engine::new(store.clone(), tools, Arc::new(NoNotifier));
-    let interrupted = engine.recover().await?;
-    if interrupted > 0 {
-        tracing::info!(
-            cards = interrupted,
-            "cards left by the previous run were closed"
-        );
-    }
+    // The same core as the apps, without a UI (D5): chats, policy, logins.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut config = CoreConfig::new(state.database());
+    config.workspace = home.as_ref().map(|h| h.join("Aitvaras").join("Projects"));
+    config.home = home;
+    let core = Core::open(config, Arc::new(NoNotifier))
+        .await
+        .map_err(|e| DaemonError::Core(e.to_string()))?;
+    core.register_tool(UpdateTool::new(updater.clone()));
 
     let identity = DeviceIdentity::load_or_create(&FileSecretStore::new(state.secrets()))?;
     let me = identity.id();
@@ -159,7 +153,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let trust = peers.trust();
     let saved_port = state.saved_port();
     let port = options.port.or(saved_port).unwrap_or(0);
-    let (mesh, mut inbox) = start_mesh(identity, trust, port).await?;
+    let (mesh, inbox) = start_mesh(identity, trust, port).await?;
     let bound = mesh.local_addr()?;
     if options.port.is_none() && saved_port != Some(bound.port()) {
         state.save_port(bound.port())?;
@@ -197,8 +191,15 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let host = Arc::new(Host {
         updater: updater.clone(),
     });
-    let server = Arc::new(PeerServer::new(store.clone(), engine.clone(), host.clone()));
-    let control = start_control(&state, mesh.clone(), host.clone()).await?;
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: state.peers_file(),
+        info: host.clone(),
+        serve_screens: true,
+    })
+    .map_err(|e| DaemonError::Core(e.to_string()))?;
+    let control = start_control(&state, mesh.clone(), host.clone(), core.clone()).await?;
 
     let mut saved = peers;
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
@@ -206,15 +207,6 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let can_check = options.check_updates && options.key.is_some();
     let exit = loop {
         tokio::select! {
-            incoming = inbox.recv() => {
-                let Some(incoming) = incoming else { break Exit::Stopped };
-                let server = server.clone();
-                tokio::spawn(async move {
-                    let from = incoming.from;
-                    let reply = server.handle(from, &incoming.body).await;
-                    incoming.reply(reply);
-                });
-            }
             _ = save_tick.tick() => {
                 save_peers(&state, &mesh, &mut saved);
             }
@@ -235,6 +227,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     };
     save_peers(&state, &mesh, &mut saved);
     control.abort();
+    core.shutdown().await;
     let _ = std::fs::remove_file(state.control_socket());
     // Let replies in flight (the update's card answer) reach the device.
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -325,6 +318,7 @@ async fn start_control(
     state: &StateDir,
     mesh: QuicMesh,
     host: Arc<Host>,
+    core: Arc<Core>,
 ) -> Result<tokio::task::JoinHandle<()>, DaemonError> {
     let path = state.control_socket();
     let _ = std::fs::remove_file(&path);
@@ -338,6 +332,7 @@ async fn start_control(
         while let Ok((stream, _)) = listener.accept().await {
             let mesh = mesh.clone();
             let host = host.clone();
+            let core = core.clone();
             tokio::spawn(async move {
                 let (read, mut write) = stream.into_split();
                 let mut line = String::new();
@@ -346,7 +341,7 @@ async fn start_control(
                     return;
                 }
                 let reply = match serde_json::from_str::<Control>(&line) {
-                    Ok(command) => control(command, &mesh, &host),
+                    Ok(command) => control(command, &mesh, &host, &core),
                     Err(_) => ControlReply::Error {
                         message: "unknown command".into(),
                     },
@@ -359,7 +354,7 @@ async fn start_control(
     }))
 }
 
-fn control(command: Control, mesh: &QuicMesh, host: &Host) -> ControlReply {
+fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> ControlReply {
     match command {
         Control::Pair => match open_pairing(mesh) {
             Ok(link) => ControlReply::Pairing {
@@ -384,6 +379,7 @@ fn control(command: Control, mesh: &QuicMesh, host: &Host) -> ControlReply {
         Control::Unpair { device } => match DeviceId::from_hex(&device) {
             Some(id) if mesh.trust().is_pinned(&id) => {
                 mesh.revoke(&id);
+                core.forget_device(&id);
                 tracing::info!(device = %id, "device unpaired");
                 ControlReply::Unpaired
             }

@@ -228,6 +228,7 @@ dependencies = [
  "aitvaras-store",
  "aitvaras-sync",
  "aitvaras-testkit",
+ "aitvaras-viewmodels",
  "async-trait",
  "aws-lc-rs",
  "base64",

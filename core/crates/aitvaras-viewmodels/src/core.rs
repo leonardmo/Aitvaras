@@ -377,6 +377,14 @@ impl Core {
         mesh.client.remove_device(&id)
     }
 
+    /// Drops what `device` had open here (its screens), after the app
+    /// revoked it on the mesh itself.
+    pub fn forget_device(&self, device: &DeviceId) {
+        if let Some(host) = self.link.get().and_then(|l| l.host.as_ref()) {
+            host.forget(device);
+        }
+    }
+
     /// The paired devices and how they're reached.
     pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Subscription {
         let Some(mesh) = self.link.get() else {
