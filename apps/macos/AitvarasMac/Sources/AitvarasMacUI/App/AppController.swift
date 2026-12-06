@@ -8,6 +8,7 @@ import SwiftUI
 public final class AppController: NSObject, NSApplicationDelegate {
     private var session: AppSession?
     private var window: NSWindow?
+    private var settingsWindow: NSWindow?
     /// Shown anyway after this long, so a slow disk never hides the app.
     private static let firstContentLimit: Duration = .seconds(3)
 
@@ -16,7 +17,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = MainMenu.build()
+        NSApp.mainMenu = MainMenu.build(settingsTarget: self)
         let notifier = MacNotifier.fromEnvironment()
         notifier.requestPermission()
         Task {
@@ -40,6 +41,13 @@ public final class AppController: NSObject, NSApplicationDelegate {
         true
     }
 
+    public func applicationShouldHandleReopen(
+        _ sender: NSApplication, hasVisibleWindows: Bool
+    ) -> Bool {
+        window?.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session else { return .terminateNow }
         Task {
@@ -47,6 +55,22 @@ public final class AppController: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        guard let session else { return }
+        if let settingsWindow {
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let host = NSHostingController(rootView: ActivitySettingsView(session: session))
+        let settingsWindow = NSWindow(contentViewController: host)
+        settingsWindow.styleMask = [.titled, .closable]
+        settingsWindow.title = "Settings"
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.center()
+        self.settingsWindow = settingsWindow
+        settingsWindow.makeKeyAndOrderFront(nil)
     }
 
     private func showWindow(_ session: AppSession) {
@@ -101,11 +125,15 @@ enum StateDirectory {
 /// A plain menu bar: the standard App, Edit and Window menus.
 @MainActor
 enum MainMenu {
-    static func build() -> NSMenu {
+    static func build(settingsTarget: AppController) -> NSMenu {
         let menu = NSMenu()
 
         let app = NSMenu()
         app.addItem(withTitle: "About Aitvaras", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        let settings = app.addItem(
+            withTitle: "Settings…", action: #selector(AppController.showSettings(_:)), keyEquivalent: ",")
+        settings.target = settingsTarget
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Aitvaras", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")

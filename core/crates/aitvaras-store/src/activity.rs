@@ -1,13 +1,11 @@
-//! The append-only activity log (D14) and its full-text search.
+//! The activity log (D14) and its full-text search.
 //!
-//! Entries are numbered by `seq`, starting at 1 and increasing by one with
-//! no gaps (the table never deletes, and the triggers refuse every update or
-//! delete). So the number of entries is the greatest `seq`, and any window
-//! of the log is a plain `seq` range: both cost a single index lookup, no
-//! matter how long the log gets.
+//! Sequence IDs are stable even after retention removes entries. A separate
+//! dense index allows bounded window reads across gaps in those IDs.
 
 use aitvaras_model::{
-    ActivityEntry, ActivityId, InvocationId, Outcome, ProjectId, Provenance, Risk,
+    ActivityEntry, ActivityId, ApprovalScope, DecidedBy, InvocationId, Outcome, ProjectId,
+    Provenance, Risk,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -72,10 +70,128 @@ pub fn append(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<ActivityEntr
     })
 }
 
-/// How many entries the log has (the greatest `seq`).
+/// Clears entries strictly older than the chosen age and writes the audit
+/// marker in the same writer transaction. The caller represents a direct
+/// user confirmation.
+pub fn clear_older_than(
+    ctx: &mut WriteCtx<'_>,
+    days: u32,
+    invocation: InvocationId,
+    device: String,
+) -> Result<u64, StoreError> {
+    if days == 0 {
+        return Err(StoreError::Invalid(
+            "Choose an age of at least one day.".into(),
+        ));
+    }
+    let age = u64::from(days) * 86_400_000;
+    let cutoff = clamp(ctx.now_ms().saturating_sub(age));
+    let removed: i64 = ctx.conn().query_row(
+        "SELECT count(*) FROM activity WHERE created_ms < ?1",
+        [cutoff],
+        |row| row.get(0),
+    )?;
+    let unit = if days == 1 { "day" } else { "days" };
+    let noun = if removed == 1 { "entry" } else { "entries" };
+    // Append first so SQLite cannot reuse any deleted sequence ID, even
+    // when the clock has moved backwards and every old entry qualifies.
+    let marker = append(
+        ctx,
+        NewActivity {
+            invocation,
+            project: None,
+            tool: "activity.clear".into(),
+            risk: Risk::Confirmable,
+            summary: format!("Cleared {removed} {noun} older than {days} {unit}"),
+            detail: None,
+            outcome: Outcome::Succeeded {
+                decided_by: DecidedBy::User {
+                    scope: ApprovalScope::Once,
+                },
+            },
+            provenance: Provenance {
+                device: Some(device),
+                ..Provenance::default()
+            },
+        },
+    )?;
+    if removed != 0 {
+        ctx.conn().execute(
+            "INSERT INTO activity_retention_gate VALUES (1, ?1, ?2)",
+            params![cutoff, clamp(marker.seq)],
+        )?;
+        let deleted = ctx.conn().execute(
+            "DELETE FROM activity WHERE created_ms < ?1 AND seq < ?2",
+            params![cutoff, clamp(marker.seq)],
+        )?;
+        if deleted as i64 != removed {
+            return Err(StoreError::Corrupt(
+                "activity retention count changed".into(),
+            ));
+        }
+        ctx.conn().execute_batch(
+            "DELETE FROM activity_retention_gate;
+             DELETE FROM activity_positions;
+             INSERT INTO activity_positions (position, seq)
+             SELECT row_number() OVER (ORDER BY seq), seq FROM activity;
+             UPDATE activity_retention SET generation = generation + 1 WHERE singleton = 1;",
+        )?;
+    }
+    Ok(removed as u64)
+}
+
+/// How many entries the log has (the last position in its dense index).
 pub fn count(conn: &Connection) -> Result<u64, StoreError> {
-    let max: Option<i64> = conn.query_row("SELECT max(seq) FROM activity", [], |row| row.get(0))?;
-    Ok(max.map_or(0, |max| max.max(0) as u64))
+    let count: i64 = conn.query_row(
+        "SELECT coalesce(max(position), 0) FROM activity_positions",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(count as u64)
+}
+
+/// Changes whenever a clear removes rows and shifts positions.
+pub fn generation(conn: &Connection) -> Result<u64, StoreError> {
+    let generation: i64 = conn.query_row(
+        "SELECT generation FROM activity_retention WHERE singleton = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(generation as u64)
+}
+
+/// The position of a stable ID, or the next retained ID if it was cleared.
+pub fn position(conn: &Connection, seq: u64, total: u64) -> Result<u64, StoreError> {
+    if let Ok(key) = i64::try_from(seq) {
+        let position: Option<i64> = conn
+            .query_row(
+                "SELECT position FROM activity_positions WHERE seq >= ?1 ORDER BY seq LIMIT 1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(position) = position {
+            return Ok(position as u64);
+        }
+    }
+    let last: i64 = conn.query_row("SELECT coalesce(max(seq), 0) FROM activity", [], |row| {
+        row.get(0)
+    })?;
+    Ok(total.saturating_add(seq.saturating_sub(last as u64)))
+}
+
+/// Entries by dense window position, oldest first.
+pub fn position_range(
+    conn: &Connection,
+    first: u64,
+    last: u64,
+) -> Result<Vec<ActivityEntry>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM activity_positions p JOIN activity USING (seq)
+         WHERE p.position BETWEEN ?1 AND ?2 ORDER BY p.position"
+    ))?;
+    let rows = statement.query_map(params![clamp(first), clamp(last)], raw_entry)?;
+    rows.map(|row| row?.into_entry()).collect()
 }
 
 /// Entries with `first <= seq <= last`, oldest first.

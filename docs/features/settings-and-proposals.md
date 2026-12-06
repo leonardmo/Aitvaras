@@ -16,6 +16,13 @@ Decisions: D14, D16, D24.
   that belong to a single chat stay in the chat.
 - **Settings are searchable.**
 
+## Activity retention
+
+In the Mac app's Settings, **Clear entries older than** offers 7, 30, 90, or
+365 days. After confirmation, it permanently removes entries older than
+that age from this device's activity log and search. Entries exactly at
+the cutoff stay. The activity log records how many entries were cleared.
+
 ## Proposals
 
 - **One proposal object for every configuration change an agent wants:**

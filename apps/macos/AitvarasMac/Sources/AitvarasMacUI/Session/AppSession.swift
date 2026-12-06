@@ -13,6 +13,7 @@ public final class AppSession {
     public let approvals = KeyedList<ApprovalsPatch>()
     public let chats = KeyedList<ChatsPatch>()
     public let activity: ActivityListController
+    public private(set) var activityRetentionRevision: UInt64 = 0
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
@@ -227,6 +228,14 @@ public final class AppSession {
 
     public func seedDemo(entries: UInt32) {
         perform { try await $0.seedDemo(entries: entries) }
+    }
+
+    func clearActivity(days: UInt32, listener: ActivityClearListener) async throws -> UInt64? {
+        let removed = try await core.clearActivity(days: days, listener: listener)
+        if removed != nil {
+            activityRetentionRevision &+= 1
+        }
+        return removed
     }
 
     public func search(_ query: String, limit: UInt32 = 50) async -> ActivitySearch? {

@@ -11,6 +11,11 @@ struct ActivityPane: View {
     @State private var results: ActivitySearch?
     @FocusState private var searchFocused: Bool
 
+    private struct SearchRequest: Equatable {
+        let query: String
+        let retentionRevision: UInt64
+    }
+
     private var follow: ActivityFollowState { session.activity.state }
 
     var body: some View {
@@ -43,16 +48,18 @@ struct ActivityPane: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 1), value: follow.isFollowing)
-        .task(id: query) {
+        .task(id: SearchRequest(query: query, retentionRevision: session.activityRetentionRevision)) {
+            results = nil
             let text = query.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else {
-                results = nil
                 return
             }
             // Wait for a pause in typing; a new keystroke cancels this.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            results = await session.search(text)
+            let matches = await session.search(text)
+            guard !Task.isCancelled else { return }
+            results = matches
         }
     }
 

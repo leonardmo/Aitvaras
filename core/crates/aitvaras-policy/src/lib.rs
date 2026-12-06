@@ -15,6 +15,7 @@
 mod engine;
 pub mod marks;
 mod registry;
+mod retention;
 mod rule;
 
 pub use engine::{CallResult, DecisionError, Engine, PolicyError, STOPPED_WHILE_RUNNING, ToolCall};

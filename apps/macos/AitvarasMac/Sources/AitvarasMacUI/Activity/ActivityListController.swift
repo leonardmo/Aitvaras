@@ -228,8 +228,7 @@ public final class ActivityListController: NSObject {
     private func loadMoreIfNearEdge() {
         let visible = tableView.rows(in: scrollView.contentView.bounds)
         guard visible.length > 0, !window.rows.isEmpty else { return }
-        let firstSeq = window.rows[0].seq
-        let nearTop = visible.location < Self.edgeRows && firstSeq > 1
+        let nearTop = visible.location < Self.edgeRows && !window.reachesStart
         let nearBottom = visible.location + visible.length > window.rows.count - Self.edgeRows
             && !window.reachesEnd
         guard nearTop || nearBottom else { return }

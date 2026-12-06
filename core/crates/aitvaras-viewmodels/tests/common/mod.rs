@@ -28,11 +28,15 @@ pub async fn open() -> Harness {
 }
 
 pub async fn open_with(frame: Duration) -> Harness {
+    open_with_clock(frame, ManualClock::new()).await
+}
+
+pub async fn open_with_clock(frame: Duration, clock: Arc<ManualClock>) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let notifier = RecordingNotifier::new();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = frame;
-    config.clock = Some(ManualClock::new());
+    config.clock = Some(clock);
     config.ids = Some(SequentialIds::new());
     config.agents = AgentSource::Disabled;
     let core = Core::open(config, notifier.clone()).await.unwrap();
@@ -48,7 +52,7 @@ pub async fn open_with(frame: Duration) -> Harness {
 pub fn read_log(harness: &Harness, first: u64, last: u64) -> (u64, Vec<u64>) {
     let conn = rusqlite_open(harness);
     let total = activity::count(&conn).unwrap();
-    let seqs = activity::range(&conn, first, last.min(total))
+    let seqs = activity::range(&conn, first, last)
         .unwrap()
         .iter()
         .map(|e| e.seq)

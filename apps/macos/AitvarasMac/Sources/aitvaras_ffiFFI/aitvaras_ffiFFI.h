@@ -243,11 +243,27 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceActivityClearListenerMethod0)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD0
 typedef void (*UniffiCallbackInterfaceNotificationSinkMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER
+typedef struct UniffiVTableCallbackInterfaceActivityClearListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceActivityClearListenerMethod0 _Nonnull confirm;
+} UniffiVTableCallbackInterfaceActivityClearListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_NOTIFICATION_SINK
@@ -258,6 +274,26 @@ typedef struct UniffiVTableCallbackInterfaceNotificationSink {
     UniffiCallbackInterfaceNotificationSinkMethod0 _Nonnull post;
 } UniffiVTableCallbackInterfaceNotificationSink;
 
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_ACTIVITYCLEARLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_ACTIVITYCLEARLISTENER
+uint64_t uniffi_aitvaras_ffi_fn_clone_activityclearlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_ACTIVITYCLEARLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_ACTIVITYCLEARLISTENER
+void uniffi_aitvaras_ffi_fn_free_activityclearlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_ACTIVITYCLEARLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_ACTIVITYCLEARLISTENER
+void uniffi_aitvaras_ffi_fn_init_callback_vtable_activityclearlistener(const UniffiVTableCallbackInterfaceActivityClearListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_ACTIVITYCLEARLISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_ACTIVITYCLEARLISTENER_CONFIRM
+void uniffi_aitvaras_ffi_fn_method_activityclearlistener_confirm(uint64_t ptr, RustBuffer card_id, RustBuffer summary, RustCallStatus *_Nonnull out_status
+);
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_AITVARASCORE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_AITVARASCORE
@@ -292,6 +328,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_questions(uint64_t pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(uint64_t ptr, RustBuffer card_id, int8_t for_project
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(uint64_t ptr, uint32_t days, uint64_t listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CREATE_PROJECT
@@ -709,6 +750,12 @@ void ffi_aitvaras_ffi_rust_future_free_void(uint64_t handle
 void ffi_aitvaras_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_ACTIVITYCLEARLISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_ACTIVITYCLEARLISTENER_CONFIRM
+uint16_t uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MCP_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ADD_MCP_SERVER
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server(void
@@ -730,6 +777,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CLEAR_ACTIVITY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CLEAR_ACTIVITY
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity(void
     
 );
 #endif

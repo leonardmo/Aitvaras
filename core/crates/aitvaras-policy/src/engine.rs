@@ -60,6 +60,8 @@ pub enum PolicyError {
     UnknownTool(String),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("{0}")]
+    ToolFailed(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -92,7 +94,7 @@ type Waiters = Arc<Mutex<HashMap<InvocationId, oneshot::Sender<Decision>>>>;
 
 /// Runs tool calls through the policy. One per peer.
 pub struct Engine {
-    store: Store,
+    pub(crate) store: Store,
     tools: RwLock<ToolRegistry>,
     notifier: Arc<dyn Notifier>,
     waiters: Waiters,
@@ -163,6 +165,18 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        self.invoke_tool_with_approval(id, tool, call, None).await
+    }
+
+    /// Sends the persisted card ID to the local UI when it presents its own
+    /// confirmation dialog for this call.
+    pub(crate) async fn invoke_tool_with_approval(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+        on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
     ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
         let mut provenance = call.provenance;
@@ -273,7 +287,11 @@ impl Engine {
                     guard.disarm();
                     return Err(error.into());
                 }
-                self.notifier.notify(notification);
+                if let Some(on_approval) = on_approval {
+                    on_approval(card.id, card.summary);
+                } else {
+                    self.notifier.notify(notification);
+                }
 
                 match receiver.await {
                     Ok(Decision::Approved(scope)) => DecidedBy::User { scope },

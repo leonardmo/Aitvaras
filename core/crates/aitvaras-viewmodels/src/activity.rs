@@ -13,7 +13,7 @@
 //!
 //! Moving the window sends only the rows that enter it and the counts of
 //! rows that leave it. Every patch is cheap no matter how long the log is:
-//! entries are numbered without gaps, so a window is a plain `seq` range.
+//! a dense position index keeps window reads bounded after retention.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,8 +51,8 @@ impl Default for WindowRequest {
 }
 
 impl WindowRequest {
-    /// The inclusive `seq` range this window covers in a log of `total`
-    /// entries. `None` when it's empty.
+    /// The inclusive position range in a log of `total` entries.
+    /// For Around, resolve the anchor ID to its position first.
     pub fn range(self, total: u64) -> Option<(u64, u64)> {
         if total == 0 {
             return None;
@@ -92,7 +92,7 @@ pub enum ActivityOutcome {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityRow {
-    /// Position in the log, from 1. Stable: use it as the row's identity.
+    /// Stable sequence ID. Retention can leave gaps between IDs.
     pub seq: u64,
     pub id: String,
     pub tool: String,
@@ -232,12 +232,13 @@ impl From<activity::SearchHits> for ActivitySearch {
     }
 }
 
-/// What the app holds: a `seq` range of the log.
+/// What the app holds: a position range in the current retention generation.
 #[derive(Debug)]
 pub(crate) struct WindowState {
     /// Inclusive; `None` when the window is empty.
     range: Option<(u64, u64)>,
     total: u64,
+    generation: u64,
     names: Arc<HashMap<ProjectId, String>>,
 }
 
@@ -263,7 +264,7 @@ impl ActivityScreen {
         last: u64,
         names: &HashMap<ProjectId, String>,
     ) -> Result<Vec<ActivityRow>, StoreError> {
-        let entries = activity::range(conn, first, last)?;
+        let entries = activity::position_range(conn, first, last)?;
         self.metrics.rows_read(entries.len());
         Ok(entries
             .iter()
@@ -290,8 +291,19 @@ impl Screen for ActivityScreen {
     ) -> Result<(WindowState, Vec<ActivityPatch>), StoreError> {
         let request = *request;
         store.read(|conn| {
+            let snapshot = conn.unchecked_transaction()?;
+            let conn = &snapshot;
             let total = activity::count(conn)?;
-            let range = request.range(total);
+            let generation = activity::generation(conn)?;
+            let positioned = match request {
+                WindowRequest::Around { seq, before, after } => WindowRequest::Around {
+                    seq: activity::position(conn, seq.max(1), total)?,
+                    before,
+                    after,
+                },
+                tail => tail,
+            };
+            let range = positioned.range(total);
             // Project names are on every row, so a rename or delete resets
             // the window (rare). A new project changes no existing row.
             let (names, names_changed) = match previous {
@@ -315,11 +327,14 @@ impl Screen for ActivityScreen {
             let next = WindowState {
                 range,
                 total,
+                generation,
                 names,
             };
 
             let steps = match previous {
-                Some(previous) if !names_changed => window::plan(previous.range, range),
+                Some(previous) if !names_changed && previous.generation == generation => {
+                    window::plan(previous.range, range)
+                }
                 _ => WindowPlan::Reset,
             };
             let WindowPlan::Steps {
@@ -331,7 +346,7 @@ impl Screen for ActivityScreen {
             } = steps
             else {
                 // A first load, a jump to rows the app doesn't have, or a
-                // rename.
+                // rename or retention clear.
                 let rows = match range {
                     Some((first, last)) => self.rows(conn, first, last, &next.names)?,
                     None => Vec::new(),

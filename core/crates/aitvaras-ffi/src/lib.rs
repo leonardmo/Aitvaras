@@ -50,6 +50,12 @@ impl Drop for CoreRuntime {
 
 uniffi::setup_scaffolding!();
 
+/// Presents the local approval card for a retention request.
+#[uniffi::export(with_foreign)]
+pub trait ActivityClearListener: Send + Sync {
+    fn confirm(&self, card_id: String, summary: String);
+}
+
 /// How the app opens the core.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct CoreOptions {
@@ -341,6 +347,20 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.deny(&card_id, reason).await })
             .await
+    }
+
+    /// Requests a local approval and waits for the retention result.
+    pub async fn clear_activity(
+        &self,
+        days: u32,
+        listener: Arc<dyn ActivityClearListener>,
+    ) -> Result<Option<u64>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.clear_activity(days, move |card, summary| listener.confirm(card, summary))
+                .await
+        })
+        .await
     }
 
     pub async fn search_activity(

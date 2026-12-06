@@ -31,6 +31,64 @@ fn every_earlier_schema_upgrades_to_the_current_one() {
 }
 
 #[test]
+fn the_retention_migration_indexes_existing_activity_for_windows_and_search() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut conn = rusqlite::Connection::open(dir.path().join("aitvaras.db")).unwrap();
+        migrate_to(&mut conn, 4).unwrap();
+        let ids = aitvaras_testkit::SequentialIds::with_prefix(5);
+        let id = aitvaras_model::ActivityId::new(ids.as_ref());
+        let entry = entry(InvocationId::new(ids.as_ref()), "legacy example");
+        conn.execute(
+            "INSERT INTO activity (
+                id, invocation, tool, risk, summary, outcome, provenance, created_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+            rusqlite::params![
+                id.as_bytes().as_slice(),
+                entry.invocation.as_bytes().as_slice(),
+                entry.tool,
+                entry.risk.as_str(),
+                entry.summary,
+                serde_json::to_string(&entry.outcome).unwrap(),
+                serde_json::to_string(&entry.provenance).unwrap(),
+            ],
+        )
+        .unwrap();
+    }
+
+    let peer = open(dir.path(), 1);
+    peer.store
+        .read(|conn| {
+            assert_eq!(
+                activity::position_range(conn, 1, 1)?[0].summary,
+                "legacy example"
+            );
+            assert_eq!(activity::search(conn, "legacy", 2)?.total, 1);
+            Ok(())
+        })
+        .unwrap();
+    let device = peer.store.device_hex();
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| activity::clear_older_than(
+                ctx,
+                1,
+                InvocationId::new(ctx.ids()),
+                device
+            ))
+            .unwrap(),
+        1
+    );
+    peer.store
+        .read(|conn| {
+            assert_eq!(activity::position_range(conn, 1, 1)?[0].seq, 2);
+            assert_eq!(activity::search(conn, "legacy example", 2)?.total, 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn a_database_from_a_newer_app_is_refused_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("aitvaras.db");
