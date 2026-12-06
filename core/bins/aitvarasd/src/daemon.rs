@@ -84,6 +84,7 @@ impl PeerHost for Host {
 
     fn status(&self) -> StatusReport {
         StatusReport {
+            name: host_name(),
             app_version: self.app_version(),
             schema_version: SCHEMA_VERSION,
             tools: probe::probe_here(),
@@ -405,4 +406,16 @@ fn open_pairing(mesh: &QuicMesh) -> Result<String, MeshError> {
 fn mesh_id(mesh: &QuicMesh) -> String {
     use aitvaras_mesh::Mesh;
     mesh.local_id().to_hex()
+}
+
+/// The machine's name for the Devices page; "Server" when it can't be read.
+pub fn host_name() -> String {
+    ["/proc/sys/kernel/hostname", "/etc/hostname"]
+        .iter()
+        .find_map(|path| {
+            let name = std::fs::read_to_string(path).ok()?;
+            let name = name.trim();
+            (!name.is_empty()).then(|| name.chars().take(64).collect())
+        })
+        .unwrap_or_else(|| "Server".to_owned())
 }

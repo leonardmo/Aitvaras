@@ -16,10 +16,12 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 aitvaras-testkit.workspace = true
 insta.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

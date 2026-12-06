@@ -2,13 +2,11 @@
 //! paired devices, the listening port and the control socket. Nothing in
 //! it is configuration a person edits; that comes from paired apps.
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use aitvaras_mesh::{DeviceId, TrustStore};
-use serde::{Deserialize, Serialize};
+pub use aitvaras_peer::Peers;
+pub use aitvaras_peer::book::write_atomic;
 
 #[derive(Clone, Debug)]
 pub struct StateDir {
@@ -70,71 +68,20 @@ impl StateDir {
     }
 
     pub fn load_peers(&self) -> Peers {
-        fs::read(self.peers_file())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Peers::load(&self.peers_file())
     }
 
     pub fn save_peers(&self, peers: &Peers) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(peers).map_err(std::io::Error::other)?;
-        write_atomic(&self.peers_file(), &bytes)
+        peers.save(&self.peers_file())
     }
-}
-
-/// Paired devices (public pins) and where they were last seen. Pins move
-/// into replicated pairing data later (D9); until then this file.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Peers {
-    pub pinned: Vec<String>,
-    #[serde(default)]
-    pub addrs: BTreeMap<String, Vec<SocketAddr>>,
-}
-
-impl Peers {
-    pub fn trust(&self) -> TrustStore {
-        let trust = TrustStore::new();
-        self.pinned
-            .iter()
-            .filter_map(|h| DeviceId::from_hex(h))
-            .for_each(|id| trust.pin(id));
-        trust
-    }
-
-    pub fn from_trust(trust: &TrustStore, addrs: BTreeMap<String, Vec<SocketAddr>>) -> Self {
-        let mut pinned: Vec<String> = trust.pinned().iter().map(DeviceId::to_hex).collect();
-        pinned.sort();
-        let addrs = addrs
-            .into_iter()
-            .filter(|(id, _)| pinned.contains(id))
-            .collect();
-        Peers { pinned, addrs }
-    }
-}
-
-/// Writes through a temporary file and a rename, 0600.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    {
-        use std::io::Write;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use aitvaras_mesh::{DeviceId, TrustStore};
+
     use super::*;
 
     #[test]
