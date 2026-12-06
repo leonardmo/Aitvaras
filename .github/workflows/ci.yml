@@ -32,6 +32,8 @@ jobs:
         run: scripts/test-privacy.sh
       - name: Workflow checker regression tests
         run: scripts/test-workflows.sh
+      - name: Core test selection regression tests
+        run: scripts/test-core-select.py
       - name: Hard rules
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before || 'origin/main' }}
@@ -98,8 +100,11 @@ jobs:
           mac=false
           while IFS= read -r file; do
             case "$file" in
+              # Read by aitvaras-agents' tests (scripts/ci-core-select.py, EXTRA_INPUTS).
+              docs/features/agent-capabilities.md) core=true ;;
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
               .github/workflows/ci.yml) code=true; core=true; design=true; mac=true ;;
+              scripts/ci-core-select.py) code=true; core=true ;;
               # The Mac app links the core and its tests run against it, so
               # any core change can break them (store, policy, bindings).
               core/*) core=true; mac=true ;;
@@ -136,7 +141,11 @@ jobs:
 
   # The Rust workspace of the rewrite (docs/TESTING.md, "PR gate"). Runs on
   # Linux and reports success without work when core/ is unchanged, like the
-  # macOS jobs do for docs-only changes.
+  # macOS jobs do for docs-only changes. Format, lint and cargo-deny cover the
+  # whole workspace; on PRs the tests cover only the changed crates and their
+  # dependents (scripts/ci-core-select.py), and the multi-process mesh suite
+  # only when aitvarasd, mesh, sync or store changed. Pushes to main and
+  # manual runs test everything.
   core:
     name: Core (Rust)
     needs: changes
@@ -161,6 +170,8 @@ jobs:
         run: echo "Core unchanged; Rust checks skipped."
       - uses: actions/checkout@v7
         if: env.CORE == 'true'
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         if: env.CORE == 'true'
         with:
@@ -181,9 +192,43 @@ jobs:
       - name: Lint
         if: env.CORE == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Select crates to test
+        id: select
+        if: env.CORE == 'true'
+        working-directory: .
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # An unknown range (a base no longer in history) tests everything.
+          if [[ "$EVENT" == pull_request ]] \
+            && files="$(git -c core.quotepath=false diff --name-only "$PR_BASE...$PR_HEAD")"; then
+            selection="$(scripts/ci-core-select.py <<< "$files")"
+          else
+            selection=$'scope=all\npackages=\nmesh=true'
+          fi
+          echo "$selection"
+          echo "$selection" >> "$GITHUB_OUTPUT"
       - name: Tests
         if: env.CORE == 'true'
-        run: cargo nextest run --workspace --locked --profile ci
+        env:
+          SCOPE: ${{ steps.select.outputs.scope }}
+          PACKAGES: ${{ steps.select.outputs.packages }}
+          MESH: ${{ steps.select.outputs.mesh }}
+        run: |
+          args=(--locked --profile ci --no-tests=warn)
+          case "$SCOPE" in
+            all) args+=(--workspace) ;;
+            crates) for p in $PACKAGES; do args+=(-p "$p"); done ;;
+            none) echo "No crate changed; tests skipped."; exit 0 ;;
+            *) echo "::error::Unknown test scope '$SCOPE'"; exit 1 ;;
+          esac
+          if [[ "$MESH" != true ]]; then
+            args+=(-E 'not binary_id(aitvarasd::two_process)')
+          fi
+          echo "cargo nextest run ${args[*]}"
+          cargo nextest run "${args[@]}"
       - name: Licenses, advisories, sources
         if: env.CORE == 'true'
         run: cargo deny --locked check
