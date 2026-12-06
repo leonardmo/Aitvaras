@@ -14,10 +14,10 @@ pub mod client;
 pub mod protocol;
 pub mod server;
 
+pub use book::Peers;
 pub use client::{PeerClient, SyncSummary};
 pub use protocol::{
     Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolProbe, UpdateStatus,
     compatibility,
 };
-pub use book::Peers;
 pub use server::{AppHandler, PeerHost, PeerServer, UPDATE_TOOL};

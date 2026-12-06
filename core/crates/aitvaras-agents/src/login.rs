@@ -161,7 +161,9 @@ impl LoginSession {
         pipe.write_all(&line)
             .await
             .map_err(|_| "The sign-in already ended.".to_owned())?;
-        pipe.flush().await.map_err(|_| "The sign-in already ended.".to_owned())
+        pipe.flush()
+            .await
+            .map_err(|_| "The sign-in already ended.".to_owned())
     }
 
     /// Ends the CLI.
@@ -257,7 +259,9 @@ pub fn start(command: &LoginCommand) -> std::io::Result<LoginSession> {
             options.mode(0o700);
         }
         use std::io::Write;
-        options.open(&helper)?.write_all(BROWSER_HELPER.as_bytes())?;
+        options
+            .open(&helper)?
+            .write_all(BROWSER_HELPER.as_bytes())?;
     }
     let handoff = command.scratch.join("open-link.url");
     let _ = std::fs::remove_file(&handoff);
@@ -337,7 +341,12 @@ async fn watch(
                 break false;
             }
         }
-        if changed && events.send(LoginEvent::Prompt(prompt.clone())).await.is_err() {
+        if changed
+            && events
+                .send(LoginEvent::Prompt(prompt.clone()))
+                .await
+                .is_err()
+        {
             let _ = child.kill().await;
             break false;
         }
@@ -377,8 +386,7 @@ pub fn read_line(cli: LoginCli, line: &str, prompt: &mut LoginPrompt) -> bool {
                     }
                 }
             }
-        } else if cli.uses_device_code() && prompt.device_code.is_none() && is_device_code(token)
-        {
+        } else if cli.uses_device_code() && prompt.device_code.is_none() && is_device_code(token) {
             prompt.device_code = Some(token.to_owned());
         }
     }
@@ -431,7 +439,8 @@ fn is_device_code(token: &str) -> bool {
     };
     let part = |s: &str, min: usize, max: usize| {
         (min..=max).contains(&s.len())
-            && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && s.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
     };
     part(a, 4, 4) && part(b, 4, 6) && token.chars().any(|c| c.is_ascii_digit())
 }
