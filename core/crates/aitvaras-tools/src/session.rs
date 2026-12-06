@@ -1,0 +1,174 @@
+//! One helper connection: the MCP server a CLI sees as `aitvaras`.
+
+use std::sync::Arc;
+
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool,
+    ToolAnnotations,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
+use serde_json::{Map, Value, json};
+
+use crate::gateway::Inner;
+use crate::launch::Launch;
+use crate::tool::shorten;
+use crate::{CALL_TOOL, FIND_TOOLS};
+
+/// The most tools `find_tools` lists.
+const FIND_LIMIT: usize = 50;
+
+const INSTRUCTIONS: &str = "Tools of the user's MCP servers, named <server>__<tool>. \
+Aitvaras's policy decides every call; a blocked call says so. If a tool you expect is \
+missing, use find_tools, and call a tool you can't see directly with call_tool.";
+
+pub(crate) struct Session {
+    gateway: Arc<Inner>,
+    launch: Arc<Launch>,
+}
+
+impl Session {
+    pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>) -> Self {
+        Self { gateway, launch }
+    }
+
+    async fn find(&self, arguments: Option<&Map<String, Value>>) -> CallToolResult {
+        let query = arguments
+            .and_then(|a| a.get("query"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_lowercase();
+        let catalog = self.gateway.catalog(&self.launch).await;
+        let lines: Vec<String> = catalog
+            .iter()
+            .filter(|e| {
+                query.is_empty()
+                    || e.definition.name.to_lowercase().contains(&query)
+                    || e.definition.description.to_lowercase().contains(&query)
+            })
+            .take(FIND_LIMIT)
+            .map(|e| {
+                format!(
+                    "{}: {}",
+                    e.definition.name,
+                    shorten(&e.definition.description, 200)
+                )
+            })
+            .collect();
+        let text = if lines.is_empty() {
+            "No matching tools.".to_owned()
+        } else {
+            lines.join("\n")
+        };
+        CallToolResult::success(vec![ContentBlock::text(text)])
+    }
+}
+
+fn schema(value: Value) -> Arc<Map<String, Value>> {
+    Arc::new(value.as_object().cloned().unwrap_or_default())
+}
+
+fn gateway_tools() -> [McpTool; 2] {
+    let mut find = McpTool::default();
+    find.name = FIND_TOOLS.into();
+    find.description = Some(
+        "Lists the current tools of the user's MCP servers whose name or description \
+         contains the query (all tools without one)."
+            .into(),
+    );
+    find.input_schema = schema(json!({
+        "type": "object",
+        "properties": { "query": { "type": "string" } }
+    }));
+    let mut read_only = ToolAnnotations::new();
+    read_only.read_only_hint = Some(true);
+    find.annotations = Some(read_only);
+
+    let mut call = McpTool::default();
+    call.name = CALL_TOOL.into();
+    call.description = Some(
+        "Calls a current tool by its full name (<server>__<tool>), for tools added after \
+         this session started. The same policy applies as for a direct call."
+            .into(),
+    );
+    call.input_schema = schema(json!({
+        "type": "object",
+        "properties": {
+            "name": { "type": "string" },
+            "arguments": { "type": "object" }
+        },
+        "required": ["name"]
+    }));
+    [find, call]
+}
+
+impl ServerHandler for Session {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+        .with_server_info(Implementation::new("aitvaras", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let mut tools: Vec<McpTool> = self
+            .gateway
+            .catalog(&self.launch)
+            .await
+            .into_iter()
+            .map(|entry| entry.exposed)
+            .collect();
+        tools.extend(gateway_tools());
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let result = match request.name.as_ref() {
+            FIND_TOOLS => self.find(request.arguments.as_ref()).await,
+            CALL_TOOL => {
+                let arguments = request.arguments.unwrap_or_default();
+                let target = arguments.get("name").and_then(Value::as_str);
+                match target {
+                    // No calling the gateway's own tools through itself.
+                    Some(name) if name != FIND_TOOLS && name != CALL_TOOL => {
+                        let inner = match arguments.get("arguments") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::Object(map)) => Some(map.clone()),
+                            Some(_) => {
+                                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                                    "`arguments` must be an object.",
+                                )])
+                                .into());
+                            }
+                        };
+                        self.gateway
+                            .call(&self.launch, name, inner, context.ct.clone())
+                            .await
+                    }
+                    _ => CallToolResult::error(vec![ContentBlock::text(
+                        "`name` must be the full name of one of the user's tools.",
+                    )]),
+                }
+            }
+            name => {
+                self.gateway
+                    .call(&self.launch, name, request.arguments, context.ct.clone())
+                    .await
+            }
+        };
+        Ok(result.into())
+    }
+}

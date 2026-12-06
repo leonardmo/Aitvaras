@@ -1,0 +1,224 @@
+//! The gateway's socket and the helper's handshake.
+//!
+//! The socket sits in a directory only the user can open (0700), and the
+//! socket itself is 0600; the gateway also checks each connection's peer
+//! user. The helper's first line is [`HANDSHAKE`], a space and the token.
+//! Anything else, a line that's too long or one that takes too long, and
+//! the connection is closed without a byte sent back.
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::net::UnixListener;
+
+use crate::launch::MAX_TOKEN_LEN;
+
+/// The helper's first line starts with this, then a space and the token.
+pub const HANDSHAKE: &str = "aitvaras-mcp/1";
+
+/// The socket's file name in the gateway's directory.
+pub const SOCKET_NAME: &str = "gateway.sock";
+
+/// How long a new connection may take to send its handshake.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+const MAX_LINE: usize = HANDSHAKE.len() + 1 + MAX_TOKEN_LEN + 1;
+
+/// A bound socket and the user who may connect to it.
+#[derive(Debug)]
+pub struct BoundSocket {
+    pub listener: UnixListener,
+    pub path: PathBuf,
+    /// The user that owns the directory; only this user's connections are
+    /// served.
+    pub uid: u32,
+    /// The socket file's (device, inode).
+    pub inode: (u64, u64),
+}
+
+/// A file's (device, inode).
+pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = fs::symlink_metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+/// Binds `<dir>/gateway.sock`. Creates `dir` with mode 0700, or refuses one
+/// another user owns or others can open. A stale socket from an earlier run
+/// is replaced, but not one a running gateway still answers on; any other
+/// file there is left alone and binding fails.
+pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
+    match fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(false)
+        .create(dir)
+    {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(io::Error::other(
+            "the gateway's directory is not a directory",
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "the gateway's directory can be opened by other users",
+        ));
+    }
+    // A directory another user owns with 0700 can't be written into, so
+    // binding below fails there; the owner is this process's user.
+    let uid = meta.uid();
+    let path = dir.join(SOCKET_NAME);
+    match fs::symlink_metadata(&path) {
+        Ok(existing) if existing.file_type().is_socket() => {
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "another gateway is serving this directory",
+                ));
+            }
+            fs::remove_file(&path)?;
+        }
+        Ok(_) => {
+            return Err(io::Error::other(
+                "a file that isn't a socket is in the gateway's place",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let inode = file_id(&path)?;
+    Ok(BoundSocket {
+        listener,
+        path,
+        uid,
+        inode,
+    })
+}
+
+/// Reads the handshake line and returns the token, or `None` if the line is
+/// malformed, too long or late. Reads byte by byte so nothing after the line
+/// is consumed.
+pub(crate) async fn read_handshake<S: AsyncRead + Unpin>(stream: &mut S) -> Option<String> {
+    let read = async {
+        let mut line = Vec::with_capacity(MAX_LINE);
+        loop {
+            let byte = stream.read_u8().await.ok()?;
+            if byte == b'\n' {
+                break;
+            }
+            if line.len() == MAX_LINE {
+                return None;
+            }
+            line.push(byte);
+        }
+        let line = String::from_utf8(line).ok()?;
+        let token = line.strip_prefix(HANDSHAKE)?.strip_prefix(' ')?;
+        let valid = !token.is_empty()
+            && token.len() <= MAX_TOKEN_LEN
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        valid.then(|| token.to_owned())
+    };
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, read)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    async fn handshake(bytes: &[u8]) -> Option<String> {
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(bytes).await.unwrap();
+        drop(client);
+        read_handshake(&mut server).await
+    }
+
+    #[tokio::test]
+    async fn reads_the_token_and_nothing_after_it() {
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client
+            .write_all(b"aitvaras-mcp/1 abc_DEF-123\n{\"jsonrpc\"")
+            .await
+            .unwrap();
+        assert_eq!(
+            read_handshake(&mut server).await.as_deref(),
+            Some("abc_DEF-123")
+        );
+        let mut rest = [0u8; 10];
+        server.read_exact(&mut rest).await.unwrap();
+        assert_eq!(&rest, b"{\"jsonrpc\"");
+    }
+
+    #[tokio::test]
+    async fn refuses_anything_else() {
+        let long = format!("aitvaras-mcp/1 {}\n", "a".repeat(MAX_TOKEN_LEN + 1));
+        for bad in [
+            &b"aitvaras-mcp/1\n"[..],
+            b"aitvaras-mcp/1 \n",
+            b"aitvaras-mcp/2 abc\n",
+            b"aitvaras-mcp/1 abc def\n",
+            b"aitvaras-mcp/1 abc",
+            b"{\"jsonrpc\":\"2.0\"}\n",
+            b"aitvaras-mcp/1 \xff\n",
+            long.as_bytes(),
+        ] {
+            assert_eq!(
+                handshake(bad).await,
+                None,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_connection_times_out() {
+        let (_client, mut server) = tokio::io::duplex(1024);
+        assert_eq!(read_handshake(&mut server).await, None);
+    }
+
+    #[tokio::test]
+    async fn binds_privately_and_replaces_a_stale_socket() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("gw");
+        let first = bind(&dir).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&first.path), 0o600);
+        // A running gateway keeps its socket.
+        let refused = bind(&dir).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
+        drop(first);
+        // The file stays behind, as after a crash.
+        assert!(bind(&dir).is_ok());
+    }
+
+    #[tokio::test]
+    async fn refuses_an_open_directory_or_a_foreign_file() {
+        let base = tempfile::tempdir().unwrap();
+        let open = base.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(bind(&open).is_err());
+
+        let dir = base.path().join("gw");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        fs::write(dir.join(SOCKET_NAME), b"not a socket").unwrap();
+        assert!(bind(&dir).is_err());
+        assert_eq!(fs::read(dir.join(SOCKET_NAME)).unwrap(), b"not a socket");
+    }
+}

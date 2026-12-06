@@ -1,0 +1,507 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+
+use aitvaras_model::{
+    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, StoredMark, Tool, ToolDefinition,
+    Trigger,
+};
+use aitvaras_policy::{CallResult, Engine, ToolCall};
+use aitvaras_store::mcp::{self, McpServerRecord};
+use aitvaras_store::ops::active_grants;
+use aitvaras_store::{Change, Store, StoreError};
+use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool};
+use rmcp::{Peer, RoleServer, serve_server};
+use serde_json::{Map, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::launch::{Launch, LaunchContext, LaunchRegistration, Launches};
+use crate::secrets::McpSecrets;
+use crate::session::Session;
+use crate::socket::{self, BoundSocket};
+use crate::tool::{UpstreamTool, definition, exposed};
+use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
+
+#[derive(Debug, thiserror::Error)]
+pub enum GatewayError {
+    #[error("no randomness for a launch token: {0}")]
+    Random(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// The MCP gateway of one peer. Create it inside a Tokio runtime; dropping
+/// it stops its background work and ends every session.
+pub struct Gateway {
+    inner: Arc<Inner>,
+}
+
+impl fmt::Debug for Gateway {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gateway").finish_non_exhaustive()
+    }
+}
+
+pub(crate) struct Inner {
+    store: Store,
+    engine: Arc<Engine>,
+    secrets: Arc<dyn McpSecrets>,
+    launches: Arc<Launches>,
+    upstreams: Upstreams,
+    changes: upstream::ChangeSender,
+    sessions: Mutex<HashMap<u64, Peer<RoleServer>>>,
+    next_session: AtomicU64,
+    /// The definition hash each tool's grants were last checked against.
+    retired: Mutex<HashMap<(ProjectId, String), DefinitionHash>>,
+    shutdown: CancellationToken,
+}
+
+/// One tool the gateway offers a launch right now.
+pub(crate) struct Entry {
+    pub(crate) definition: ToolDefinition,
+    pub(crate) exposed: McpTool,
+    pub(crate) upstream_name: String,
+    pub(crate) upstream: Arc<Upstream>,
+}
+
+impl Gateway {
+    pub fn new(store: Store, engine: Arc<Engine>, secrets: Arc<dyn McpSecrets>) -> Self {
+        Self::with_timeouts(store, engine, secrets, Timeouts::default())
+    }
+
+    /// [`Gateway::new`] with other timeouts for the user's servers.
+    pub fn with_timeouts(
+        store: Store,
+        engine: Arc<Engine>,
+        secrets: Arc<dyn McpSecrets>,
+        timeouts: Timeouts,
+    ) -> Self {
+        let (changes, upstream_changes) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            store: store.clone(),
+            engine,
+            secrets,
+            launches: Arc::new(Launches::default()),
+            upstreams: Upstreams::new(timeouts),
+            changes,
+            sessions: Mutex::new(HashMap::new()),
+            next_session: AtomicU64::new(0),
+            retired: Mutex::new(HashMap::new()),
+            shutdown: CancellationToken::new(),
+        });
+        tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
+        tokio::spawn(watch_settings(Arc::downgrade(&inner), store.subscribe()));
+        Self { inner }
+    }
+
+    /// A token for one CLI launch. Keep the registration for as long as the
+    /// CLI runs.
+    pub fn register_launch(
+        &self,
+        context: LaunchContext,
+    ) -> Result<LaunchRegistration, GatewayError> {
+        self.inner
+            .launches
+            .register(context)
+            .map_err(|error| GatewayError::Random(error.to_string()))
+    }
+
+    /// Binds the socket in `dir` and serves connections until the returned
+    /// server or the gateway drops.
+    pub fn serve(&self, dir: &Path) -> Result<GatewayServer, GatewayError> {
+        let BoundSocket {
+            listener,
+            path,
+            uid,
+            inode,
+        } = socket::bind(dir)?;
+        let inner = Arc::downgrade(&self.inner);
+        let shutdown = self.inner.shutdown.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    () = shutdown.cancelled() => return,
+                };
+                let Ok((stream, _)) = accepted else {
+                    continue;
+                };
+                // Only this user's processes; the 0600 socket already says
+                // so, this checks it again.
+                if stream.peer_cred().map(|cred| cred.uid()).ok() != Some(uid) {
+                    continue;
+                }
+                let Some(inner) = inner.upgrade() else {
+                    return;
+                };
+                tokio::spawn(Inner::connection(inner, stream));
+            }
+        });
+        Ok(GatewayServer { path, inode, task })
+    }
+
+    /// Serves one connection that starts with the helper's handshake, as if
+    /// it came through the socket. For tests and in-process agents. The
+    /// future runs until the session ends.
+    pub fn serve_stream<S>(&self, stream: S) -> impl Future<Output = ()> + Send + 'static
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        Inner::connection(self.inner.clone(), stream)
+    }
+
+    /// Tells every session that the tool lists may have changed.
+    pub async fn refresh(&self) {
+        self.inner.refresh().await;
+    }
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        self.inner.shutdown.cancel();
+    }
+}
+
+/// The socket while it's served. Dropping it stops accepting connections;
+/// open sessions keep running until their launch ends.
+#[derive(Debug)]
+pub struct GatewayServer {
+    path: PathBuf,
+    /// The socket file's (device, inode), so dropping removes only this
+    /// server's file, not a newer one at the same path.
+    inode: (u64, u64),
+    task: JoinHandle<()>,
+}
+
+impl GatewayServer {
+    /// The socket path, for the helper's `--socket` argument.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for GatewayServer {
+    fn drop(&mut self) {
+        self.task.abort();
+        if socket::file_id(&self.path).ok() == Some(self.inode) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl Inner {
+    async fn connection<S>(self: Arc<Self>, mut stream: S)
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    {
+        // Nothing is sent back before a valid token.
+        let Some(token) = socket::read_handshake(&mut stream).await else {
+            return;
+        };
+        let Some(launch) = self.launches.resolve(&token) else {
+            return;
+        };
+        drop(token);
+        if launch.ended.is_cancelled() {
+            return;
+        }
+        let session = Session::new(self.clone(), launch.clone());
+        let Ok(running) = serve_server(session, stream).await else {
+            return;
+        };
+        let id = self.next_session.fetch_add(1, Ordering::Relaxed);
+        self.lock_sessions().insert(id, running.peer().clone());
+        let stop = running.cancellation_token();
+        let waiting = running.waiting();
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => {}
+            () = launch.ended.cancelled() => stop.cancel(),
+            () = self.shutdown.cancelled() => stop.cancel(),
+        }
+        self.lock_sessions().remove(&id);
+    }
+
+    fn lock_sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Peer<RoleServer>>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || f(&store))
+            .await
+            .map_err(|_| StoreError::Closed)?
+    }
+
+    async fn servers_in(&self, project: Option<ProjectId>) -> Vec<McpServerRecord> {
+        let Some(project) = project else {
+            return Vec::new();
+        };
+        self.read(move |s| s.read(|c| mcp::servers_in_project(c, project)))
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The user's marks. An error isn't an empty list: without the marks,
+    /// the server's own hints would decide, so its tools are left out.
+    async fn marks(&self, server: Uuid) -> Result<HashMap<String, StoredMark>, StoreError> {
+        self.read(move |s| s.read(|c| mcp::tool_marks(c, server)))
+            .await
+            .map(|marks| marks.into_iter().collect())
+    }
+
+    /// Every tool this launch can call now: the tools of the servers that
+    /// are on in its project. A server that can't start is left out.
+    pub(crate) async fn catalog(&self, launch: &Launch) -> Vec<Entry> {
+        let servers = self.servers_in(launch.context.project).await;
+        // Side by side: a slow server delays only its own tools.
+        let lists = futures::future::join_all(servers.iter().map(|record| async move {
+            let upstream = self.upstream(record, &launch.context).await.ok()?;
+            self.entries(record, upstream, launch.context.project)
+                .await
+                .ok()
+        }))
+        .await;
+        lists.into_iter().flatten().flatten().collect()
+    }
+
+    /// The tool `name` (`<server>__<tool>`) if this launch can call it now.
+    pub(crate) async fn entry(&self, launch: &Launch, name: &str) -> Result<Entry, String> {
+        let unknown = || {
+            format!(
+                "No tool named {name:?}. Use {} to see the current tools.",
+                crate::FIND_TOOLS
+            )
+        };
+        let (server, tool) = name.split_once("__").ok_or_else(unknown)?;
+        let record = self
+            .servers_in(launch.context.project)
+            .await
+            .into_iter()
+            .find(|r| r.definition.name == server)
+            .ok_or_else(unknown)?;
+        let upstream = self
+            .upstream(&record, &launch.context)
+            .await
+            .map_err(|error| format!("The server {server:?} isn't available: {error}"))?;
+        self.entries(&record, upstream, launch.context.project)
+            .await
+            .map_err(|_| format!("The tools of {server:?} can't be checked right now."))?
+            .into_iter()
+            .find(|entry| entry.upstream_name == tool)
+            .ok_or_else(unknown)
+    }
+
+    async fn upstream(
+        &self,
+        record: &McpServerRecord,
+        context: &LaunchContext,
+    ) -> Result<Arc<Upstream>, UpstreamError> {
+        self.upstreams
+            .get(record, &context.cwd, self.secrets.as_ref(), &self.changes)
+            .await
+    }
+
+    async fn entries(
+        &self,
+        record: &McpServerRecord,
+        upstream: Arc<Upstream>,
+        project: Option<ProjectId>,
+    ) -> Result<Vec<Entry>, StoreError> {
+        let marks = self.marks(record.id).await?;
+        let entries: Vec<Entry> = upstream
+            .tools()
+            .iter()
+            .map(|tool| {
+                let definition =
+                    definition(&record.definition.name, tool, marks.get(tool.name.as_ref()));
+                Entry {
+                    exposed: exposed(&definition, tool),
+                    definition,
+                    upstream_name: tool.name.to_string(),
+                    upstream: upstream.clone(),
+                }
+            })
+            .collect();
+        if let Some(project) = project {
+            self.retire_stale_grants(project, &entries).await;
+        }
+        Ok(entries)
+    }
+
+    /// A tool the server changed loses its grants for the old definition
+    /// in this project (#53). Only this project: the same server can define
+    /// a tool differently in another project's folder. Checked once per
+    /// project, tool and definition.
+    async fn retire_stale_grants(&self, project: ProjectId, entries: &[Entry]) {
+        let changed: Vec<(String, DefinitionHash)> = {
+            let retired = self.lock_retired();
+            entries
+                .iter()
+                .map(|e| (e.definition.name.clone(), e.definition.hash()))
+                .filter(|(name, hash)| retired.get(&(project, name.clone())) != Some(hash))
+                .collect()
+        };
+        if changed.is_empty() {
+            return;
+        }
+        let to_write = changed.clone();
+        let written = self
+            .store
+            .write(move |ctx| {
+                let stale: Vec<Grant> = active_grants(ctx.conn())?
+                    .into_iter()
+                    .filter(|grant| {
+                        grant.project == project
+                            && to_write.iter().any(|(name, hash)| {
+                                &grant.tool == name && &grant.definition_hash != hash
+                            })
+                    })
+                    .collect();
+                for grant in &stale {
+                    ctx.set_grant(grant, false)?;
+                }
+                Ok(())
+            })
+            .await;
+        if written.is_ok() {
+            let mut retired = self.lock_retired();
+            retired.extend(
+                changed
+                    .into_iter()
+                    .map(|(name, hash)| ((project, name), hash)),
+            );
+        }
+    }
+
+    fn lock_retired(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(ProjectId, String), DefinitionHash>> {
+        self.retired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs one call through the policy. Stopping the call (the agent
+    /// cancels it, the launch ends) before it runs counts as stopped, and
+    /// the activity log says so.
+    pub(crate) async fn call(
+        &self,
+        launch: &Launch,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+        cancelled: CancellationToken,
+    ) -> CallToolResult {
+        let entry = match self.entry(launch, name).await {
+            Ok(entry) => entry,
+            Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
+        };
+        let state = launch.context.state.borrow().clone();
+        let tool = Arc::new(UpstreamTool::new(
+            entry.definition.clone(),
+            entry.upstream_name.clone(),
+            entry.upstream.clone(),
+        ));
+        let call = ToolCall {
+            tool: entry.definition.name.clone(),
+            input: arguments.map(Value::Object).unwrap_or(Value::Null),
+            project: launch.context.project,
+            provenance: Provenance {
+                chat: launch.context.chat,
+                agent: Some(launch.context.agent.clone()),
+                input: state.turn,
+                device: None,
+                trigger: Trigger::Agent,
+            },
+            mode: state.mode,
+        };
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let as_tool: Arc<dyn Tool> = tool.clone();
+        let result = tokio::select! {
+            result = self.engine.invoke_tool(id, as_tool, call) => result,
+            () = cancelled.cancelled() => Ok(CallResult::Cancelled),
+            () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
+        };
+        match result {
+            Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
+                CallToolResult::success(vec![ContentBlock::text(output.summary)])
+            }),
+            // A server's own error result goes back as the server sent it.
+            Ok(failed @ CallResult::Failed(_)) => tool.take_result().unwrap_or_else(|| {
+                CallToolResult::error(vec![ContentBlock::text(failed.message_for_agent())])
+            }),
+            Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Aitvaras couldn't run this tool: {error}"
+            ))]),
+        }
+    }
+
+    async fn refresh(&self) {
+        let live = self
+            .read(|s| s.read(mcp::list_mcp_servers))
+            .await
+            .unwrap_or_default();
+        self.upstreams.retain(&live);
+        self.notify_all().await;
+    }
+
+    async fn notify_all(&self) {
+        let peers: Vec<Peer<RoleServer>> = self.lock_sessions().values().cloned().collect();
+        for peer in peers {
+            // Clients that ignore it use `find_tools`.
+            let _ = peer.notify_tool_list_changed().await;
+        }
+    }
+}
+
+/// A server said its tools changed: fetch them and tell the sessions.
+async fn watch_upstreams(inner: Weak<Inner>, mut changes: mpsc::UnboundedReceiver<Key>) {
+    while let Some(key) = changes.recv().await {
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if let Some(upstream) = inner.upstreams.find(&key).await {
+            let _ = upstream.refetch().await;
+        }
+        inner.notify_all().await;
+    }
+}
+
+/// Servers, switches, marks or projects changed: stop what's gone and tell
+/// the sessions.
+async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Change>) {
+    let shutdown = match inner.upgrade() {
+        Some(inner) => inner.shutdown.clone(),
+        None => return,
+    };
+    loop {
+        let change = tokio::select! {
+            change = changes.recv() => change,
+            () = shutdown.cancelled() => return,
+        };
+        let relevant = match change {
+            Ok(change) => matches!(change, Change::McpServers | Change::Projects),
+            Err(broadcast::error::RecvError::Lagged(_)) => true,
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        if !relevant {
+            continue;
+        }
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        inner.refresh().await;
+    }
+}
