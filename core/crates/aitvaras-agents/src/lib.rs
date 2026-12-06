@@ -22,6 +22,7 @@ mod error;
 mod event;
 pub mod input;
 pub mod launch;
+pub mod login;
 mod link;
 pub mod probe;
 pub mod transcript;

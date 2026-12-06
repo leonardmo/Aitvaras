@@ -97,6 +97,15 @@ impl PeerClient {
         }
     }
 
+    /// Sends an app message (a screen request or an action) and returns
+    /// the answer's body.
+    pub async fn app(&self, body: serde_json::Value) -> Result<serde_json::Value, ProtocolError> {
+        match self.call(Request::App { body }).await? {
+            Response::App { body } => Ok(body),
+            _ => Err(ProtocolError::Unexpected),
+        }
+    }
+
     /// Pulls what this store lacks, then pushes what the other peer lacks.
     pub async fn sync(&self, store: &Store) -> Result<SyncSummary, ProtocolError> {
         let mut summary = SyncSummary::default();

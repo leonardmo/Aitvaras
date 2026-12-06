@@ -31,6 +31,7 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 uniffi = "0.33"
+url = "2"
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 
 # Lints apply to every crate (`[lints] workspace = true`). The FFI crate will

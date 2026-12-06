@@ -92,6 +92,9 @@ pub enum Request {
     StartUpdate,
     /// Answers an approval card on the receiving peer.
     Decide { card: Uuid, approve: bool },
+    /// An app-level message: screen subscriptions, their patches and user
+    /// actions (`aitvaras-viewmodels`, "remote"). Added in 1.1.
+    App { body: serde_json::Value },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +120,10 @@ pub enum Response {
         card: Uuid,
     },
     Decided,
+    /// The answer to [`Request::App`].
+    App {
+        body: serde_json::Value,
+    },
     /// The major versions differ; nothing but `Hello` and `Status` works.
     UpdateNeeded {
         protocol: ProtocolVersion,
@@ -130,6 +137,9 @@ pub enum Response {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusReport {
+    /// What the peer calls itself (its host name), for the Devices page.
+    #[serde(default)]
+    pub name: String,
     pub app_version: String,
     pub schema_version: u32,
     /// This peer's author ID in the replicated operation log.
