@@ -68,9 +68,22 @@ Jobs run in parallel and each is required:
      with 100,000 entries), app build (`make app-mac`). Gallery screenshots
      come later.
    - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
-5. **Only what changed is tested.** The Core job tests the changed crates
-   and the crates that depend on them (from the diff and `cargo metadata`);
-   pushes to `main` and the weekly run test the whole workspace.
+5. **Only what changed is tested.** On PRs, the Core job's tests cover the
+   crates whose files changed plus every workspace crate that depends on
+   them, directly or through others, by any dependency kind
+   (`scripts/ci-core-select.py`, from the diff and `cargo metadata`). A leaf
+   crate runs only its own tests; `aitvaras-model` runs nearly everything.
+   The whole workspace is tested when the change can reach every crate:
+   `Cargo.lock`, the workspace manifest, toolchain or tool configuration
+   under `core/` outside a crate, `.github/workflows/ci.yml`, the selection
+   script, or a `core/` path no crate claims. A file outside a crate that a
+   crate's tests read is listed in the script (`EXTRA_INPUTS`). The
+   multi-process mesh suite (`aitvarasd`'s `two_process` test) runs only
+   when `aitvarasd`, mesh, sync or store changed themselves, not when they
+   are merely dependents. Format, clippy and cargo-deny still cover the
+   whole workspace. Pushes to `main`, manual runs and the weekly run test
+   everything. `scripts/test-core-select.py` covers the selection and runs
+   in the Hygiene job.
 6. **Docs-only changes** skip 2–4. The jobs still report success, so required
    checks never sit pending.
 
