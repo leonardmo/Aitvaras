@@ -15,7 +15,7 @@ use aitvaras_model::{ApprovalScope, CardId, CardState, InvocationId, Mode, Prove
 use aitvaras_policy::{DecisionError, Engine, ToolCall};
 use aitvaras_store::Store;
 use aitvaras_store::approvals;
-use aitvaras_store::replication::{ops_missing, version_vector};
+use aitvaras_store::replication::{clock_off_devices, ops_missing, version_vector};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -94,17 +94,25 @@ impl PeerServer {
             }),
             Request::SyncPull { vector } => self.pull(&vector).await,
             Request::SyncPush { ops } => self.push(ops).await,
-            Request::Status => Ok(Response::Status(self.status())),
+            Request::Status => self.status().await.map(Response::Status),
             Request::StartUpdate => self.start_update(from).await,
             Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
         };
         result.unwrap_or_else(|e| error(&e.to_string()))
     }
 
-    fn status(&self) -> StatusReport {
+    async fn status(&self) -> Result<StatusReport, ProtocolError> {
+        self.store.retry_sync_quarantine().await?;
+        let store = self.store.clone();
+        let authors = blocking(move || store.read(clock_off_devices)).await?;
         let mut report = self.host.status();
         report.app_version = self.host.app_version();
-        report
+        report.sync_device = Some(self.store.device_hex());
+        report.clock_off_devices = authors
+            .into_iter()
+            .map(|device| format!("{:032x}", device.0))
+            .collect();
+        Ok(report)
     }
 
     async fn pull(
@@ -112,6 +120,7 @@ impl PeerServer {
         vector: &[crate::protocol::WireTimestamp],
     ) -> Result<Response, ProtocolError> {
         let theirs = vector_from_wire(vector)?;
+        self.store.retry_sync_quarantine().await?;
         let store = self.store.clone();
         let (ops, more, ours) = blocking(move || {
             store.read(|conn| {

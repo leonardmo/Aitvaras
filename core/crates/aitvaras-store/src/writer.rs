@@ -9,17 +9,22 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use aitvaras_model::IdSource;
-use aitvaras_sync::HybridClock;
+use aitvaras_sync::{HybridClock, PhysicalClock};
 use rusqlite::Connection;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::error::StoreError;
+use crate::replication::sync_wall_limit;
 use crate::store::{Change, ClockHandle, WriteCtx, encode_timestamp};
 
 /// Most jobs committed in one transaction.
 const MAX_BATCH: usize = 256;
+/// Recheck wall time at least this often while ops are quarantined. The
+/// system clock can jump while the writer is waiting on a monotonic timer.
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 type JobFn = Box<dyn FnOnce(&mut WriteCtx<'_>) -> Result<Box<dyn Any + Send>, StoreError> + Send>;
 type Reply = oneshot::Sender<Result<Box<dyn Any + Send>, StoreError>>;
@@ -48,7 +53,37 @@ impl Writer {
     }
 
     pub(crate) fn run(mut self) {
-        while let Ok(first) = self.jobs.recv() {
+        let mut retry_at = self.retry_at();
+        loop {
+            let first = match retry_at {
+                Some(at) if at <= Instant::now() => Err(mpsc::RecvTimeoutError::Timeout),
+                Some(at) => self
+                    .jobs
+                    .recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => self
+                    .jobs
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            };
+            let first = match first {
+                Ok(job) => job,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let (reply, result) = oneshot::channel();
+                    self.commit(vec![Job {
+                        run: Box::new(|ctx| {
+                            ctx.retry_quarantined()?;
+                            Ok(Box::new(()))
+                        }),
+                        reply,
+                    }]);
+                    retry_at = match result.blocking_recv() {
+                        Ok(Ok(_)) => self.retry_at(),
+                        _ => Some(Instant::now() + MAX_RETRY_WAIT),
+                    };
+                    continue;
+                }
+            };
             let mut batch = vec![first];
             while batch.len() < MAX_BATCH {
                 match self.jobs.try_recv() {
@@ -56,17 +91,39 @@ impl Writer {
                     Err(_) => break,
                 }
             }
-            self.commit(batch);
+            if self.commit(batch) {
+                retry_at = self.retry_at();
+            }
         }
     }
 
-    fn commit(&mut self, batch: Vec<Job>) {
+    fn retry_at(&self) -> Option<Instant> {
+        let wall = self
+            .state
+            .conn
+            .query_row("SELECT MIN(wall) FROM quarantined_ops", [], |row| {
+                row.get::<_, Option<i64>>(0)
+            });
+        let wait = match wall {
+            Ok(None) => return None,
+            Ok(Some(wall)) => {
+                let allowed = sync_wall_limit(self.state.physical.now_ms());
+                let remaining_ms = u64::try_from(wall.saturating_sub(allowed)).unwrap_or_default();
+                Duration::from_millis(remaining_ms).min(MAX_RETRY_WAIT)
+            }
+            Err(_) => MAX_RETRY_WAIT,
+        };
+        Some(Instant::now() + wait)
+    }
+
+    /// Returns whether the quarantine changed in this commit.
+    fn commit(&mut self, batch: Vec<Job>) -> bool {
         if let Err(error) = self.state.conn.execute_batch("BEGIN IMMEDIATE") {
             let message = error.to_string();
             for job in batch {
                 let _ = job.reply.send(Err(StoreError::Corrupt(message.clone())));
             }
-            return;
+            return false;
         }
 
         let mut results = Vec::with_capacity(batch.len());
@@ -95,6 +152,7 @@ impl Writer {
         });
         match committed {
             Ok(()) => {
+                let quarantine_changed = changes.contains(&Change::SyncClock);
                 for change in changes {
                     // No receivers is fine: nobody is watching yet.
                     let _ = self.state.changes.send(change);
@@ -102,6 +160,7 @@ impl Writer {
                 for (reply, result) in results {
                     let _ = reply.send(result);
                 }
+                quarantine_changed
             }
             Err(error) => {
                 let _ = self.state.conn.execute_batch("ROLLBACK");
@@ -113,6 +172,7 @@ impl Writer {
                     };
                     let _ = reply.send(failed);
                 }
+                false
             }
         }
     }

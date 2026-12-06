@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// This build's peer protocol. Major changes break compatibility (no sync,
 /// "update needed"); minor changes only add things the other side may
 /// ignore ("update available" on the older side).
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 1 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProtocolVersion {
@@ -132,6 +132,12 @@ pub enum Response {
 pub struct StatusReport {
     pub app_version: String,
     pub schema_version: u32,
+    /// This peer's author ID in the replicated operation log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_device: Option<String>,
+    /// Author IDs whose operations are waiting for this peer's clock.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clock_off_devices: Vec<String>,
     /// Agent CLIs found on this peer, and how to install missing ones.
     pub tools: Vec<ToolProbe>,
     pub update: UpdateStatus,
@@ -224,6 +230,11 @@ impl TryFrom<&WireOp> for Op {
     type Error = ProtocolError;
 
     fn try_from(w: &WireOp) -> Result<Self, Self::Error> {
+        // A replicated op must fit the durable log even when it first
+        // arrives too far ahead to be applied.
+        if i64::try_from(w.ts.wall).is_err() {
+            return Err(ProtocolError::Malformed("operation wall time".into()));
+        }
         if w.field.is_empty() || w.field.len() > 64 {
             return Err(ProtocolError::Malformed("field name".into()));
         }

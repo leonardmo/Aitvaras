@@ -15,13 +15,14 @@
 //! servers, tools and grants, never with how long the app is used.
 
 use aitvaras_model::{DefinitionHash, Grant, Project, ProjectId};
-use aitvaras_sync::{DeviceId, Timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use aitvaras_sync::{ClockError, DeviceId, Timestamp};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::StoreError;
+use crate::replication::sync_wall_limit;
 use crate::store::{Change, WriteCtx};
 
 /// The kinds of replicated entity.
@@ -192,16 +193,83 @@ impl WriteCtx<'_> {
         Ok(op)
     }
 
-    /// Applies ops received from another peer, advancing this device's
-    /// clock past them. Returns how many changed a register.
+    /// Applies ops received from another peer. Far-ahead ops are stored
+    /// separately and the rest of the batch continues. Returns how many
+    /// of the incoming ops changed a register.
     pub fn merge_remote(&mut self, ops: &[Op]) -> Result<usize, StoreError> {
         let mut changed = 0;
         for op in ops {
-            self.observe_timestamp(op.ts)?;
-            if apply_op(self.conn(), op)? {
+            let pending = self.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM quarantined_ops WHERE id = ?1)",
+                [op.id.as_bytes().as_slice()],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !pending && self.merge_one(op)? {
                 changed += 1;
-                self.changed(op.kind.change());
             }
+        }
+        Ok(changed)
+    }
+
+    /// Rechecks eligible quarantined ops against the local HLC and applies
+    /// them atomically with removing them from quarantine.
+    pub fn retry_quarantined(&mut self) -> Result<(), StoreError> {
+        let ops = read_ops(
+            self.conn(),
+            "SELECT id, wall, counter, device, kind, entity, field, value FROM quarantined_ops
+             WHERE wall <= ?1 ORDER BY wall, counter, device",
+            [sync_wall_limit(self.now_ms())],
+        )?;
+        for op in &ops {
+            match self.observe_timestamp(op.ts) {
+                Ok(()) => {
+                    self.apply_received(op)?;
+                    self.conn().execute(
+                        "DELETE FROM quarantined_ops WHERE id = ?1",
+                        [op.id.as_bytes().as_slice()],
+                    )?;
+                    self.changed(Change::SyncClock);
+                }
+                // The system clock may have moved back since the SELECT.
+                Err(StoreError::Clock(ClockError::RemoteTooFarAhead { .. })) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    fn merge_one(&mut self, op: &Op) -> Result<bool, StoreError> {
+        match self.observe_timestamp(op.ts) {
+            Ok(()) => self.apply_received(op),
+            Err(StoreError::Clock(ClockError::RemoteTooFarAhead { .. })) => {
+                let inserted = self.conn().execute(
+                    "INSERT INTO quarantined_ops (id, wall, counter, device, kind, entity, field, value)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+                     WHERE NOT EXISTS (SELECT 1 FROM ops WHERE id = ?1)",
+                    params![
+                        op.id.as_bytes().as_slice(),
+                        wall(op.ts)?,
+                        op.ts.counter,
+                        device_bytes(op.ts.device).as_slice(),
+                        op.kind.as_str(),
+                        op.entity.as_bytes().as_slice(),
+                        op.field,
+                        serde_json::to_string(&op.value)?,
+                    ],
+                )?;
+                if inserted > 0 {
+                    self.changed(Change::SyncClock);
+                }
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn apply_received(&mut self, op: &Op) -> Result<bool, StoreError> {
+        let changed = apply_op(self.conn(), op)?;
+        if changed {
+            self.changed(op.kind.change());
         }
         Ok(changed)
     }
@@ -410,11 +478,21 @@ pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, 
 
 /// All stored ops in timestamp order (for sync and tests).
 pub fn all_ops(conn: &Connection) -> Result<Vec<Op>, StoreError> {
-    let mut statement = conn.prepare(
+    read_ops(
+        conn,
         "SELECT id, wall, counter, device, kind, entity, field, value FROM ops
          ORDER BY wall, counter, device",
-    )?;
-    let rows = statement.query_map([], |row| {
+        [],
+    )
+}
+
+pub(crate) fn read_ops(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+) -> Result<Vec<Op>, StoreError> {
+    let mut statement = conn.prepare(sql)?;
+    let rows = statement.query_map(params, |row| {
         Ok((
             row.get::<_, Vec<u8>>(0)?,
             row.get::<_, i64>(1)?,
@@ -514,7 +592,7 @@ fn device_bytes(device: DeviceId) -> [u8; 16] {
     device.0.to_be_bytes()
 }
 
-fn device_from(bytes: &[u8]) -> Result<u128, StoreError> {
+pub(crate) fn device_from(bytes: &[u8]) -> Result<u128, StoreError> {
     let bytes: [u8; 16] = bytes
         .try_into()
         .map_err(|_| StoreError::Corrupt("device is not 16 bytes".into()))?;
