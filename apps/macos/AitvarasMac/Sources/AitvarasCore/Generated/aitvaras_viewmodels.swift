@@ -1859,7 +1859,7 @@ public func FfiConverterTypeActivityHit_lift(_ buf: RustBuffer) throws -> Activi
 
 public struct ActivityRow: Equatable, Hashable {
     /**
-     * Position in the log, from 1. Stable: use it as the row's identity.
+     * Stable sequence ID. Retention can leave gaps between IDs.
      */
     public var seq: UInt64
     public var id: String
@@ -1878,7 +1878,7 @@ public struct ActivityRow: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * Position in the log, from 1. Stable: use it as the row's identity.
+         * Stable sequence ID. Retention can leave gaps between IDs.
          */seq: UInt64, id: String, tool: String, summary: String, detail: String?, outcome: ActivityOutcome, 
         /**
          * One line on how it ended, such as "Ran after you allowed it once".

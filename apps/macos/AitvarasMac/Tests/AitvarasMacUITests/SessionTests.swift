@@ -117,6 +117,28 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.lastError, "This was already answered.")
     }
 
+    func testActivityClearWaitsForSettingsApprovalAcrossTheBridge() async throws {
+        var requestedCard: String?
+        let listener = ClearActivityProbe { cardId, summary in
+            requestedCard = cardId
+            XCTAssertTrue(summary.contains("30 days"))
+        }
+        let session = try XCTUnwrap(self.session)
+        let clear = Task { try await session.clearActivity(days: 30, listener: listener) }
+        try await until("the retention approval") {
+            requestedCard != nil && session.approvals.rows.first?.id == requestedCard
+        }
+        XCTAssertEqual(session.activity.state.total, 0)
+        let card = try XCTUnwrap(requestedCard)
+        try await session.core.approve(cardId: card, forProject: false)
+        let removed = try await clear.value
+        XCTAssertEqual(removed, 0)
+        XCTAssertEqual(session.activityRetentionRevision, 1)
+        try await until("the audit entry") {
+            session.activity.window.rows.first?.summary == "Cleared 0 entries older than 30 days"
+        }
+    }
+
     func testAHundredThousandEntries() async throws {
         session.seedDemo(entries: 100_000)
         try await until("100,000 entries", timeout: .seconds(120)) {
@@ -152,5 +174,17 @@ final class SessionTests: XCTestCase {
 
         list.jumpToLatest()
         try await until("the tail") { list.window.rows.last?.seq == 100_000 }
+    }
+}
+
+private final class ClearActivityProbe: ActivityClearListener {
+    let received: @MainActor @Sendable (String, String) -> Void
+
+    init(received: @escaping @MainActor @Sendable (String, String) -> Void) {
+        self.received = received
+    }
+
+    func confirm(cardId: String, summary: String) {
+        Task { @MainActor in received(cardId, summary) }
     }
 }

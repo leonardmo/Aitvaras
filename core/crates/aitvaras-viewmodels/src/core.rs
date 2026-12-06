@@ -446,6 +446,20 @@ impl Core {
         Ok(self.engine.deny(card_id(card)?, reason).await?)
     }
 
+    /// Requests a one-time local approval and waits for the outcome.
+    pub async fn clear_activity(
+        &self,
+        days: u32,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<Option<u64>, CoreError> {
+        Ok(self
+            .engine
+            .clear_activity(days, move |card, summary| {
+                on_approval(card.to_string(), summary);
+            })
+            .await?)
+    }
+
     /// Searches the activity log; at most `limit` hits, newest first.
     pub async fn search_activity(
         &self,
@@ -455,7 +469,10 @@ impl Core {
         let store = self.store.clone();
         let limit = limit.min(MAX_SEARCH_HITS);
         let hits = tokio::task::spawn_blocking(move || {
-            store.read(|conn| activity::search(conn, &query, limit))
+            store.read(|conn| {
+                let snapshot = conn.unchecked_transaction()?;
+                activity::search(&snapshot, &query, limit)
+            })
         })
         .await
         .map_err(|_| CoreError::Storage {

@@ -62,6 +62,7 @@ impl From<PolicyError> for CoreError {
         match error {
             PolicyError::UnknownTool(name) => CoreError::not_found(&format!("tool {name}")),
             PolicyError::Store(error) => error.into(),
+            PolicyError::ToolFailed(message) => CoreError::Storage { message },
         }
     }
 }

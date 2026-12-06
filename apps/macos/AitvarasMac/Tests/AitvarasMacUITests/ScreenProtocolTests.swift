@@ -48,7 +48,7 @@ struct ScreenProtocolTests {
         #expect(!window.reachesEnd)
     }
 
-    @Test func indexIsArithmetic() {
+    @Test func indexFindsStableIDs() {
         var window = ActivityWindow()
         window.apply([.reset(rows: rows(100...199), total: 500, newer: 301)])
         #expect(window.index(of: 100) == 0)
@@ -56,6 +56,17 @@ struct ScreenProtocolTests {
         #expect(window.index(of: 199) == 99)
         #expect(window.index(of: 99) == nil)
         #expect(window.index(of: 200) == nil)
+    }
+
+    @Test func retentionGapsLeaveStableAnchorsAndWindowEdges() {
+        var window = ActivityWindow()
+        window.apply([.reset(rows: rows(5...5) + rows(8...9), total: 4, newer: 1)])
+        #expect(window.reachesStart)
+        #expect(!window.reachesEnd)
+        #expect(window.index(of: 8) == 1)
+        #expect(window.index(of: 6) == nil)
+        window.apply([.trimFront(count: 1)])
+        #expect(!window.reachesStart)
     }
 
     @Test func oversizedTrimsAreClamped() {

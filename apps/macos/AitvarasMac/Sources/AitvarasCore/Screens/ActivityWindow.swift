@@ -78,13 +78,13 @@ public struct ActivityWindow: Equatable, Sendable {
         return change
     }
 
-    /// The row index of an entry, if it's in the window. Rows are
-    /// contiguous by `seq`, so this is arithmetic, not a search.
+    /// The row index of a stable sequence ID, if it survived retention.
     public func index(of seq: UInt64) -> Int? {
-        guard let first = rows.first?.seq, seq >= first else { return nil }
-        let index = Int(seq - first)
-        return index < rows.count ? index : nil
+        rows.firstIndex { $0.seq == seq }
     }
+
+    /// Whether retained entries precede this window.
+    public var reachesStart: Bool { UInt64(rows.count) + newer == total }
 
     /// Whether the window ends at the log's newest entry.
     public var reachesEnd: Bool { newer == 0 }

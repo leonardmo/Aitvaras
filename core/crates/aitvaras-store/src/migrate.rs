@@ -21,6 +21,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0004_sync_quarantine",
         include_str!("../migrations/0004_sync_quarantine.sql"),
     ),
+    (
+        "0005_activity_retention",
+        include_str!("../migrations/0005_activity_retention.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

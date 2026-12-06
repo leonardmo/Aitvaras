@@ -182,6 +182,9 @@ fn the_activity_log_is_append_only() {
     for sql in [
         "UPDATE activity SET summary = 'changed'",
         "DELETE FROM activity",
+        "INSERT OR REPLACE INTO activity
+         SELECT seq, id, invocation, project, tool, risk, 'replacement',
+                detail, outcome, provenance, created_ms FROM activity",
     ] {
         let result = peer
             .store
@@ -192,6 +195,134 @@ fn the_activity_log_is_append_only() {
     let entries = peer.store.read(|c| activity::range(c, 1, 10)).unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].summary, "first");
+}
+
+#[test]
+fn activity_retention_keeps_the_cutoff_and_newer_rows_and_repairs_search() {
+    const DAY: u64 = 86_400_000;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    // A clock correction can put eligible entries between newer ones.
+    for (time, summary) in [
+        (DAY, "removed older"),
+        (3 * DAY, "retained recent"),
+        (DAY, "removed another"),
+        (2 * DAY, "retained boundary"),
+    ] {
+        peer.clock.set_ms(time);
+        let id = InvocationId::new(peer.ids.as_ref());
+        peer.store
+            .write_blocking(move |ctx| activity::append(ctx, entry(id, summary)))
+            .unwrap();
+    }
+
+    peer.clock.set_ms(3 * DAY);
+    let device = peer.store.device_hex();
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| activity::clear_older_than(
+                ctx,
+                1,
+                InvocationId::new(ctx.ids()),
+                device
+            ))
+            .unwrap(),
+        2
+    );
+    peer.store
+        .read(|conn| {
+            assert_eq!(activity::count(conn)?, 3);
+            let rows = activity::position_range(conn, 1, 3)?;
+            assert_eq!(
+                rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
+                [2, 4, 5]
+            );
+            assert_eq!(rows[2].summary, "Cleared 2 entries older than 1 day");
+            assert_eq!(rows[2].provenance.device, Some(peer.store.device_hex()));
+            assert_eq!(rows[2].provenance.trigger, aitvaras_model::Trigger::User);
+            assert_eq!(rows[2].risk, Risk::Confirmable);
+            assert_eq!(activity::search(conn, "removed", 10)?.total, 0);
+            let kept = activity::search(conn, "retained", 1)?;
+            assert_eq!(kept.total, 2);
+            assert_eq!(kept.hits[0].seq, 4);
+            assert_eq!(activity::search(conn, "cleared", 10)?.total, 1);
+            Ok(())
+        })
+        .unwrap();
+
+    // A second clear after the cutoff advances removes every prior entry.
+    // The marker and later appends must keep advancing the sequence IDs.
+    peer.clock.set_ms(5 * DAY);
+    let device = peer.store.device_hex();
+    assert_eq!(
+        peer.store
+            .write_blocking(move |ctx| activity::clear_older_than(
+                ctx,
+                1,
+                InvocationId::new(ctx.ids()),
+                device
+            ))
+            .unwrap(),
+        3
+    );
+    let id = InvocationId::new(peer.ids.as_ref());
+    let last = peer
+        .store
+        .write_blocking(move |ctx| activity::append(ctx, entry(id, "later")))
+        .unwrap();
+    assert_eq!(last.seq, 7);
+    assert_eq!(peer.store.read(activity::count).unwrap(), 2);
+}
+
+#[test]
+fn failed_activity_retention_rolls_back_deletion_gate_and_audit_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let id = InvocationId::new(peer.ids.as_ref());
+    peer.store
+        .write_blocking(move |ctx| {
+            activity::append(ctx, entry(id, "keep on failure"))?;
+            // Fail after the rows would have been deleted, during reindexing.
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER fail_retention BEFORE UPDATE ON activity_retention
+                 BEGIN SELECT RAISE(ABORT, 'forced failure'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    peer.clock.advance_ms(2 * 86_400_000);
+    let device = peer.store.device_hex();
+    let error = peer
+        .store
+        .write_blocking(move |ctx| {
+            activity::clear_older_than(ctx, 1, InvocationId::new(ctx.ids()), device)
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("forced failure"));
+    let device = peer.store.device_hex();
+    assert!(matches!(
+        peer.store
+            .write_blocking(move |ctx| activity::clear_older_than(
+                ctx,
+                0,
+                InvocationId::new(ctx.ids()),
+                device
+            )),
+        Err(StoreError::Invalid(_))
+    ));
+    peer.store
+        .read(|conn| {
+            assert_eq!(activity::count(conn)?, 1);
+            assert_eq!(activity::search(conn, "failure", 10)?.total, 1);
+            assert_eq!(activity::search(conn, "cleared", 10)?.total, 0);
+            Ok(())
+        })
+        .unwrap();
+    let error = peer
+        .store
+        .write_blocking(|ctx| Ok(ctx.conn().execute("DELETE FROM activity", [])?))
+        .unwrap_err();
+    assert!(error.to_string().contains("append-only"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
