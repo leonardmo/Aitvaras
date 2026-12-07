@@ -79,7 +79,7 @@ app), not with `claude` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
-`agents/`, `skills/`, `plugins/`; in `.codex`: `config.toml`,
+`agents/`; in `.codex`: `config.toml`,
 `AGENTS.md`, `prompts/`, `rules/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as

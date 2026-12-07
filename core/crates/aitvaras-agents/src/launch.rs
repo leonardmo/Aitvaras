@@ -58,6 +58,79 @@ pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Copies a Claude Code session started before Aitvaras had its own
+/// folder from the user's `~/.claude/projects` into [`claude_home`], so
+/// its chat can still be resumed or forked. Only that session (its
+/// transcript and its own folder), only when the new folder doesn't have
+/// it yet, and never moved: the user's copy stays. True when it copied.
+/// An id that isn't a plain name copies nothing.
+pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool> {
+    let plain = !session.is_empty()
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return Ok(false);
+    }
+    let file = format!("{session}.jsonl");
+    let new_projects = claude_home(home).join("projects");
+    let has = |projects: &Path| -> Option<PathBuf> {
+        std::fs::read_dir(projects)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|dir| dir.join(&file).is_file())
+    };
+    if has(&new_projects).is_some() {
+        return Ok(false);
+    }
+    let Some(old) = has(&home.join(".claude/projects")) else {
+        return Ok(false);
+    };
+    let Some(project) = old.file_name() else {
+        return Ok(false);
+    };
+    let target = new_projects.join(project);
+    make_private_dir(&target)?;
+    copy_tree(&old.join(session), &target.join(session))?;
+    // The transcript last, so a launch that sees it sees the rest.
+    let staged = target.join(format!("{file}.adopting"));
+    std::fs::copy(old.join(&file), &staged)?;
+    std::fs::rename(&staged, target.join(&file))?;
+    Ok(true)
+}
+
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+/// Copies a folder's regular files and folders; symlinks and anything else
+/// are left out. Nothing when `from` isn't a folder.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let Ok(meta) = std::fs::symlink_metadata(from) else {
+        return Ok(());
+    };
+    if !meta.is_dir() {
+        return Ok(());
+    }
+    make_private_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// `CLAUDE_CONFIG_DIR` for the default profile: [`claude_home`] below the
 /// `HOME` in `parent`.
 pub fn claude_config_env(parent: &[(String, String)]) -> Option<(String, String)> {

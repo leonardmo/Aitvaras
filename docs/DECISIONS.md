@@ -308,8 +308,10 @@ format (UUIDv7) and ownership and version fields from the start.
   servers among it) as it runs, so a sandboxed agent could plant a server
   there; in a separate folder that never reaches the user's own Claude
   Code sessions, which run unsandboxed, and the user's personal settings,
-  plugins and memory don't leak into Aitvaras either. No launch can read
-  or write the user's own folder (D31). Codex keeps `~/.codex`: everything
+  plugins and memory don't leak into Aitvaras either. No launch can write
+  the user's own folder or read its login and conversations (D31). A chat
+  from before keeps its Claude Code session: on resume or fork that one
+  session is copied over from the user's folder. Codex keeps `~/.codex`: everything
   it loads there is protected instead.
 - API keys are allowed when the user adds one for a model or an agent. They're
   never required and never a silent fallback.
@@ -460,9 +462,13 @@ command comes with something they can judge.
   worktree's git folder; `.mcp.json`, the CLIs' project settings, commands
   and agents, and editors' task folders; in a project that is the home
   folder, git's and the shells' startup files too. In the CLI's home:
-  everything a later launch loads, its settings, commands, subagents,
-  memory file, skills and plugins (Claude Code), and its config,
-  `AGENTS.md`, prompts and command rules (Codex). They can't be written, created, replaced, moved
+  what a later launch loads and the CLI never writes by itself, its
+  settings (which also enable plugins), commands, subagents and memory
+  file (Claude Code), and its config, `AGENTS.md`, prompts and command
+  rules (Codex). Claude Code's `skills` and `plugins` folders stay
+  writable, because the CLI syncs the account's skills and its plugin
+  marketplaces there as it runs; a plugin only loads once the read-only
+  settings enable it. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.

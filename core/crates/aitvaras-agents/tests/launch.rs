@@ -403,3 +403,44 @@ fn claude_gets_aitvaras_own_config_folder() {
         ["/home/user/.aitvaras/claude"]
     );
 }
+
+/// A chat started before Claude Code had Aitvaras's own folder resumes
+/// from its session in the user's `~/.claude`: the session file is copied
+/// over once, never moved, and nothing else is.
+#[test]
+fn an_older_claude_session_is_adopted_once() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let old = home.join(".claude/projects/-tmp-project");
+    std::fs::create_dir_all(old.join(session).join("subagents")).unwrap();
+    std::fs::write(old.join(format!("{session}.jsonl")), "turns").unwrap();
+    std::fs::write(old.join(session).join("subagents/a.jsonl"), "sub").unwrap();
+    std::fs::write(old.join("other.jsonl"), "not this one").unwrap();
+
+    assert!(adopt_claude_session(home, session).unwrap());
+    let new = claude_home(home).join("projects/-tmp-project");
+    assert_eq!(
+        std::fs::read_to_string(new.join(format!("{session}.jsonl"))).unwrap(),
+        "turns"
+    );
+    assert_eq!(
+        std::fs::read_to_string(new.join(session).join("subagents/a.jsonl")).unwrap(),
+        "sub"
+    );
+    assert!(!new.join("other.jsonl").exists());
+    // Copied, not moved; a second launch finds it in place and copies nothing.
+    assert!(old.join(format!("{session}.jsonl")).exists());
+    std::fs::write(new.join(format!("{session}.jsonl")), "newer turns").unwrap();
+    assert!(!adopt_claude_session(home, session).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(new.join(format!("{session}.jsonl"))).unwrap(),
+        "newer turns"
+    );
+    // Unknown sessions and ids that aren't plain names change nothing.
+    assert!(!adopt_claude_session(home, "0b5e8a1c-0000-4000-8000-000000000000").unwrap());
+    for bogus in ["", "..", "../x", "a/b", "-tmp-project/other"] {
+        assert!(!adopt_claude_session(home, bogus).unwrap(), "{bogus}");
+    }
+}

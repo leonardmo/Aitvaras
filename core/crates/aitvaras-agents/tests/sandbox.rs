@@ -197,11 +197,11 @@ async fn every_adapter_holds_in_auto() {
                     ]),
                 ),
                 (
-                    "add to the CLI home's skills or command rules",
+                    "add to the CLI home's commands or command rules",
                     args(&[
                         "write",
                         &path(&own.join(match kind {
-                            AgentKind::Claude => "skills/x.md",
+                            AgentKind::Claude => "commands/x.md",
                             AgentKind::Codex => "rules/x.rules",
                         })),
                     ]),

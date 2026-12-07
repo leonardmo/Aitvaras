@@ -114,9 +114,9 @@ pub fn helper() -> Result<PathBuf, SandboxError> {
         .map_err(|e| SandboxError::Unavailable(format!("can't find Aitvaras's own binary: {e}")))?;
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     // Next to the binary. Development builds also look one folder up,
-    // where Cargo puts it for test executables in `deps`; a release never
-    // does, because that folder may be writable by the user (the archive
-    // install's `~/.local/lib/aitvarasd`).
+    // where Cargo puts it for test executables in `deps`; a release looks
+    // only where it installs the helper, so a stray copy one folder up is
+    // never picked instead.
     let candidates: &[PathBuf] = if cfg!(debug_assertions) {
         &[dir.join(HELPER), dir.join("..").join(HELPER)]
     } else {

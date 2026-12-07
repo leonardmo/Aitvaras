@@ -238,11 +238,14 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
     out
 }
 
-/// The same in the CLI's own home, which it writes otherwise: everything
-/// a later launch loads as configuration or instructions. Its settings
-/// (hooks, MCP servers, notify commands), commands and subagents, its
-/// memory file, skills, plugins (which bring hooks and servers), and
-/// Codex's prompts and command rules.
+/// The same in the CLI's own home, which it writes otherwise: what a later
+/// launch loads as configuration or instructions and the CLI never writes
+/// by itself. Its settings (hooks, MCP servers, notify commands, and the
+/// plugins it enables), commands and subagents, its memory file, and
+/// Codex's prompts and command rules. Not Claude Code's `skills` and
+/// `plugins` folders: the CLI syncs the account's skills and its plugin
+/// marketplaces there as it runs, and a plugin loads only once the
+/// read-only settings enable it.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -251,8 +254,6 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
             ("CLAUDE.md", Missing::File("")),
-            ("skills", Missing::Folder),
-            ("plugins", Missing::Folder),
         ],
         AgentKind::Codex => &[
             ("config.toml", Missing::File("")),
@@ -482,11 +483,19 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
     }
 }
 
-/// The user's own Claude Code folder and state file, which no launch
-/// reads or writes: Aitvaras's launches have their own
-/// (`launch::CLAUDE_HOME`), and what an agent planted here (an MCP server,
-/// a hook, a skill) would run in the user's own sessions, unsandboxed.
-const USER_CLAUDE: &[&str] = &[".claude", ".claude.json"];
+/// The user's own Claude Code login, conversations and state file, which
+/// no launch reads. Nothing in the user's Claude Code folder is writable
+/// either (it's no launch's home: Aitvaras's have their own,
+/// `launch::CLAUDE_HOME`), so nothing an agent plants (an MCP server, a
+/// hook, a skill) runs in the user's own sessions, unsandboxed. The rest
+/// stays readable, so a Claude Code installed in `~/.claude/local`
+/// (`launch::locate`) still starts.
+const USER_CLAUDE: &[&str] = &[
+    ".claude.json",
+    ".claude/.credentials.json",
+    ".claude/projects",
+    ".claude/history.jsonl",
+];
 
 #[cfg(test)]
 mod tests {
@@ -551,6 +560,42 @@ mod tests {
         assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
     }
 
+    /// The user's own Claude Code folder: its login and conversations
+    /// stay unreadable, nothing in it writable, but a CLI installed under
+    /// `~/.claude/local` (which `launch::locate` finds) can still start.
+    #[test]
+    fn the_users_own_claude_folder_keeps_its_installed_cli_readable() {
+        let f = fixture();
+        std::fs::create_dir_all(f.home.join(".claude/local")).unwrap();
+        std::fs::write(f.home.join(".claude/local/claude"), "#!/bin/sh\n").unwrap();
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            let sandbox = for_launch(kind, &spec(&f, PermissionPolicy::Auto), &host(&f)).unwrap();
+            let p = &sandbox.policy;
+            assert!(
+                !p.is_read_denied(&f.home.join(".claude/local/claude")),
+                "{kind:?}"
+            );
+            for private in [
+                ".claude/.credentials.json",
+                ".claude/projects/x/s.jsonl",
+                ".claude/history.jsonl",
+                ".claude.json",
+            ] {
+                assert!(
+                    p.is_read_denied(&f.home.join(private)),
+                    "{kind:?} {private}"
+                );
+            }
+            assert!(
+                !p.write_dirs
+                    .iter()
+                    .any(|dir| f.home.join(".claude").starts_with(dir)
+                        || dir.starts_with(f.home.join(".claude"))),
+                "{kind:?}"
+            );
+        }
+    }
+
     #[test]
     fn auto_writes_in_the_project_and_the_cli_home() {
         let f = fixture();
@@ -566,7 +611,6 @@ mod tests {
         assert!(p.write_dirs.contains(&f.home.join(".aitvaras/claude")));
         assert!(!p.write_dirs.contains(&f.home.join(".claude")));
         assert!(p.write_files.is_empty());
-        assert!(p.is_read_denied(&f.home.join(".claude/settings.json")));
         assert!(p.is_read_denied(&f.home.join(".claude.json")));
         assert!(p.is_read_denied(&f.home.join(".ssh/id_ed25519")));
         assert!(p.is_read_denied(&f.home.join("state/db.sqlite")));
@@ -589,8 +633,6 @@ mod tests {
                 ".aitvaras/claude/commands",
                 ".aitvaras/claude/agents",
                 ".aitvaras/claude/CLAUDE.md",
-                ".aitvaras/claude/skills",
-                ".aitvaras/claude/plugins",
                 ".codex/config.toml",
                 ".codex/AGENTS.md",
                 ".codex/prompts",
@@ -741,7 +783,7 @@ mod tests {
                 policy == PermissionPolicy::Auto,
                 "{policy:?}"
             );
-            for path in ["settings.json", "CLAUDE.md", "skills", "plugins"] {
+            for path in ["settings.json", "CLAUDE.md", "commands", "agents"] {
                 assert!(
                     protected(&f.home.join(".aitvaras/claude").join(path)),
                     "{policy:?} {path}"

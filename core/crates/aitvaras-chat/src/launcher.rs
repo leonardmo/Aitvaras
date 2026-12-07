@@ -156,6 +156,13 @@ impl Launcher for CliLauncher {
             launch::ensure_claude_home(home).map_err(|error| {
                 LaunchError::Failed(format!("can't create Claude Code's folder: {error}"))
             })?;
+            // A chat from before Claude Code had its own folder resumes
+            // from its session in the user's `~/.claude`.
+            if let SessionStart::Resume { session } | SessionStart::Fork { session, .. } = &start {
+                launch::adopt_claude_session(home, session).map_err(|error| {
+                    LaunchError::Failed(format!("can't bring over the earlier session: {error}"))
+                })?;
+            }
         }
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
