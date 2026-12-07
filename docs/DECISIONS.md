@@ -302,6 +302,19 @@ format (UUIDv7) and ownership and version fields from the start.
 - External agents use the user's own subscription logins through their
   official CLIs, with one CLI home per account profile. Aitvaras never reads,
   copies or stores provider tokens.
+- **Claude Code gets Aitvaras's own folder** (`~/.aitvaras/claude` as
+  `CLAUDE_CONFIG_DIR`), never the user's `~/.claude`, so it has its own
+  sign-in on each device. Claude Code writes its `.claude.json` (MCP
+  servers among it) as it runs, so a sandboxed agent could plant a server
+  there; in a separate folder that never reaches the user's own Claude
+  Code sessions, which run unsandboxed, and the user's personal settings,
+  plugins and memory don't leak into Aitvaras either. No launch can read
+  or write the user's own folder (D31); a Claude Code installed inside it
+  (the old installer's `~/.claude/local`) is refused with that reason. A
+  chat from before keeps its Claude Code session: on resume or fork that
+  one session is copied over, never through a link and never over an
+  existing file. Codex keeps `~/.codex`: everything
+  it loads there is protected instead.
 - API keys are allowed when the user adds one for a model or an agent. They're
   never required and never a silent fallback.
 - All secrets live in the operating system's secret store (macOS Keychain,
@@ -450,8 +463,14 @@ command comes with something they can judge.
   worktree's `.git` file), the same in each submodule's and linked
   worktree's git folder; `.mcp.json`, the CLIs' project settings, commands
   and agents, and editors' task folders; in a project that is the home
-  folder, git's and the shells' startup files too. In the CLI's home: its
-  settings and commands. They can't be written, created, replaced, moved
+  folder, git's and the shells' startup files too. In the CLI's home:
+  what a later launch loads and the CLI never writes by itself, its
+  settings (which also enable plugins), commands, subagents and memory
+  file (Claude Code), and its config, `AGENTS.md`, prompts and command
+  rules (Codex). Claude Code's `skills` and `plugins` folders stay
+  writable, because the CLI syncs the account's skills and its plugin
+  marketplaces there as it runs; a plugin only loads once the read-only
+  settings enable it. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
@@ -473,11 +492,13 @@ command comes with something they can judge.
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
     call) are project code, the user's to review like any other; a
     repository or submodule the agent creates is the agent's own;
-    `~/.claude.json` (MCP servers per project) and Claude Code's plugin
-    folder stay writable, because the CLI writes them as it runs.
     Repositories are looked for in at most 20,000 folders, so one an
     agent hides behind more folders than that stays unprotected (it would
-    have to create them in an earlier launch). On Linux, a protected file
+    have to create them in an earlier launch). Claude Code's own
+    `.claude.json` stays writable, because the CLI writes it as it runs; it
+    sits in Aitvaras's own folder (D13), and its MCP servers load only in
+    a profile set to load the CLI's own servers (Sensitive, outside
+    Aitvaras policy by choice). On Linux, a protected file
     the user or another program deletes during a launch is gone inside the
     sandbox too, so the agent could create it until the launch ends.
 - **Container mode.** In the server's container image
@@ -520,7 +541,9 @@ command comes with something they can judge.
   turn and ends the idle process outside the sandbox at once, so the
   header never says "inside" while one lives. Background jobs and the
   Aitvaras chat never leave it: the gateway decides from the launch's
-  preset, and in Lockdown the adapters decline the tool by name too.
+  preset, and in Lockdown the adapters decline the tool by name too, and
+  Claude Code gets a deny rule for it, which no allow rule in the user's
+  or the project's settings overrides.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅

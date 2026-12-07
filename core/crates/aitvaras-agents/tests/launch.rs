@@ -339,3 +339,216 @@ fn locate_prefers_path_then_bundles() {
         Some(PathBuf::from("/home/user/.local/bin/claude"))
     );
 }
+
+/// In Lockdown a deny rule keeps `run_outside_sandbox` out even if the
+/// user's or the project's settings allow Aitvaras's tools (#180): deny
+/// wins over allow, so the adapter's own check isn't the only one.
+#[test]
+fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
+    let settings = |policy| {
+        let args = claude::arguments(&spec(policy), &SessionStart::New);
+        serde_json::from_str::<Value>(&value_after(&args, "--settings").unwrap()).unwrap()
+    };
+    let lockdown = settings(PermissionPolicy::Lockdown);
+    assert_eq!(lockdown["sandbox"]["enabled"], json!(false));
+    assert_eq!(
+        lockdown["permissions"]["deny"],
+        json!(["mcp__aitvaras__run_outside_sandbox"])
+    );
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::Plan,
+        PermissionPolicy::FullAccess,
+    ] {
+        assert_eq!(
+            settings(policy),
+            json!({ "sandbox": { "enabled": false } }),
+            "{policy:?}"
+        );
+    }
+}
+
+/// Claude Code runs and signs in with Aitvaras's own folder, never the
+/// user's `~/.claude` (#178); a profile with its own home keeps it.
+#[test]
+fn claude_gets_aitvaras_own_config_folder() {
+    let parent = vec![
+        ("HOME".to_owned(), "/home/user".to_owned()),
+        (
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            "/home/user/.claude".to_owned(),
+        ),
+    ];
+    let config = |env: &[(String, String)]| {
+        env.iter()
+            .filter(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    let spec = spec(PermissionPolicy::Auto);
+    assert_eq!(
+        config(&child_env(AgentKind::Claude, &parent, &spec)),
+        ["/home/user/.aitvaras/claude"]
+    );
+    assert!(config(&child_env(AgentKind::Codex, &parent, &spec)).is_empty());
+    let mut own = spec.clone();
+    own.profile.home = Some(PathBuf::from("/data/work-claude"));
+    assert_eq!(
+        config(&child_env(AgentKind::Claude, &parent, &own)),
+        ["/data/work-claude"]
+    );
+    // A sign-in goes to the same folder the launches use.
+    assert_eq!(
+        config(&aitvaras_agents::login::login_env(&parent)),
+        ["/home/user/.aitvaras/claude"]
+    );
+}
+
+/// A chat started before Claude Code had Aitvaras's own folder resumes
+/// from its session in the user's `~/.claude`: the session file is copied
+/// over once, never moved, and nothing else is.
+#[test]
+fn an_older_claude_session_is_adopted_once() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let old = home.join(".claude/projects/-tmp-project");
+    std::fs::create_dir_all(old.join(session).join("subagents")).unwrap();
+    std::fs::write(old.join(format!("{session}.jsonl")), "turns").unwrap();
+    std::fs::write(old.join(session).join("subagents/a.jsonl"), "sub").unwrap();
+    std::fs::write(old.join("other.jsonl"), "not this one").unwrap();
+
+    assert!(adopt_claude_session(home, session).unwrap());
+    let new = claude_home(home).join("projects/-tmp-project");
+    assert_eq!(
+        std::fs::read_to_string(new.join(format!("{session}.jsonl"))).unwrap(),
+        "turns"
+    );
+    assert_eq!(
+        std::fs::read_to_string(new.join(session).join("subagents/a.jsonl")).unwrap(),
+        "sub"
+    );
+    assert!(!new.join("other.jsonl").exists());
+    // Copied, not moved; a second launch finds it in place and copies nothing.
+    assert!(old.join(format!("{session}.jsonl")).exists());
+    std::fs::write(new.join(format!("{session}.jsonl")), "newer turns").unwrap();
+    assert!(!adopt_claude_session(home, session).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(new.join(format!("{session}.jsonl"))).unwrap(),
+        "newer turns"
+    );
+    // Unknown sessions and ids that aren't plain names change nothing.
+    assert!(!adopt_claude_session(home, "0b5e8a1c-0000-4000-8000-000000000000").unwrap());
+    for bogus in ["", "..", "../x", "a/b", "-tmp-project/other"] {
+        assert!(!adopt_claude_session(home, bogus).unwrap(), "{bogus}");
+    }
+}
+
+/// The copy runs outside the sandbox but writes where agents can: it
+/// never follows a link an agent planted there, never overwrites, and a
+/// second copy of the same session (two launches at once) changes
+/// nothing.
+#[test]
+fn adopting_a_session_never_follows_or_overwrites() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let old = home.join(".claude/projects/-p");
+    std::fs::create_dir_all(old.join(session)).unwrap();
+    std::fs::write(old.join(format!("{session}.jsonl")), "turns").unwrap();
+    std::fs::write(old.join(session).join("a.jsonl"), "sub").unwrap();
+    let victim = home.join("victim");
+    std::fs::write(&victim, "precious").unwrap();
+    let new = claude_home(home).join("projects/-p");
+    std::fs::create_dir_all(&new).unwrap();
+
+    // A link where the transcript goes: it counts as taken and the copy
+    // leaves it alone (the CLI that opens it is sandboxed).
+    symlink(&victim, new.join(format!("{session}.jsonl"))).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+    std::fs::remove_file(new.join(format!("{session}.jsonl"))).unwrap();
+
+    // A link in place of the session's folder.
+    std::fs::remove_dir_all(new.join(session)).ok();
+    let elsewhere = home.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, new.join(session)).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(!elsewhere.join("a.jsonl").exists());
+    std::fs::remove_file(new.join(session)).unwrap();
+    let _ = std::fs::remove_file(new.join(format!("{session}.jsonl")));
+
+    // A link in place of the project folder or of `projects`.
+    std::fs::remove_dir_all(&new).unwrap();
+    symlink(&elsewhere, &new).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+    std::fs::remove_file(&new).unwrap();
+    std::fs::remove_dir(claude_home(home).join("projects")).unwrap();
+    symlink(&elsewhere, claude_home(home).join("projects")).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+    std::fs::remove_file(claude_home(home).join("projects")).unwrap();
+
+    // Copied once; a second copy (another launch) leaves the first one's
+    // appended turns alone.
+    assert!(adopt_claude_session(home, session).unwrap());
+    std::fs::write(new.join(format!("{session}.jsonl")), "turns and more").unwrap();
+    std::fs::write(new.join(session).join("a.jsonl"), "sub and more").unwrap();
+    std::fs::remove_file(new.join(format!("{session}.jsonl"))).unwrap();
+    std::fs::write(new.join("moved.jsonl"), "").unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert_eq!(
+        std::fs::read_to_string(new.join(session).join("a.jsonl")).unwrap(),
+        "sub and more"
+    );
+}
+
+/// Two launches resuming the same old chat at once: both start, and the
+/// transcript each finds is the whole session, never a half-written copy.
+#[test]
+fn two_launches_adopting_one_session_both_get_all_of_it() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let turns = "a turn\n".repeat(3_000_000);
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let old = home.join(".claude/projects/-p");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(format!("{session}.jsonl")), &turns).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let runs: Vec<_> = (0..2u64)
+            .map(|n| {
+                let (home, barrier) = (home.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    // The second starts while the first is copying.
+                    std::thread::sleep(std::time::Duration::from_micros(300 * n));
+                    adopt_claude_session(&home, session)
+                })
+            })
+            .collect();
+        for run in runs {
+            run.join().unwrap().unwrap();
+        }
+        let new = claude_home(&home).join("projects/-p");
+        assert_eq!(
+            std::fs::read_to_string(new.join(format!("{session}.jsonl")))
+                .unwrap()
+                .len(),
+            turns.len()
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&new)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|name| name.to_string_lossy().contains("adopting"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+}

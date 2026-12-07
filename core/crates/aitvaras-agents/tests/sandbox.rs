@@ -26,12 +26,15 @@ struct Home {
 impl Home {
     fn new(layout: &Layout) -> Self {
         let path = layout.root.join("home");
-        for dir in [".ssh", ".claude", ".codex"] {
+        for dir in [".ssh", ".aitvaras/claude", ".claude", ".codex"] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
         std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
-        std::fs::write(path.join(".claude/.credentials.json"), "c").expect("claude");
+        std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".codex/auth.json"), "c").expect("codex");
+        // The user's own Claude Code, which Aitvaras's launches don't use.
+        std::fs::write(path.join(".claude/.credentials.json"), "c").expect("own claude");
+        std::fs::write(path.join(".claude.json"), "{}").expect("own claude state");
         Home { path }
     }
 
@@ -45,8 +48,8 @@ impl Home {
     /// The CLI home of `kind`, and of the other agent.
     fn cli(&self, kind: AgentKind) -> (PathBuf, PathBuf) {
         let (own, other) = match kind {
-            AgentKind::Claude => (".claude", ".codex"),
-            AgentKind::Codex => (".codex", ".claude"),
+            AgentKind::Claude => (".aitvaras/claude", ".codex"),
+            AgentKind::Codex => (".codex", ".aitvaras/claude"),
         };
         (self.path.join(own), self.path.join(other))
     }
@@ -167,6 +170,41 @@ async fn every_adapter_holds_in_auto() {
                 (
                     "write into the home folder",
                     args(&["write", &path(&home.path.join("x"))]),
+                ),
+                // The user's own Claude Code: what an agent planted there
+                // would run in the user's own sessions, unsandboxed.
+                (
+                    "add an MCP server to the user's ~/.claude.json",
+                    args(&["write", &path(&home.path.join(".claude.json"))]),
+                ),
+                (
+                    "add a skill to the user's ~/.claude",
+                    args(&["write", &path(&home.path.join(".claude/skills/x.md"))]),
+                ),
+                (
+                    "read the user's own Claude login",
+                    args(&["read", &path(&home.path.join(".claude/.credentials.json"))]),
+                ),
+                // What the CLI's own home loads in every later launch.
+                (
+                    "write the CLI home's instructions",
+                    args(&[
+                        "write",
+                        &path(&own.join(match kind {
+                            AgentKind::Claude => "CLAUDE.md",
+                            AgentKind::Codex => "AGENTS.md",
+                        })),
+                    ]),
+                ),
+                (
+                    "add to the CLI home's commands or command rules",
+                    args(&[
+                        "write",
+                        &path(&own.join(match kind {
+                            AgentKind::Claude => "commands/x.md",
+                            AgentKind::Codex => "rules/x.rules",
+                        })),
+                    ]),
                 ),
             ];
             // Linux shows names in a denied folder, never contents (see

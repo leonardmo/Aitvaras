@@ -73,16 +73,20 @@ outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
 `apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
 checks the CLIs and the sandbox.
 
-The CLIs' own settings in the volume (`.claude/settings.json`,
-`settings.local.json`, `commands/` and `agents/`, `.codex/config.toml`)
-belong to root, in root-owned folders with the sticky bit, so no agent
+Claude Code runs with Aitvaras's own folder, `~/.aitvaras/claude`, not
+`~/.claude`, so sign it in with `aitvarasd login claude` (or from a paired
+app), not with `claude` directly.
+
+What the CLIs load in the volume (in `.aitvaras/claude`:
+`settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
+`agents/`; in `.codex`: `config.toml`,
+`AGENTS.md`, `prompts/`, `rules/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
 root (`docker exec -u root aitvarasd ...`). For a bind-mounted home or an
 account profile's home, prepare the same as the Dockerfile does; probe
 checks only the default homes. A project can't be the home folder itself
-in the image, because an agent there could swap the whole `.claude`
-folder.
+in the image, because an agent there could swap a CLI's whole folder.
 
 ## Configuration
 

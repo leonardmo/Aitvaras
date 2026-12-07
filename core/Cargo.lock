@@ -27,6 +27,7 @@ dependencies = [
  "async-trait",
  "base64",
  "insta",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

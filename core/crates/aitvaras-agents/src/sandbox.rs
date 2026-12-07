@@ -238,8 +238,14 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
     out
 }
 
-/// The same in the CLI's own home, which it writes otherwise: its
-/// settings (hooks, MCP servers, notify commands) and commands.
+/// The same in the CLI's own home, which it writes otherwise: what a later
+/// launch loads as configuration or instructions and the CLI never writes
+/// by itself. Its settings (hooks, MCP servers, notify commands, and the
+/// plugins it enables), commands and subagents, its memory file, and
+/// Codex's prompts and command rules. Not Claude Code's `skills` and
+/// `plugins` folders: the CLI syncs the account's skills and its plugin
+/// marketplaces there as it runs, and a plugin loads only once the
+/// read-only settings enable it.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -247,8 +253,14 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("settings.local.json", Missing::File("{}")),
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
+            ("CLAUDE.md", Missing::File("")),
         ],
-        AgentKind::Codex => &[("config.toml", Missing::File(""))],
+        AgentKind::Codex => &[
+            ("config.toml", Missing::File("")),
+            ("AGENTS.md", Missing::File("")),
+            ("prompts", Missing::Folder),
+            ("rules", Missing::Folder),
+        ],
     }
 }
 
@@ -259,14 +271,11 @@ pub fn locked_cli_settings(home: &Path) -> Vec<PathBuf> {
     [AgentKind::Claude, AgentKind::Codex]
         .into_iter()
         .flat_map(|kind| {
-            let dir = match default_home(kind, home).into_iter().next() {
-                Some(HomePath::Dir(dir)) => dir,
-                _ => return Vec::new(),
-            };
+            let dir = default_home(kind, home);
             protected_in_cli_home(kind)
                 .iter()
                 .map(|(path, _)| dir.join(path))
-                .collect()
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -381,35 +390,25 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
         }
     }
-    for path in cli_home(kind, spec, host.home.as_deref()) {
-        match path {
-            HomePath::Dir(dir) => {
-                policy.write_dir(&dir);
-                if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
-                    // Every later launch loads them: read-only in container
-                    // mode too (`Policy::locked`).
-                    for (path, missing) in protected_in_cli_home(kind) {
-                        policy.protect_locked(&dir.join(path), *missing);
-                    }
-                }
-            }
-            HomePath::File(file) => {
-                policy.write_file(&file);
+    for dir in cli_home(kind, spec, host.home.as_deref()) {
+        policy.write_dir(&dir);
+        if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
+            // Every later launch loads them: read-only in container mode
+            // too (`Policy::locked`).
+            for (path, missing) in protected_in_cli_home(kind) {
+                policy.protect_locked(&dir.join(path), *missing);
             }
         }
     }
     if let Some(home) = &host.home {
-        for denied in DENIED {
+        for denied in DENIED.iter().chain(USER_CLAUDE) {
             policy.deny_read(&home.join(denied));
         }
         for other in [AgentKind::Claude, AgentKind::Codex] {
             if other == kind {
                 continue;
             }
-            for path in default_home(other, home) {
-                let (HomePath::Dir(path) | HomePath::File(path)) = path;
-                policy.deny_read(&path);
-            }
+            policy.deny_read(&default_home(other, home));
         }
     }
     for path in &host.deny {
@@ -437,17 +436,12 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     })
 }
 
-enum HomePath {
-    Dir(PathBuf),
-    File(PathBuf),
-}
-
 /// Where the CLI keeps its login, sessions, settings and caches: it
 /// writes there, whatever the mode.
-fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<HomePath> {
+fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = match (&spec.profile.home, home) {
-        (Some(profile_home), _) => vec![HomePath::Dir(profile_home.clone())],
-        (None, Some(home)) => default_home(kind, home),
+        (Some(profile_home), _) => vec![profile_home.clone()],
+        (None, Some(home)) => vec![default_home(kind, home)],
         (None, None) => Vec::new(),
     };
     if let Some(home) = home {
@@ -460,12 +454,12 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Home
             AgentKind::Claude => "claude-cli-nodejs",
             AgentKind::Codex => "codex",
         };
-        paths.push(HomePath::Dir(caches.join(cache)));
+        paths.push(caches.join(cache));
         // Claude Code keeps its login in the macOS keychain and saves a
         // refreshed token there (D13). Items stay protected by their own
         // access lists.
         if kind == AgentKind::Claude && cfg!(target_os = "macos") {
-            paths.push(HomePath::Dir(home.join("Library/Keychains")));
+            paths.push(home.join("Library/Keychains"));
         }
     }
     paths
@@ -475,21 +469,43 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Home
 fn is_cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>, dir: &Path) -> bool {
     match (&spec.profile.home, home) {
         (Some(profile_home), _) => dir == profile_home,
-        (None, Some(home)) => default_home(kind, home)
-            .first()
-            .is_some_and(|first| matches!(first, HomePath::Dir(d) if d == dir)),
+        (None, Some(home)) => default_home(kind, home) == dir,
         (None, None) => false,
     }
 }
 
-fn default_home(kind: AgentKind, home: &Path) -> Vec<HomePath> {
+fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
     match kind {
-        AgentKind::Claude => vec![
-            HomePath::Dir(home.join(".claude")),
-            HomePath::File(home.join(".claude.json")),
-        ],
-        AgentKind::Codex => vec![HomePath::Dir(home.join(".codex"))],
+        // Aitvaras's own folder for Claude Code, its `.claude.json`
+        // included (`launch::CLAUDE_HOME`).
+        AgentKind::Claude => crate::launch::claude_home(home),
+        AgentKind::Codex => home.join(".codex"),
     }
+}
+
+/// The user's own Claude Code folder and state file, which no launch
+/// reads or writes: Aitvaras's launches have their own
+/// (`launch::CLAUDE_HOME`). Its backups, file history, settings and IDE
+/// locks hold as much as its login, and what an agent planted there (an
+/// MCP server, a hook, a skill) would run in the user's own sessions,
+/// unsandboxed.
+const USER_CLAUDE: &[&str] = &[".claude", ".claude.json"];
+
+/// Refuses a CLI the launch couldn't run: one installed in a folder no
+/// agent may read, such as Claude Code's old installer's `~/.claude/local`.
+pub fn program_reachable(sandbox: &SandboxSpec, program: &Path) -> Result<(), String> {
+    let real = program
+        .canonicalize()
+        .unwrap_or_else(|_| program.to_path_buf());
+    if sandbox.policy.is_read_denied(&real) {
+        let folder = real.parent().unwrap_or(&real);
+        return Err(format!(
+            "it's installed in {}, which agents can't read; install it with its \
+             standard installer instead",
+            folder.display()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -509,6 +525,7 @@ mod tests {
         let project = home.join("code/project");
         for sub in [
             ".ssh",
+            ".aitvaras/claude",
             ".claude",
             ".codex",
             "code/project",
@@ -554,6 +571,39 @@ mod tests {
         assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
     }
 
+    /// The user's own Claude Code folder stays out of reach entirely (its
+    /// backups, file history and settings hold as much as its login), and
+    /// a CLI installed inside it is refused with a reason, not started
+    /// blind into a folder it can't read.
+    #[test]
+    fn the_users_own_claude_folder_is_out_of_reach() {
+        let f = fixture();
+        std::fs::create_dir_all(f.home.join(".claude/local")).unwrap();
+        let installed = f.home.join(".claude/local/claude");
+        std::fs::write(&installed, "#!/bin/sh\n").unwrap();
+        let elsewhere = f.home.join("code/claude");
+        std::fs::write(&elsewhere, "#!/bin/sh\n").unwrap();
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            let sandbox = for_launch(kind, &spec(&f, PermissionPolicy::Auto), &host(&f)).unwrap();
+            for private in [
+                ".claude/.credentials.json",
+                ".claude/backups/.claude.json.backup.1",
+                ".claude/file-history/s/x",
+                ".claude/settings.json",
+                ".claude/ide/1.lock",
+                ".claude.json",
+            ] {
+                assert!(
+                    sandbox.policy.is_read_denied(&f.home.join(private)),
+                    "{kind:?} {private}"
+                );
+            }
+            let refused = program_reachable(&sandbox, &installed).unwrap_err();
+            assert!(refused.contains(".claude/local"), "{refused}");
+            assert!(program_reachable(&sandbox, &elsewhere).is_ok());
+        }
+    }
+
     #[test]
     fn auto_writes_in_the_project_and_the_cli_home() {
         let f = fixture();
@@ -565,26 +615,36 @@ mod tests {
         .unwrap();
         let p = &sandbox.policy;
         assert!(p.write_dirs.contains(&f.project));
-        assert!(p.write_dirs.contains(&f.home.join(".claude")));
-        assert!(p.write_files.contains(&f.home.join(".claude.json")));
+        // Aitvaras's own Claude Code folder, never the user's.
+        assert!(p.write_dirs.contains(&f.home.join(".aitvaras/claude")));
+        assert!(!p.write_dirs.contains(&f.home.join(".claude")));
+        assert!(p.write_files.is_empty());
+        assert!(p.is_read_denied(&f.home.join(".claude.json")));
         assert!(p.is_read_denied(&f.home.join(".ssh/id_ed25519")));
         assert!(p.is_read_denied(&f.home.join("state/db.sqlite")));
         // The other agent's login is off limits.
         assert!(p.is_read_denied(&f.home.join(".codex/auth.json")));
-        assert!(!p.is_read_denied(&f.home.join(".claude/settings.json")));
+        assert!(!p.is_read_denied(&f.home.join(".aitvaras/claude/settings.json")));
         // The CLI's own settings stay read-only in container mode too; the
         // project's are protected only where the namespaces are.
-        assert!(p.locked.contains(&f.home.join(".claude/settings.json")));
-        assert!(p.locked.contains(&f.home.join(".claude/commands")));
+        assert!(
+            p.locked
+                .contains(&f.home.join(".aitvaras/claude/settings.json"))
+        );
+        assert!(p.locked.contains(&f.home.join(".aitvaras/claude/commands")));
         assert!(!p.locked.iter().any(|l| l.starts_with(&f.project)));
         assert_eq!(
             locked_cli_settings(&f.home),
             [
-                ".claude/settings.json",
-                ".claude/settings.local.json",
-                ".claude/commands",
-                ".claude/agents",
-                ".codex/config.toml"
+                ".aitvaras/claude/settings.json",
+                ".aitvaras/claude/settings.local.json",
+                ".aitvaras/claude/commands",
+                ".aitvaras/claude/agents",
+                ".aitvaras/claude/CLAUDE.md",
+                ".codex/config.toml",
+                ".codex/AGENTS.md",
+                ".codex/prompts",
+                ".codex/rules"
             ]
             .map(|path| f.home.join(path))
         );
@@ -603,11 +663,15 @@ mod tests {
         )
         .unwrap();
         assert!(sandbox.policy.write_dirs.contains(&f.home.join(".codex")));
-        assert!(
-            sandbox
-                .policy
-                .is_read_denied(&f.home.join(".claude/.credentials.json"))
-        );
+        for claude in [
+            ".aitvaras/claude/.credentials.json",
+            ".claude/.credentials.json",
+        ] {
+            assert!(
+                sandbox.policy.is_read_denied(&f.home.join(claude)),
+                "{claude}"
+            );
+        }
         assert!(sandbox.hosts.allows("chatgpt.com"));
         assert!(!sandbox.hosts.allows("api.anthropic.com"));
     }
@@ -727,11 +791,16 @@ mod tests {
                 policy == PermissionPolicy::Auto,
                 "{policy:?}"
             );
+            for path in ["settings.json", "CLAUDE.md", "commands", "agents"] {
+                assert!(
+                    protected(&f.home.join(".aitvaras/claude").join(path)),
+                    "{policy:?} {path}"
+                );
+            }
             assert!(
-                protected(&f.home.join(".claude/settings.json")),
+                !protected(&f.home.join(".aitvaras/claude/projects")),
                 "{policy:?}"
             );
-            assert!(!protected(&f.home.join(".claude/projects")), "{policy:?}");
         }
         let sandbox = for_launch(
             AgentKind::Codex,

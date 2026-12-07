@@ -34,6 +34,202 @@ impl Profile {
     }
 }
 
+/// Claude Code's own folder for Aitvaras's launches, below the home folder
+/// (`CLAUDE_CONFIG_DIR`). Not the user's `~/.claude`: what a launch writes
+/// there (its `.claude.json` with MCP servers, memory, skills) never
+/// reaches the user's own Claude Code sessions, and theirs never reaches
+/// Aitvaras's. It has its own sign-in (D13).
+pub const CLAUDE_HOME: &str = ".aitvaras/claude";
+
+/// [`CLAUDE_HOME`] below `home`.
+pub fn claude_home(home: &Path) -> PathBuf {
+    home.join(CLAUDE_HOME)
+}
+
+/// Creates [`claude_home`] (only for this user) if it's missing, so the
+/// sandbox can make it writable before the CLI first runs.
+pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = claude_home(home);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    Ok(dir)
+}
+
+/// Copies a Claude Code session started before Aitvaras had its own
+/// folder from the user's `~/.claude/projects` into [`claude_home`], so
+/// its chat can still be resumed or forked. Only that session (its
+/// transcript and its own folder), never moved: the user's copy stays.
+/// True when it copied the transcript. An id that isn't a plain name
+/// copies nothing.
+///
+/// It runs outside the sandbox but writes where agents can, so it goes
+/// folder by folder through handles: it never follows a link on either
+/// side (a planted one fails the copy), never overwrites a file, stages
+/// each copy under a name of its own, and publishes the transcript under
+/// its name in one step that fails if the name is taken, so two launches
+/// copying at once can't undo each other's turns.
+pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool> {
+    let plain = !session.is_empty()
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return Ok(false);
+    }
+    let file = format!("{session}.jsonl");
+    // Project folders and transcripts as they are, never through a link.
+    let has = |projects: &Path| -> Option<PathBuf> {
+        std::fs::read_dir(projects)
+            .ok()?
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .find(|dir| std::fs::symlink_metadata(dir.join(&file)).is_ok_and(|meta| meta.is_file()))
+    };
+    let claude = claude_home(home);
+    if has(&claude.join("projects")).is_some() {
+        return Ok(false);
+    }
+    let Some(old) = has(&home.join(".claude/projects")) else {
+        return Ok(false);
+    };
+    let Some(project) = old.file_name().and_then(|name| name.to_str()) else {
+        return Ok(false);
+    };
+    // Its own folder sits where agents can't write (`~/.aitvaras`).
+    ensure_claude_home(home)?;
+    let root = at::open_dir(rustix::fs::CWD, &claude, false)?;
+    let projects = at::open_dir(&root, "projects", true)?;
+    let target = at::open_dir(&projects, project, true)?;
+    at::copy_tree(&old.join(session), &target, session)?;
+    // The transcript last, so a launch that sees it sees the rest. Each
+    // copy stages under its own name, which only it removes, so a second
+    // launch copying at once never touches the first one's.
+    let staged = format!(".{file}.adopting-{}", uuid::Uuid::new_v4());
+    if !at::copy_new(&old.join(&file), &target, &staged)? {
+        return Ok(false);
+    }
+    let published = at::link(&target, &staged, &file);
+    at::remove_file(&target, &staged)?;
+    published
+}
+
+/// Folder-relative file operations that never follow a link.
+mod at {
+    use std::io;
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::path::Path;
+
+    use rustix::fs::{AtFlags, Mode, OFlags};
+    use rustix::io::Errno;
+
+    /// Opens the folder `name` in `dir`, creating it (only for this user)
+    /// first if `create`. A link or anything but a folder fails.
+    pub(super) fn open_dir<P: rustix::path::Arg>(
+        dir: impl AsFd,
+        name: P,
+        create: bool,
+    ) -> io::Result<OwnedFd> {
+        let name = name.into_with_c_str(|name| Ok(name.to_owned()))?;
+        if create {
+            match rustix::fs::mkdirat(&dir, name.as_c_str(), Mode::from_raw_mode(0o700)) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(rustix::fs::openat(
+            &dir,
+            name.as_c_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    }
+
+    /// Copies `from` into a new file `name` in `dir`. False when `name`
+    /// already exists (left alone); a link there fails too.
+    pub(super) fn copy_new(from: &Path, dir: impl AsFd, name: &str) -> io::Result<bool> {
+        let mut source = std::fs::File::from(rustix::fs::openat(
+            rustix::fs::CWD,
+            from,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let created = rustix::fs::openat(
+            &dir,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        );
+        let fd = match created {
+            Ok(fd) => fd,
+            Err(Errno::EXIST) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let mut target = std::fs::File::from(fd);
+        io::copy(&mut source, &mut target)?;
+        target.sync_all()?;
+        Ok(true)
+    }
+
+    /// Copies the regular files and folders of `from` into the folder
+    /// `name` in `dir`, skipping files that exist and every link. Nothing
+    /// when `from` isn't a folder.
+    pub(super) fn copy_tree(from: &Path, dir: impl AsFd, name: &str) -> io::Result<()> {
+        let Ok(meta) = std::fs::symlink_metadata(from) else {
+            return Ok(());
+        };
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let to = open_dir(&dir, name, true)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let Some(child) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                copy_tree(&entry.path(), &to, &child)?;
+            } else if kind.is_file() {
+                copy_new(&entry.path(), &to, &child)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Hard-links `from` to `to` in `dir`. False when `to` exists.
+    pub(super) fn link(dir: impl AsFd, from: &str, to: &str) -> io::Result<bool> {
+        match rustix::fs::linkat(&dir, from, &dir, to, AtFlags::empty()) {
+            Ok(()) => Ok(true),
+            Err(Errno::EXIST) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Removes the file or link `name` in `dir`, if there is one.
+    pub(super) fn remove_file(dir: impl AsFd, name: &str) -> io::Result<()> {
+        match rustix::fs::unlinkat(&dir, name, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// `CLAUDE_CONFIG_DIR` for the default profile: [`claude_home`] below the
+/// `HOME` in `parent`.
+pub fn claude_config_env(parent: &[(String, String)]) -> Option<(String, String)> {
+    let home = parent.iter().find(|(key, _)| key == "HOME")?;
+    Some((
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        claude_home(Path::new(&home.1))
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
 /// The name of Aitvaras's own MCP gateway server in every CLI.
 pub const GATEWAY_SERVER: &str = "aitvaras";
 
@@ -243,6 +439,9 @@ pub fn child_env(
             AgentKind::Codex => "CODEX_HOME",
         };
         env.push((key.to_owned(), home.to_string_lossy().into_owned()));
+    } else if kind == AgentKind::Claude {
+        // Never the user's own `~/.claude` ([`CLAUDE_HOME`]).
+        env.extend(claude_config_env(parent));
     }
     if kind == AgentKind::Claude {
         if !spec.mcp_reach().account_connectors {

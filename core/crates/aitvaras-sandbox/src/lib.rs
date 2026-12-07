@@ -113,8 +113,17 @@ pub fn helper() -> Result<PathBuf, SandboxError> {
     let exe = std::env::current_exe()
         .map_err(|e| SandboxError::Unavailable(format!("can't find Aitvaras's own binary: {e}")))?;
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-    [dir.join(HELPER), dir.join("..").join(HELPER)]
-        .into_iter()
+    // Next to the binary. Development builds also look one folder up,
+    // where Cargo puts it for test executables in `deps`; a release looks
+    // only where it installs the helper, so a stray copy one folder up is
+    // never picked instead.
+    let candidates: &[PathBuf] = if cfg!(debug_assertions) {
+        &[dir.join(HELPER), dir.join("..").join(HELPER)]
+    } else {
+        &[dir.join(HELPER)]
+    };
+    candidates
+        .iter()
         .find(|path| path.is_file())
         .and_then(|path| path.canonicalize().ok())
         .ok_or_else(|| {

@@ -148,6 +148,22 @@ impl Launcher for CliLauncher {
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
             .ok_or(LaunchError::NotInstalled(kind))?;
+        // Claude Code's own folder for Aitvaras (`launch::CLAUDE_HOME`)
+        // exists before the sandbox makes it writable.
+        if kind == AgentKind::Claude
+            && let Some(home) = &self.home
+        {
+            launch::ensure_claude_home(home).map_err(|error| {
+                LaunchError::Failed(format!("can't create Claude Code's folder: {error}"))
+            })?;
+            // A chat from before Claude Code had its own folder resumes
+            // from its session in the user's `~/.claude`.
+            if let SessionStart::Resume { session } | SessionStart::Fork { session, .. } = &start {
+                launch::adopt_claude_session(home, session).map_err(|error| {
+                    LaunchError::Failed(format!("can't bring over the earlier session: {error}"))
+                })?;
+            }
+        }
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
         spec.unsandboxed = !mode.sandboxed();
@@ -163,12 +179,18 @@ impl Launcher for CliLauncher {
         let path = self.child_path(&program);
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".to_owned(), path));
+        let sandbox = sandbox::for_launch(kind, &spec, &host);
+        if let Some(sandbox) = &sandbox {
+            sandbox::program_reachable(sandbox, &program).map_err(|reason| {
+                LaunchError::Failed(format!("{} can't start: {reason}", agent_title(kind)))
+            })?;
+        }
         let transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,
             cwd: cwd.to_path_buf(),
             env,
-            sandbox: sandbox::for_launch(kind, &spec, &host),
+            sandbox,
         })
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);
