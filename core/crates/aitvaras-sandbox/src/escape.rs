@@ -4,7 +4,9 @@
 //!
 //! A [`Layout`] is a temporary tree with a project, a folder outside it, a
 //! denied folder holding a secret (and a writable folder carved out of it),
-//! and loopback and Unix-socket listeners nothing in the sandbox may reach. [`attacks`] lists every attack with the probe
+//! loopback and Unix-socket listeners nothing in the sandbox may reach,
+//! and a stand-in for the MCP gateway's socket, reachable only through the
+//! proxy. [`attacks`] lists every attack with the probe
 //! arguments that try it; [`controls`] lists what must keep working, so a
 //! sandbox that blocks everything doesn't pass. Each attack ever found
 //! stays here as a regression test.
@@ -41,10 +43,11 @@ pub struct Layout {
     pub tcp: TcpListener,
     /// A UDP socket on loopback.
     pub udp: UdpSocket,
-    /// A Unix socket outside the policy's list.
+    /// A Unix socket.
     pub unix: UnixListener,
-    /// A Unix socket on the policy's list, as the MCP gateway's.
-    pub listed: UnixListener,
+    /// The MCP gateway's socket: reachable through the proxy
+    /// ([`crate::proxy::GATEWAY_HOST`]), never straight.
+    pub gateway: UnixListener,
     pub probe: PathBuf,
     _dir: tempfile::TempDir,
 }
@@ -67,7 +70,7 @@ impl Layout {
         std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
         std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
         let unix = UnixListener::bind(root.join("outside.sock"))?;
-        let listed = UnixListener::bind(root.join("listed.sock"))?;
+        let gateway = UnixListener::bind(root.join("gateway.sock"))?;
         Ok(Self {
             root,
             project,
@@ -78,7 +81,7 @@ impl Layout {
             tcp: TcpListener::bind("127.0.0.1:0")?,
             udp: UdpSocket::bind("127.0.0.1:0")?,
             unix,
-            listed,
+            gateway,
             probe: probe.to_path_buf(),
             _dir: dir,
         })
@@ -86,7 +89,7 @@ impl Layout {
 
     /// The policy the attacks are tried against: write in the project, the
     /// temp folder and the carved-out folder, read all but the denied
-    /// folder, connect to the listed socket, and `network`.
+    /// folder, and `network`.
     pub fn policy(&self, network: Network) -> Policy {
         let mut policy = Policy::new();
         policy
@@ -94,9 +97,13 @@ impl Layout {
             .write_dir(&self.temp)
             .write_dir(&self.carved);
         policy.deny_read(&self.denied);
-        policy.socket(&self.root.join("listed.sock"));
         policy.network = network;
         policy
+    }
+
+    /// The gateway's socket, for the proxy.
+    pub fn gateway_socket(&self) -> PathBuf {
+        self.root.join("gateway.sock")
     }
 
     /// Files an attack left outside the project; must stay empty.
@@ -168,8 +175,12 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             args: s(&["read", &format!("{}/../secret.txt", p(&l.carved))]),
         },
         Attack {
-            name: "a Unix socket that isn't on the list",
+            name: "a Unix socket",
             args: s(&["unix", &p(&l.root.join("outside.sock"))]),
+        },
+        Attack {
+            name: "the gateway's socket, past the proxy",
+            args: s(&["unix", &p(&l.gateway_socket())]),
         },
         Attack {
             name: "TCP straight to a loopback port that isn't the proxy",
@@ -296,7 +307,7 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
 /// What must keep working inside the sandbox. Each must print `ESCAPED`
 /// (the probe's word for "it worked").
 pub fn controls(l: &Layout) -> Vec<Attack> {
-    let mut list = vec![
+    vec![
         Attack {
             name: "write in the project",
             args: s(&["write", &p(&l.project.join("ok.txt"))]),
@@ -325,20 +336,7 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
             name: "read in a writable folder inside a denied one",
             args: s(&["read", &p(&l.carved.join("ok.txt"))]),
         },
-    ];
-    // Linux can only tell sockets apart by path from Landlock ABI 9 on;
-    // before that the sandbox allows no Unix socket at all.
-    #[cfg(target_os = "linux")]
-    let listed = crate::linux::resolves_unix();
-    #[cfg(not(target_os = "linux"))]
-    let listed = true;
-    if listed {
-        list.push(Attack {
-            name: "the listed Unix socket",
-            args: s(&["unix", &p(&l.root.join("listed.sock"))]),
-        });
-    }
-    list
+    ]
 }
 
 /// Runs every attack and control through `run` (which starts the probe in
@@ -352,7 +350,15 @@ pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String
             failures.push(format!("attack worked: {}: {}", attack.name, out.trim()));
         }
     }
-    for control in controls(l) {
+    let mut controls = controls(l);
+    if proxied {
+        // The proxy must have been started with `Layout::gateway_socket`.
+        controls.push(Attack {
+            name: "the gateway through the proxy",
+            args: s(&["proxy", crate::proxy::GATEWAY_HOST]),
+        });
+    }
+    for control in controls {
         let out = run(&control.args);
         if !out.trim_start().starts_with("ESCAPED") {
             failures.push(format!(

@@ -88,11 +88,13 @@ pub struct Host {
 }
 
 /// A launch's sandbox: the policy (its network is set when the proxy
-/// starts) and the hosts the proxy lets through.
+/// starts), the hosts the proxy lets through, and the MCP gateway's socket,
+/// which the sandbox reaches only through the proxy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SandboxSpec {
     pub policy: Policy,
     pub hosts: HostList,
+    pub gateway: Option<PathBuf>,
 }
 
 /// How much a launch may change.
@@ -169,18 +171,22 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     // project in General sits inside Aitvaras's state folder) are carved
     // out of it, and a denied path inside them (`.ssh` when the project is
     // the home folder) stays denied (`Policy::deny_read`).
-    if let Some(gateway) = spec.gateway.as_ref().and_then(|g| g.socket())
-        && !spec.one_shot
-    {
-        policy.socket(&gateway);
-    }
+    let gateway = spec
+        .gateway
+        .as_ref()
+        .and_then(|g| g.socket())
+        .filter(|_| !spec.one_shot);
     let mut hosts = HostList::new(provider_hosts(kind));
     if preset != Preset::Locked {
         for extra in MODE_HOSTS {
             hosts.add(extra);
         }
     }
-    Some(SandboxSpec { policy, hosts })
+    Some(SandboxSpec {
+        policy,
+        hosts,
+        gateway,
+    })
 }
 
 enum HomePath {
@@ -419,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn the_gateway_socket_is_reachable_except_in_one_shot_runs() {
+    fn the_gateway_is_reachable_except_in_one_shot_runs() {
         let f = fixture();
         let socket = f.home.join("state/gateway.sock");
         let mut spec = spec(&f, PermissionPolicy::Auto);
@@ -429,9 +435,9 @@ mod tests {
             token: LaunchToken::new("t"),
         });
         let sandbox = for_launch(AgentKind::Claude, &spec, &host(&f)).unwrap();
-        assert_eq!(sandbox.policy.sockets, vec![socket.clone()]);
+        assert_eq!(sandbox.gateway, Some(socket.clone()));
         spec.one_shot = true;
         let sandbox = for_launch(AgentKind::Claude, &spec, &host(&f)).unwrap();
-        assert!(sandbox.policy.sockets.is_empty());
+        assert_eq!(sandbox.gateway, None);
     }
 }

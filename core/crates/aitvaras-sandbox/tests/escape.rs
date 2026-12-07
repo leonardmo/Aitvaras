@@ -90,7 +90,11 @@ async fn nothing_gets_out_without_network() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_gets_out_past_the_proxy() {
     let layout = Layout::new(Path::new(PROBE)).unwrap();
-    let proxy = Proxy::start(HostList::new(["allowed.invalid"])).unwrap();
+    let proxy = Proxy::start(
+        HostList::new(["allowed.invalid"]),
+        Some(layout.gateway_socket()),
+    )
+    .unwrap();
     let failures = suite(Network::Proxy { port: proxy.port() }, Some(&proxy), &layout).await;
     assert!(failures.is_empty(), "{failures:#?}");
     assert!(
@@ -104,7 +108,11 @@ async fn nothing_gets_out_past_the_proxy() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_proxy_is_the_one_way_out() {
     let layout = Layout::new(Path::new(PROBE)).unwrap();
-    let proxy = Proxy::start(HostList::new(["allowed.invalid"])).unwrap();
+    let proxy = Proxy::start(
+        HostList::new(["allowed.invalid"]),
+        Some(layout.gateway_socket()),
+    )
+    .unwrap();
     let policy = layout.policy(Network::Proxy { port: proxy.port() });
     let mut env = base_env(&layout);
     env.push(("HTTPS_PROXY".into(), proxy.url()));

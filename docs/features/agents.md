@@ -75,7 +75,7 @@ Every agent process starts through one place (`ProcessSpec` in
   not.
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
   binary, applies Landlock (files, TCP to the proxy's port only) and
-  seccomp (no UDP, raw or netlink sockets, no `io_uring`) to itself and
+  seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
   then runs the CLI. It refuses to start on a kernel without Landlock ABI 4.
 - **Every process group ends with the agent**, so commands it left running
   don't outlive it.
@@ -89,7 +89,8 @@ Every agent process starts through one place (`ProcessSpec` in
   writes outside the project (directly, through a symlink, through `..`),
   reading denied files, direct TCP and UDP, DNS, a host the mode doesn't
   allow, a child that drops its environment or starts a new session, a
-  nested sandbox, launchd jobs, LaunchServices and Apple Events. A new way
+  nested sandbox, launchd jobs, LaunchServices and Apple Events, a Unix
+  socket (the gateway's included, past the proxy). A new way
   out becomes a new attack there.
 
 ## Signing in from another device
@@ -182,11 +183,16 @@ title generation, routine review, drafting a proposal, and the like.
     loopback and private-network addresses, labelled unencrypted.
 - **How a launch connects.** The CLI starts a small stdio helper,
   `aitvaras-mcp`, which talks to the gateway over a socket only the user can
-  open. A random token, passed in the environment (never on the command
+  open. Inside the sandbox, where no Unix socket is reachable (D31), it
+  asks the launch's proxy for a tunnel to `gateway.aitvaras.invalid:443`
+  (`AITVARAS_MCP_PROXY` names the proxy), and the proxy connects that to
+  the socket. A random token, passed in the environment (never on the command
   line), binds the launch to its chat, project, agent and profile, and dies
   with the launch.
   - The socket is 0600 in a 0700 directory, and the gateway also checks the
-    connecting process's user. The helper's first line is
+    connecting process's user. A tunnel arrives from the proxy inside
+    Aitvaras, so there the token is the only guard: the proxy listens on
+    loopback, where another local account could reach it too. The helper's first line is
     `aitvaras-mcp/1 <token>`; a wrong, late or malformed line closes the
     connection without a byte sent back.
   - A stdio server gets a cleared environment: the basics (`PATH`, `HOME`,

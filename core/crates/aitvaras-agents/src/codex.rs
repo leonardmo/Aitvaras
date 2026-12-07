@@ -23,7 +23,9 @@ use crate::event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
-use crate::launch::{GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, TOKEN_ENV};
+use crate::launch::{
+    GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, PROXY_ENV, TOKEN_ENV,
+};
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
 
@@ -93,14 +95,15 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
 }
 
 /// The gateway's `mcp_servers` entry. Codex starts stdio servers with a
-/// minimal environment, so `env_vars` passes the token through by name;
-/// its value never appears in a config or on the command line.
+/// minimal environment, so `env_vars` passes the token (and the proxy the
+/// helper reaches the gateway through) by name; the token never appears in
+/// a config or on the command line.
 fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
     let gateway = spec.gateway.as_ref()?;
     let mut entry = Map::new();
     entry.insert("command".into(), json!(gateway.helper.to_string_lossy()));
     entry.insert("args".into(), json!(gateway.args));
-    entry.insert("env_vars".into(), json!([TOKEN_ENV]));
+    entry.insert("env_vars".into(), json!([TOKEN_ENV, PROXY_ENV]));
     entry.insert(
         "tool_timeout_sec".into(),
         json!(GATEWAY_TOOL_TIMEOUT.as_secs()),

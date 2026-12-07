@@ -42,6 +42,12 @@ pub const GATEWAY_SERVER: &str = "aitvaras";
 /// it on to the helper.
 pub const TOKEN_ENV: &str = "AITVARAS_MCP_TOKEN";
 
+/// The variable that tells `aitvaras-mcp` to reach the gateway through the
+/// launch's proxy (`127.0.0.1:<port>`) instead of its socket: no sandbox
+/// allows a Unix socket (D31). Empty outside the sandbox; the sandbox sets
+/// it when the launch starts.
+pub const PROXY_ENV: &str = "AITVARAS_MCP_PROXY";
+
 /// How long a CLI waits for one gateway tool call. Approval cards wait until
 /// the user answers (D14), so this is long; the CLIs' defaults (Codex 60 s)
 /// would fail a call while its card is still open.
@@ -247,9 +253,10 @@ pub fn child_env(
         env.push((key.clone(), value.clone()));
     }
     // Last, so no profile variable can replace it.
-    env.retain(|(key, _)| key != TOKEN_ENV);
+    env.retain(|(key, _)| key != TOKEN_ENV && key != PROXY_ENV);
     if let Some(gateway) = &spec.gateway {
         env.push((TOKEN_ENV.to_owned(), gateway.token.expose().to_owned()));
+        env.push((PROXY_ENV.to_owned(), String::new()));
     }
     env.sort();
     env

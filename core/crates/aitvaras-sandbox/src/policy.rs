@@ -17,9 +17,10 @@ pub enum Network {
     Proxy { port: u16 },
 }
 
-/// Files, network and sockets for one sandboxed process and everything it
-/// starts. Everything not listed here is denied, except reading, which is
-/// allowed everywhere outside [`Policy::deny_read`].
+/// Files and network for one sandboxed process and everything it starts.
+/// Everything not listed here is denied, except reading, which is allowed
+/// everywhere outside [`Policy::deny_read`]. No Unix socket is ever
+/// reachable; the MCP gateway is, through the proxy ([`crate::proxy`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
     /// Folders it may write in, with everything below them.
@@ -35,8 +36,6 @@ pub struct Policy {
     /// denied.
     pub deny_read: Vec<PathBuf>,
     pub network: Network,
-    /// Unix sockets it may connect to, such as the MCP gateway's.
-    pub sockets: Vec<PathBuf>,
 }
 
 impl Default for Policy {
@@ -53,7 +52,6 @@ impl Policy {
             write_files: Vec::new(),
             deny_read: Vec::new(),
             network: Network::Off,
-            sockets: Vec::new(),
         }
     }
 
@@ -92,15 +90,6 @@ impl Policy {
         self
     }
 
-    pub fn socket(&mut self, socket: &Path) -> &mut Self {
-        if let Some(real) = resolve_leaf(socket)
-            && !self.sockets.contains(&real)
-        {
-            self.sockets.push(real);
-        }
-        self
-    }
-
     /// Whether `path` (resolved) is denied for reading.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         self.deny_read.iter().any(|denied| {
@@ -127,8 +116,7 @@ impl Policy {
             .write_dirs
             .iter()
             .chain(&self.write_files)
-            .chain(&self.deny_read)
-            .chain(&self.sockets);
+            .chain(&self.deny_read);
         for path in all {
             if !path.is_absolute() {
                 return Err(crate::SandboxError::Policy(format!(

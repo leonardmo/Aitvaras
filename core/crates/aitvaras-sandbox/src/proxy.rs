@@ -8,12 +8,18 @@
 //! its commands reach what the mode allows (D31). The proxy sees host names
 //! only: traffic stays end-to-end TLS, and names resolve here, outside the
 //! sandbox, so no DNS leaves it.
+//!
+//! It is also the sandbox's only way to Aitvaras's MCP gateway: a tunnel to
+//! [`GATEWAY_HOST`] goes to the gateway's Unix socket, so no sandbox has to
+//! allow a Unix socket (on Linux only Landlock ABI 9 could limit those to
+//! one path). The gateway still wants the launch's token first.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
@@ -28,6 +34,10 @@ const MAX_TUNNELS: usize = 256;
 const HTTPS_PORT: u16 = 443;
 /// How many refused hosts are remembered for the activity view.
 const MAX_REFUSED: usize = 32;
+
+/// The name a tunnel asks for to reach the MCP gateway (port 443). It
+/// never resolves: `.invalid` is reserved, and the proxy answers it itself.
+pub const GATEWAY_HOST: &str = "gateway.aitvaras.invalid";
 
 /// Which hosts a launch may reach. An entry is a host name (`github.com`)
 /// or a suffix (`*.anthropic.com`, which doesn't include `anthropic.com`).
@@ -90,13 +100,18 @@ pub struct Proxy {
 
 impl Proxy {
     /// Starts a proxy on a free loopback port. Call inside a Tokio runtime.
-    pub fn start(hosts: HostList) -> std::io::Result<Self> {
+    /// `gateway` is the MCP gateway's socket, reached as [`GATEWAY_HOST`].
+    pub fn start(hosts: HostList, gateway: Option<PathBuf>) -> std::io::Result<Self> {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let listener = TcpListener::from_std(listener)?;
         let refused = Arc::new(Mutex::new(Vec::new()));
-        let task = tokio::spawn(serve(listener, Arc::new(hosts), refused.clone()));
+        let task = tokio::spawn(serve(
+            listener,
+            Arc::new(Targets { hosts, gateway }),
+            refused.clone(),
+        ));
         Ok(Self {
             port,
             task,
@@ -128,7 +143,14 @@ impl Drop for Proxy {
     }
 }
 
-async fn serve(listener: TcpListener, hosts: Arc<HostList>, refused: Arc<Mutex<Vec<String>>>) {
+/// Where tunnels may go.
+#[derive(Debug)]
+struct Targets {
+    hosts: HostList,
+    gateway: Option<PathBuf>,
+}
+
+async fn serve(listener: TcpListener, targets: Arc<Targets>, refused: Arc<Mutex<Vec<String>>>) {
     let limit = Arc::new(Semaphore::new(MAX_TUNNELS));
     loop {
         let Ok((client, _)) = listener.accept().await else {
@@ -137,10 +159,10 @@ async fn serve(listener: TcpListener, hosts: Arc<HostList>, refused: Arc<Mutex<V
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             continue;
         };
-        let hosts = hosts.clone();
+        let targets = targets.clone();
         let refused = refused.clone();
         tokio::spawn(async move {
-            let _ = tunnel(client, &hosts, &refused).await;
+            let _ = tunnel(client, &targets, &refused).await;
             drop(permit);
         });
     }
@@ -148,7 +170,7 @@ async fn serve(listener: TcpListener, hosts: Arc<HostList>, refused: Arc<Mutex<V
 
 async fn tunnel(
     mut client: TcpStream,
-    hosts: &HostList,
+    targets: &Targets,
     refused: &Mutex<Vec<String>>,
 ) -> std::io::Result<()> {
     let (head, rest) = match tokio::time::timeout(TIMEOUT, read_head(&mut client)).await {
@@ -156,9 +178,14 @@ async fn tunnel(
         _ => return Ok(()),
     };
     let target = parse_connect(&head);
+    if let (Some((host, HTTPS_PORT)), Some(gateway)) = (&target, &targets.gateway)
+        && host == GATEWAY_HOST
+    {
+        return to_gateway(client, gateway, &rest).await;
+    }
     let Some((host, port)) = target
         .clone()
-        .filter(|(host, port)| *port == HTTPS_PORT && hosts.allows(host))
+        .filter(|(host, port)| *port == HTTPS_PORT && targets.hosts.allows(host))
     else {
         let what = target.map_or_else(
             || "this request".to_owned(),
@@ -201,6 +228,31 @@ async fn tunnel(
     let mut upstream = upstream;
     if !rest.is_empty() {
         upstream.write_all(&rest).await?;
+    }
+    tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
+    Ok(())
+}
+
+/// A tunnel to the MCP gateway's socket.
+async fn to_gateway(
+    mut client: TcpStream,
+    gateway: &std::path::Path,
+    rest: &[u8],
+) -> std::io::Result<()> {
+    let Ok(Ok(mut upstream)) = tokio::time::timeout(TIMEOUT, UnixStream::connect(gateway)).await
+    else {
+        client
+            .write_all(
+                b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            )
+            .await?;
+        return Ok(());
+    };
+    client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .await?;
+    if !rest.is_empty() {
+        upstream.write_all(rest).await?;
     }
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
@@ -294,7 +346,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_off_the_list_is_refused_and_remembered() {
-        let proxy = Proxy::start(HostList::new(["allowed.invalid"])).unwrap();
+        let proxy = Proxy::start(HostList::new(["allowed.invalid"]), None).unwrap();
         let reply = ask(&proxy, "CONNECT example.invalid:443 HTTP/1.1\r\n\r\n").await;
         assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
         assert!(reply.contains("Blocked by Aitvaras's sandbox"));
@@ -310,14 +362,71 @@ mod tests {
 
     #[tokio::test]
     async fn an_allowed_host_that_doesnt_resolve_is_a_bad_gateway() {
-        let proxy = Proxy::start(HostList::new(["allowed.invalid"])).unwrap();
+        let proxy = Proxy::start(HostList::new(["allowed.invalid"]), None).unwrap();
         let reply = ask(&proxy, "CONNECT allowed.invalid:443 HTTP/1.1\r\n\r\n").await;
         assert!(reply.starts_with("HTTP/1.1 502"), "{reply}");
     }
 
     #[tokio::test]
+    async fn the_gateway_name_reaches_the_gateways_socket_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("gw.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let gateway = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut line = [0u8; 5];
+            stream.read_exact(&mut line).await.unwrap();
+            stream.write_all(b"pong\n").await.unwrap();
+            line
+        });
+        let proxy = Proxy::start(HostList::new(["allowed.invalid"]), Some(socket.clone())).unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", proxy.port()))
+            .await
+            .unwrap();
+        // Bytes sent right after the head reach the gateway too.
+        stream
+            .write_all(format!("CONNECT {GATEWAY_HOST}:443 HTTP/1.1\r\n\r\nping\n").as_bytes())
+            .await
+            .unwrap();
+        let mut reply = vec![0u8; "HTTP/1.1 200 Connection Established\r\n\r\npong\n".len()];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&reply),
+            "HTTP/1.1 200 Connection Established\r\n\r\npong\n"
+        );
+        assert_eq!(&gateway.await.unwrap(), b"ping\n");
+
+        // Another port, or a proxy without a gateway, gets nothing there.
+        let reply = ask(
+            &proxy,
+            &format!("CONNECT {GATEWAY_HOST}:80 HTTP/1.1\r\n\r\n"),
+        )
+        .await;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+        let without = Proxy::start(HostList::new(["allowed.invalid"]), None).unwrap();
+        let reply = ask(
+            &without,
+            &format!("CONNECT {GATEWAY_HOST}:443 HTTP/1.1\r\n\r\n"),
+        )
+        .await;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_isnt_running_is_a_bad_gateway() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = Proxy::start(HostList::default(), Some(dir.path().join("gone.sock"))).unwrap();
+        let reply = ask(
+            &proxy,
+            &format!("CONNECT {GATEWAY_HOST}:443 HTTP/1.1\r\n\r\n"),
+        )
+        .await;
+        assert!(reply.starts_with("HTTP/1.1 502"), "{reply}");
+    }
+
+    #[tokio::test]
     async fn garbage_and_oversized_heads_get_nothing() {
-        let proxy = Proxy::start(HostList::new(["allowed.invalid"])).unwrap();
+        let proxy = Proxy::start(HostList::new(["allowed.invalid"]), None).unwrap();
         let big = format!(
             "CONNECT allowed.invalid:443 HTTP/1.1\r\nX: {}\r\n\r\n",
             "a".repeat(MAX_HEAD)

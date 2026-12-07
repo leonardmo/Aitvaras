@@ -18,10 +18,9 @@
 //!   binding nothing. It filters by port, not address, so a server
 //!   elsewhere listening on that same port is reachable too (D31 notes the
 //!   gap).
-//! - **Unix sockets:** Landlock ABI 9 (`ResolveUnix`) allows connecting
-//!   only to the policy's sockets. On older kernels seccomp refuses Unix
-//!   sockets altogether (unnamed pairs still work), so tools that need
-//!   the MCP gateway's socket don't work there (D31 notes it).
+//! - **Unix sockets:** seccomp refuses them (unnamed pairs still work): one
+//!   on the D-Bus session bus would be a way out. The MCP gateway is
+//!   reached through the proxy instead, so this works on every kernel.
 //! - **Everything else on the network:** seccomp refuses sockets other than
 //!   Unix and TCP ones (UDP, raw, netlink, MPTCP, SCTP, …), so no DNS or
 //!   other datagram leaves, and `io_uring`, which could open sockets past
@@ -85,42 +84,24 @@ fn helper_fail(message: &str) -> std::process::ExitCode {
 /// rather than running with less than the policy says.
 pub fn apply(policy: &Policy) -> Result<(), SandboxError> {
     policy.validate()?;
-    let unix = resolves_unix();
-    landlock(policy, unix)?;
-    seccomp(unix)?;
+    landlock(policy)?;
+    seccomp()?;
     Ok(())
 }
 
-/// Whether this kernel's Landlock can restrict connecting to Unix sockets
-/// by path (ABI 9). Without it the sandbox allows no Unix socket at all
-/// (except unnamed pairs): one on the D-Bus session bus would be a way out.
-pub fn resolves_unix() -> bool {
-    Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::ResolveUnix)
-        .and_then(|ruleset| ruleset.create())
-        .is_ok()
-}
-
-fn landlock(policy: &Policy, unix: bool) -> Result<(), SandboxError> {
+fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     let fail =
         |error: &dyn std::fmt::Display| SandboxError::Unavailable(format!("Landlock: {error}"));
     let read = AccessFs::from_read(MIN_ABI);
     let all = AccessFs::from_all(MIN_ABI);
     let file = AccessFs::from_file(MIN_ABI);
 
-    let mut ruleset = Ruleset::default()
+    let ruleset = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(all)
         .map_err(|e| fail(&e))?
         .handle_access(AccessNet::from_all(MIN_ABI))
-        .map_err(|e| fail(&e))?;
-    if unix {
-        ruleset = ruleset
-            .handle_access(AccessFs::ResolveUnix)
-            .map_err(|e| fail(&e))?;
-    }
-    let ruleset = ruleset
+        .map_err(|e| fail(&e))?
         // Signals and abstract sockets outside the sandbox: ABI 6, where
         // the kernel has it.
         .set_compatibility(CompatLevel::BestEffort)
@@ -167,11 +148,6 @@ fn landlock(policy: &Policy, unix: bool) -> Result<(), SandboxError> {
         .chain(DEVICES.iter().map(PathBuf::from));
     for path in files {
         rules.push((path, file));
-    }
-    if unix {
-        for socket in &policy.sockets {
-            rules.push((socket.clone(), AccessFs::ResolveUnix.into()));
-        }
     }
     for (path, access) in rules {
         let Ok(fd) = PathFd::new(&path) else { continue };
@@ -229,33 +205,23 @@ fn split(dir: &Path, deny: &[PathBuf], readable: &mut Vec<PathBuf>, listable: &m
     }
 }
 
-fn seccomp(unix: bool) -> Result<(), SandboxError> {
+fn seccomp() -> Result<(), SandboxError> {
     let fail =
         |error: &dyn std::fmt::Display| SandboxError::Unavailable(format!("seccomp: {error}"));
     let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|e| fail(&e))?;
     let cond = |arg: u8, op: SeccompCmpOp, value: u64| {
         SeccompCondition::new(arg, SeccompCmpArgLen::Dword, op, value)
     };
+    // Any family but IP, Unix included: one on the D-Bus session bus would
+    // be a way out. Unnamed pairs (`socketpair`) are a different call and
+    // stay allowed.
     let mut socket_rules = vec![
-        // Any family but Unix and IP.
         SeccompRule::new(vec![
-            cond(0, SeccompCmpOp::Ne, libc::AF_UNIX as u64).map_err(|e| fail(&e))?,
             cond(0, SeccompCmpOp::Ne, libc::AF_INET as u64).map_err(|e| fail(&e))?,
             cond(0, SeccompCmpOp::Ne, libc::AF_INET6 as u64).map_err(|e| fail(&e))?,
         ])
         .map_err(|e| fail(&e))?,
     ];
-    // Without Landlock's Unix-socket rules, no Unix socket: one on the
-    // D-Bus session bus would be a way out. Unnamed pairs
-    // (`socketpair`) are a different call and stay allowed.
-    if !unix {
-        socket_rules.push(
-            SeccompRule::new(vec![
-                cond(0, SeccompCmpOp::Eq, libc::AF_UNIX as u64).map_err(|e| fail(&e))?,
-            ])
-            .map_err(|e| fail(&e))?,
-        );
-    }
     // IP streams with another protocol than TCP (MPTCP, SCTP): Landlock's
     // TCP rules don't cover them, and MPTCP falls back to plain TCP with
     // any server.
