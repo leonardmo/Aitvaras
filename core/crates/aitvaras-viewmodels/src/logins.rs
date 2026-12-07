@@ -287,7 +287,9 @@ impl Logins {
         self.changed.subscribe()
     }
 
-    pub fn rows(&self) -> Vec<LoginRow> {
+    /// The sign-ins `owner` started: only the device that asked sees a
+    /// login's link and code.
+    pub fn rows_for(&self, owner: &str) -> Vec<LoginRow> {
         let mut inner = self.lock();
         let now = Instant::now();
         let stale: Vec<String> = inner
@@ -306,7 +308,9 @@ impl Logins {
         inner
             .order
             .iter()
-            .filter_map(|id| inner.entries.get(id).map(|e| e.row.clone()))
+            .filter_map(|id| inner.entries.get(id))
+            .filter(|e| e.owner == owner)
+            .map(|e| e.row.clone())
             .collect()
     }
 
@@ -584,13 +588,17 @@ impl Logins {
             .map_err(|m| invalid(&m))
     }
 
-    pub async fn cancel(&self, id: &str) -> Result<(), CoreError> {
+    /// Cancels `from`'s sign-in.
+    pub async fn cancel(&self, id: &str, from: &str) -> Result<(), CoreError> {
         let control = {
             let inner = self.lock();
             let entry = inner
                 .entries
                 .get(id)
                 .ok_or_else(|| invalid("This sign-in has ended."))?;
+            if entry.owner != from {
+                return Err(invalid("This sign-in was started on another device."));
+            }
             entry.control.clone()
         };
         match control {

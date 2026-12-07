@@ -26,7 +26,9 @@ use crate::chats::ChatsPatch;
 use crate::chats::{ChatAgent, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
-use crate::folders::{self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing};
+use crate::folders::{
+    self, CREATE_FOLDER_TOOL, CreateFolderTool, FolderListing, SET_FOLDER_TOOL, SetFolderTool,
+};
 use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli};
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::metrics::{Metrics, MetricsSnapshot};
@@ -227,6 +229,7 @@ impl Core {
         }
         let home = config.home.unwrap_or_else(folders::home_from_environment);
         tools.register(CreateFolderTool::new(store.clone(), home.clone()));
+        tools.register(SetFolderTool::new(store.clone()));
         let runner = config
             .logins
             .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
@@ -471,10 +474,36 @@ impl Core {
         requested_by: &DeviceId,
     ) -> Result<(), CoreError> {
         let project = project_id(project)?;
+        let input = serde_json::json!({ "project": project });
+        self.folder_call(CREATE_FOLDER_TOOL, input, project, requested_by)
+            .await
+    }
+
+    /// Sets (or removes) the project's folder here for another device: a
+    /// change, so it passes the policy and is logged (D14).
+    pub async fn set_project_folder_for(
+        &self,
+        project: &str,
+        folder: Option<String>,
+        requested_by: &DeviceId,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let input = serde_json::json!({ "project": project, "folder": folder });
+        self.folder_call(SET_FOLDER_TOOL, input, project, requested_by)
+            .await
+    }
+
+    async fn folder_call(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: aitvaras_model::ProjectId,
+        requested_by: &DeviceId,
+    ) -> Result<(), CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let call = ToolCall {
-            tool: CREATE_FOLDER_TOOL.to_owned(),
-            input: serde_json::json!({ "project": project }),
+            tool: tool.to_owned(),
+            input,
             project: Some(project),
             provenance: Provenance {
                 input: Some(format!(

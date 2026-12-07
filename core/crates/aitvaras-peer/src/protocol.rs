@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// This build's peer protocol. Major changes break compatibility (no sync,
 /// "update needed"); minor changes only add things the other side may
 /// ignore ("update available" on the older side).
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 1 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProtocolVersion {
@@ -93,7 +93,7 @@ pub enum Request {
     /// Answers an approval card on the receiving peer.
     Decide { card: Uuid, approve: bool },
     /// An app-level message: screen subscriptions, their patches and user
-    /// actions (`aitvaras-viewmodels`, "remote"). Added in 1.1.
+    /// actions (`aitvaras-viewmodels`, "remote"). Added in 1.2.
     App { body: serde_json::Value },
 }
 

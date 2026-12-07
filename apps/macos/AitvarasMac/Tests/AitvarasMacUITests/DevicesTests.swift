@@ -118,7 +118,7 @@ final class DevicesTests: XCTestCase {
         XCTAssertFalse(started)
     }
 
-    /// Where a new chat runs (Q17's minimal rule): this Mac unless only
+    /// Where a new chat runs (devices-and-sync.md, "Until #162"): this Mac unless only
     /// other devices have the project's folder; a choice when several do.
     func testWhereANewChatRuns() {
         let server = Place.device("server")

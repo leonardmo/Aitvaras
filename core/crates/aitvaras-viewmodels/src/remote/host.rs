@@ -214,12 +214,24 @@ impl ScreenHost {
             });
         };
         {
-            let subs = self.lock();
+            // At the limit, the device's oldest screen makes room: an
+            // Unsubscribe lost while it slept or relaunched must never lock
+            // it out. A device that still holds it gets Ended and starts over.
+            let mut subs = self.lock();
             let held = subs.keys().filter(|(d, _)| *d == from).count();
             if held >= MAX_SUBSCRIPTIONS && !subs.contains_key(&(from, sub)) {
-                return failed(CoreError::Invalid {
-                    message: "Too many screens are open from that device.".into(),
-                });
+                let oldest = subs
+                    .iter()
+                    .filter(|((d, _), _)| *d == from)
+                    .min_by_key(|(_, h)| h.generation)
+                    .map(|(key, _)| *key);
+                if let Some(key) = oldest {
+                    subs.remove(&key);
+                    let mesh = self.mesh.clone();
+                    tokio::spawn(async move {
+                        let _ = send(&mesh, from, &AppMessage::Ended { sub: key.1 }).await;
+                    });
+                }
             }
         }
         let (tx, rx) = mpsc::channel(QUEUE);
@@ -241,6 +253,7 @@ impl ScreenHost {
             ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
                 self.info.clone(),
                 self.logins.clone(),
+                from.to_hex(),
                 forward,
             ))),
         };
@@ -316,7 +329,7 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::SetProjectFolder { project, folder } => {
-                core.set_project_folder(&project, folder).await?;
+                core.set_project_folder_for(&project, folder, &from).await?;
                 Reply::Done
             }
             Action::ListFolder { path, hidden } => Reply::Folder {
@@ -338,7 +351,24 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::CancelLogin { login } => {
-                self.logins.cancel(&login).await?;
+                self.logins.cancel(&login, &from.to_hex()).await?;
+                // Its card, if it still waits, goes too: cards never time
+                // out (D14), and approving it later would run nothing.
+                if let Ok(invocation) = login.parse::<InvocationId>() {
+                    let store = core.store().clone();
+                    let card = tokio::task::spawn_blocking(move || {
+                        store.read(|conn| approvals::by_invocation(conn, invocation))
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+                    if let Some(card) = card {
+                        let reason = Some("The sign-in was cancelled.".to_owned());
+                        // Already answered is fine: there's nothing to clean up.
+                        let _ = core.deny(&card.id.to_string(), reason).await;
+                    }
+                }
                 Reply::Done
             }
         })
@@ -477,17 +507,25 @@ async fn forward_batches(
     }
 }
 
-async fn device_screen(info: Arc<dyn PeerHost>, logins: Arc<Logins>, forward: Arc<Forward>) {
+/// One device's view of this device's page: its own sign-ins only.
+async fn device_screen(
+    info: Arc<dyn PeerHost>,
+    logins: Arc<Logins>,
+    viewer: String,
+    forward: Arc<Forward>,
+) {
     let mut changed = logins.watch();
-    let refresh = {
+    // Stops with the screen: the screen's task is aborted when it closes,
+    // which drops this guard.
+    let _refresh = AbortOnDrop(tokio::spawn({
         let logins = logins.clone();
-        tokio::spawn(async move {
+        async move {
             loop {
                 logins.refresh(false).await;
                 tokio::time::sleep(DEVICE_REFRESH).await;
             }
-        })
-    };
+        }
+    }));
     let mut last: Option<DeviceDetails> = None;
     loop {
         let report = {
@@ -496,7 +534,7 @@ async fn device_screen(info: Arc<dyn PeerHost>, logins: Arc<Logins>, forward: Ar
                 .await
                 .unwrap_or_default()
         };
-        let details = DeviceDetails::new(&report, logins.clis(), logins.rows());
+        let details = DeviceDetails::new(&report, logins.clis(), logins.rows_for(&viewer));
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
                 details: details.clone(),
@@ -508,7 +546,14 @@ async fn device_screen(info: Arc<dyn PeerHost>, logins: Arc<Logins>, forward: Ar
             () = tokio::time::sleep(DEVICE_REFRESH) => {}
         }
     }
-    refresh.abort();
+}
+
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Tells devices with screens open here when replicated data changed, so

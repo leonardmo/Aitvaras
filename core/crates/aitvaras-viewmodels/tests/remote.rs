@@ -734,3 +734,165 @@ async fn a_callback_is_relayed_once_even_while_the_cli_still_waits() {
         .unwrap_err();
     assert!(replay.to_string().contains("already answered"), "{replay}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
+    let scratch = tempfile::tempdir().unwrap();
+    // The CLI takes a callback but doesn't finish, so the login stays open.
+    let (port, cli) = cli_port_marking(None).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
+    // A second device, paired with the server too.
+    let other = peer(&net, 3, false, None, Duration::from_secs(60)).await;
+    other
+        .core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    remote.approve(&request.card, false).await.unwrap();
+    // The CLI is waiting for its callback (the link can come before it).
+    wait_on(&mut rx, || {
+        details.lock().unwrap().as_ref().is_some_and(|d| {
+            d.logins.iter().any(|l| {
+                l.id == request.login && l.stage == LoginStage::Waiting && l.relays_callback
+            })
+        })
+    })
+    .await;
+
+    // The other device's view of the server's page doesn't show the
+    // Mac's sign-in (its link and code), and it can't cancel it.
+    let other_remote = other.core.on(&device(1).to_hex()).unwrap();
+    let seen = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
+    let _other_device = other_remote.subscribe_device(Arc::new(DeviceFeed {
+        details: seen.clone(),
+        tx: seen_tx,
+    }));
+    wait_on(&mut seen_rx, || seen.lock().unwrap().is_some()).await;
+    assert!(seen.lock().unwrap().as_ref().unwrap().logins.is_empty());
+    let cancel = other_remote.cancel_login(&request.login).await.unwrap_err();
+    assert!(cancel.to_string().contains("another device"), "{cancel}");
+
+    // The other device relays a well-formed callback for the Mac's login.
+    let target = "/callback?code=c0de&state=st4te";
+    let stolen = other_remote
+        .core_replay(&request.login, target)
+        .await
+        .unwrap_err();
+    assert!(
+        stolen.to_string().contains("started on another device"),
+        "{stolen}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !cli.is_finished(),
+        "the CLI never saw the other device's callback"
+    );
+
+    // The attempt used nothing up: the Mac's own callback still goes through.
+    remote.core_replay(&request.login, target).await.unwrap();
+    let request_line = cli.await.unwrap();
+    assert!(request_line.starts_with("GET /callback?"), "{request_line}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setting_a_folder_from_the_mac_passes_the_servers_policy_and_is_logged() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let folder = server.dir.path().join("picked-folder");
+    std::fs::create_dir(&folder).unwrap();
+    remote
+        .set_project_folder(&general(), Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let hits = server
+        .core
+        .search_activity("picked-folder".into(), 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.hits.len(), 1, "the change is in the server's log");
+
+    // Not a folder, a relative path, or an unknown project: refused, not logged as done.
+    for (project, path) in [
+        (
+            general(),
+            folder.join("missing").to_string_lossy().into_owned(),
+        ),
+        (general(), "relative/path".to_owned()),
+        (
+            aitvaras_model::ProjectId::new(&aitvaras_model::RandomIds).to_string(),
+            folder.to_string_lossy().into_owned(),
+        ),
+    ] {
+        assert!(
+            remote
+                .set_project_folder(&project, Some(path.clone()))
+                .await
+                .is_err(),
+            "{path} for {project}"
+        );
+    }
+    // Removing it is a change too.
+    remote.set_project_folder(&general(), None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    // What lost Unsubscribes leave behind (the Mac slept, or the app was
+    // relaunched): more screens than the server's per-device limit (64)
+    // that nobody on the Mac holds any more.
+    for sub in 0..70u64 {
+        let message = serde_json::json!({
+            "type": "subscribe", "sub": 1_000_000 + sub, "screen": {"type": "projects"}
+        });
+        let body = Envelope::new(Request::App { body: message }).encode();
+        mac.mesh
+            .request(device(1), body, Duration::from_secs(1))
+            .await
+            .unwrap();
+    }
+    // A screen the app opens now still works.
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _sub = remote.subscribe_chats(chats.clone());
+    chats
+        .deliveries
+        .until(|| chats.deliveries.count() > 0)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (port, _cli) = cli_port_marking(None).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (server, mac, _net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    let request = remote.start_login(SignInCli::Codex).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+
+    remote.cancel_login(&request.login).await.unwrap();
+    // Cards never time out (D14), so a stale one would wait forever.
+    cards.deliveries.until(|| cards.cards().is_empty()).await;
+    assert!(
+        remote.approve(&request.card, false).await.is_err(),
+        "the card was answered"
+    );
+    assert_eq!(server.launcher.launched(), 0);
+}

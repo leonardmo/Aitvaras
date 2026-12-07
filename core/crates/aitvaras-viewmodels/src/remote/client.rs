@@ -41,6 +41,8 @@ const RETRY_MAX: Duration = Duration::from_secs(10);
 const SYNC_EVERY: Duration = Duration::from_secs(60);
 /// Batches waiting for the app before the subscription starts over.
 const ROUTE_QUEUE: usize = 64;
+/// The answer to a batch for a subscription this device doesn't hold.
+const NO_SUCH_SUBSCRIPTION: &str = "no such subscription";
 
 enum Event {
     Batch {
@@ -251,11 +253,16 @@ impl RemoteClient {
 
     /// Handles a host's message to this device. `from` is authenticated;
     /// a batch for a subscription held with another device is refused.
+    /// So is one for a subscription this device no longer holds (its
+    /// Unsubscribe was lost): the error tells the host to drop it.
     pub(crate) fn receive(&self, from: DeviceId, message: AppMessage) -> Result<Reply, String> {
         match message {
             AppMessage::Batch { sub, seq, patches } => {
-                self.route(from, sub, Event::Batch { seq, patches });
-                Ok(Reply::Done)
+                if self.route(from, sub, Event::Batch { seq, patches }) {
+                    Ok(Reply::Done)
+                } else {
+                    Err(NO_SUCH_SUBSCRIPTION.into())
+                }
             }
             AppMessage::Ended { sub } => {
                 self.route(from, sub, Event::Ended);
@@ -269,18 +276,21 @@ impl RemoteClient {
         }
     }
 
-    fn route(&self, from: DeviceId, sub: u64, event: Event) {
+    /// Hands `event` to the subscription; false when this device holds no
+    /// such subscription with `from`.
+    fn route(&self, from: DeviceId, sub: u64, event: Event) -> bool {
         let mut routes = self.routes();
         let Some(route) = routes.get(&sub) else {
-            return;
+            return false;
         };
         if route.device != from {
-            return;
+            return false;
         }
         if route.tx.try_send(event).is_err() {
             // The app fell behind: start over with a fresh Reset.
             routes.remove(&sub);
         }
+        true
     }
 
     /// Subscribes to a screen on `device`; `deliver` gets its batches.

@@ -21,6 +21,9 @@ use crate::error::CoreError;
 pub const MAX_ENTRIES: usize = 2000;
 /// The policy tool that creates a project's default folder.
 pub const CREATE_FOLDER_TOOL: &str = "files.create_project_folder";
+/// The policy tool that sets (or removes) a project's folder on this peer
+/// for another device.
+pub const SET_FOLDER_TOOL: &str = "files.set_project_folder";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -220,6 +223,96 @@ impl Tool for CreateFolderTool {
         Ok(ToolOutput {
             summary: format!("Created {path}"),
             detail: Some(path),
+        })
+    }
+}
+
+/// `files.set_project_folder`: sets (or with `null` removes) the project's
+/// folder on this peer. Another device picks it through the folder picker;
+/// moving where agents work is a change, so it passes the policy (D14).
+#[derive(Debug)]
+pub struct SetFolderTool {
+    store: Store,
+    definition: ToolDefinition,
+}
+
+impl SetFolderTool {
+    pub fn new(store: Store) -> Arc<Self> {
+        Arc::new(SetFolderTool {
+            store,
+            definition: ToolDefinition {
+                name: SET_FOLDER_TOOL.to_owned(),
+                title: "Set a project folder".to_owned(),
+                description: "Sets the folder a project's agents work in on this device."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "project": {"type": "string"},
+                        "folder": {"type": ["string", "null"]}
+                    }
+                }),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct SetInput {
+    project: ProjectId,
+    folder: Option<String>,
+}
+
+#[async_trait]
+impl Tool for SetFolderTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, input: &serde_json::Value) -> String {
+        match input.get("folder").and_then(|f| f.as_str()) {
+            Some(folder) => format!("Use {folder} as the project's folder"),
+            None => "Remove the project's folder".to_owned(),
+        }
+    }
+
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let input: SetInput =
+            serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(e.to_string()))?;
+        if let Some(folder) = &input.folder {
+            let path = PathBuf::from(folder);
+            let is_dir = tokio::fs::metadata(&path)
+                .await
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            if !path.is_absolute() || !is_dir {
+                return Err(ToolError::Failed("Choose an existing folder.".into()));
+            }
+        }
+        let store = self.store.clone();
+        let project = input.project;
+        tokio::task::spawn_blocking(move || store.read(|conn| ops::get_project(conn, project)))
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .ok_or_else(|| ToolError::Failed("There's no such project.".into()))?;
+        let stored = input.folder.clone();
+        self.store
+            .write(move |ctx| chats::set_folder(ctx, project, stored.as_deref()))
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok(match input.folder {
+            Some(folder) => ToolOutput {
+                summary: format!("Set the folder to {folder}"),
+                detail: Some(folder),
+            },
+            None => ToolOutput {
+                summary: "Removed the folder".to_owned(),
+                detail: None,
+            },
         })
     }
 }
