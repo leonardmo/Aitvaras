@@ -172,3 +172,54 @@ async fn agents_are_not_responsible_to_aitvaras() {
         assert_ne!(pid, ours, "the agent acts under Aitvaras's privacy grants");
     }
 }
+
+/// Two launches protect the same missing path (two chats in a project,
+/// or any two sharing the CLI's home). The first one ending must not take
+/// the placeholder away from the second, whose agent could then create
+/// the path. Linux only: macOS needs no placeholders.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
+    use aitvaras_sandbox::Missing;
+    use aitvaras_sandbox::placeholder::Placeholders;
+
+    use_test_helper();
+    let layout = Layout::new(Path::new(PROBE)).unwrap();
+    let mut policy = Policy::new();
+    policy.write_dir(&layout.project);
+    policy.protect(&layout.project.join(".mcp.json"), Missing::File("{}"));
+    let first = Placeholders::create(&policy).unwrap();
+    let second = Placeholders::create(&policy).unwrap();
+    // The second launch's agent waits for the first launch to end, then
+    // tries to write the path.
+    let (program, args) = wrap(
+        &policy,
+        Path::new("/bin/sh"),
+        &[
+            "-c".into(),
+            "sleep 1; echo x > .mcp.json && echo WROTE".into(),
+        ],
+    )
+    .unwrap();
+    let child = spawn(&Command {
+        program,
+        args,
+        cwd: layout.project.clone(),
+        env: base_env(&layout),
+    })
+    .unwrap();
+    drop(first);
+    let mut child = child;
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .await
+        .unwrap();
+    child.wait().await.unwrap();
+    drop(second);
+    assert!(!out.contains("WROTE"), "the agent wrote .mcp.json: {out}");
+    assert!(!layout.project.join(".mcp.json").exists());
+}

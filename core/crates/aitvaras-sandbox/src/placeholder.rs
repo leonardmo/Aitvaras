@@ -10,22 +10,51 @@
 //! Outside the sandbox nothing is mounted: the user and their tools may
 //! still write there.
 //!
-//! When the launch ends, each placeholder is removed if it is still the
-//! one created here and unchanged. Something the user or their tools put
-//! there during the launch stays. macOS needs none of this: Seatbelt
-//! refuses to create a protected path by its name.
+//! Launches running at once share a placeholder (two chats in one
+//! project, any two sharing a CLI's home): removing it outside would also
+//! take it away inside every sandbox that mounted it. When the last launch
+//! holding it ends, it is removed if it is still the one created here and
+//! unchanged; something the user or their tools put there stays. This
+//! counts the launches of one process, which is what starts agents.
+//!
+//! The same holds for anything protected on Linux: a protected file the
+//! user or another program deletes while a launch runs is gone inside its
+//! sandbox too, and the agent could create it until the launch ends.
+//!
+//! macOS needs none of this: Seatbelt refuses to create a protected path
+//! by its name.
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::policy::Policy;
+use crate::policy::{Placeholder, Policy};
 
-/// The placeholders one launch created; dropping this removes the ones
-/// still unchanged. Keep it until the launch's processes have ended.
+/// The placeholders one launch holds; dropping this lets go of them.
+/// Keep it until the launch's processes have ended.
 #[derive(Debug, Default)]
 pub struct Placeholders {
-    made: Vec<Made>,
+    held: Vec<PathBuf>,
+}
+
+/// Every placeholder in this process, with how many running launches
+/// hold it. Two launches often protect the same path (two chats in one
+/// project, any two sharing a CLI's home): the first to end must not
+/// remove what the other one's sandbox has mounted read-only, because
+/// removing it outside also takes it away inside, and the agent could
+/// then create the path.
+static HELD: Mutex<Option<HashMap<PathBuf, Held>>> = Mutex::new(None);
+
+#[derive(Debug)]
+struct Held {
+    made: Made,
+    launches: usize,
+}
+
+fn held() -> MutexGuard<'static, Option<HashMap<PathBuf, Held>>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Debug)]
@@ -40,51 +69,73 @@ struct Made {
 }
 
 impl Placeholders {
-    /// Creates the policy's placeholders that are still missing. A path
-    /// that has appeared since the policy was made is left alone: it
-    /// exists, so the helper protects it as it is. Any other failure is an
-    /// error, and the launch must not start: the path would stay open.
+    /// Creates the policy's placeholders that are still missing, or shares
+    /// the ones another running launch made. A path that exists otherwise
+    /// (the user's own, or one that appeared since the policy was made) is
+    /// left alone: the helper protects it as it is. Any other failure is
+    /// an error, and the launch must not start: the path would stay open.
     pub fn create(policy: &Policy) -> io::Result<Self> {
-        let mut made = Self::default();
+        let mut this = Self::default();
         let mut wanted: Vec<_> = policy.placeholders.iter().collect();
         wanted.sort_by_key(|p| p.path.components().count());
+        let mut guard = held();
+        let all = guard.get_or_insert_with(HashMap::new);
         for placeholder in wanted {
             let path = &placeholder.path;
-            let created = match &placeholder.contents {
-                None => std::fs::create_dir(path),
-                Some(text) => std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path)
-                    .and_then(|mut file| file.write_all(text.as_bytes())),
-            };
-            match created {
-                Ok(()) => {
-                    let meta = std::fs::symlink_metadata(path)?;
-                    made.made.push(Made {
-                        path: path.clone(),
-                        dev: meta.dev(),
-                        ino: meta.ino(),
-                        ctime: (meta.ctime(), meta.ctime_nsec()),
-                        contents: placeholder.contents.clone(),
-                    });
-                }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!("can't create the placeholder {}: {error}", path.display()),
-                    ));
+            let shared = all.get(path).is_some_and(|h| h.made.unchanged());
+            if !shared {
+                match make(placeholder) {
+                    // A held one the user replaced or removed: a new one
+                    // takes its place for every launch holding it.
+                    Ok(made) => match all.get_mut(path) {
+                        Some(h) => h.made = made,
+                        None => {
+                            all.insert(path.clone(), Held { made, launches: 0 });
+                        }
+                    },
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => {
+                        drop(guard);
+                        return Err(io::Error::new(
+                            error.kind(),
+                            format!("can't create the placeholder {}: {error}", path.display()),
+                        ));
+                    }
                 }
             }
+            if let Some(h) = all.get_mut(path) {
+                h.launches += 1;
+                this.held.push(path.clone());
+            }
         }
-        Ok(made)
+        Ok(this)
     }
 
-    /// The paths created, in order.
+    /// The paths this launch holds, in order.
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
-        self.made.iter().map(|m| &m.path)
+        self.held.iter()
     }
+}
+
+/// Creates one placeholder (failing if anything is at its path already).
+fn make(placeholder: &Placeholder) -> io::Result<Made> {
+    let path = &placeholder.path;
+    match &placeholder.contents {
+        None => std::fs::create_dir(path)?,
+        Some(text) => std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))?,
+    }
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok(Made {
+        path: path.clone(),
+        dev: meta.dev(),
+        ino: meta.ino(),
+        ctime: (meta.ctime(), meta.ctime_nsec()),
+        contents: placeholder.contents.clone(),
+    })
 }
 
 impl Made {
@@ -109,16 +160,33 @@ impl Made {
             }
         }
     }
+
+    fn remove_if_unchanged(&self) {
+        if self.unchanged() {
+            let _ = match self.contents {
+                None => std::fs::remove_dir(&self.path),
+                Some(_) => std::fs::remove_file(&self.path),
+            };
+        }
+    }
 }
 
 impl Drop for Placeholders {
     fn drop(&mut self) {
-        for made in self.made.iter().rev() {
-            if made.unchanged() {
-                let _ = match made.contents {
-                    None => std::fs::remove_dir(&made.path),
-                    Some(_) => std::fs::remove_file(&made.path),
-                };
+        let mut guard = held();
+        let Some(all) = guard.as_mut() else {
+            return;
+        };
+        // Deepest first, so a folder is empty by the time it is removed.
+        for path in self.held.iter().rev() {
+            let Some(h) = all.get_mut(path) else {
+                continue;
+            };
+            h.launches -= 1;
+            if h.launches == 0
+                && let Some(h) = all.remove(path)
+            {
+                h.made.remove_if_unchanged();
             }
         }
     }
@@ -183,6 +251,26 @@ mod tests {
         assert!(root.join(".git/commondir").exists());
         // Untouched, so removed.
         assert!(!root.join(".claude").exists());
+    }
+
+    #[test]
+    fn a_placeholder_stays_while_another_launch_still_holds_it() {
+        let (_dir, root, policy) = project();
+        let first = Placeholders::create(&policy).unwrap();
+        // A second launch at the same time protects the same paths (two
+        // chats in one project, or any two sharing the CLI's home).
+        let second = Placeholders::create(&policy).unwrap();
+        drop(first);
+        for path in [".mcp.json", ".git/commondir", ".claude", ".idea"] {
+            assert!(
+                root.join(path).exists(),
+                "{path} went while a launch still relies on it"
+            );
+        }
+        drop(second);
+        for path in [".mcp.json", ".git/commondir", ".claude", ".idea"] {
+            assert!(!root.join(path).exists(), "{path} was left behind");
+        }
     }
 
     #[test]

@@ -461,8 +461,9 @@ command comes with something they can judge.
     exists, so the launcher first creates a placeholder for each missing
     one, as Claude Code's own sandbox does: an empty folder or a file that
     reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
-    sandbox the user and their tools can still write it; when the launch
-    ends it is removed if still untouched. The PID namespace ends every
+    sandbox the user and their tools can still write it; when the last
+    launch holding it ends (launches at once share one) it is removed if
+    still untouched. The PID namespace ends every
     process the agent left behind with the launch, so nothing creates a
     protected path once the placeholders are gone. Nothing is watched or
     renamed after the fact: that can't tell the agent's writes from the
@@ -475,7 +476,9 @@ command comes with something they can judge.
     folder stay writable, because the CLI writes them as it runs.
     Repositories are looked for in at most 20,000 folders, so one an
     agent hides behind more folders than that stays unprotected (it would
-    have to create them in an earlier launch).
+    have to create them in an earlier launch). On Linux, a protected file
+    the user or another program deletes during a launch is gone inside the
+    sandbox too, so the agent could create it until the launch ends.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its
