@@ -33,7 +33,7 @@ RUN set -eu; \
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force
 
-COPY aitvarasd /usr/local/bin/aitvarasd
+COPY aitvarasd aitvaras-sandbox /usr/local/bin/
 
 RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
 USER aitvaras

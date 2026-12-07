@@ -8,7 +8,8 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use aitvarasd::update::{
-    ARCHIVE_BINARY, Asset, MANIFEST_NAME, Manifest, SIGNATURE_NAME, SIGNING_CONTEXT, UpdateKey,
+    ARCHIVE_BINARY, ARCHIVE_HELPER, Asset, MANIFEST_NAME, Manifest, SIGNATURE_NAME,
+    SIGNING_CONTEXT, UpdateKey,
 };
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -62,6 +63,12 @@ pub fn fake_binary(version: &str) -> Vec<u8> {
         .into_bytes()
 }
 
+/// A stand-in sandbox helper that answers `--version` like the real one.
+pub fn fake_helper(version: &str) -> Vec<u8> {
+    format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit 0; fi\nexit 126\n")
+        .into_bytes()
+}
+
 pub enum Entry {
     File(&'static str, Vec<u8>),
     /// A name written raw into the header, bypassing the tar crate's own
@@ -108,6 +115,7 @@ pub fn good_archive(version: &str) -> Vec<u8> {
     archive(vec![
         Entry::File("README", b"aitvarasd".to_vec()),
         Entry::File(ARCHIVE_BINARY, fake_binary(version)),
+        Entry::File(ARCHIVE_HELPER, fake_helper(version)),
     ])
 }
 
@@ -241,5 +249,8 @@ pub fn installed(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
     let exe = bin.join("aitvarasd");
     std::fs::write(&exe, fake_binary(version)).expect("write");
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let helper = bin.join("aitvaras-sandbox");
+    std::fs::write(&helper, fake_helper(version)).expect("write");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     exe
 }

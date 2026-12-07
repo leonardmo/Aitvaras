@@ -12,15 +12,16 @@
 //!    newer than the running one: an older signed manifest (a downgrade or
 //!    a replay) is refused.
 //! 3. The archive's SHA-256 matches the signed manifest.
-//! 4. Only the one expected entry (`bin/aitvarasd`, a regular file) is read
-//!    from the archive and written to a path this code chooses; no path
-//!    from the archive is ever used, so traversal entries can't write
-//!    anywhere.
-//! 5. The new binary must run and report the signed version.
+//! 4. Only the two expected entries (`bin/aitvarasd` and the sandbox
+//!    helper `bin/aitvaras-sandbox`, regular files) are read from the
+//!    archive and written to paths this code chooses; no path from the
+//!    archive is ever used, so traversal entries can't write anywhere.
+//! 5. Both new binaries must run and report the signed version.
 //!
-//! Only then the binary is swapped with one `rename`, so an interrupted
-//! update leaves either the old or the new binary, never a mix. Leftover
-//! temporary files are removed on the next start.
+//! Only then each is swapped with one `rename`, the helper first (it reads
+//! the policies the server sends, and new fields have defaults); if the
+//! server's swap fails, the old helper is put back. Leftover temporary
+//! files are removed on the next start.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -39,6 +40,11 @@ pub const MANIFEST_NAME: &str = "aitvarasd-update.json";
 pub const SIGNATURE_NAME: &str = "aitvarasd-update.json.sig";
 /// The entry in the release archive that holds the binary.
 pub const ARCHIVE_BINARY: &str = "bin/aitvarasd";
+/// The entry that holds the sandbox helper agents run in (D31), installed
+/// next to the binary, where the server looks for it.
+pub const ARCHIVE_HELPER: &str = "bin/aitvaras-sandbox";
+/// The helper's file name next to the binary.
+pub const HELPER_NAME: &str = "aitvaras-sandbox";
 /// The releases of the public repository (D32: no update server).
 pub const RELEASES: &str = "https://github.com/leonardmo/Aitvaras/releases";
 
@@ -349,24 +355,54 @@ async fn download_to(
     Ok(())
 }
 
+/// The sandbox helper's place next to the binary at `exe`.
+pub fn helper_path(exe: &Path) -> PathBuf {
+    exe.with_file_name(HELPER_NAME)
+}
+
 /// Installs from an archive whose checksum was already verified.
 pub fn install_archive(archive: &Path, version: &str, exe: &Path) -> Result<(), UpdateError> {
+    let helper = helper_path(exe);
     let staged = sibling(exe, NEW_SUFFIX);
+    let staged_helper = sibling(&helper, NEW_SUFFIX);
     let result = (|| {
-        extract_binary(archive, &staged)?;
-        check_new_binary(&staged, version)?;
-        swap(&staged, exe)
+        extract_entry(archive, ARCHIVE_BINARY, &staged)?;
+        extract_entry(archive, ARCHIVE_HELPER, &staged_helper)?;
+        check_new_binary(&staged, "version", version)?;
+        check_new_binary(&staged_helper, "--version", version)?;
+        let had_helper = helper.is_file();
+        if had_helper {
+            swap(&staged_helper, &helper)?;
+        } else {
+            fs::rename(&staged_helper, &helper)?;
+        }
+        if let Err(error) = swap(&staged, exe) {
+            let previous = sibling(&helper, PREVIOUS_SUFFIX);
+            let _ = if had_helper {
+                fs::rename(&previous, &helper)
+            } else {
+                fs::remove_file(&helper)
+            };
+            return Err(error);
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&staged);
+        let _ = fs::remove_file(&staged_helper);
     }
     result
 }
 
-/// Writes the archive's `bin/aitvarasd` entry to `out`. Every other entry
-/// is skipped unread; symlinks, hard links and devices are refused for the
-/// binary's name.
+/// Writes the archive's `bin/aitvarasd` entry to `out` ([`extract_entry`]).
 pub fn extract_binary(archive: &Path, out: &Path) -> Result<(), UpdateError> {
+    extract_entry(archive, ARCHIVE_BINARY, out)
+}
+
+/// Writes the archive's entry `wanted` to `out`. Every other entry is
+/// skipped unread; symlinks, hard links and devices are refused for that
+/// name.
+pub fn extract_entry(archive: &Path, wanted: &str, out: &Path) -> Result<(), UpdateError> {
     let file = File::open(archive)?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
     let entries = tar
@@ -382,16 +418,16 @@ pub fn extract_binary(archive: &Path, out: &Path) -> Result<(), UpdateError> {
         // Compared as text: `./bin/aitvarasd` is fine, nothing else is.
         let name = path.to_string_lossy();
         let name = name.strip_prefix("./").unwrap_or(&name);
-        if name != ARCHIVE_BINARY {
+        if name != wanted {
             continue;
         }
         if found {
-            return Err(UpdateError::Archive("the binary appears twice".into()));
+            return Err(UpdateError::Archive(format!("{wanted} appears twice")));
         }
         if !entry.header().entry_type().is_file() {
-            return Err(UpdateError::Archive(
-                "the binary is not a regular file".into(),
-            ));
+            return Err(UpdateError::Archive(format!(
+                "{wanted} is not a regular file"
+            )));
         }
         let size = entry
             .header()
@@ -409,17 +445,17 @@ pub fn extract_binary(archive: &Path, out: &Path) -> Result<(), UpdateError> {
         found = true;
     }
     if !found {
-        return Err(UpdateError::Archive(format!("no {ARCHIVE_BINARY} in it")));
+        return Err(UpdateError::Archive(format!("no {wanted} in it")));
     }
     set_executable(out)?;
     Ok(())
 }
 
-/// Runs `<new> version` and expects exactly the signed version back, which
+/// Runs `<new> <arg>` and expects exactly the signed version back, which
 /// also catches a build for the wrong CPU.
-fn check_new_binary(path: &Path, version: &str) -> Result<(), UpdateError> {
+fn check_new_binary(path: &Path, arg: &str, version: &str) -> Result<(), UpdateError> {
     let mut child = std::process::Command::new(path)
-        .arg("version")
+        .arg(arg)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -468,11 +504,14 @@ fn swap(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
 /// Removes temporary files an interrupted update left next to `exe`.
 /// Returns how many it removed.
 pub fn clean_leftovers(exe: &Path) -> usize {
-    [NEW_SUFFIX, DOWNLOAD_SUFFIX]
-        .iter()
-        .map(|s| sibling(exe, s))
-        .filter(|p| fs::remove_file(p).is_ok())
-        .count()
+    [
+        sibling(exe, NEW_SUFFIX),
+        sibling(exe, DOWNLOAD_SUFFIX),
+        sibling(&helper_path(exe), NEW_SUFFIX),
+    ]
+    .iter()
+    .filter(|p| fs::remove_file(p).is_ok())
+    .count()
 }
 
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {

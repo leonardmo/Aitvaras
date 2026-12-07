@@ -194,6 +194,14 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            // Agents run only in the sandbox (D31): check it works here.
+            match aitvaras_sandbox::self_test() {
+                Ok(()) => println!("✓ sandbox"),
+                Err(error) => {
+                    all = false;
+                    println!("✗ sandbox — {error}");
+                }
+            }
             if all {
                 ExitCode::SUCCESS
             } else {

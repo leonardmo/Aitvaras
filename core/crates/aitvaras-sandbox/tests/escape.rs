@@ -223,3 +223,10 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
     assert!(!out.contains("WROTE"), "the agent wrote .mcp.json: {out}");
     assert!(!layout.project.join(".mcp.json").exists());
 }
+
+/// The setup check `aitvarasd probe` runs passes where the sandbox works.
+#[test]
+fn the_self_test_passes_where_the_sandbox_works() {
+    use_test_helper();
+    aitvaras_sandbox::self_test().unwrap();
+}

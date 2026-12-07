@@ -32,6 +32,14 @@ pub mod spawn;
 
 use std::path::{Path, PathBuf};
 
+/// The release this build belongs to: the release workflow sets
+/// `AITVARASD_VERSION` for the whole build, so the helper reports the same
+/// version as the server it ships with.
+pub const VERSION: &str = match option_env!("AITVARASD_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub use policy::{Missing, Network, Placeholder, Policy};
 
 #[derive(Debug, thiserror::Error)]
@@ -124,4 +132,55 @@ static TEST_HELPER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 #[cfg(feature = "testing")]
 pub fn set_test_helper(path: &Path) {
     let _ = TEST_HELPER.set(path.to_path_buf());
+}
+
+/// Checks that this machine can run agents in the sandbox, for setup
+/// checks (`aitvarasd probe`): starts a shell in it the way an agent
+/// starts, in a writable folder holding a protected file, and expects the
+/// protected file and a missing protected path to stay unwritable while
+/// the folder stays writable. The error says what's wrong, such as a
+/// missing helper or the AppArmor profile on Ubuntu.
+pub fn self_test() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
+    let root = dir
+        .path()
+        .canonicalize()
+        .map_err(|e| format!("no temporary folder: {e}"))?;
+    std::fs::write(root.join("protected"), "").map_err(|e| e.to_string())?;
+    let mut policy = Policy::new();
+    policy.write_dir(&root);
+    policy.protect(&root.join("protected"), Missing::File(""));
+    policy.protect(&root.join("missing"), Missing::File(""));
+    let _placeholders = if cfg!(target_os = "linux") {
+        Some(placeholder::Placeholders::create(&policy).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let script = "echo x > protected 2>/dev/null && exit 2; \
+                  echo x > missing 2>/dev/null && exit 3; \
+                  echo x > writable || exit 4; exit 0";
+    let (program, args) = wrap(&policy, Path::new("/bin/sh"), &["-c".into(), script.into()])
+        .map_err(|e| e.to_string())?;
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("can't start the sandbox: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(2 | 3) => Err("the sandbox let a protected file be written".to_owned()),
+        Some(4) => Err("the sandbox refused its own writable folder".to_owned()),
+        _ => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let err = err.trim();
+            Err(if err.is_empty() {
+                format!("the sandbox failed ({})", out.status)
+            } else {
+                err.strip_prefix("aitvaras-sandbox: ")
+                    .unwrap_or(err)
+                    .to_owned()
+            })
+        }
+    }
 }

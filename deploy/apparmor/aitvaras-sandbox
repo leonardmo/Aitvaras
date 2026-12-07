@@ -7,10 +7,11 @@
 # is refused. It allows nothing else: the helper then restricts itself
 # with Landlock and seccomp.
 #
-# Install:  sudo install -m 0644 aitvaras-sandbox /etc/apparmor.d/
-#           sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox
-# For the release archive, change the path below to
-# /home/<user>/.local/lib/aitvarasd/bin/aitvaras-sandbox first.
+# The .deb installs and loads it. The release archive's install.sh writes
+# a copy for its own path (~/.local/lib/aitvarasd/bin/aitvaras-sandbox) and
+# prints the two commands that install it:
+#           sudo install -m 0644 <profile> /etc/apparmor.d/
+#           sudo apparmor_parser -r /etc/apparmor.d/<profile name>
 
 abi <abi/4.0>,
 include <tunables/global>

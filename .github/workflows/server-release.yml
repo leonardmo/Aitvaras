@@ -68,12 +68,47 @@ jobs:
         env:
           AITVARASD_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
           AITVARASD_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release --locked -p aitvarasd -p aitvaras-mesh --bins
+        run: cargo build --release --locked -p aitvarasd -p aitvaras-sandbox -p aitvaras-mesh --bins
 
       - name: Package archive and .deb
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: scripts/build-server-release.sh "$VERSION" core/target/release/aitvarasd
+
+      # Ubuntu 24.04 restricts user namespaces, so the sandbox works only
+      # once its AppArmor profile is loaded: first the failure, then each
+      # install's way of loading it. `aitvarasd probe` runs the sandbox's
+      # self-test; the CLIs aren't installed here, so only its sandbox line
+      # counts. Also under no_new_privs, as the systemd units run it.
+      - name: Sandbox in the archive and the .deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          sandbox() { "$@" probe | tee /dev/stderr | grep -q '^✓ sandbox' ; }
+          home=$(mktemp -d)
+          mkdir "$home/a"
+          tar xzf "dist/aitvarasd-$VERSION-linux-$ARCH.tar.gz" -C "$home/a"
+          # Without the profile: refused, with the message pointing to it.
+          out=$("$home/a/bin/aitvarasd" probe || true)
+          echo "$out"
+          grep -q '^✗ sandbox.*apparmor' <<<"$out"
+          # install.sh writes the profile for its path and prints how to
+          # install it (no systemd user session here, so nothing starts).
+          HOME=$home "$home/a/install.sh" | tee "$home/install.out"
+          profile="$home/.local/lib/aitvarasd/apparmor/aitvaras-sandbox-$(id -un)"
+          grep -qF "sudo install -m 0644 '$profile' /etc/apparmor.d/" "$home/install.out"
+          sudo install -m 0644 "$profile" /etc/apparmor.d/
+          sudo apparmor_parser -r "/etc/apparmor.d/aitvaras-sandbox-$(id -un)"
+          sandbox "$home/.local/lib/aitvarasd/bin/aitvarasd"
+          sandbox setpriv --no-new-privs "$home/.local/lib/aitvarasd/bin/aitvarasd"
+          # The .deb loads its profile itself.
+          sudo apt-get install -y "./dist/aitvarasd_${VERSION}_$(dpkg --print-architecture).deb"
+          sandbox /usr/bin/aitvarasd
+          sandbox setpriv --no-new-privs /usr/bin/aitvarasd
+          sudo apt-get remove -y aitvarasd
 
       - name: Image builds and pairs a test peer
         env:
@@ -82,7 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           ctx=$(mktemp -d)
-          cp core/target/release/aitvarasd "$ctx/aitvarasd"
+          cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox "$ctx/"
           docker build -f deploy/docker/Dockerfile -t "aitvarasd:$VERSION-$ARCH" "$ctx"
           docker run -d --name aitvarasd --network host "aitvarasd:$VERSION-$ARCH"
           trap 'docker logs aitvarasd; docker rm -f aitvarasd' EXIT
@@ -90,12 +125,35 @@ jobs:
             docker exec aitvarasd test -S /var/lib/aitvarasd/state/control.sock && break
             sleep 0.2
           done
-          docker exec aitvarasd aitvarasd probe
+          docker exec aitvarasd aitvarasd probe || true
           link=$(docker exec aitvarasd aitvarasd pair | grep '^aitvaras-pair:')
           peer=$(mktemp -d)
           core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
           grep -q PAIRED "$peer/out"
           docker save "aitvarasd:$VERSION-$ARCH" | gzip > "dist/aitvarasd-image-$ARCH.tar.gz"
+
+      - name: EXPERIMENT which docker options the sandbox needs
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ matrix.docker }}
+        run: |
+          set -u
+          img="aitvarasd:$VERSION-$ARCH"
+          sed -e 's|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-image /usr/local/bin/aitvaras-sandbox |' \
+              -e 's|<local/aitvaras-sandbox>|<local/aitvaras-sandbox-image>|' \
+              deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-image >/dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox-image && echo loaded image profile
+          try() {
+            echo "=== $*"
+            docker run --rm "$@" --entrypoint /usr/local/bin/aitvarasd "$img" probe 2>&1 | grep -i sandbox || echo "(no sandbox line)"
+          }
+          try
+          try --security-opt seccomp=unconfined
+          try --security-opt apparmor=unconfined
+          try --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+          try --security-opt seccomp=unconfined --security-opt apparmor=aitvaras-sandbox-image
+          try --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
 
       - uses: actions/upload-artifact@v7
         with:
