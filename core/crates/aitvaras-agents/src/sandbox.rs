@@ -483,19 +483,30 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
     }
 }
 
-/// The user's own Claude Code login, conversations and state file, which
-/// no launch reads. Nothing in the user's Claude Code folder is writable
-/// either (it's no launch's home: Aitvaras's have their own,
-/// `launch::CLAUDE_HOME`), so nothing an agent plants (an MCP server, a
-/// hook, a skill) runs in the user's own sessions, unsandboxed. The rest
-/// stays readable, so a Claude Code installed in `~/.claude/local`
-/// (`launch::locate`) still starts.
-const USER_CLAUDE: &[&str] = &[
-    ".claude.json",
-    ".claude/.credentials.json",
-    ".claude/projects",
-    ".claude/history.jsonl",
-];
+/// The user's own Claude Code folder and state file, which no launch
+/// reads or writes: Aitvaras's launches have their own
+/// (`launch::CLAUDE_HOME`). Its backups, file history, settings and IDE
+/// locks hold as much as its login, and what an agent planted there (an
+/// MCP server, a hook, a skill) would run in the user's own sessions,
+/// unsandboxed.
+const USER_CLAUDE: &[&str] = &[".claude", ".claude.json"];
+
+/// Refuses a CLI the launch couldn't run: one installed in a folder no
+/// agent may read, such as Claude Code's old installer's `~/.claude/local`.
+pub fn program_reachable(sandbox: &SandboxSpec, program: &Path) -> Result<(), String> {
+    let real = program
+        .canonicalize()
+        .unwrap_or_else(|_| program.to_path_buf());
+    if sandbox.policy.is_read_denied(&real) {
+        let folder = real.parent().unwrap_or(&real);
+        return Err(format!(
+            "it's installed in {}, which agents can't read; install it with its \
+             standard installer instead",
+            folder.display()
+        ));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -560,39 +571,36 @@ mod tests {
         assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
     }
 
-    /// The user's own Claude Code folder: its login and conversations
-    /// stay unreadable, nothing in it writable, but a CLI installed under
-    /// `~/.claude/local` (which `launch::locate` finds) can still start.
+    /// The user's own Claude Code folder stays out of reach entirely (its
+    /// backups, file history and settings hold as much as its login), and
+    /// a CLI installed inside it is refused with a reason, not started
+    /// blind into a folder it can't read.
     #[test]
-    fn the_users_own_claude_folder_keeps_its_installed_cli_readable() {
+    fn the_users_own_claude_folder_is_out_of_reach() {
         let f = fixture();
         std::fs::create_dir_all(f.home.join(".claude/local")).unwrap();
-        std::fs::write(f.home.join(".claude/local/claude"), "#!/bin/sh\n").unwrap();
+        let installed = f.home.join(".claude/local/claude");
+        std::fs::write(&installed, "#!/bin/sh\n").unwrap();
+        let elsewhere = f.home.join("code/claude");
+        std::fs::write(&elsewhere, "#!/bin/sh\n").unwrap();
         for kind in [AgentKind::Claude, AgentKind::Codex] {
             let sandbox = for_launch(kind, &spec(&f, PermissionPolicy::Auto), &host(&f)).unwrap();
-            let p = &sandbox.policy;
-            assert!(
-                !p.is_read_denied(&f.home.join(".claude/local/claude")),
-                "{kind:?}"
-            );
             for private in [
                 ".claude/.credentials.json",
-                ".claude/projects/x/s.jsonl",
-                ".claude/history.jsonl",
+                ".claude/backups/.claude.json.backup.1",
+                ".claude/file-history/s/x",
+                ".claude/settings.json",
+                ".claude/ide/1.lock",
                 ".claude.json",
             ] {
                 assert!(
-                    p.is_read_denied(&f.home.join(private)),
+                    sandbox.policy.is_read_denied(&f.home.join(private)),
                     "{kind:?} {private}"
                 );
             }
-            assert!(
-                !p.write_dirs
-                    .iter()
-                    .any(|dir| f.home.join(".claude").starts_with(dir)
-                        || dir.starts_with(f.home.join(".claude"))),
-                "{kind:?}"
-            );
+            let refused = program_reachable(&sandbox, &installed).unwrap_err();
+            assert!(refused.contains(".claude/local"), "{refused}");
+            assert!(program_reachable(&sandbox, &elsewhere).is_ok());
         }
     }
 

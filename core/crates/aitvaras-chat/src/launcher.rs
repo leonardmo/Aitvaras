@@ -179,12 +179,18 @@ impl Launcher for CliLauncher {
         let path = self.child_path(&program);
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".to_owned(), path));
+        let sandbox = sandbox::for_launch(kind, &spec, &host);
+        if let Some(sandbox) = &sandbox {
+            sandbox::program_reachable(sandbox, &program).map_err(|reason| {
+                LaunchError::Failed(format!("{} can't start: {reason}", agent_title(kind)))
+            })?;
+        }
         let transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,
             cwd: cwd.to_path_buf(),
             env,
-            sandbox: sandbox::for_launch(kind, &spec, &host),
+            sandbox,
         })
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);

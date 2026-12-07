@@ -308,10 +308,12 @@ format (UUIDv7) and ownership and version fields from the start.
   servers among it) as it runs, so a sandboxed agent could plant a server
   there; in a separate folder that never reaches the user's own Claude
   Code sessions, which run unsandboxed, and the user's personal settings,
-  plugins and memory don't leak into Aitvaras either. No launch can write
-  the user's own folder or read its login and conversations (D31). A chat
-  from before keeps its Claude Code session: on resume or fork that one
-  session is copied over from the user's folder. Codex keeps `~/.codex`: everything
+  plugins and memory don't leak into Aitvaras either. No launch can read
+  or write the user's own folder (D31); a Claude Code installed inside it
+  (the old installer's `~/.claude/local`) is refused with that reason. A
+  chat from before keeps its Claude Code session: on resume or fork that
+  one session is copied over, never through a link and never over an
+  existing file. Codex keeps `~/.codex`: everything
   it loads there is protected instead.
 - API keys are allowed when the user adds one for a model or an agent. They're
   never required and never a silent fallback.

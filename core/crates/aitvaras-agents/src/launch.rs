@@ -61,9 +61,15 @@ pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
 /// Copies a Claude Code session started before Aitvaras had its own
 /// folder from the user's `~/.claude/projects` into [`claude_home`], so
 /// its chat can still be resumed or forked. Only that session (its
-/// transcript and its own folder), only when the new folder doesn't have
-/// it yet, and never moved: the user's copy stays. True when it copied.
-/// An id that isn't a plain name copies nothing.
+/// transcript and its own folder), never moved: the user's copy stays.
+/// True when it copied the transcript. An id that isn't a plain name
+/// copies nothing.
+///
+/// It runs outside the sandbox but writes where agents can, so it goes
+/// folder by folder through handles: it never follows a link (a planted
+/// one fails the copy), never overwrites a file, and publishes the
+/// transcript under its name in one step that fails if the name is taken,
+/// so two launches copying at once can't undo each other's turns.
 pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool> {
     let plain = !session.is_empty()
         && session
@@ -73,7 +79,6 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
         return Ok(false);
     }
     let file = format!("{session}.jsonl");
-    let new_projects = claude_home(home).join("projects");
     let has = |projects: &Path| -> Option<PathBuf> {
         std::fs::read_dir(projects)
             .ok()?
@@ -81,54 +86,127 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
             .map(|entry| entry.path())
             .find(|dir| dir.join(&file).is_file())
     };
-    if has(&new_projects).is_some() {
+    let claude = claude_home(home);
+    if has(&claude.join("projects")).is_some() {
         return Ok(false);
     }
     let Some(old) = has(&home.join(".claude/projects")) else {
         return Ok(false);
     };
-    let Some(project) = old.file_name() else {
+    let Some(project) = old.file_name().and_then(|name| name.to_str()) else {
         return Ok(false);
     };
-    let target = new_projects.join(project);
-    make_private_dir(&target)?;
-    copy_tree(&old.join(session), &target.join(session))?;
+    // Its own folder sits where agents can't write (`~/.aitvaras`).
+    ensure_claude_home(home)?;
+    let root = at::open_dir(rustix::fs::CWD, &claude, false)?;
+    let projects = at::open_dir(&root, "projects", true)?;
+    let target = at::open_dir(&projects, project, true)?;
+    at::copy_tree(&old.join(session), &target, session)?;
     // The transcript last, so a launch that sees it sees the rest.
-    let staged = target.join(format!("{file}.adopting"));
-    std::fs::copy(old.join(&file), &staged)?;
-    std::fs::rename(&staged, target.join(&file))?;
-    Ok(true)
-}
-
-fn make_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-}
-
-/// Copies a folder's regular files and folders; symlinks and anything else
-/// are left out. Nothing when `from` isn't a folder.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    let Ok(meta) = std::fs::symlink_metadata(from) else {
-        return Ok(());
-    };
-    if !meta.is_dir() {
-        return Ok(());
+    let staged = format!("{file}.adopting");
+    at::remove_file(&target, &staged)?;
+    if !at::copy_new(&old.join(&file), &target, &staged)? {
+        return Ok(false);
     }
-    make_private_dir(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_file() {
-            std::fs::copy(entry.path(), target)?;
+    let published = at::link(&target, &staged, &file);
+    at::remove_file(&target, &staged)?;
+    published
+}
+
+/// Folder-relative file operations that never follow a link.
+mod at {
+    use std::io;
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::path::Path;
+
+    use rustix::fs::{AtFlags, Mode, OFlags};
+    use rustix::io::Errno;
+
+    /// Opens the folder `name` in `dir`, creating it (only for this user)
+    /// first if `create`. A link or anything but a folder fails.
+    pub(super) fn open_dir<P: rustix::path::Arg>(
+        dir: impl AsFd,
+        name: P,
+        create: bool,
+    ) -> io::Result<OwnedFd> {
+        let name = name.into_with_c_str(|name| Ok(name.to_owned()))?;
+        if create {
+            match rustix::fs::mkdirat(&dir, name.as_c_str(), Mode::from_raw_mode(0o700)) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(rustix::fs::openat(
+            &dir,
+            name.as_c_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    }
+
+    /// Copies `from` into a new file `name` in `dir`. False when `name`
+    /// already exists (left alone); a link there fails too.
+    pub(super) fn copy_new(from: &Path, dir: impl AsFd, name: &str) -> io::Result<bool> {
+        let mut source = std::fs::File::open(from)?;
+        let created = rustix::fs::openat(
+            &dir,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(0o600),
+        );
+        let fd = match created {
+            Ok(fd) => fd,
+            Err(Errno::EXIST) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let mut target = std::fs::File::from(fd);
+        io::copy(&mut source, &mut target)?;
+        target.sync_all()?;
+        Ok(true)
+    }
+
+    /// Copies the regular files and folders of `from` into the folder
+    /// `name` in `dir`, skipping files that exist and every link. Nothing
+    /// when `from` isn't a folder.
+    pub(super) fn copy_tree(from: &Path, dir: impl AsFd, name: &str) -> io::Result<()> {
+        let Ok(meta) = std::fs::symlink_metadata(from) else {
+            return Ok(());
+        };
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let to = open_dir(&dir, name, true)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let Some(child) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                copy_tree(&entry.path(), &to, &child)?;
+            } else if kind.is_file() {
+                copy_new(&entry.path(), &to, &child)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Hard-links `from` to `to` in `dir`. False when `to` exists.
+    pub(super) fn link(dir: impl AsFd, from: &str, to: &str) -> io::Result<bool> {
+        match rustix::fs::linkat(&dir, from, &dir, to, AtFlags::empty()) {
+            Ok(()) => Ok(true),
+            Err(Errno::EXIST) => Ok(false),
+            Err(error) => Err(error.into()),
         }
     }
-    Ok(())
+
+    /// Removes the file or link `name` in `dir`, if there is one.
+    pub(super) fn remove_file(dir: impl AsFd, name: &str) -> io::Result<()> {
+        match rustix::fs::unlinkat(&dir, name, AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 /// `CLAUDE_CONFIG_DIR` for the default profile: [`claude_home`] below the

@@ -444,3 +444,66 @@ fn an_older_claude_session_is_adopted_once() {
         assert!(!adopt_claude_session(home, bogus).unwrap(), "{bogus}");
     }
 }
+
+/// The copy runs outside the sandbox but writes where agents can: it
+/// never follows a link an agent planted there, never overwrites, and a
+/// second copy of the same session (two launches at once) changes
+/// nothing.
+#[test]
+fn adopting_a_session_never_follows_or_overwrites() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let old = home.join(".claude/projects/-p");
+    std::fs::create_dir_all(old.join(session)).unwrap();
+    std::fs::write(old.join(format!("{session}.jsonl")), "turns").unwrap();
+    std::fs::write(old.join(session).join("a.jsonl"), "sub").unwrap();
+    let victim = home.join("victim");
+    std::fs::write(&victim, "precious").unwrap();
+    let new = claude_home(home).join("projects/-p");
+    std::fs::create_dir_all(&new).unwrap();
+
+    // A link where the staged copy goes.
+    symlink(&victim, new.join(format!("{session}.jsonl.adopting"))).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+    std::fs::remove_file(new.join(format!("{session}.jsonl.adopting"))).ok();
+    let _ = std::fs::remove_file(new.join(format!("{session}.jsonl")));
+
+    // A link in place of the session's folder.
+    std::fs::remove_dir_all(new.join(session)).ok();
+    let elsewhere = home.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, new.join(session)).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(!elsewhere.join("a.jsonl").exists());
+    std::fs::remove_file(new.join(session)).unwrap();
+    let _ = std::fs::remove_file(new.join(format!("{session}.jsonl")));
+
+    // A link in place of the project folder or of `projects`.
+    std::fs::remove_dir_all(&new).unwrap();
+    symlink(&elsewhere, &new).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+    std::fs::remove_file(&new).unwrap();
+    std::fs::remove_dir(claude_home(home).join("projects")).unwrap();
+    symlink(&elsewhere, claude_home(home).join("projects")).unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+    std::fs::remove_file(claude_home(home).join("projects")).unwrap();
+
+    // Copied once; a second copy (another launch) leaves the first one's
+    // appended turns alone.
+    assert!(adopt_claude_session(home, session).unwrap());
+    std::fs::write(new.join(format!("{session}.jsonl")), "turns and more").unwrap();
+    std::fs::write(new.join(session).join("a.jsonl"), "sub and more").unwrap();
+    std::fs::remove_file(new.join(format!("{session}.jsonl"))).unwrap();
+    std::fs::write(new.join("moved.jsonl"), "").unwrap();
+    let _ = adopt_claude_session(home, session);
+    assert_eq!(
+        std::fs::read_to_string(new.join(session).join("a.jsonl")).unwrap(),
+        "sub and more"
+    );
+}
