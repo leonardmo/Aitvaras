@@ -34,6 +34,8 @@ type Report = (Option<String>, Vec<String>);
 
 /// Deadline for a screen request or an action.
 const CALL_DEADLINE: Duration = Duration::from_secs(10);
+/// Time a remote Move or its preview gets beyond the Move's own timeout.
+const MOVE_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// Deadline for relaying a sign-in callback: longer than the peer's own
 /// wait for the CLI (20 s).
 const CALLBACK_DEADLINE: Duration = Duration::from_secs(30);
@@ -249,16 +251,18 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::LoginCallback { .. },
             } => CALLBACK_DEADLINE,
-            // A Move answers once it's done or gave up, which can take up
-            // to its own timeout (a large repository): never report a
-            // failure for a Move that's still under way there.
+            // A Move answers once it's done or gave up: its check, packing
+            // and offer, then up to its own timeout for the transfer. The
+            // margin covers the steps before the timeout starts, so a Move
+            // still under way there isn't reported as failed here.
             AppMessage::Action {
                 action: Action::MoveChat { .. },
-            } => crate::core::MOVE_TIMEOUT + CALL_DEADLINE,
-            // Checking the target first takes a round trip there.
+            } => crate::core::MOVE_TIMEOUT + MOVE_MARGIN,
+            // The check is a round trip to the target, which fingerprints
+            // its folder.
             AppMessage::Action {
                 action: Action::PreviewMove { .. },
-            } => 3 * CALL_DEADLINE,
+            } => MOVE_MARGIN,
             _ => CALL_DEADLINE,
         };
         if !self.paired().contains(&device) {
