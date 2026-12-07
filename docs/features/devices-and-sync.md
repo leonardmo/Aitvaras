@@ -134,7 +134,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     what didn't move (ignored files, files that differed), and a summary of
     the conversation so far (at most 6 KB). Processes the chat had running
     aren't tracked yet, so the note doesn't list them.
-  - **Every turn** starts with one fact line: the device the agent runs on
+  - **Every turn** starts with one fact line (never before a slash
+    command, which must start its own message to run as one): the device the agent runs on
     (name, OS, architecture), its folder, and the other devices with
     whether they're online. The `aitvaras_devices` tool ([agents.md](agents.md))
     gives the details.

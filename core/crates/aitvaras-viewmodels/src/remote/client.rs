@@ -249,6 +249,16 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::LoginCallback { .. },
             } => CALLBACK_DEADLINE,
+            // A Move answers once it's done or gave up, which can take up
+            // to its own timeout (a large repository): never report a
+            // failure for a Move that's still under way there.
+            AppMessage::Action {
+                action: Action::MoveChat { .. },
+            } => crate::core::MOVE_TIMEOUT + CALL_DEADLINE,
+            // Checking the target first takes a round trip there.
+            AppMessage::Action {
+                action: Action::PreviewMove { .. },
+            } => 3 * CALL_DEADLINE,
             _ => CALL_DEADLINE,
         };
         if !self.paired().contains(&device) {

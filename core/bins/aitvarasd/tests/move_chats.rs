@@ -497,6 +497,25 @@ async fn a_one_device_chat_never_moves() {
         .send_message(&chat, "And the footer")
         .await
         .expect("send");
+    let agent = mac
+        .launcher
+        .0
+        .lock()
+        .expect("lock")
+        .last()
+        .cloned()
+        .expect("agent");
+    agent.end_turn();
+    let id: ChatId = chat.parse().expect("chat id");
+    eventually("the second turn ends", || {
+        mac.core
+            .store()
+            .read(|conn| chats::get(conn, id))
+            .ok()
+            .flatten()
+            .is_some_and(|c| c.status == chats::ChatStatus::Idle)
+    })
+    .await;
 
     // With the server as the device, new chats can't start on the Mac.
     storage(
@@ -512,4 +531,12 @@ async fn a_one_device_chat_never_moves() {
         .start_chat_in_mode(&project, ChatAgent::ClaudeCode, "Hi", ChatMode::Ask)
         .await
         .expect_err("runs only on the server");
+    // Nor does the Mac's existing chat run here any more: its files are
+    // the server's now.
+    let refused = mac
+        .core
+        .send_message(&chat, "One more")
+        .await
+        .expect_err("the files are on the server");
+    assert!(refused.to_string().contains("another device"), "{refused}");
 }

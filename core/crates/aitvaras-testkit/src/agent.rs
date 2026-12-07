@@ -114,10 +114,16 @@ impl Agent for FakeAgent {
             .unwrap_or_else(PoisonError::into_inner)
             .push(input.text);
         let sent = input.catch_up.is_some();
+        // What went before the message: the fact line, then the catch-up.
+        let before = match (input.facts, input.catch_up) {
+            (None, None) => None,
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (Some(facts), Some(note)) => Some(format!("{facts}\n\n{note}")),
+        };
         self.catch_ups
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(input.catch_up);
+            .push(before);
         let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
         Ok(if sent { CatchUp::Sent } else { CatchUp::None })
     }

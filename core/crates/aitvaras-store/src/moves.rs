@@ -471,6 +471,18 @@ pub fn arriving(conn: &Connection, chat: ChatId) -> Result<Option<ChatRecord>, S
     }
 }
 
+/// Whether a chat of `project` is arriving here (a Move not yet owned).
+pub fn arriving_in(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM chats WHERE project = ?1 AND arriving IS NOT NULL)",
+            [project.0.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
 // MARK: Catch-up
 
 /// The note waiting for the chat's next turn.

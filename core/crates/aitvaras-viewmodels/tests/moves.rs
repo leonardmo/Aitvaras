@@ -578,6 +578,63 @@ async fn a_move_during_a_turn_waits_for_it_and_a_waiting_card_comes_first() {
     assert!(!mac.owns(&chat));
 }
 
+/// A Move that waited for the turn and then failed leaves a notice in the
+/// transcript, and the chat's next message goes after it, never over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_move_after_a_turn_leaves_a_notice_that_stays() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::AfterTurn);
+    // The server loses its folder before the turn ends: the Move fails.
+    server
+        .core
+        .set_project_folder(&project, None)
+        .await
+        .unwrap();
+    agent.end_turn();
+    let id: ChatId = chat.parse().unwrap();
+    let rows = |peer: &Peer| -> Vec<String> {
+        peer.store()
+            .read(|conn| chats::range(conn, id, 0, u64::MAX >> 1))
+            .unwrap()
+            .into_iter()
+            .map(|r| r.json)
+            .collect()
+    };
+    eventually(|| {
+        rows(&mac)
+            .iter()
+            .any(|r| r.contains("The Move didn't happen"))
+    })
+    .await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+
+    mac.core.send_message(&chat, "Go on").await.unwrap();
+    let agent = mac.launcher.latest().await;
+    agent.emit(message("m2", "Went on"));
+    agent.end_turn();
+    eventually(|| rows(&mac).iter().any(|r| r.contains("Went on"))).await;
+    let all = rows(&mac);
+    assert!(
+        all.iter().any(|r| r.contains("The Move didn't happen")),
+        "{all:#?}"
+    );
+    assert!(all.iter().any(|r| r.contains("Go on")), "{all:#?}");
+    assert!(mac.owns(&chat));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_frozen_chat_takes_no_messages_and_no_mode_changes() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
@@ -1163,6 +1220,50 @@ async fn a_bundle_with_a_path_outside_the_repository_is_refused() {
     assert_eq!(staged, 0, "no chat arrived");
 }
 
+/// Only one git Move arrives in a project's folder at a time: a dropped
+/// one empties the repository it made, which must never take a second
+/// Move's checkout with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_git_move_waits_while_one_is_arriving() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    server
+        .core
+        .set_project_folder(
+            &project,
+            Some(folder(&server, "target").to_string_lossy().into()),
+        )
+        .await
+        .unwrap();
+    let first = chat_on(&mac, &project).await;
+    let second = chat_on(&mac, &project).await;
+    // The first one's Ready never arrives: it stays arriving there.
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    let moving = {
+        let core = mac.core.clone();
+        let (chat, to) = (first.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| server.arriving(&first)).await;
+    let refused = mac
+        .core
+        .move_chat(&second, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("arriving"), "{refused}");
+    assert!(mac.owns(&second));
+    assert_eq!(mac.status(&second), Some(chats::ChatStatus::Idle));
+    moving.await.unwrap().unwrap_err();
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| !server.arriving(&first)).await;
+}
+
 /// A part whose bytes don't match the SHA-256 it was offered with is
 /// refused before git ever sees it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1248,6 +1349,26 @@ async fn a_ready_with_the_wrong_digest_commits_nothing() {
     );
     assert!(mac.owns(&chat));
     assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+}
+
+/// The Mac moves one of the server's chats to itself through the
+/// server's screens: the server runs the Move, and the Mac gets the answer
+/// once it's done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_device_moves_another_devices_chat() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&server, &project).await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    let preview = remote.preview_move(&chat, &mac.id(), None).await.unwrap();
+    assert_eq!(preview.refused, None);
+    let started = remote
+        .move_chat(&chat, &mac.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+    eventually(|| mac.owns(&chat)).await;
+    assert!(!server.owns(&chat));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

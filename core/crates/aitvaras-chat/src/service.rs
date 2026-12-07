@@ -219,6 +219,30 @@ impl ChatService {
         let _ = self.context.set(context);
     }
 
+    /// Adds a notice row to a chat's transcript. A chat with a live
+    /// session gets it through that session, so the session's next rows
+    /// go after it instead of over it.
+    pub async fn notice(&self, chat: ChatId, text: &str) -> Result<(), ChatError> {
+        let session = lock(&self.sessions).get(&chat).cloned();
+        if let Some(session) = session {
+            let mut state = session.state.lock().await;
+            state.transcript.add_marker(Marker::Notice(text.to_owned()));
+            return self.flush(&session, &mut state).await;
+        }
+        let json = serde_json::to_string(&Row::Marker(Marker::Notice(text.to_owned())))
+            .map_err(StoreError::from)?;
+        self.store
+            .write(move |ctx| {
+                let Some(record) = chats::get(ctx.conn(), chat)? else {
+                    return Ok(());
+                };
+                chats::write_rows(ctx, chat, &[(record.rows + 1, json)])?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     /// At startup: turns don't survive a restart. Chats that were running
     /// or waiting become stopped, each with a note in its transcript.
     pub async fn recover(&self) -> Result<(), ChatError> {
@@ -311,7 +335,9 @@ impl ChatService {
             let here = self.context.get().and_then(|c| c.device());
             if here.as_deref() != Some(device.as_str()) {
                 return Err(ChatError::Invalid(
-                    "This project's files live on another device, so its chats run there.".into(),
+                    "This project's files live on another device, so its chats run there. \
+                     Change the project's Files setting to continue here."
+                        .into(),
                 ));
             }
         }
@@ -334,6 +360,9 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
+        // The project may have become one device's after this chat began
+        // here: its files are there now, so the agent doesn't run here.
+        self.check_runs_here(record.project).await?;
         let input = InputId(self.input_ids.new_uuid());
         // Numbered before the status says running: a Stop that sees the
         // turn running always cancels this number.
@@ -667,6 +696,7 @@ impl ChatService {
         }
         let mut turn_input = TurnInput::text(input, text);
         turn_input.catch_up = self.catch_up(&session).await;
+        turn_input.facts = self.facts(&session);
         let has_note = turn_input.catch_up.is_some();
         let sent = agent.send(turn_input).await;
         if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
@@ -689,24 +719,20 @@ impl ChatService {
         }
     }
 
-    /// What goes before the user's message this turn: the fact line, and a
-    /// stored catch-up (after a Move) until the agent got it.
+    /// The stored catch-up note (after a Move), until the agent got it.
     async fn catch_up(&self, session: &Session) -> Option<String> {
         let chat = session.chat;
-        let stored = self
-            .read(move |store| store.read(|conn| moves::catch_up(conn, chat)))
+        self.read(move |store| store.read(|conn| moves::catch_up(conn, chat)))
             .await
             .ok()
-            .flatten();
-        let facts = match (self.context.get(), lock(&session.cwd).clone()) {
+            .flatten()
+    }
+
+    /// The fact line every turn starts with: where the agent runs.
+    fn facts(&self, session: &Session) -> Option<String> {
+        match (self.context.get(), lock(&session.cwd).clone()) {
             (Some(context), Some(cwd)) => context.facts(&cwd),
             _ => None,
-        };
-        match (facts, stored) {
-            (None, None) => None,
-            (Some(facts), None) => Some(facts),
-            (None, Some(note)) => Some(note),
-            (Some(facts), Some(note)) => Some(format!("{facts}\n\n{note}")),
         }
     }
 

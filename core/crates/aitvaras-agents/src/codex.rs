@@ -297,6 +297,12 @@ impl CodexAdapter {
             Some(catch_up) => format!("{catch_up}\n\n{text}"),
             None => text.to_owned(),
         };
+        // Codex reads skills and mentions from their own items, so the fact
+        // line can go before any message.
+        let text = match &input.facts {
+            Some(facts) => format!("{facts}\n\n{text}"),
+            None => text,
+        };
         if !text.is_empty() {
             items.push(json!({ "type": "text", "text": text }));
         }

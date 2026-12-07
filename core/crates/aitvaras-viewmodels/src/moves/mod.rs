@@ -126,7 +126,9 @@ pub(crate) struct Mover {
     dir: PathBuf,
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
-    incoming: Mutex<HashMap<Uuid, DeviceId>>,
+    /// Moves arriving here: who sends them, their project, and whether
+    /// they bring a git repository.
+    incoming: Mutex<HashMap<Uuid, (DeviceId, ProjectId, bool)>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -534,19 +536,9 @@ impl Mover {
     }
 
     async fn notice(&self, chat: ChatId, text: &str) {
-        let Ok(json) = serde_json::to_string(&Row::Marker(Marker::Notice(text.to_owned()))) else {
-            return;
-        };
-        let _ = self
-            .store
-            .write(move |ctx| {
-                let Some(record) = chats::get(ctx.conn(), chat)? else {
-                    return Ok(());
-                };
-                chats::write_rows(ctx, chat, &[(record.rows + 1, json)])?;
-                Ok(())
-            })
-            .await;
+        if let Ok(core) = self.core() {
+            let _ = core.chats().notice(chat, text).await;
+        }
     }
 
     async fn run(
@@ -1113,6 +1105,14 @@ impl Mover {
         {
             return Err(invalid("The project's folder isn't on this device."));
         }
+        // A dropped git Move empties a folder it made a repository in, so
+        // only one git Move arrives in a project's folder at a time: a
+        // second one could otherwise lose its checkout with the first.
+        let git = matches!(offer.files, OfferedFiles::Git { .. });
+        let arriving = git
+            && self
+                .read(move |conn| stored::arriving_in(conn, project))
+                .await?;
         {
             let mut incoming = lock(&self.incoming);
             if incoming.contains_key(&id) {
@@ -1123,7 +1123,17 @@ impl Mover {
                     "Too many chats are arriving at once. Try again soon.",
                 ));
             }
-            incoming.insert(id, from);
+            if arriving
+                || git
+                    && incoming
+                        .values()
+                        .any(|(_, other, other_git)| *other == project && *other_git)
+            {
+                return Err(invalid(
+                    "Another chat of this project is arriving here. Try again when it's done.",
+                ));
+            }
+            incoming.insert(id, (from, project, git));
         }
         let guard = scopeguard(Arc::clone(self), id);
         // This device's policy decides too, and logs it with the source.

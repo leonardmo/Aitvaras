@@ -472,6 +472,12 @@ impl Agent for ClaudeAdapter {
             (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred),
             (Some(catch_up), None) => (format!("{catch_up}\n\n{text}"), CatchUp::Sent),
         };
+        // The fact line goes only before a plain message: a command must
+        // start its own message to run as a command.
+        let text_to_send = match (&input.facts, leading) {
+            (Some(facts), None) => format!("{facts}\n\n{text_to_send}"),
+            _ => text_to_send,
+        };
         let frame = self
             .user_frame(Some(input.id), &text_to_send, &input.attachments)
             .await?;

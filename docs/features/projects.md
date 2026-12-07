@@ -33,6 +33,9 @@ Decisions: D2, D11, D22.
 
 - **The storage mode** is set in the project's menu ("Files") and
   replicated; new projects use a linked folder, and General always does.
+  A project that becomes one device's runs its chats only there: chats
+  that began on another device stop taking messages there (and can't
+  move) until the setting changes back.
 - **Moving a git chat.** Uncommitted work, untracked files included, goes
   as a WIP commit in a bundle that carries only the chat's branch; the
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
@@ -43,6 +46,7 @@ Decisions: D2, D11, D22.
     the whole branch goes as a bundle. Credentials in a remote URL are
     never sent.
   - A clone that has changes of its own refuses before anything freezes.
+    Only one git Move arrives in a project at a time; a second waits.
     A branch of the same name that isn't an ancestor of the incoming one
     is never overwritten: the chat continues on `<branch>-moved-2` (or the
     next free number) and the note says so.
