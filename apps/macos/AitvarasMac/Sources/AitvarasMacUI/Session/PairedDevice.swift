@@ -29,11 +29,8 @@ public final class PairedDevice {
     public private(set) var details: DeviceDetails?
     /// The approval card each sign-in this Mac started waits on.
     public private(set) var loginCards: [String: String] = [:]
-    /// Sign-ins whose browser callback this Mac listens for.
-    public private(set) var relaying: Set<String> = []
-    /// Sign-ins whose callback this Mac couldn't listen for (the port is
-    /// taken), and why: their card offers the code instead.
-    public private(set) var relayProblems: [String: String] = [:]
+    /// The browser callbacks this Mac relays for this device's sign-ins.
+    public private(set) var relays = SignInRelays()
 
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats or approval cards changed.
@@ -57,7 +54,10 @@ public final class PairedDevice {
         }))
         subscriptions.append(remote.subscribeDevice(listener: PatchFeed<DevicePatch> { [weak self] patches in
             guard let self else { return }
-            for case .reset(let details) in patches { self.details = details }
+            for case .reset(let details) in patches {
+                self.details = details
+                self.relays.keep(only: details.logins)
+            }
         }))
     }
 
@@ -77,21 +77,9 @@ public final class PairedDevice {
         loginCards[login.login] = login.card
     }
 
-    /// Marks a relay as started before the core is asked, so a second click
-    /// can't bind the same port again; a successful relay clears any earlier
-    /// problem.
-    func markRelaying(_ login: String) {
-        relaying.insert(login)
-    }
-
-    func markRelayed(_ login: String) {
-        relayProblems[login] = nil
-    }
-
-    func markRelayProblem(_ login: String, _ message: String) {
-        relaying.remove(login)
-        relayProblems[login] = message
-    }
+    func markRelaying(_ login: String) { relays.started(login) }
+    func markRelayed(_ login: String) { relays.listening(login) }
+    func markRelayProblem(_ login: String, _ message: String) { relays.failed(login, message) }
 
     /// The approval card a sign-in waits on, while it waits.
     public func card(forLogin login: String) -> ApprovalCardView? {
@@ -193,4 +181,35 @@ public struct PlacedCard: Identifiable, Hashable {
     public let deviceName: String?
 
     public var id: String { "\(place.deviceId ?? "mac")/\(card.id)" }
+}
+
+/// Which sign-ins' browser callbacks this Mac relays, and which it couldn't
+/// (the port is taken), with why. An entry lives only while its sign-in is
+/// still under way on the device; once the device's page shows it ended or
+/// gone, it is dropped, so a later sign-in never inherits a stale relay.
+public struct SignInRelays: Equatable, Sendable {
+    /// Sign-ins whose callback this Mac listens for, or is about to.
+    public private(set) var relaying: Set<String> = []
+    /// Sign-ins whose callback this Mac couldn't listen for, and why: their
+    /// card offers the code instead.
+    public private(set) var problems: [String: String] = [:]
+
+    /// Marked before the core binds the port, so a second click can't bind
+    /// it again.
+    mutating func started(_ login: String) { relaying.insert(login) }
+
+    /// The listener is up: an earlier problem no longer applies.
+    mutating func listening(_ login: String) { problems[login] = nil }
+
+    mutating func failed(_ login: String, _ message: String) {
+        relaying.remove(login)
+        problems[login] = message
+    }
+
+    /// Keeps only entries for sign-ins the device still shows as under way.
+    mutating func keep(only logins: [LoginRow]) {
+        let live = Set(logins.filter { !$0.stage.ended }.map(\.id))
+        relaying.formIntersection(live)
+        problems = problems.filter { live.contains($0.key) }
+    }
 }

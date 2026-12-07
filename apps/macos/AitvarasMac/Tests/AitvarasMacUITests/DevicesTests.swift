@@ -139,6 +139,43 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(session.name(of: .mac), "This Mac")
     }
 
+    /// A relay or its problem lasts only while its sign-in is under way: a
+    /// later click on a sign-in whose listener ended binds again.
+    func testRelaysEndWithTheirSignIn() {
+        var relays = SignInRelays()
+        relays.started("a")
+        relays.listening("a")
+        relays.started("b")
+        relays.failed("b", "Port 49152 is taken on this Mac.")
+        relays.started("c")
+        XCTAssertEqual(relays.relaying, ["a", "c"])
+        XCTAssertEqual(relays.problems.keys.sorted(), ["b"])
+
+        // "a" ended, "b" still waits, "c" is gone from the device's page.
+        relays.keep(only: [row("a", .signedIn), row("b", .waiting)])
+        XCTAssertEqual(relays.relaying, [])
+        XCTAssertEqual(relays.problems.keys.sorted(), ["b"])
+
+        relays.keep(only: [row("b", .expired)])
+        XCTAssertEqual(relays, SignInRelays())
+
+        // A successful retry clears the earlier problem.
+        relays.failed("d", "taken")
+        relays.started("d")
+        relays.listening("d")
+        XCTAssertEqual(relays.relaying, ["d"])
+        XCTAssertTrue(relays.problems.isEmpty)
+    }
+
+    private func row(_ id: String, _ stage: LoginStage) -> LoginRow {
+        let base = login(relays: true, acceptsCode: true)
+        return LoginRow(
+            id: id, cli: base.cli, title: base.title, stage: stage, link: base.link,
+            linkHost: base.linkHost, fallbackLink: base.fallbackLink, deviceCode: nil,
+            relaysCallback: true, acceptsCode: true, callbackPort: base.callbackPort,
+            message: nil, expiresMs: 0)
+    }
+
     private func login(relays: Bool, acceptsCode: Bool) -> LoginRow {
         LoginRow(
             id: "l1", cli: .claudeCode, title: "Claude Code", stage: .waiting,

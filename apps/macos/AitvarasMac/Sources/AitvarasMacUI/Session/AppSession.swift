@@ -399,7 +399,7 @@ public final class AppSession {
     /// code instead. Only `https` links open.
     public func openSignIn(_ login: LoginRow, on device: PairedDevice) async {
         guard let link = login.link, let url = URL(string: link), url.scheme == "https" else { return }
-        if login.relaysCallback, let port = login.callbackPort, !device.relaying.contains(login.id) {
+        if login.relaysCallback, let port = login.callbackPort, !device.relays.relaying.contains(login.id) {
             device.markRelaying(login.id)
             do {
                 try await device.remote.relayLogin(login: login.id, port: port)

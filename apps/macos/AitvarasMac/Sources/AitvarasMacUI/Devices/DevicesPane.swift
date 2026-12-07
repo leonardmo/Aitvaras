@@ -263,7 +263,7 @@ private struct LoginCard: View {
     }
 
     private var layout: SignInCardLayout {
-        SignInCardLayout(login: login, relayProblem: device.relayProblems[login.id])
+        SignInCardLayout(login: login, relayProblem: device.relays.problems[login.id])
     }
 
     @ViewBuilder
