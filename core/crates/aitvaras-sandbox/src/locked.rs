@@ -65,7 +65,8 @@ fn check_one(path: &Path) -> Result<(), &'static str> {
     }
     let parent = path.parent().ok_or("has no folder")?;
     let folder = std::fs::symlink_metadata(parent).map_err(|_| "has no folder")?;
-    let sticky = folder.mode() & libc::S_ISVTX as u32 != 0;
+    // The sticky bit (`S_ISVTX`, whose type differs between platforms).
+    let sticky = folder.mode() & 0o1000 != 0;
     if writable(parent) && !(sticky && folder.uid() != me) {
         return Err("can be replaced: its folder is writable for this user");
     }
