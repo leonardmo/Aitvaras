@@ -20,6 +20,8 @@ pub struct FakeAgent {
     pub sent: Mutex<Vec<String>>,
     ended: AtomicBool,
     pub interrupted: AtomicBool,
+    /// `shutdown` was called (the process would have ended).
+    pub shut_down: AtomicBool,
 }
 
 impl FakeAgent {
@@ -32,6 +34,7 @@ impl FakeAgent {
             sent: Mutex::new(Vec::new()),
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
+            shut_down: AtomicBool::new(false),
         })
     }
 
@@ -143,5 +146,8 @@ impl Agent for FakeAgent {
         Ok(())
     }
 
-    async fn shutdown(&self) {}
+    async fn shutdown(&self) {
+        self.shut_down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
 }

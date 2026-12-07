@@ -23,7 +23,7 @@ use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRe
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::chats::ChatsPatch;
-use crate::chats::{ChatAgent, ChatsListener, ChatsScreen};
+use crate::chats::{ChatAgent, ChatMode, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
 use crate::folders::{
@@ -103,6 +103,7 @@ impl Launcher for DisabledLauncher {
         kind: aitvaras_agents::AgentKind,
         _cwd: &std::path::Path,
         _start: aitvaras_agents::SessionStart,
+        _mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn aitvaras_agents::Agent>, LaunchError> {
         Err(LaunchError::Failed(format!(
             "Agents are turned off in this profile, so {} didn't start.",
@@ -202,6 +203,9 @@ impl Core {
         config: CoreConfig,
         notifier: Arc<dyn Notifier>,
     ) -> Result<Arc<Core>, CoreError> {
+        // Aitvaras's own state (database, secrets file, logs): no agent
+        // may read it, whatever its mode (D31).
+        let state_dir = config.db_path.parent().map(std::path::Path::to_path_buf);
         let workspace = config.workspace.clone().unwrap_or_else(|| {
             config
                 .db_path
@@ -239,7 +243,9 @@ impl Core {
         engine.recover().await?;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => (
-                Arc::new(CliLauncher::from_environment()),
+                Arc::new(
+                    CliLauncher::from_environment().with_denied(state_dir.into_iter().collect()),
+                ),
                 Arc::new(RandomIds),
             ),
             AgentSource::Disabled => (Arc::new(DisabledLauncher), Arc::new(RandomIds)),
@@ -686,6 +692,12 @@ impl Core {
     /// Sends a message. Refused while a turn runs.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         Ok(self.chats.send(chat_id(chat)?, text).await?)
+    }
+
+    /// Sets the chat's mode. It applies from the next turn, and new chats
+    /// in the chat's project start in it.
+    pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
+        Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
     }
 
     /// Stops the running turn. Does nothing when none runs.

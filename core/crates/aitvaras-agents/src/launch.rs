@@ -82,6 +82,17 @@ pub struct Gateway {
     pub token: LaunchToken,
 }
 
+impl Gateway {
+    /// The gateway's socket, from the helper's `--socket <path>`. The
+    /// sandbox lets the helper connect to it and nothing else local.
+    pub fn socket(&self) -> Option<PathBuf> {
+        self.args
+            .windows(2)
+            .find(|pair| pair[0] == "--socket")
+            .map(|pair| PathBuf::from(&pair[1]))
+    }
+}
+
 /// Which MCP servers a profile loads besides the gateway (strict by
 /// default, #123).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +171,9 @@ pub struct LaunchSpec {
     /// A one-shot isolated run: no tools, one answer (background jobs).
     pub one_shot: bool,
     pub extra_dirs: Vec<PathBuf>,
+    /// Run without Aitvaras's sandbox (D31). Only honored for Full access
+    /// in a chat the user started; see [`crate::sandbox::leaves_sandbox`].
+    pub unsandboxed: bool,
 }
 
 impl LaunchSpec {
@@ -174,7 +188,13 @@ impl LaunchSpec {
             instructions: None,
             one_shot: false,
             extra_dirs: Vec::new(),
+            unsandboxed: false,
         }
+    }
+
+    /// Whether this launch runs inside Aitvaras's sandbox.
+    pub fn sandboxed(&self) -> bool {
+        !crate::sandbox::leaves_sandbox(self)
     }
 
     /// The MCP reach this launch actually gets: lockdown and one-shot runs

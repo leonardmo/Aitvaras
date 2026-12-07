@@ -34,14 +34,14 @@ expression: snapshot(&run)
       "event": "tool_started",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with two-second pauses"
+        "description": "Print three ticks with 2-second pauses"
       },
       "name": "Bash"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796467800,
+      "resets_at": 1796576400,
       "window": "five_hour"
     },
     {
@@ -58,23 +58,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000035",
+      "item": "00000000-0000-4000-8000-000000000037",
       "role": "assistant",
       "text": "Done."
     },
     {
       "cache_read_tokens": 33066,
-      "cache_write_tokens": 10999,
-      "context_tokens": 22108,
+      "cache_write_tokens": 11000,
+      "context_tokens": 22109,
       "context_window": 1000000,
-      "cost_usd": 0.0025853600000000005,
+      "cost_usd": 0.0025860600000000003,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 109
+      "output_tokens": 110
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000035",
+      "fork_point": "00000000-0000-4000-8000-000000000037",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -93,7 +93,7 @@ expression: snapshot(&run)
       "call": "toolu_000000000000000000000009",
       "input": {
         "command": "for i in 1 2 3; do echo tick $i; sleep 2; done",
-        "description": "Print three ticks with two-second pauses"
+        "description": "Print three ticks with 2-second pauses"
       },
       "name": "Bash",
       "output": "tick 1\ntick 2\ntick 3",
@@ -102,7 +102,7 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000035",
+      "item": "00000000-0000-4000-8000-000000000037",
       "row": "assistant",
       "text": "Done."
     }

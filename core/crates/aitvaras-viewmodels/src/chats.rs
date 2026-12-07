@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use aitvaras_chat::{agent_title, parse_agent};
+use aitvaras_model::Mode;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::{Change, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,37 @@ impl ChatAgent {
     }
 }
 
+/// How much a chat's agent may do without asking (D14). Applies from the
+/// next turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ChatMode {
+    Ask,
+    Auto,
+    FullAccess,
+}
+
+impl From<Mode> for ChatMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Ask => ChatMode::Ask,
+            Mode::Auto => ChatMode::Auto,
+            Mode::FullAccess => ChatMode::FullAccess,
+        }
+    }
+}
+
+impl From<ChatMode> for Mode {
+    fn from(mode: ChatMode) -> Self {
+        match mode {
+            ChatMode::Ask => Mode::Ask,
+            ChatMode::Auto => Mode::Auto,
+            ChatMode::FullAccess => Mode::FullAccess,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +104,10 @@ pub struct ChatSummary {
     /// Bold title: something happened since the user last looked.
     pub unseen: bool,
     pub updated_ms: u64,
+    pub mode: ChatMode,
+    /// The agent runs inside Aitvaras's sandbox. False only in Full access
+    /// in a chat the user started; the chat header says so (D31).
+    pub sandboxed: bool,
 }
 
 impl From<&ChatRecord> for ChatSummary {
@@ -87,6 +123,8 @@ impl From<&ChatRecord> for ChatSummary {
             state: ChatState::new(record.status, record.unseen),
             unseen: record.unseen,
             updated_ms: record.updated_ms,
+            mode: record.mode.into(),
+            sandboxed: record.sandboxed(),
         }
     }
 }

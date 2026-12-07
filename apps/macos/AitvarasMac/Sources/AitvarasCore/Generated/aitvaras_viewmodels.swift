@@ -2826,6 +2826,12 @@ public struct ChatSummary: Equatable, Hashable {
      */
     public var unseen: Bool
     public var updatedMs: UInt64
+    public var mode: ChatMode
+    /**
+     * The agent runs inside Aitvaras's sandbox. False only in Full access
+     * in a chat the user started; the chat header says so (D31).
+     */
+    public var sandboxed: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2835,7 +2841,11 @@ public struct ChatSummary: Equatable, Hashable {
          */agentTitle: String, state: ChatState, 
         /**
          * Bold title: something happened since the user last looked.
-         */unseen: Bool, updatedMs: UInt64) {
+         */unseen: Bool, updatedMs: UInt64, mode: ChatMode, 
+        /**
+         * The agent runs inside Aitvaras's sandbox. False only in Full access
+         * in a chat the user started; the chat header says so (D31).
+         */sandboxed: Bool) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -2843,6 +2853,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.state = state
         self.unseen = unseen
         self.updatedMs = updatedMs
+        self.mode = mode
+        self.sandboxed = sandboxed
     }
 
     
@@ -2867,7 +2879,9 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 agentTitle: FfiConverterString.read(from: &buf), 
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 unseen: FfiConverterBool.read(from: &buf), 
-                updatedMs: FfiConverterUInt64.read(from: &buf)
+                updatedMs: FfiConverterUInt64.read(from: &buf), 
+                mode: FfiConverterTypeChatMode.read(from: &buf), 
+                sandboxed: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2879,6 +2893,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterBool.write(value.unseen, into: &buf)
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
+        FfiConverterTypeChatMode.write(value.mode, into: &buf)
+        FfiConverterBool.write(value.sandboxed, into: &buf)
     }
 }
 
@@ -4800,6 +4816,83 @@ public func FfiConverterTypeChatAgent_lift(_ buf: RustBuffer) throws -> ChatAgen
 #endif
 @Sendable public func FfiConverterTypeChatAgent_lower(_ value: ChatAgent) -> RustBuffer {
     return FfiConverterTypeChatAgent.lower(value)
+}
+
+
+
+/**
+ * How much a chat's agent may do without asking (D14). Applies from the
+ * next turn.
+ */
+
+public enum ChatMode: Equatable, Hashable {
+    
+    case ask
+    case auto
+    case fullAccess
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChatMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatMode: FfiConverterRustBuffer {
+    typealias SwiftType = ChatMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ask
+        
+        case 2: return .auto
+        
+        case 3: return .fullAccess
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChatMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ask:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .auto:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .fullAccess:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatMode_lift(_ buf: RustBuffer) throws -> ChatMode {
+    return try FfiConverterTypeChatMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatMode_lower(_ value: ChatMode) -> RustBuffer {
+    return FfiConverterTypeChatMode.lower(value)
 }
 
 

@@ -37,8 +37,6 @@ fixtures! {
     claude_cli_started: Claude, "cli-started";
     codex_plain: Codex, "plain";
     codex_multi_tool: Codex, "multi-tool";
-    codex_approval: Codex, "approval";
-    codex_denied: Codex, "denied";
     codex_plan: Codex, "plan";
     codex_compaction: Codex, "compaction";
     codex_slash_command: Codex, "slash-command";

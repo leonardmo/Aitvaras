@@ -44,7 +44,7 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796467800,
+      "resets_at": 1796576400,
       "window": "five_hour"
     },
     {
@@ -106,7 +106,7 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796467800,
+      "resets_at": 1796576400,
       "window": "five_hour"
     },
     {

@@ -227,6 +227,7 @@ impl Launcher for ReplayLauncher {
         kind: AgentKind,
         _cwd: &Path,
         start: SessionStart,
+        _mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         self.starts.lock().unwrap().push(start.clone());
         let transport = Arc::new(Process(self.replay.clone()));
@@ -257,6 +258,7 @@ impl Launcher for Missing {
         kind: AgentKind,
         _cwd: &Path,
         _start: SessionStart,
+        _mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         Err(LaunchError::NotInstalled(kind))
     }
@@ -267,6 +269,7 @@ impl Launcher for Missing {
 pub struct FakeLauncher {
     pub agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub starts: Mutex<Vec<SessionStart>>,
+    pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
 }
 
 impl FakeLauncher {
@@ -286,8 +289,10 @@ impl Launcher for FakeLauncher {
         _kind: AgentKind,
         _cwd: &Path,
         start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         self.starts.lock().unwrap().push(start);
+        self.modes.lock().unwrap().push(mode);
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
@@ -328,9 +333,10 @@ impl Launcher for GatedLauncher {
         kind: AgentKind,
         cwd: &Path,
         start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         self.gate.acquire().await.unwrap().forget();
-        self.inner.launch(kind, cwd, start).await
+        self.inner.launch(kind, cwd, start, mode).await
     }
 }

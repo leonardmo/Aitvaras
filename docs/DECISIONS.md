@@ -395,21 +395,70 @@ command comes with something they can judge.
   they give a command in Auto; the policy itself decides by mode, risk level
   and grants (D14).
 
-### D31: Every agent runs in Aitvaras's sandbox 🔍
+### D31: Every agent runs in Aitvaras's sandbox ✅
 - **One sandbox, for every provider.** Every agent process Aitvaras starts
   runs in Aitvaras's own OS sandbox: Claude Code, Codex, opencode, the
   built-in agent's tools and any later CLI, on local and cloud models
-  alike. It writes only in the project folders; reads outside them and
-  network access follow the mode's preset. Seatbelt on macOS, Landlock plus
-  namespaces on Linux; Android follows its spike.
+  alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
+  install, kernel 6.7 or later; an older kernel refuses the launch instead
+  of running with less). Android follows its spike.
+- **Presets** (the Swift app's Auto, plus a read deny list):
+
+  | Launch | Writes | Network besides the provider |
+  |---|---|---|
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started | project folders and worktrees, the CLI's own home, a temp folder per launch | `github.com`, `api.github.com` |
+  | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
+  | Full access in a chat the user started | no sandbox | everything |
+
+  Reads are allowed everywhere except keys and credentials (`~/.ssh`,
+  `~/.gnupg`, cloud CLIs, `.netrc`, keyrings), browser profiles, mail and
+  messages, Aitvaras's own state folder and the other agents' homes. A
+  project folder inside a denied one (General's, inside the state folder)
+  is carved out of it, and the rest stays denied; a denied path inside a
+  project (`~/.ssh` when the project is the home folder) stays denied.
+  Plan has Auto's sandbox because the session goes on to carry out the
+  approved plan; until then the CLI's plan mode keeps it from changing
+  anything (Claude Code enforces it; Codex only follows instructions).
+- **Processes end together.** Every launch runs in its own process group;
+  when the process exits or is stopped, everything it left running in the
+  background ends too, inside the sandbox or outside it.
+- **Network goes through a proxy.** Each launch gets its own `CONNECT`
+  proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
+  no other port). It tunnels to the provider's hosts plus the preset's;
+  anything else gets a 403 that tells the agent to ask for the command to
+  run outside. Traffic stays end-to-end TLS. Known gaps: a command can
+  also reach the provider's hosts (the CLI needs them); Landlock filters
+  the proxy's port, not its address; and on Linux a denied folder's file
+  names can be listed, never its contents (Landlock rules cover whole
+  trees, and `ls ~` has to keep working), and a folder on the way to a
+  denied path inside a project gets no new files directly in it. Linux
+  allows only TCP among IP sockets (no MPTCP or SCTP, which would get
+  past Landlock), and Unix sockets only by path with Landlock ABI 9; an
+  older kernel allows no Unix socket, so the gateway's tools don't work in
+  a sandboxed chat there. Files an agent writes may run later outside the
+  sandbox, as any code in the project may: git hooks, the CLI's own
+  settings.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
-  for processes it launches (nested Seatbelt doesn't work on macOS), so the
-  same boundary holds whatever the provider does.
+  for processes it launches (nested Seatbelt doesn't work on macOS):
+  Codex runs with `danger-full-access` inside it, Claude Code with its
+  sandbox off. Codex then asks nothing in Auto, and not in Plan either
+  (its `untrusted` doesn't ask with its sandbox off); Ask settles how
+  Codex asks inside the sandbox (#127).
+- **No inherited OS permissions.** Agents start "disclaimed" in every mode,
+  Full access included: they never act under Aitvaras's macOS privacy
+  grants (mail automation, calendar, reminders, microphone), and the
+  sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
+  that needs those uses Aitvaras's tools through the gateway, with their
+  approvals.
 - **Leaving it is visible.** An agent can ask to run one command outside
-  the sandbox: that always shows a card with its warnings (D30), in every
-  mode, Full access included, and is logged. Full access turns the sandbox
-  off for a whole chat, only in chats the user started, and the chat header
-  says so. Background jobs and the Aitvaras chat never leave it.
+  the sandbox (`run_outside_sandbox`): that always shows a card with its
+  warnings (D30), in every mode, Full access included, can't be granted
+  for later, and is logged. Full access turns the sandbox off for a whole
+  chat, only in chats the user started, and the chat header says so. It
+  applies at the next turn. Back from Full access waits for a running
+  turn and ends the idle process outside the sandbox at once, so the
+  header never says "inside" while one lives. Background jobs and the
+  Aitvaras chat never leave it.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅

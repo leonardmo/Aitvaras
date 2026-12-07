@@ -16,11 +16,11 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatsListener,
-    Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
-    FolderListing, LoginRequest, McpServerInput, McpServersListener, MetricsSnapshot, ProjectRow,
-    ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
-    WindowRequest, WindowSubscription,
+    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatMode,
+    ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
+    DevicesListener, FolderListing, LoginRequest, McpServerInput, McpServersListener,
+    MetricsSnapshot, ProjectRow, ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli,
+    Subscription, TranscriptListener, WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -241,6 +241,14 @@ impl AitvarasCore {
     pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.send_message(&chat_id, &text).await })
+            .await
+    }
+
+    /// Sets the chat's mode (Ask, Auto, Full access); it applies from the
+    /// next turn, and new chats in its project start in it.
+    pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_mode(&chat_id, mode).await })
             .await
     }
 

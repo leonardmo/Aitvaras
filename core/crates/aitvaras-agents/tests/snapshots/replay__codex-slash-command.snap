@@ -44,17 +44,17 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 15091,
+      "context_tokens": 14854,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15085,
+      "input_tokens": 14848,
       "output_tokens": 6
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796579119,
       "window": "primary"
     },
     {

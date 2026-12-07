@@ -4,15 +4,24 @@
 //! `app-server` JSON-RPC) are one JSON value per line over stdin/stdout. The
 //! [`Transport`] trait is that and nothing more, so tests can replace the
 //! process with a recorded session (`aitvaras-testkit`).
+//!
+//! [`ProcessTransport`] is the one place every agent process starts, so it
+//! is where Aitvaras's sandbox (D31) applies: a [`ProcessSpec`] with a
+//! sandbox runs inside it, with its own proxy and temp folder. Without one
+//! (Full access in a chat the user started) the process still starts
+//! disclaimed, so it never acts under Aitvaras's privacy grants.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::Arc;
 
+use aitvaras_sandbox::proxy::Proxy;
+use aitvaras_sandbox::spawn::{self, Child, ChildOutput, ChildStdin};
+use aitvaras_sandbox::{Network, SandboxError};
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
+
+use crate::sandbox::SandboxSpec;
 
 /// The longest line accepted from or sent to a CLI.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -21,6 +30,8 @@ pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 pub enum TransportError {
     #[error("could not start the CLI: {0}")]
     Spawn(std::io::Error),
+    #[error("{0}")]
+    Sandbox(#[from] SandboxError),
     #[error("i/o: {0}")]
     Io(#[from] std::io::Error),
     #[error("line longer than {MAX_LINE_BYTES} bytes")]
@@ -47,41 +58,139 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
     async fn exit_code(&self) -> Option<i32>;
 }
 
-/// What to start: an absolute executable, arguments, a working folder and
-/// the complete child environment (nothing is inherited implicitly).
+/// What to start: an absolute executable, arguments, a working folder,
+/// the complete child environment (nothing is inherited implicitly) and
+/// the sandbox it runs in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Aitvaras's sandbox; `None` only for Full access in a chat the user
+    /// started ([`crate::sandbox::for_launch`]).
+    pub sandbox: Option<SandboxSpec>,
+}
+
+/// Variables the sandbox sets itself; the launch's own values are dropped.
+const SANDBOX_ENV: &[&str] = &[
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "CLAUDE_CODE_TMPDIR",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+/// A [`ProcessSpec`] made ready to start: inside its sandbox (wrapped,
+/// with its own temp folder and proxy) or, without one, as it is. The
+/// proxy and the temp folder must live as long as the process.
+/// [`ProcessTransport::spawn`] uses it, and the escape tests start their
+/// probe exactly the way an agent starts.
+#[derive(Debug)]
+pub struct Prepared {
+    pub command: spawn::Command,
+    pub proxy: Option<Proxy>,
+    pub temp: Option<tempfile::TempDir>,
+}
+
+impl Prepared {
+    /// Call inside a Tokio runtime (the proxy runs on it).
+    pub fn new(spec: &ProcessSpec) -> Result<Self, TransportError> {
+        let mut env = spec.env.clone();
+        let mut program = spec.program.clone();
+        let mut args = spec.args.clone();
+        let mut proxy = None;
+        let mut temp = None;
+        if let Some(sandbox) = &spec.sandbox {
+            env.retain(|(key, _)| !SANDBOX_ENV.contains(&key.as_str()));
+            let dir = tempfile::Builder::new()
+                .prefix("aitvaras-agent-")
+                .tempdir()
+                .map_err(TransportError::Spawn)?;
+            let mut policy = sandbox.policy.clone();
+            policy.write_dir(dir.path());
+            // The launch's own temp folder for every way a program finds
+            // one. Claude Code ignores `TMPDIR` and uses `/tmp` unless
+            // `CLAUDE_CODE_TMPDIR` is set; `/tmp` is outside the sandbox.
+            let temp_dir = dir.path().canonicalize().map_err(TransportError::Spawn)?;
+            env.push(("TMPDIR".to_owned(), format!("{}/", temp_dir.display())));
+            for key in ["TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] {
+                env.push((key.to_owned(), temp_dir.display().to_string()));
+            }
+            policy.network = Network::Off;
+            if !sandbox.hosts.entries().is_empty() {
+                let started = Proxy::start(sandbox.hosts.clone()).map_err(SandboxError::Proxy)?;
+                policy.network = Network::Proxy {
+                    port: started.port(),
+                };
+                let url = started.url();
+                for key in [
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ] {
+                    env.push((key.to_owned(), url.clone()));
+                }
+                proxy = Some(started);
+            }
+            (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &spec.args)?;
+            temp = Some(dir);
+        }
+        Ok(Self {
+            command: spawn::Command {
+                program,
+                args,
+                cwd: spec.cwd.clone(),
+                env,
+            },
+            proxy,
+            temp,
+        })
+    }
 }
 
 /// A real CLI process.
-#[derive(Debug)]
 pub struct ProcessTransport {
     stdin: Mutex<Option<ChildStdin>>,
-    stdout: Mutex<Lines<BufReader<ChildStdout>>>,
+    stdout: Mutex<Lines<BufReader<ChildOutput>>>,
     child: Mutex<Child>,
     /// The last few KiB of stderr, kept only in memory for diagnostics.
     stderr_tail: Arc<Mutex<Vec<u8>>>,
+    /// The sandbox's network and temp folder; both end with the process.
+    proxy: Option<Proxy>,
+    _temp: Option<tempfile::TempDir>,
 }
 
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
 
+impl std::fmt::Debug for ProcessTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessTransport")
+            .field("sandboxed", &self._temp.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ProcessTransport {
+    /// Starts the process, inside its sandbox if the spec has one. Call
+    /// inside a Tokio runtime.
     pub fn spawn(spec: &ProcessSpec) -> Result<Self, TransportError> {
-        let mut command = Command::new(&spec.program);
-        command
-            .args(&spec.args)
-            .current_dir(&spec.cwd)
-            .env_clear()
-            .envs(spec.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = command.spawn().map_err(TransportError::Spawn)?;
+        let Prepared {
+            command,
+            proxy,
+            temp,
+        } = Prepared::new(spec)?;
+        let mut child = spawn::spawn(&command).map_err(TransportError::Spawn)?;
         let stdin = child.stdin.take();
         let stdout = child
             .stdout
@@ -109,7 +218,14 @@ impl ProcessTransport {
             stdout: Mutex::new(stdout),
             child: Mutex::new(child),
             stderr_tail,
+            proxy,
+            _temp: temp,
         })
+    }
+
+    /// Hosts the sandbox's proxy refused, for the activity view.
+    pub fn refused_hosts(&self) -> Vec<String> {
+        self.proxy.as_ref().map(Proxy::refused).unwrap_or_default()
     }
 
     /// The end of stderr, for a local diagnostics view. Never persisted.
@@ -144,8 +260,9 @@ impl Transport for ProcessTransport {
         self.stdin.lock().await.take();
         let mut child = self.child.lock().await;
         if child.try_wait().ok().flatten().is_none() {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            // The whole process group: commands the agent left running end
+            // with it.
+            let _ = child.kill().await;
         }
     }
 

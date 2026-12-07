@@ -1,0 +1,62 @@
+[package]
+name = "aitvaras-sandbox"
+description = "Aitvaras's own OS sandbox for every agent process (D31): Seatbelt on macOS, Landlock and seccomp on Linux, and the proxy that is the sandbox's only network."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The workspace lints, except that `unsafe_code` is `deny` instead of
+# `forbid`: the disclaimed spawn (`spawn.rs`, macOS) calls `posix_spawn`
+# with an attribute std has no API for. That module is the only place that
+# allows it, each block with a SAFETY note.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[features]
+# The shared escape tests (`escape`), for this crate's and the adapters'
+# tests.
+testing = ["dep:tempfile"]
+
+[dependencies]
+serde.workspace = true
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+serde_json.workspace = true
+seccompiler = "0.5"
+
+[dev-dependencies]
+# Turns on `testing` for this crate's own tests, whichever crates are tested.
+aitvaras-sandbox = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+
+# Linux: applies the sandbox to itself, then runs the agent's command. On
+# macOS the system's `sandbox-exec` does this job.
+[[bin]]
+name = "aitvaras-sandbox"
+path = "src/bin/aitvaras-sandbox.rs"
+
+# Test-only: tries one way out of the sandbox (the escape tests). Never
+# shipped.
+[[bin]]
+name = "aitvaras-sandbox-probe"
+path = "src/bin/aitvaras-sandbox-probe.rs"
+required-features = ["testing"]

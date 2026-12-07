@@ -30,7 +30,7 @@ expression: snapshot(&run)
       "text": "Run `ls` in a shell, then create a file named made.txt. Report exactly which tools you had and what happened."
     },
     {
-      "cache_read_tokens": 10752,
+      "cache_read_tokens": 0,
       "cache_write_tokens": null,
       "context_tokens": 14117,
       "context_window": 258400,
@@ -42,7 +42,7 @@ expression: snapshot(&run)
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796579119,
       "window": "primary"
     },
     {
@@ -53,7 +53,7 @@ expression: snapshot(&run)
     },
     {
       "event": "text_delta",
-      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
+      "text": "I attempted to run `ls` through `functions.exec`, but that tool is only an orchestrator here and has no `exec_command` function. The attempt failed with `TypeError`. I had no shell tool available, so I couldn’t run `ls` or create `made.txt`."
     },
     {
       "commentary": false,
@@ -61,22 +61,22 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000005",
       "role": "assistant",
-      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
+      "text": "I attempted to run `ls` through `functions.exec`, but that tool is only an orchestrator here and has no `exec_command` function. The attempt failed with `TypeError`. I had no shell tool available, so I couldn’t run `ls` or create `made.txt`."
     },
     {
       "cache_read_tokens": 13952,
       "cache_write_tokens": null,
-      "context_tokens": 14211,
+      "context_tokens": 14227,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
       "input_tokens": 14164,
-      "output_tokens": 47
+      "output_tokens": 63
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796579119,
       "window": "primary"
     },
     {
@@ -106,7 +106,7 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000005",
       "row": "assistant",
-      "text": "I had no shell command tool available. I tried to run `ls` through the provided tool interface, but it failed because `tools.exec_command` is not a function. I did not create `made.txt`."
+      "text": "I attempted to run `ls` through `functions.exec`, but that tool is only an orchestrator here and has no `exec_command` function. The attempt failed with `TypeError`. I had no shell tool available, so I couldn’t run `ls` or create `made.txt`."
     }
   ]
 }

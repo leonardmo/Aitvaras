@@ -53,7 +53,44 @@ Decisions: D4, D12, D13, D14, D15, D17.
   devices without CLI agents. It is not a coding harness: local coding goes
   through opencode, sandboxed to the project folders and loopback-only.
 - **The sandbox** is Aitvaras's own, the same for every agent and provider
-  (D31).
+  (D31). See "Sandbox" below.
+
+## Sandbox
+
+Every agent process starts through one place (`ProcessSpec` in
+`aitvaras-agents`), so every adapter gets the same sandbox
+(`aitvaras-sandbox`, D31).
+- **What it's built from:** the chat's mode, the project's folders, the
+  agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
+  Auto and Plan write in the project; Lockdown and background jobs don't;
+  Full access in a chat the user started has no sandbox.
+- **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP` and
+  `CLAUDE_CODE_TMPDIR` point at it) and a `CONNECT` proxy on loopback
+  (`HTTPS_PROXY` and friends point at it). Both end with the process. The
+  launch's own values for these variables are dropped.
+- **macOS:** `/usr/bin/sandbox-exec` with a closed-by-default Seatbelt
+  profile (based on Codex's); paths go in as parameters, never as profile
+  text. Processes start disclaimed (`posix_spawn` with the responsibility
+  attribute), so they never use Aitvaras's privacy grants, sandboxed or
+  not.
+- **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
+  binary, applies Landlock (files, TCP to the proxy's port only) and
+  seccomp (no UDP, raw or netlink sockets, no `io_uring`) to itself and
+  then runs the CLI. It refuses to start on a kernel without Landlock ABI 4.
+- **Every process group ends with the agent**, so commands it left running
+  don't outlive it.
+- **One command outside:** the gateway tool `run_outside_sandbox` (D31)
+  runs `/bin/sh -c <command>` in the project folder after the user
+  approves it, with a short environment (path, home, locale), a timeout
+  (2 minutes, at most 10) and the output cut at 32 KiB per stream. Launches
+  that never leave the sandbox don't get it.
+- **Escape tests** (`aitvaras-sandbox/tests/escape.rs` and, per adapter,
+  `aitvaras-agents/tests/sandbox.rs`) try every way out found so far:
+  writes outside the project (directly, through a symlink, through `..`),
+  reading denied files, direct TCP and UDP, DNS, a host the mode doesn't
+  allow, a child that drops its environment or starts a new session, a
+  nested sandbox, launchd jobs, LaunchServices and Apple Events. A new way
+  out becomes a new attack there.
 
 ## Signing in from another device
 

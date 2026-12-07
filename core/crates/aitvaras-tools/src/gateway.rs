@@ -407,32 +407,14 @@ impl Inner {
             Ok(entry) => entry,
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
         };
-        let state = launch.context.state.borrow().clone();
         let tool = Arc::new(UpstreamTool::new(
             entry.definition.clone(),
             entry.upstream_name.clone(),
             entry.upstream.clone(),
         ));
-        let call = ToolCall {
-            tool: entry.definition.name.clone(),
-            input: arguments.map(Value::Object).unwrap_or(Value::Null),
-            project: launch.context.project,
-            provenance: Provenance {
-                chat: launch.context.chat,
-                agent: Some(launch.context.agent.clone()),
-                input: state.turn,
-                device: None,
-                trigger: Trigger::Agent,
-            },
-            mode: state.mode,
-        };
-        let id = InvocationId::new(self.store.ids().as_ref());
+        let input = arguments.map(Value::Object).unwrap_or(Value::Null);
         let as_tool: Arc<dyn Tool> = tool.clone();
-        let result = tokio::select! {
-            result = self.engine.invoke_tool(id, as_tool, call) => result,
-            () = cancelled.cancelled() => Ok(CallResult::Cancelled),
-            () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
-        };
+        let result = self.invoke(launch, as_tool, input, cancelled).await;
         match result {
             Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
                 CallToolResult::success(vec![ContentBlock::text(output.summary)])
@@ -445,6 +427,38 @@ impl Inner {
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this tool: {error}"
             ))]),
+        }
+    }
+
+    /// Runs one call of `tool` for `launch` through the policy engine,
+    /// with the launch's provenance and the chat's current mode. Ends as
+    /// cancelled when the agent cancels or the launch ends.
+    pub(crate) async fn invoke(
+        &self,
+        launch: &Launch,
+        tool: Arc<dyn Tool>,
+        input: Value,
+        cancelled: CancellationToken,
+    ) -> Result<CallResult, aitvaras_policy::PolicyError> {
+        let state = launch.context.state.borrow().clone();
+        let call = ToolCall {
+            tool: tool.definition().name.clone(),
+            input,
+            project: launch.context.project,
+            provenance: Provenance {
+                chat: launch.context.chat,
+                agent: Some(launch.context.agent.clone()),
+                input: state.turn,
+                device: None,
+                trigger: Trigger::Agent,
+            },
+            mode: state.mode,
+        };
+        let id = InvocationId::new(self.store.ids().as_ref());
+        tokio::select! {
+            result = self.engine.invoke_tool(id, tool, call) => result,
+            () = cancelled.cancelled() => Ok(CallResult::Cancelled),
+            () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
         }
     }
 

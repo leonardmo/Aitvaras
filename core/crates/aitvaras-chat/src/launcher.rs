@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_agents::launch::{self, LaunchSpec, Profile};
+use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
     Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
     claude, codex,
 };
+use aitvaras_model::Mode;
 use async_trait::async_trait;
 
 use crate::bridge::agent_title;
@@ -20,6 +22,42 @@ pub enum LaunchError {
     Failed(String),
 }
 
+/// The chat's side of a launch: its mode and who started it. Together they
+/// decide the permission policy and whether the agent runs inside
+/// Aitvaras's sandbox (D31).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaunchMode {
+    pub mode: Mode,
+    pub user_started: bool,
+}
+
+impl LaunchMode {
+    /// The adapters' policy for the mode. Ask runs as Auto until the
+    /// adapters have it (#127); the policy still asks for every change
+    /// that reaches it.
+    pub fn policy(self) -> PermissionPolicy {
+        match self.mode {
+            Mode::Ask | Mode::Auto => PermissionPolicy::Auto,
+            Mode::FullAccess => PermissionPolicy::FullAccess,
+        }
+    }
+
+    /// Whether the agent runs inside Aitvaras's sandbox: always, except
+    /// Full access in a chat the user started.
+    pub fn sandboxed(self) -> bool {
+        !(self.mode == Mode::FullAccess && self.user_started)
+    }
+}
+
+impl Default for LaunchMode {
+    fn default() -> Self {
+        LaunchMode {
+            mode: Mode::Auto,
+            user_started: true,
+        }
+    }
+}
+
 /// Starts an agent's CLI in a folder and opens (or resumes) its session.
 #[async_trait]
 pub trait Launcher: Send + Sync + std::fmt::Debug {
@@ -28,16 +66,19 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         kind: AgentKind,
         cwd: &Path,
         start: SessionStart,
+        mode: LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError>;
 }
 
 /// The installed CLIs, with their default home (one account per agent for
-/// now) and the Auto permission policy. The child gets only the
-/// environment it needs (`launch::child_env`, D13).
+/// now), in the chat's mode and inside Aitvaras's sandbox (D31). The child
+/// gets only the environment it needs (`launch::child_env`, D13).
 #[derive(Clone, Debug)]
 pub struct CliLauncher {
     parent_env: Vec<(String, String)>,
     home: Option<PathBuf>,
+    /// Paths no agent may read, such as Aitvaras's database.
+    denied: Vec<PathBuf>,
 }
 
 /// Folders added to the child's `PATH`: apps started from the Dock get a
@@ -49,7 +90,18 @@ impl CliLauncher {
     pub fn from_environment() -> Self {
         let parent_env: Vec<(String, String)> = std::env::vars().collect();
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        CliLauncher { parent_env, home }
+        CliLauncher {
+            parent_env,
+            home,
+            denied: Vec::new(),
+        }
+    }
+
+    /// Paths no sandboxed agent may read (Aitvaras's database and the
+    /// like), on top of the sandbox's own list.
+    pub fn with_denied(mut self, denied: Vec<PathBuf>) -> Self {
+        self.denied = denied;
+        self
     }
 
     fn path_var(&self) -> Option<&str> {
@@ -93,11 +145,17 @@ impl Launcher for CliLauncher {
         kind: AgentKind,
         cwd: &Path,
         start: SessionStart,
+        mode: LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
             .ok_or(LaunchError::NotInstalled(kind))?;
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
-        spec.policy = PermissionPolicy::Auto;
+        spec.policy = mode.policy();
+        spec.unsandboxed = !mode.sandboxed();
+        let host = Host {
+            home: self.home.clone(),
+            deny: self.denied.clone(),
+        };
         let args = match kind {
             AgentKind::Claude => claude::arguments(&spec, &start),
             AgentKind::Codex => codex::arguments(&spec),
@@ -111,6 +169,7 @@ impl Launcher for CliLauncher {
             args,
             cwd: cwd.to_path_buf(),
             env,
+            sandbox: sandbox::for_launch(kind, &spec, &host),
         })
         .map_err(|error| LaunchError::Failed(error.to_string()))?;
         let transport: Arc<dyn Transport> = Arc::new(transport);
@@ -149,11 +208,38 @@ mod tests {
         let launcher = CliLauncher {
             parent_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             home: Some(PathBuf::from("/home/user")),
+            denied: Vec::new(),
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
         assert_eq!(
             path,
             "/usr/bin:/bin:/opt/tools/bin:/home/user/.local/bin:/opt/homebrew/bin:/usr/local/bin"
         );
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+
+    #[test]
+    fn only_full_access_in_a_users_chat_leaves_the_sandbox() {
+        let user = |mode| LaunchMode {
+            mode,
+            user_started: true,
+        };
+        let other = |mode| LaunchMode {
+            mode,
+            user_started: false,
+        };
+        assert!(!user(Mode::FullAccess).sandboxed());
+        assert!(other(Mode::FullAccess).sandboxed());
+        assert!(user(Mode::Auto).sandboxed());
+        assert!(user(Mode::Ask).sandboxed());
+        assert_eq!(
+            other(Mode::FullAccess).policy(),
+            PermissionPolicy::FullAccess
+        );
+        assert_eq!(user(Mode::Ask).policy(), PermissionPolicy::Auto);
     }
 }

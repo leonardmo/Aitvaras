@@ -5,7 +5,7 @@
 //! them numbered without gaps and records when each one last changed, so a
 //! screen reads just the rows that are new or changed.
 
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
@@ -72,6 +72,18 @@ pub struct ChatRecord {
     pub rows: u64,
     /// Grows with every transcript write.
     pub rev: u64,
+    /// Ask, Auto or Full access (D14); applies from the next turn.
+    pub mode: Mode,
+    /// The user started this chat. Only then may Full access run without
+    /// Aitvaras's sandbox (D31).
+    pub user_started: bool,
+}
+
+impl ChatRecord {
+    /// Whether the chat's agent runs inside Aitvaras's sandbox (D31).
+    pub fn sandboxed(&self) -> bool {
+        !(self.mode == Mode::FullAccess && self.user_started)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +92,29 @@ pub struct NewChat {
     pub project: ProjectId,
     pub agent: String,
     pub title: String,
+    /// `None` takes the project's last choice, or Auto in a project
+    /// without one.
+    pub mode: Option<Mode>,
+    pub user_started: bool,
+}
+
+impl NewChat {
+    /// A chat the user starts, in the project's mode.
+    pub fn by_user(
+        id: ChatId,
+        project: ProjectId,
+        agent: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            project,
+            agent: agent.into(),
+            title: title.into(),
+            mode: None,
+            user_started: true,
+        }
+    }
 }
 
 /// One stored transcript row.
@@ -91,8 +126,8 @@ pub struct StoredRow {
     pub json: String,
 }
 
-const COLUMNS: &str =
-    "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev";
+const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
+     mode, user_started";
 
 fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -111,24 +146,65 @@ fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
         updated_ms: row.get::<_, i64>(8)? as u64,
         rows: row.get::<_, i64>(9)? as u64,
         rev: row.get::<_, i64>(10)? as u64,
+        mode: {
+            let text: String = row.get(11)?;
+            Mode::parse(&text).ok_or_else(|| StoreError::Corrupt(format!("chat mode {text:?}")))?
+        },
+        user_started: row.get::<_, i64>(12)? != 0,
     })
 }
 
 pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, StoreError> {
     let now = ctx.now_ms();
+    let mode = match chat.mode {
+        Some(mode) => mode,
+        None => project_mode(ctx.conn(), chat.project)?,
+    };
     ctx.conn().execute(
-        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5)",
+        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5, ?6, ?7)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
             chat.agent,
             chat.title,
-            now as i64
+            now as i64,
+            mode.as_str(),
+            i64::from(chat.user_started),
         ],
     )?;
     ctx.changed(Change::Chats);
     get(ctx.conn(), chat.id)?.ok_or_else(|| StoreError::Corrupt("chat vanished".into()))
+}
+
+/// The mode new chats in `project` start in: the user's last choice
+/// there, or Auto.
+pub fn project_mode(conn: &Connection, project: ProjectId) -> Result<Mode, StoreError> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT mode FROM project_modes WHERE project = ?1",
+            params![project.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(text.as_deref().and_then(Mode::parse).unwrap_or(Mode::Auto))
+}
+
+/// The user chose `mode` for a chat. It applies from the next turn, and
+/// new chats in the chat's project start in it.
+pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    ctx.conn().execute(
+        "UPDATE chats SET mode = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), mode.as_str()],
+    )?;
+    ctx.conn().execute(
+        "INSERT INTO project_modes (project, mode) VALUES (?1, ?2) \
+         ON CONFLICT (project) DO UPDATE SET mode = excluded.mode",
+        params![chat.project.as_bytes().as_slice(), mode.as_str()],
+    )?;
+    ctx.changed(Change::Chats);
+    Ok(())
 }
 
 pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreError> {

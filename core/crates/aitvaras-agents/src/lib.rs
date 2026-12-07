@@ -25,6 +25,7 @@ pub mod launch;
 mod link;
 pub mod login;
 pub mod probe;
+pub mod sandbox;
 pub mod transcript;
 mod transport;
 
@@ -38,4 +39,6 @@ pub use event::{
 };
 pub use input::{Attachment, CatchUp, TurnInput};
 pub use launch::{McpOrigin, McpReach};
-pub use transport::{MAX_LINE_BYTES, ProcessSpec, ProcessTransport, Transport, TransportError};
+pub use transport::{
+    MAX_LINE_BYTES, Prepared, ProcessSpec, ProcessTransport, Transport, TransportError,
+};

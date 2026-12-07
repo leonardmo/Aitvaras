@@ -1,0 +1,535 @@
+//! Starting an agent process with piped stdio in its own process group.
+//!
+//! On macOS the process is spawned with the TCC "responsibility disclaim"
+//! attribute: it and everything it starts are responsible for themselves,
+//! so they never act under Aitvaras's own privacy grants (Mail automation,
+//! Calendar, Reminders, microphone; D31, CARRY-OVER "OS permissions").
+//! An agent that needs those goes through Aitvaras's tools and their
+//! approvals instead. The attribute isn't in std, so this module calls
+//! `posix_spawn` itself; it is the only code in the crate allowed to use
+//! `unsafe`. If the attribute is missing the spawn fails rather than run
+//! the agent without it.
+//!
+//! On Linux there are no such grants, and Tokio's spawn is used.
+//!
+//! Every process gets its own process group. When the process exits, or
+//! [`Child::kill`] ends it, the rest of its group is killed too, so
+//! commands an agent (or a command run outside the sandbox) left running
+//! in the background die with it. The group is killed before the process
+//! is reaped, while its id can't belong to anyone else.
+
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitStatus;
+
+use tokio::io::{AsyncRead, AsyncWrite};
+
+pub type ChildStdin = Box<dyn AsyncWrite + Send + Unpin>;
+pub type ChildOutput = Box<dyn AsyncRead + Send + Unpin>;
+
+/// What to start: an absolute program, its arguments, a working folder and
+/// the complete environment (nothing is inherited).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+/// A started process. Dropping it kills its process group.
+pub struct Child {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildOutput>,
+    pub stderr: Option<ChildOutput>,
+    inner: platform::Inner,
+}
+
+impl std::fmt::Debug for Child {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Child")
+            .field("pid", &self.id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Child {
+    pub fn id(&self) -> u32 {
+        self.inner.id()
+    }
+
+    /// The exit status, once the process has exited.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.inner.try_wait()
+    }
+
+    pub async fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.inner.wait().await
+    }
+
+    /// Kills the process and its whole group, then waits for it.
+    pub async fn kill(&mut self) -> io::Result<ExitStatus> {
+        if self.try_wait()?.is_none() {
+            kill_group(self.id());
+        }
+        self.wait().await
+    }
+}
+
+/// Sends SIGKILL to a process group.
+#[allow(unsafe_code)]
+fn kill_group(pid: u32) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    if pid <= 1 {
+        return;
+    }
+    // SAFETY: `kill` takes plain integers and has no memory effects. The
+    // group is the child's own (it was started as a group leader), and
+    // every caller knows it hasn't been reaped yet, so the id isn't reused.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+}
+
+/// Blocks until our child `pid` has exited, without reaping it: until it
+/// is reaped, its group id can't belong to anyone else. False when it was
+/// reaped elsewhere first.
+#[allow(unsafe_code)]
+fn wait_unreaped(pid: u32) -> bool {
+    let id: libc::id_t = pid;
+    loop {
+        // SAFETY: `info` is a valid, zeroed `siginfo_t` for the kernel to
+        // fill; `waitid` with `WNOWAIT` leaves the child waitable.
+        let result = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT)
+        };
+        if result == 0 {
+            return true;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// Starts `command`. On macOS, disclaimed (see the module docs).
+pub fn spawn(command: &Command) -> io::Result<Child> {
+    platform::spawn(command)
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::*;
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use tokio::sync::watch;
+
+    #[derive(Debug)]
+    pub(super) struct Inner {
+        child: tokio::process::Child,
+        pid: u32,
+        /// True once the process has exited and its group was killed; only
+        /// then may Tokio reap it.
+        exited: watch::Receiver<bool>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Inner {
+        pub(super) fn id(&self) -> u32 {
+            self.pid
+        }
+
+        pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            if !*self.exited.borrow() {
+                return Ok(None);
+            }
+            self.child.try_wait()
+        }
+
+        pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+            // An error means the watcher gave up (reaped elsewhere).
+            let _ = self.exited.wait_for(|exited| *exited).await;
+            self.child.wait().await
+        }
+    }
+
+    impl Drop for Inner {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+            if !*self.exited.borrow() {
+                kill_group(self.pid);
+            }
+        }
+    }
+
+    pub(super) fn spawn(command: &Command) -> io::Result<Child> {
+        let mut child = tokio::process::Command::new(&command.program)
+            .args(&command.args)
+            .current_dir(&command.cwd)
+            .env_clear()
+            .envs(command.env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()?;
+        let pid = child
+            .id()
+            .ok_or_else(|| io::Error::other("the process exited at once"))?;
+        let (sender, exited) = watch::channel(false);
+        let dropped = Arc::new(AtomicBool::new(false));
+        let watcher_dropped = Arc::clone(&dropped);
+        std::thread::Builder::new()
+            .name(format!("aitvaras-wait-{pid}"))
+            .spawn(move || {
+                // Once dropped, Tokio may reap it any time, so only the
+                // drop (which kills the group itself) may signal then.
+                if wait_unreaped(pid) && !watcher_dropped.load(Ordering::SeqCst) {
+                    kill_group(pid);
+                }
+                let _ = sender.send(true);
+            })?;
+        Ok(Child {
+            stdin: child.stdin.take().map(|s| Box::new(s) as ChildStdin),
+            stdout: child.stdout.take().map(|s| Box::new(s) as ChildOutput),
+            stderr: child.stderr.take().map(|s| Box::new(s) as ChildOutput),
+            inner: Inner {
+                child,
+                pid,
+                exited,
+                dropped,
+            },
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod platform {
+    use std::ffi::{CString, c_char, c_int};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::ExitStatusExt;
+
+    use tokio::net::unix::pipe;
+    use tokio::sync::watch;
+
+    use super::*;
+
+    type Disclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int;
+
+    #[derive(Debug)]
+    pub(super) struct Inner {
+        pid: u32,
+        status: watch::Receiver<Option<ExitStatus>>,
+    }
+
+    impl Inner {
+        pub(super) fn id(&self) -> u32 {
+            self.pid
+        }
+
+        pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(*self.status.borrow())
+        }
+
+        pub(super) async fn wait(&mut self) -> io::Result<ExitStatus> {
+            let status = self
+                .status
+                .wait_for(Option::is_some)
+                .await
+                .map_err(|_| io::Error::other("lost the process's exit status"))?;
+            status.ok_or_else(|| io::Error::other("lost the process's exit status"))
+        }
+    }
+
+    impl Drop for Inner {
+        fn drop(&mut self) {
+            if self.status.borrow().is_none() {
+                kill_group(self.pid);
+            }
+        }
+    }
+
+    fn cstring(bytes: &[u8]) -> io::Result<CString> {
+        CString::new(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a NUL byte in the command"))
+    }
+
+    /// A pipe whose two ends close on exec.
+    fn pipe_pair() -> io::Result<(OwnedFd, OwnedFd)> {
+        let mut fds = [0 as c_int; 2];
+        // SAFETY: `fds` is a valid array of two ints for `pipe` to fill.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `pipe` succeeded, so both are open descriptors this code
+        // now owns, each exactly once.
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        for fd in [&read, &write] {
+            // SAFETY: `fd` is open; F_SETFD with FD_CLOEXEC only sets a flag.
+            if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok((read, write))
+    }
+
+    /// Owns the spawn attribute objects and destroys them.
+    struct Attrs {
+        attr: libc::posix_spawnattr_t,
+        actions: libc::posix_spawn_file_actions_t,
+    }
+
+    impl Drop for Attrs {
+        fn drop(&mut self) {
+            // SAFETY: both were initialized in `spawn` before an `Attrs`
+            // existed, and are destroyed once, here.
+            unsafe {
+                libc::posix_spawnattr_destroy(&mut self.attr);
+                libc::posix_spawn_file_actions_destroy(&mut self.actions);
+            }
+        }
+    }
+
+    fn check(code: c_int) -> io::Result<()> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(code))
+        }
+    }
+
+    pub(super) fn spawn(command: &Command) -> io::Result<Child> {
+        let program = cstring(command.program.as_os_str().as_bytes())?;
+        let cwd = cstring(command.cwd.as_os_str().as_bytes())?;
+        let mut argv_owned = vec![program.clone()];
+        for arg in &command.args {
+            argv_owned.push(cstring(arg.as_bytes())?);
+        }
+        let mut envp_owned = Vec::with_capacity(command.env.len());
+        for (key, value) in &command.env {
+            envp_owned.push(cstring(format!("{key}={value}").as_bytes())?);
+        }
+        let mut argv: Vec<*const c_char> = argv_owned.iter().map(|s| s.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        let mut envp: Vec<*const c_char> = envp_owned.iter().map(|s| s.as_ptr()).collect();
+        envp.push(std::ptr::null());
+
+        // SAFETY: looking up a symbol by a NUL-terminated name has no
+        // effects; a null result is handled.
+        let symbol = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_spawnattrs_setdisclaim".as_ptr(),
+            )
+        };
+        if symbol.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this macOS can't start agents without Aitvaras's privacy permissions",
+            ));
+        }
+        // SAFETY: the symbol is libSystem's
+        // `int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *, int)`.
+        let disclaim: Disclaim =
+            unsafe { std::mem::transmute::<*mut libc::c_void, Disclaim>(symbol) };
+
+        let (stdin_read, stdin_write) = pipe_pair()?;
+        let (stdout_read, stdout_write) = pipe_pair()?;
+        let (stderr_read, stderr_write) = pipe_pair()?;
+
+        // SAFETY: zeroed is a valid placeholder for these opaque pointer
+        // types; they are initialized right after, before any other use.
+        let mut attrs = unsafe {
+            let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
+            let mut actions: libc::posix_spawn_file_actions_t = std::mem::zeroed();
+            check(libc::posix_spawnattr_init(&mut attr))?;
+            if let Err(error) = check(libc::posix_spawn_file_actions_init(&mut actions)) {
+                libc::posix_spawnattr_destroy(&mut attr);
+                return Err(error);
+            }
+            Attrs { attr, actions }
+        };
+        let mut pid: libc::pid_t = 0;
+        // SAFETY: every pointer passed below is valid for the call: the
+        // attribute objects are initialized and owned by `attrs`, the
+        // strings and the NULL-terminated `argv`/`envp` arrays outlive the
+        // call, and the descriptors are open.
+        unsafe {
+            let flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+                | libc::POSIX_SPAWN_SETPGROUP
+                | libc::POSIX_SPAWN_SETSIGDEF
+                | libc::POSIX_SPAWN_SETSIGMASK;
+            check(libc::posix_spawnattr_setflags(
+                &mut attrs.attr,
+                flags as libc::c_short,
+            ))?;
+            check(libc::posix_spawnattr_setpgroup(&mut attrs.attr, 0))?;
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            check(libc::posix_spawnattr_setsigmask(&mut attrs.attr, &set))?;
+            // Aitvaras ignores SIGPIPE (Rust does); the agent gets the default.
+            libc::sigaddset(&mut set, libc::SIGPIPE);
+            check(libc::posix_spawnattr_setsigdefault(&mut attrs.attr, &set))?;
+            check(disclaim(&mut attrs.attr, 1))?;
+
+            let actions = &mut attrs.actions;
+            check(libc::posix_spawn_file_actions_adddup2(
+                actions,
+                stdin_read.as_raw_fd(),
+                0,
+            ))?;
+            check(libc::posix_spawn_file_actions_adddup2(
+                actions,
+                stdout_write.as_raw_fd(),
+                1,
+            ))?;
+            check(libc::posix_spawn_file_actions_adddup2(
+                actions,
+                stderr_write.as_raw_fd(),
+                2,
+            ))?;
+            check(libc::posix_spawn_file_actions_addchdir_np(
+                actions,
+                cwd.as_ptr(),
+            ))?;
+
+            check(libc::posix_spawn(
+                &mut pid,
+                program.as_ptr(),
+                &attrs.actions,
+                &attrs.attr,
+                argv.as_ptr() as *const *mut c_char,
+                envp.as_ptr() as *const *mut c_char,
+            ))?;
+        }
+        drop((stdin_read, stdout_write, stderr_write));
+        let pid_u32 = u32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
+
+        let (sender, status) = watch::channel(None);
+        std::thread::Builder::new()
+            .name(format!("aitvaras-wait-{pid}"))
+            .spawn(move || {
+                // Exited but not yet reaped: the rest of its group goes.
+                if wait_unreaped(pid_u32) {
+                    kill_group(pid_u32);
+                }
+                let mut raw: c_int = 0;
+                loop {
+                    // SAFETY: `raw` is a valid int to receive the status of
+                    // our own child.
+                    let reaped = unsafe { libc::waitpid(pid, &mut raw, 0) };
+                    if reaped == pid {
+                        let _ = sender.send(Some(ExitStatus::from_raw(raw)));
+                        return;
+                    }
+                    if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                        // Someone else reaped it; report a kill.
+                        let _ = sender.send(Some(ExitStatus::from_raw(libc::SIGKILL)));
+                        return;
+                    }
+                }
+            })?;
+
+        Ok(Child {
+            stdin: Some(Box::new(pipe::Sender::from_owned_fd(stdin_write)?)),
+            stdout: Some(Box::new(pipe::Receiver::from_owned_fd(stdout_read)?)),
+            stderr: Some(Box::new(pipe::Receiver::from_owned_fd(stderr_read)?)),
+            inner: Inner {
+                pid: pid_u32,
+                status,
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    fn sh(script: &str) -> Command {
+        Command {
+            program: PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), script.into()],
+            cwd: std::env::temp_dir(),
+            env: vec![
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("ONLY".into(), "this".into()),
+            ],
+        }
+    }
+
+    #[tokio::test]
+    async fn pipes_env_and_cwd_reach_the_child() {
+        let mut child = spawn(&sh("read line; echo \"$line $ONLY $HOME\"; echo err >&2")).unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"hello\n").await.unwrap();
+        drop(stdin);
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .await
+            .unwrap();
+        let mut err = String::new();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut err)
+            .await
+            .unwrap();
+        assert_eq!(out, "hello this \n");
+        assert_eq!(err, "err\n");
+        assert_eq!(child.wait().await.unwrap().code(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn kill_ends_the_whole_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let script = format!("(sleep 2; touch '{}') & sleep 30", marker.display());
+        let mut child = spawn(&sh(&script)).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let status = child.kill().await.unwrap();
+        assert_eq!(status.code(), None, "killed by a signal");
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert!(!marker.exists(), "the background job outlived the kill");
+    }
+
+    #[tokio::test]
+    async fn the_group_ends_when_its_leader_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("survived");
+        let script = format!("(sleep 2; touch '{}') >/dev/null 2>&1 &", marker.display());
+        let mut child = spawn(&sh(&script)).unwrap();
+        assert_eq!(child.wait().await.unwrap().code(), Some(0));
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert!(!marker.exists(), "the background job outlived its leader");
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_fails_to_spawn() {
+        let mut command = sh("true");
+        command.program = PathBuf::from("/nonexistent/aitvaras-test");
+        assert!(spawn(&command).is_err());
+    }
+
+    #[tokio::test]
+    async fn exit_codes_come_through() {
+        let mut child = spawn(&sh("exit 7")).unwrap();
+        assert_eq!(child.wait().await.unwrap().code(), Some(7));
+        assert_eq!(child.try_wait().unwrap().and_then(|s| s.code()), Some(7));
+    }
+}

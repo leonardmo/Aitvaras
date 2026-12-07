@@ -28,6 +28,11 @@ impl Mode {
             Mode::FullAccess => "fullAccess",
         }
     }
+
+    /// The mode [`Mode::as_str`] wrote.
+    pub fn parse(text: &str) -> Option<Mode> {
+        Mode::ALL.into_iter().find(|mode| mode.as_str() == text)
+    }
 }
 
 impl fmt::Display for Mode {

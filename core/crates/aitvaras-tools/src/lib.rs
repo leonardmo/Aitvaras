@@ -19,9 +19,12 @@
 //! - `tools/list_changed` goes to every session when a server's tools or
 //!   the settings change. For agents that don't refetch (Codex), two
 //!   gateway tools, `find_tools` and `call_tool`, reach any current tool.
+//! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
+//!   sandbox, which always asks (D31).
 
 mod gateway;
 pub mod launch;
+pub mod outside;
 pub mod secrets;
 mod session;
 pub mod socket;

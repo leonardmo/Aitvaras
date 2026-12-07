@@ -48,6 +48,17 @@ Not verified yet: claude.ai connectors (the recording account has none),
 and Claude Code's built-ins (`ide`, `claude-in-chrome`), which didn't load in
 `-p` runs.
 
+## Sandbox
+
+Inside Aitvaras's sandbox (D31) each CLI's own sandbox is off, because
+nested Seatbelt fails on macOS. Checked live with Claude Code 2.1.337 and
+Codex 0.172.0: every fixture is recorded inside the sandbox.
+
+| Agent | Own sandbox | What else it needs |
+|---|---|---|
+| Claude Code | `--settings '{"sandbox":{"enabled":false}}'` | `CLAUDE_CODE_TMPDIR`: it uses `/tmp` and ignores `TMPDIR` otherwise. Its login lives in the macOS keychain, so `~/Library/Keychains` is writable (items keep their own access lists). Auto still asks before shell commands. |
+| Codex | `danger-full-access` (Lockdown keeps `read-only`: its shell is off) | A Plan turn uses the `untrusted` approval policy instead of the read-only sandbox. In Auto it asks nothing; its approval requests come back with Ask (#127). |
+
 ## Tool lockdown
 
 The Aitvaras chat (dispatcher) may run on an external agent only if its

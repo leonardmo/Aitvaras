@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use crate::fixture::Entry;
 use crate::scenario::{INPUT_PREFIX, PROJECT};
 
 /// Replacements for one recording.
@@ -18,6 +19,12 @@ pub struct Sanitizer {
     literals: Vec<(String, String)>,
     ids: HashMap<String, String>,
 }
+
+/// Object keys whose values are a CLI's own opaque IDs in a format the
+/// pattern scan doesn't know (Claude Code's background-task `run_id`):
+/// each distinct value becomes a synthetic one, so links between frames
+/// survive.
+const OPAQUE_ID_KEYS: &[(&str, &str)] = &[("run_id", "run_")];
 
 /// Object keys whose values identify a person or an account.
 const IDENTITY_KEYS: &[(&str, &str)] = &[
@@ -49,6 +56,13 @@ impl Sanitizer {
         }
         if !home.is_empty() {
             literals.push((home.to_owned(), "/home/user".to_owned()));
+            // The folder holding home folders, wherever it appears alone.
+            if let Some(parent) = std::path::Path::new(home)
+                .parent()
+                .filter(|parent| parent.as_os_str().len() > 1)
+            {
+                literals.push((format!("{}/", parent.display()), "/home/".to_owned()));
+            }
         }
         if !host.is_empty() {
             literals.push((host.to_owned(), "host".to_owned()));
@@ -72,6 +86,14 @@ impl Sanitizer {
             Value::Object(map) => {
                 let mut out = Map::new();
                 for (key, item) in map {
+                    let opaque = OPAQUE_ID_KEYS
+                        .iter()
+                        .find(|(id_key, _)| id_key == key)
+                        .and_then(|(_, prefix)| Some((prefix, item.as_str()?)));
+                    if let Some((prefix, id)) = opaque {
+                        out.insert(key.clone(), Value::String(self.synthetic(id, Some(prefix))));
+                        continue;
+                    }
                     let replaced = IDENTITY_KEYS
                         .iter()
                         .find(|(identity, _)| identity == key)
@@ -91,7 +113,111 @@ impl Sanitizer {
             out = out.replace(from.as_str(), to);
         }
         out = replace_emails(&out);
+        out = replace_trailer(&out);
+        out = replace_cookies(&out);
         self.replace_ids(&out)
+    }
+
+    /// A whole recording. Streamed text (Claude's `content_block_delta`,
+    /// Codex's `…Delta` notifications) is first sanitized per stream: a
+    /// path can be split anywhere between two chunks, so the chunks are
+    /// joined, the literals replaced, and the text cut back at the old
+    /// chunk boundaries (one inside a replaced path moves to its end).
+    pub fn entries(&mut self, entries: &[Entry]) -> Vec<Entry> {
+        let mut frames: Vec<Value> = entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Send(frame) | Entry::Recv(frame) => frame.clone(),
+            })
+            .collect();
+        let mut streams: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            let Entry::Recv(frame) = entry else { continue };
+            let Some((key, pointer)) = stream_chunk(frame) else {
+                continue;
+            };
+            match streams.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, chunks)) => chunks.push((index, pointer)),
+                None => streams.push((key, vec![(index, pointer)])),
+            }
+        }
+        for (_, chunks) in streams {
+            let texts: Vec<String> = chunks
+                .iter()
+                .map(|(index, pointer)| {
+                    frames[*index]
+                        .pointer(pointer)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .collect();
+            for ((index, pointer), text) in chunks.iter().zip(self.replace_across(&texts)) {
+                if let Some(slot) = frames[*index].pointer_mut(pointer) {
+                    *slot = Value::String(text);
+                }
+            }
+        }
+        entries
+            .iter()
+            .zip(frames)
+            .map(|(entry, frame)| match entry {
+                Entry::Send(_) => Entry::Send(self.value(&frame)),
+                Entry::Recv(_) => Entry::Recv(self.value(&frame)),
+            })
+            .collect()
+    }
+
+    /// The literals replaced across chunk boundaries; as many chunks back.
+    fn replace_across(&self, chunks: &[String]) -> Vec<String> {
+        let joined: String = chunks.concat();
+        let mut cuts = Vec::with_capacity(chunks.len());
+        let mut end = 0;
+        for chunk in chunks {
+            end += chunk.len();
+            cuts.push(end);
+        }
+        let mut out = String::with_capacity(joined.len());
+        // Where each cut lands in `out`.
+        let mut mapped = Vec::with_capacity(cuts.len());
+        let mut next_cut = 0;
+        let mut pos = 0;
+        while pos < joined.len() {
+            while next_cut < cuts.len() && cuts[next_cut] <= pos {
+                mapped.push(out.len());
+                next_cut += 1;
+            }
+            let found = self
+                .literals
+                .iter()
+                .find(|(from, _)| !from.is_empty() && joined[pos..].starts_with(from.as_str()));
+            match found {
+                Some((from, to)) => {
+                    out.push_str(to);
+                    pos += from.len();
+                    // A cut inside the match goes to the replacement's end.
+                    while next_cut < cuts.len() && cuts[next_cut] < pos {
+                        mapped.push(out.len());
+                        next_cut += 1;
+                    }
+                }
+                None => {
+                    let c = joined[pos..].chars().next().unwrap_or_default();
+                    out.push(c);
+                    pos += c.len_utf8().max(1);
+                }
+            }
+        }
+        while mapped.len() < cuts.len() {
+            mapped.push(out.len());
+        }
+        let mut pieces = Vec::with_capacity(chunks.len());
+        let mut start = 0;
+        for end in mapped {
+            pieces.push(out[start..end].to_owned());
+            start = end;
+        }
+        pieces
     }
 
     /// UUIDs and native IDs (`toolu_…`, `msg_…`, `req_…`, `call_…`) become
@@ -173,6 +299,75 @@ fn native_id_at(text: &str, previous: Option<char>) -> Option<(&'static str, usi
     (body >= 16 && next.is_none_or(|b| *b != b'_')).then_some((prefix, prefix.len() + body))
 }
 
+/// Where a frame carries one chunk of streamed text: a key naming its
+/// stream, and the JSON pointer to the text.
+fn stream_chunk(frame: &Value) -> Option<(String, String)> {
+    if frame["type"] == "stream_event" && frame["event"]["type"] == "content_block_delta" {
+        let delta = &frame["event"]["delta"];
+        let field = ["text", "partial_json", "thinking"]
+            .into_iter()
+            .find(|f| delta[*f].is_string())?;
+        let key = format!("claude/{}/{field}", frame["event"]["index"]);
+        return Some((key, format!("/event/delta/{field}")));
+    }
+    let method = frame["method"].as_str()?;
+    if (method.ends_with("Delta") || method.ends_with("/delta"))
+        && frame["params"]["delta"].is_string()
+    {
+        let item = frame["params"]["itemId"].as_str().unwrap_or_default();
+        return Some((format!("codex/{method}/{item}"), "/params/delta".to_owned()));
+    }
+    None
+}
+
+/// Cookies a recorded command printed (`curl -I`) carry live session
+/// values; their values and request ids are replaced.
+fn replace_cookies(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let lower = line.to_ascii_lowercase();
+        let header = [
+            "set-cookie:",
+            "cookie:",
+            "x-github-request-id:",
+            "x-request-id:",
+        ]
+        .into_iter()
+        .find(|h| lower.trim_start().starts_with(h));
+        match header {
+            Some(h) => {
+                let indent = line.len() - line.trim_start().len();
+                let ending = if line.ends_with('\r') { "\r" } else { "" };
+                out.push_str(&line[..indent + h.len()]);
+                out.push_str(" redacted");
+                out.push_str(ending);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// A CLI's own instructions can quote a commit attribution trailer (Claude
+/// Code's, in a compaction summary). Its key is replaced, matched in any
+/// case, so no recording carries one.
+fn replace_trailer(text: &str) -> String {
+    const KEY: &str = "co-authored-by";
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = 0;
+    for (at, _) in lower.match_indices(KEY) {
+        out.push_str(&text[rest..at]);
+        out.push_str("Attribution");
+        rest = at + KEY.len();
+    }
+    out.push_str(&text[rest..]);
+    out
+}
+
 fn replace_emails(text: &str) -> String {
     if !text.contains('@') {
         return text.to_owned();
@@ -211,6 +406,112 @@ fn replace_emails(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn opaque_run_ids_become_synthetic_and_stay_linked() {
+        let mut s = Sanitizer::new("/tmp/p", "/home/user", "user", "h");
+        let first = s.value(&serde_json::json!({ "run_id": "0abcdefgh-12345678", "n": 1 }));
+        let again = s.value(&serde_json::json!({ "run_id": "0abcdefgh-12345678" }));
+        let other = s.value(&serde_json::json!({ "run_id": "9zzzzzzzz-87654321" }));
+        assert!(!first.to_string().contains("0abcdefgh"));
+        assert!(first["run_id"].as_str().unwrap().starts_with("run_"));
+        assert_eq!(first["run_id"], again["run_id"]);
+        assert_ne!(first["run_id"], other["run_id"]);
+    }
+
+    #[test]
+    fn trailers_and_cookies_are_replaced() {
+        let mut s = Sanitizer::new(
+            "/tmp/aitvaras-rec-1",
+            "/var/homes/someone",
+            "someone",
+            "box-7",
+        );
+        assert_eq!(
+            s.text("{\"file_path\": \"/var/homes/"),
+            "{\"file_path\": \"/home/"
+        );
+        let trailer = format!(
+            "end with: `{}: Model <x>`",
+            "CO-AUTHORED-BY".to_ascii_lowercase()
+        );
+        assert_eq!(s.text(&trailer), "end with: `Attribution: Model <x>`");
+        assert_eq!(
+            s.text("HTTP/2 200\r\nset-cookie: _sess=abc; path=/\r\nx-github-request-id: 9F:1\r\nvary: X"),
+            "HTTP/2 200\r\nset-cookie: redacted\r\nx-github-request-id: redacted\r\nvary: X"
+        );
+    }
+
+    fn delta(index: u64, text: &str) -> Entry {
+        Entry::Recv(json!({
+            "type": "stream_event",
+            "event": { "type": "content_block_delta", "index": index, "delta": { "type": "text_delta", "text": text } }
+        }))
+    }
+
+    fn texts(entries: &[Entry]) -> Vec<String> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Recv(f) => f
+                    .pointer("/event/delta/text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                Entry::Send(_) => None,
+            })
+            .collect()
+    }
+
+    /// A path split anywhere across chunks of one stream is replaced, and
+    /// other streams and frames in between don't break it.
+    #[test]
+    fn paths_split_across_stream_chunks_are_replaced() {
+        let mut s = Sanitizer::new(
+            "/tmp/aitvaras-rec-1",
+            "/var/homes/someone",
+            "someone",
+            "box-7",
+        );
+        let entries = vec![
+            delta(0, "wrote `/private/t"),
+            delta(1, "other stream"),
+            Entry::Recv(json!({ "type": "system", "note": "between" })),
+            delta(0, "mp/aitvaras-re"),
+            delta(0, "c-1/hello.txt` and /var/hom"),
+            delta(0, "es/some"),
+            delta(0, "one/.claude"),
+            Entry::Recv(json!({
+                "method": "item/agentMessage/delta",
+                "params": { "itemId": "i1", "delta": "see /var/homes/so" }
+            })),
+            Entry::Recv(json!({
+                "method": "item/agentMessage/delta",
+                "params": { "itemId": "i1", "delta": "meone/x" }
+            })),
+        ];
+        let out = s.entries(&entries);
+        let parts = texts(&out);
+        let stream: String = parts
+            .iter()
+            .filter(|p| *p != "other stream")
+            .cloned()
+            .collect();
+        assert_eq!(
+            stream, "wrote `/tmp/project/hello.txt` and /home/user/.claude",
+            "{parts:?}"
+        );
+        let all: String = out
+            .iter()
+            .map(|e| match e {
+                Entry::Send(f) | Entry::Recv(f) => f.to_string(),
+            })
+            .collect();
+        for leak in ["aitvaras-rec", "/var/hom", "some", "meone"] {
+            assert!(!all.contains(leak), "{leak} in {all}");
+        }
+        assert!(all.contains("see /home/user"), "{all}");
+        assert_eq!(parts.len(), 6, "as many chunks as before");
+    }
 
     #[test]
     fn replaces_paths_identities_and_ids() {

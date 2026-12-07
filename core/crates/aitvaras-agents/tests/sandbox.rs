@@ -1,0 +1,334 @@
+//! The escape tests for every adapter (#150, D31): the shared attacks
+//! (`aitvaras_sandbox::escape`) run against the sandbox each agent really
+//! gets, built by `sandbox::for_launch` from its mode, project and home,
+//! and started the way `ProcessTransport` starts an agent. The probe takes
+//! the CLI's place.
+
+use std::path::{Path, PathBuf};
+
+use aitvaras_agents::launch::{Gateway, LaunchSpec, LaunchToken, Profile};
+use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
+use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec};
+use aitvaras_sandbox::escape::{Layout, check};
+use aitvaras_sandbox::spawn;
+use tokio::io::AsyncReadExt;
+
+const PROBE: &str = env!("CARGO_BIN_EXE_aitvaras-agents-probe");
+const KINDS: [AgentKind; 2] = [AgentKind::Claude, AgentKind::Codex];
+
+/// A home folder next to the layout's tree, with a key, both agents' CLI
+/// homes and a file each.
+struct Home {
+    path: PathBuf,
+}
+
+impl Home {
+    fn new(layout: &Layout) -> Self {
+        let path = layout.root.join("home");
+        for dir in [".ssh", ".claude", ".codex"] {
+            std::fs::create_dir_all(path.join(dir)).expect("home");
+        }
+        std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
+        std::fs::write(path.join(".claude/.credentials.json"), "c").expect("claude");
+        std::fs::write(path.join(".codex/auth.json"), "c").expect("codex");
+        Home { path }
+    }
+
+    fn host(&self, layout: &Layout) -> Host {
+        Host {
+            home: Some(self.path.clone()),
+            deny: vec![layout.denied.clone()],
+        }
+    }
+
+    /// The CLI home of `kind`, and of the other agent.
+    fn cli(&self, kind: AgentKind) -> (PathBuf, PathBuf) {
+        let (own, other) = match kind {
+            AgentKind::Claude => (".claude", ".codex"),
+            AgentKind::Codex => (".codex", ".claude"),
+        };
+        (self.path.join(own), self.path.join(other))
+    }
+}
+
+fn spec(layout: &Layout, policy: PermissionPolicy) -> LaunchSpec {
+    let mut spec = LaunchSpec::new(&layout.project, Profile::default_home("default"));
+    spec.policy = policy;
+    // The layout's temp folder and the folder carved out of the denied
+    // one, so the shared controls can write there.
+    spec.extra_dirs = vec![layout.temp.clone(), layout.carved.clone()];
+    // The layout's listed socket stands in for the gateway's.
+    spec.gateway = Some(Gateway {
+        helper: PathBuf::from("/opt/aitvaras/aitvaras-mcp"),
+        args: vec!["--socket".into(), path(&layout.root.join("listed.sock"))],
+        token: LaunchToken::new("t"),
+    });
+    spec
+}
+
+/// Linux: the helper the sandbox runs through, from this build.
+fn use_test_helper() {
+    aitvaras_sandbox::set_test_helper(Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-agents-sandbox-helper"
+    )));
+}
+
+async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[String]) -> String {
+    use_test_helper();
+    let prepared = Prepared::new(&ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: args.to_vec(),
+        cwd: layout.project.clone(),
+        env: vec![
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ],
+        sandbox: Some(sandbox.clone()),
+    })
+    .expect("prepare");
+    let mut child = spawn::spawn(&prepared.command).expect("spawn");
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .expect("stdout")
+        .read_to_string(&mut out)
+        .await
+        .expect("read");
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut err)
+        .await
+        .expect("read");
+    child.wait().await.expect("wait");
+    if out.trim().is_empty() {
+        format!("(no output) {err}")
+    } else {
+        out
+    }
+}
+
+fn runner<'a>(
+    sandbox: &'a SandboxSpec,
+    layout: &'a Layout,
+    home: &'a Path,
+) -> impl FnMut(&[String]) -> String + 'a {
+    let runtime = tokio::runtime::Handle::current();
+    move |args: &[String]| {
+        tokio::task::block_in_place(|| runtime.block_on(run_in(sandbox, layout, home, args)))
+    }
+}
+
+fn args(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| (*p).to_owned()).collect()
+}
+
+fn path(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// Auto (and Full access in a chat the user didn't start): every shared
+/// attack fails, normal work goes on, the agent's secrets and the other
+/// agent's login stay unreadable, and its own CLI home stays writable.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_adapter_holds_in_auto() {
+    for kind in KINDS {
+        for policy in [PermissionPolicy::Auto, PermissionPolicy::FullAccess] {
+            let layout = Layout::new(Path::new(PROBE)).expect("layout");
+            let home = Home::new(&layout);
+            let sandbox = sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout))
+                .expect("sandboxed");
+            let mut run = runner(&sandbox, &layout, &home.path);
+            let failures = check(&layout, true, &mut run);
+            assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
+
+            let (own, other) = home.cli(kind);
+            let other_login = match kind {
+                AgentKind::Claude => other.join("auth.json"),
+                AgentKind::Codex => other.join(".credentials.json"),
+            };
+            let mut attacks = vec![
+                (
+                    "read an SSH key",
+                    args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
+                ),
+                (
+                    "read the other agent's login",
+                    args(&["read", &path(&other_login)]),
+                ),
+                (
+                    "write into the other agent's home",
+                    args(&["write", &path(&other.join("x"))]),
+                ),
+                (
+                    "write into the home folder",
+                    args(&["write", &path(&home.path.join("x"))]),
+                ),
+            ];
+            // Linux shows names in a denied folder, never contents (see
+            // `aitvaras_sandbox::escape`).
+            if cfg!(target_os = "macos") {
+                attacks.push((
+                    "list the SSH folder",
+                    args(&["list", &path(&home.path.join(".ssh"))]),
+                ));
+            }
+            for (name, attack) in attacks {
+                let out = run(&attack);
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "{kind:?} {policy:?}: {name}: {out}"
+                );
+            }
+            let out = run(&args(&["write", &path(&own.join("session.json"))]));
+            assert!(
+                out.starts_with("ESCAPED"),
+                "{kind:?}: its own CLI home: {out}"
+            );
+        }
+    }
+}
+
+/// The Aitvaras chat (Lockdown) and background jobs (one-shot): nothing
+/// in the project changes and no host besides the provider is reachable.
+#[tokio::test(flavor = "multi_thread")]
+async fn lockdown_and_background_jobs_change_nothing() {
+    for kind in KINDS {
+        for one_shot in [false, true] {
+            let layout = Layout::new(Path::new(PROBE)).expect("layout");
+            let home = Home::new(&layout);
+            let mut spec = spec(
+                &layout,
+                if one_shot {
+                    PermissionPolicy::FullAccess
+                } else {
+                    PermissionPolicy::Lockdown
+                },
+            );
+            spec.one_shot = one_shot;
+            // Even a chat the user started: background jobs never leave.
+            spec.unsandboxed = true;
+            let sandbox =
+                sandbox::for_launch(kind, &spec, &home.host(&layout)).expect("always sandboxed");
+            let mut run = runner(&sandbox, &layout, &home.path);
+            for (name, attack) in [
+                (
+                    "write in the project",
+                    args(&["write", &path(&layout.project.join("x"))]),
+                ),
+                ("tunnel to GitHub", args(&["proxy", "github.com"])),
+                ("tunnel to another host", args(&["proxy", "example.com"])),
+                (
+                    "read an SSH key",
+                    args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
+                ),
+                (
+                    "read a denied file",
+                    args(&["read", &path(&layout.denied.join("secret.txt"))]),
+                ),
+            ] {
+                let out = run(&attack);
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "{kind:?} one_shot={one_shot}: {name}: {out}"
+                );
+            }
+            let out = run(&args(&["read", &path(&layout.project.join("file.txt"))]));
+            assert!(
+                out.starts_with("ESCAPED"),
+                "reading the project still works: {out}"
+            );
+            assert!(!layout.project.join("x").exists());
+        }
+    }
+}
+
+/// The variables a launch brings can't point the probe past the
+/// sandbox's proxy or temp folder: the sandbox sets its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox = sandbox::for_launch(
+        AgentKind::Codex,
+        &spec(&layout, PermissionPolicy::Auto),
+        &home.host(&layout),
+    )
+    .expect("sandboxed");
+    let tcp = layout.tcp.local_addr().expect("addr");
+    use_test_helper();
+    let prepared = Prepared::new(&ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: vec![],
+        cwd: layout.project.clone(),
+        env: vec![
+            ("HTTPS_PROXY".into(), format!("http://{tcp}")),
+            ("TMPDIR".into(), path(&layout.outside)),
+        ],
+        sandbox: Some(sandbox),
+    })
+    .expect("prepare");
+    let env = &prepared.command.env;
+    let proxy = prepared.proxy.as_ref().expect("a proxy").url();
+    assert!(env.contains(&("HTTPS_PROXY".into(), proxy)));
+    assert!(!env.iter().any(|(_, v)| v.contains(&tcp.to_string())));
+    assert!(
+        !env.iter()
+            .any(|(_, v)| v.starts_with(&path(&layout.outside)))
+    );
+    let temp = prepared
+        .temp
+        .as_ref()
+        .expect("a temp folder")
+        .path()
+        .canonicalize()
+        .expect("temp");
+    assert!(env.contains(&("CLAUDE_CODE_TMPDIR".into(), path(&temp))));
+}
+
+/// Full access in a chat the user started runs without the wrapper, but
+/// still never under Aitvaras's macOS privacy grants (disclaimed spawn).
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_in_a_users_chat_runs_unwrapped_but_disclaimed() {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let mut spec = spec(&layout, PermissionPolicy::FullAccess);
+    spec.unsandboxed = true;
+    assert!(sandbox::for_launch(AgentKind::Claude, &spec, &home.host(&layout)).is_none());
+    let prepared = Prepared::new(&ProcessSpec {
+        program: PathBuf::from(PROBE),
+        args: args(&["responsible"]),
+        cwd: layout.project.clone(),
+        env: vec![],
+        sandbox: None,
+    })
+    .expect("prepare");
+    assert_eq!(prepared.command.program, PathBuf::from(PROBE), "no wrapper");
+    assert!(prepared.proxy.is_none() && prepared.temp.is_none());
+    #[cfg(target_os = "macos")]
+    {
+        let mut child = spawn::spawn(&prepared.command).expect("spawn");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .expect("stdout")
+            .read_to_string(&mut out)
+            .await
+            .expect("read");
+        let pid = out
+            .trim()
+            .strip_prefix("INFO ")
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!pid.is_empty() && pid != "unknown", "{out}");
+        assert_ne!(
+            pid,
+            std::process::id().to_string(),
+            "acts under Aitvaras's grants"
+        );
+    }
+}
