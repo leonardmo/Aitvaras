@@ -166,5 +166,12 @@ final class DevicesTests: XCTestCase {
         let device = SignInCardLayout(login: login(relays: false, acceptsCode: false), relayProblem: problem)
         XCTAssertTrue(device.offersBrowser)
         XCTAssertNil(device.problem)
+
+        // No code route yet (the code link hasn't arrived): the card keeps
+        // the browser button as a retry instead of a dead end.
+        let noCode = SignInCardLayout(login: login(relays: true, acceptsCode: false), relayProblem: problem)
+        XCTAssertEqual(noCode.problem, problem)
+        XCTAssertTrue(noCode.offersBrowser)
+        XCTAssertFalse(noCode.codeOpen)
     }
 }

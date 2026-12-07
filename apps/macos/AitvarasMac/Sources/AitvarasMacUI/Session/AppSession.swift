@@ -400,9 +400,10 @@ public final class AppSession {
     public func openSignIn(_ login: LoginRow, on device: PairedDevice) async {
         guard let link = login.link, let url = URL(string: link), url.scheme == "https" else { return }
         if login.relaysCallback, let port = login.callbackPort, !device.relaying.contains(login.id) {
+            device.markRelaying(login.id)
             do {
                 try await device.remote.relayLogin(login: login.id, port: port)
-                device.markRelaying(login.id)
+                device.markRelayed(login.id)
             } catch {
                 // Shown on the card, which switches to the code: opening the
                 // page now would lead nowhere.

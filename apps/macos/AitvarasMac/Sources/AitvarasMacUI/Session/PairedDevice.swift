@@ -77,12 +77,20 @@ public final class PairedDevice {
         loginCards[login.login] = login.card
     }
 
-    func markRelayProblem(_ login: String, _ message: String) {
-        relayProblems[login] = message
-    }
-
+    /// Marks a relay as started before the core is asked, so a second click
+    /// can't bind the same port again; a successful relay clears any earlier
+    /// problem.
     func markRelaying(_ login: String) {
         relaying.insert(login)
+    }
+
+    func markRelayed(_ login: String) {
+        relayProblems[login] = nil
+    }
+
+    func markRelayProblem(_ login: String, _ message: String) {
+        relaying.remove(login)
+        relayProblems[login] = message
     }
 
     /// The approval card a sign-in waits on, while it waits.

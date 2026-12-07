@@ -354,17 +354,19 @@ private struct LoginCard: View {
 
 /// What a waiting sign-in card offers. When this Mac can't listen for the
 /// browser's callback (the port is taken), the link would lead nowhere: the
-/// card says why and opens the code route instead.
+/// card says why and opens the code route instead. Until the code route
+/// exists, the browser button stays as a retry rather than a dead end.
 struct SignInCardLayout: Equatable {
     let problem: String?
     let offersBrowser: Bool
     let codeOpen: Bool
 
     init(login: LoginRow, relayProblem: String?) {
-        let blocked = login.relaysCallback && relayProblem != nil
-        problem = blocked ? relayProblem : nil
+        let failed = login.relaysCallback && relayProblem != nil
+        let blocked = failed && login.acceptsCode
+        problem = failed ? relayProblem : nil
         offersBrowser = !blocked
-        codeOpen = blocked && login.acceptsCode
+        codeOpen = blocked
     }
 }
 
