@@ -465,12 +465,12 @@ fn adopting_a_session_never_follows_or_overwrites() {
     let new = claude_home(home).join("projects/-p");
     std::fs::create_dir_all(&new).unwrap();
 
-    // A link where the staged copy goes.
-    symlink(&victim, new.join(format!("{session}.jsonl.adopting"))).unwrap();
+    // A link where the transcript goes: it counts as taken and the copy
+    // leaves it alone (the CLI that opens it is sandboxed).
+    symlink(&victim, new.join(format!("{session}.jsonl"))).unwrap();
     let _ = adopt_claude_session(home, session);
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
-    std::fs::remove_file(new.join(format!("{session}.jsonl.adopting"))).ok();
-    let _ = std::fs::remove_file(new.join(format!("{session}.jsonl")));
+    std::fs::remove_file(new.join(format!("{session}.jsonl"))).unwrap();
 
     // A link in place of the session's folder.
     std::fs::remove_dir_all(new.join(session)).ok();
@@ -506,4 +506,49 @@ fn adopting_a_session_never_follows_or_overwrites() {
         std::fs::read_to_string(new.join(session).join("a.jsonl")).unwrap(),
         "sub and more"
     );
+}
+
+/// Two launches resuming the same old chat at once: both start, and the
+/// transcript each finds is the whole session, never a half-written copy.
+#[test]
+fn two_launches_adopting_one_session_both_get_all_of_it() {
+    use aitvaras_agents::launch::{adopt_claude_session, claude_home};
+    let session = "0b5e8a1c-1111-4222-8333-944455556666";
+    let turns = "a turn\n".repeat(3_000_000);
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let old = home.join(".claude/projects/-p");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(format!("{session}.jsonl")), &turns).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let runs: Vec<_> = (0..2u64)
+            .map(|n| {
+                let (home, barrier) = (home.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    // The second starts while the first is copying.
+                    std::thread::sleep(std::time::Duration::from_micros(300 * n));
+                    adopt_claude_session(&home, session)
+                })
+            })
+            .collect();
+        for run in runs {
+            run.join().unwrap().unwrap();
+        }
+        let new = claude_home(&home).join("projects/-p");
+        assert_eq!(
+            std::fs::read_to_string(new.join(format!("{session}.jsonl")))
+                .unwrap()
+                .len(),
+            turns.len()
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&new)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|name| name.to_string_lossy().contains("adopting"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
 }

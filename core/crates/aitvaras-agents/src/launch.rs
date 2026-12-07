@@ -66,10 +66,11 @@ pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
 /// copies nothing.
 ///
 /// It runs outside the sandbox but writes where agents can, so it goes
-/// folder by folder through handles: it never follows a link (a planted
-/// one fails the copy), never overwrites a file, and publishes the
-/// transcript under its name in one step that fails if the name is taken,
-/// so two launches copying at once can't undo each other's turns.
+/// folder by folder through handles: it never follows a link on either
+/// side (a planted one fails the copy), never overwrites a file, stages
+/// each copy under a name of its own, and publishes the transcript under
+/// its name in one step that fails if the name is taken, so two launches
+/// copying at once can't undo each other's turns.
 pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool> {
     let plain = !session.is_empty()
         && session
@@ -79,12 +80,14 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
         return Ok(false);
     }
     let file = format!("{session}.jsonl");
+    // Project folders and transcripts as they are, never through a link.
     let has = |projects: &Path| -> Option<PathBuf> {
         std::fs::read_dir(projects)
             .ok()?
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| entry.path())
-            .find(|dir| dir.join(&file).is_file())
+            .find(|dir| std::fs::symlink_metadata(dir.join(&file)).is_ok_and(|meta| meta.is_file()))
     };
     let claude = claude_home(home);
     if has(&claude.join("projects")).is_some() {
@@ -102,9 +105,10 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
     let projects = at::open_dir(&root, "projects", true)?;
     let target = at::open_dir(&projects, project, true)?;
     at::copy_tree(&old.join(session), &target, session)?;
-    // The transcript last, so a launch that sees it sees the rest.
-    let staged = format!("{file}.adopting");
-    at::remove_file(&target, &staged)?;
+    // The transcript last, so a launch that sees it sees the rest. Each
+    // copy stages under its own name, which only it removes, so a second
+    // launch copying at once never touches the first one's.
+    let staged = format!(".{file}.adopting-{}", uuid::Uuid::new_v4());
     if !at::copy_new(&old.join(&file), &target, &staged)? {
         return Ok(false);
     }
@@ -147,7 +151,12 @@ mod at {
     /// Copies `from` into a new file `name` in `dir`. False when `name`
     /// already exists (left alone); a link there fails too.
     pub(super) fn copy_new(from: &Path, dir: impl AsFd, name: &str) -> io::Result<bool> {
-        let mut source = std::fs::File::open(from)?;
+        let mut source = std::fs::File::from(rustix::fs::openat(
+            rustix::fs::CWD,
+            from,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
         let created = rustix::fs::openat(
             &dir,
             name,
