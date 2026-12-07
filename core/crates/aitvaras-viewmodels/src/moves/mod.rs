@@ -69,6 +69,9 @@ const MAX_TRANSCRIPT: u64 = 256 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FINGERPRINT: u64 = 64 * 1024 * 1024;
 /// Moves arriving at once.
+/// Why a second git Move into a project waits.
+const ARRIVING: &str = "Another chat of this project is arriving here. Try again when it's done.";
+
 const MAX_INCOMING: usize = 4;
 /// One request of a Move, at most.
 const CALL_DEADLINE: Duration = Duration::from_secs(30);
@@ -902,6 +905,18 @@ impl Mover {
         }
     }
 
+    /// Whether a git Move into `project` is arriving here (in progress or
+    /// stored and not yet owned).
+    async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
+        let in_progress = lock(&self.incoming)
+            .values()
+            .any(|(_, other, git)| *other == project && *git);
+        Ok(in_progress
+            || self
+                .read(move |conn| stored::arriving_in(conn, project))
+                .await?)
+    }
+
     async fn checked(&self, from: DeviceId, check: MoveCheck) -> Result<MoveChecked, CoreError> {
         let core = self.core()?;
         let project: ProjectId = check
@@ -934,6 +949,12 @@ impl Mover {
         }
         if project == ProjectId::GENERAL {
             return Ok(MoveChecked::default());
+        }
+        if storage == StorageMode::Git && self.git_arriving(project).await? {
+            return Ok(MoveChecked {
+                refused: Some(ARRIVING.into()),
+                ..MoveChecked::default()
+            });
         }
         let (folder, picked) = self.target_folder(project, check.folder.clone()).await?;
         let Some(folder) = folder else {
@@ -1129,9 +1150,7 @@ impl Mover {
                         .values()
                         .any(|(_, other, other_git)| *other == project && *other_git)
             {
-                return Err(invalid(
-                    "Another chat of this project is arriving here. Try again when it's done.",
-                ));
+                return Err(invalid(ARRIVING));
             }
             incoming.insert(id, (from, project, git));
         }
