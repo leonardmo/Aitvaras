@@ -48,6 +48,7 @@ impl Launcher for FakeLauncher {
         _kind: AgentKind,
         _cwd: &Path,
         _start: SessionStart,
+        _mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());

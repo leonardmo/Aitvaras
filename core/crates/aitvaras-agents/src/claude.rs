@@ -92,6 +92,13 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         PermissionPolicy::Lockdown => "default",
     };
     args.extend(["--permission-mode".into(), mode.into()]);
+    // No sandbox in a sandbox (D31): Aitvaras's sandbox is the boundary,
+    // and Claude Code's own (nested Seatbelt) would fail inside it. With
+    // Full access in a user's chat there is no sandbox at all.
+    args.extend([
+        "--settings".into(),
+        r#"{"sandbox":{"enabled":false}}"#.into(),
+    ]);
     if let Some(model) = &spec.model {
         args.extend(["--model".into(), model.clone()]);
     }

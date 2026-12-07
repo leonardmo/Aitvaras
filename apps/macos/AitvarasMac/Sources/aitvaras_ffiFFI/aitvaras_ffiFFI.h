@@ -400,6 +400,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_seed_demo(uint64_t ptr, uint
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(uint64_t ptr, RustBuffer chat_id, RustBuffer text
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_MODE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_mode(uint64_t ptr, RustBuffer chat_id, RustBuffer mode
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_MCP_SERVER_ON
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_MCP_SERVER_ON
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_on(uint64_t ptr, RustBuffer server_id, RustBuffer project_id, int8_t on
@@ -1006,6 +1011,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEND_MESSAGE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEND_MESSAGE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_MODE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode(void
     
 );
 #endif

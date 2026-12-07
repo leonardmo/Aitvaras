@@ -15,7 +15,7 @@ use aitvaras_agents::{
     TurnOutcome,
 };
 use aitvaras_testkit::Sink;
-use aitvaras_testkit::scenario::{self, PROJECT, Scenario, Step, Wait, input_id};
+use aitvaras_testkit::scenario::{self, PROJECT, Reply, Scenario, Step, Wait, input_id};
 use common::{codex_spec, replay_scenario, replay_with};
 use serde_json::{Value, json};
 
@@ -88,10 +88,11 @@ async fn multi_tool_turns_survive() {
 }
 
 /// #57: a call that needed approval keeps its row after approval, and a
-/// denied call shows as denied with the reason.
+/// denied call shows as denied with the reason. Claude only: Codex asks
+/// nothing in Auto inside Aitvaras's sandbox (D31) until Ask (#127).
 #[tokio::test(start_paused = true)]
 async fn approved_calls_stay_visible() {
-    for kind in [Claude, Codex] {
+    for kind in [Claude] {
         let run = replay_scenario(kind, "approval").await;
         let rows = run.transcript.rows();
         let tools = tool_rows(rows);
@@ -324,6 +325,47 @@ async fn usage_limit_stops() {
     }
 }
 
+/// Codex's approvals are answered: accept lets the command run, decline
+/// reaches Codex and the turn goes on. Inside Aitvaras's sandbox Codex
+/// asks nothing outside Lockdown (D31), so these replay recordings from
+/// before it until Ask records them again (#127).
+#[tokio::test(start_paused = true)]
+async fn codex_approvals_are_answered() {
+    for (fixture, reply, then) in [
+        ("approval-unsandboxed", Reply::Allow, Reply::Allow),
+        (
+            "denied-unsandboxed",
+            Reply::Deny("Not now, the user wants to review first."),
+            Reply::Deny("Not now."),
+        ),
+    ] {
+        let scenario = Scenario {
+            name: "approval",
+            agent: Codex,
+            policy: PermissionPolicy::Auto,
+            steps: vec![
+                Step::Send {
+                    input: 1,
+                    text: "Run the shell command `curl -sI https://example.com` (it needs network access, so request it), then say done.",
+                    catch_up: None,
+                },
+                Step::Until(Wait::Request),
+                Step::Answer(reply),
+                Step::AnswerAllUntilEnd(then),
+            ],
+            files: vec![],
+        };
+        let run = replay_with(Codex, fixture, &scenario).await;
+        assert!(
+            run.events
+                .iter()
+                .any(|event| matches!(event, AgentEvent::Request { .. })),
+            "{fixture}: Codex asked"
+        );
+        assert_eq!(turn_ends(&run.events).len(), 1, "{fixture}: the turn ended");
+    }
+}
+
 /// A CLI-started turn (a wake-up) gets an autonomous marker, not a user
 /// bubble.
 #[tokio::test(start_paused = true)]
@@ -475,7 +517,9 @@ async fn resume_and_fork_are_native() {
 }
 
 /// A policy change reaches the CLI at the next turn: Claude switches its
-/// permission mode, Codex starts the next turn read-only with a plan card.
+/// permission mode, Codex starts the next turn asking for everything but
+/// read-only commands, with a plan card. The sandbox stays the same
+/// (Aitvaras's, with Codex's own off; D31).
 #[tokio::test(start_paused = true)]
 async fn policy_switch_applies_at_the_next_turn() {
     let fixture = aitvaras_testkit::Fixture::named("claude", "policy-switch");
@@ -502,21 +546,22 @@ async fn policy_switch_applies_at_the_next_turn() {
     )));
 
     let fixture = aitvaras_testkit::Fixture::named("codex", "policy-switch");
-    let turns: Vec<Value> = fixture
+    let turns: Vec<(Value, Value)> = fixture
         .entries
         .iter()
         .filter_map(|entry| match entry {
-            aitvaras_testkit::Entry::Send(frame) if frame["method"] == "turn/start" => {
-                Some(frame["params"]["sandboxPolicy"].clone())
-            }
+            aitvaras_testkit::Entry::Send(frame) if frame["method"] == "turn/start" => Some((
+                frame["params"]["approvalPolicy"].clone(),
+                frame["params"]["sandboxPolicy"].clone(),
+            )),
             _ => None,
         })
         .collect();
     assert_eq!(
         turns,
         vec![
-            json!({ "type": "workspaceWrite" }),
-            json!({ "type": "readOnly" })
+            (json!("on-request"), json!({ "type": "dangerFullAccess" })),
+            (json!("untrusted"), json!({ "type": "dangerFullAccess" })),
         ]
     );
     let run = replay_scenario(Codex, "policy-switch").await;

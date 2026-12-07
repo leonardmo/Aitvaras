@@ -139,6 +139,16 @@ impl Setup {
         cwd: &std::path::Path,
         mode: Mode,
     ) -> (LaunchRegistration, watch::Sender<CallState>) {
+        self.launch_full(project, cwd, mode, true)
+    }
+
+    fn launch_full(
+        &self,
+        project: Option<ProjectId>,
+        cwd: &std::path::Path,
+        mode: Mode,
+        may_leave_sandbox: bool,
+    ) -> (LaunchRegistration, watch::Sender<CallState>) {
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -152,6 +162,7 @@ impl Setup {
                 agent: "claude".into(),
                 profile: "default".into(),
                 state,
+                may_leave_sandbox,
             })
             .unwrap();
         (registration, sender)
@@ -172,7 +183,17 @@ impl Setup {
         cwd: &std::path::Path,
         mode: Mode,
     ) -> Connected {
-        let (registration, mode) = self.launch_in(project, cwd, mode);
+        self.connect_full(project, cwd, mode, true).await
+    }
+
+    async fn connect_full(
+        &self,
+        project: Option<ProjectId>,
+        cwd: &std::path::Path,
+        mode: Mode,
+        may_leave_sandbox: bool,
+    ) -> Connected {
+        let (registration, mode) = self.launch_full(project, cwd, mode, may_leave_sandbox);
         let (mut ours, theirs) = tokio::io::duplex(1 << 16);
         ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
             .await
@@ -274,13 +295,17 @@ async fn lists_the_projects_servers_namespaced_and_the_gateway_tools() {
             "fake__note",
             "fake__wipe",
             "find_tools",
+            "run_outside_sandbox",
         ],
         "a tool name the CLIs can't take (`bad name`) is left out"
     );
 
     // A launch without a project sees none of the user's servers.
     let other = s.connect_to(None, Mode::Ask).await;
-    assert_eq!(names(&other.client).await, ["call_tool", "find_tools"]);
+    assert_eq!(
+        names(&other.client).await,
+        ["call_tool", "find_tools", "run_outside_sandbox"]
+    );
 
     // Switched off in the project: gone, and calls are refused.
     let (server, project) = (s.server, s.project);
@@ -288,7 +313,10 @@ async fn lists_the_projects_servers_namespaced_and_the_gateway_tools() {
         .write(move |ctx| ctx.set_mcp_server_enabled(server, project, false))
         .await
         .unwrap();
-    assert_eq!(names(&agent.client).await, ["call_tool", "find_tools"]);
+    assert_eq!(
+        names(&agent.client).await,
+        ["call_tool", "find_tools", "run_outside_sandbox"]
+    );
     let refused = call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
     assert_eq!(refused.is_error, Some(true));
     assert!(text(&refused).contains("No tool named"));
@@ -939,7 +967,7 @@ async fn a_failed_start_is_reused_by_waiting_listings() {
     let c = s.connect(Mode::FullAccess).await;
     let (x, y, z) = tokio::join!(names(&a.client), names(&b.client), names(&c.client));
     for tools in [x, y, z] {
-        assert_eq!(tools, ["call_tool", "find_tools"]);
+        assert_eq!(tools, ["call_tool", "find_tools", "run_outside_sandbox"]);
     }
     assert_eq!(pids(s.workdir.path()).len(), 1, "started once");
     // A call gets the same error without another start.
@@ -950,4 +978,171 @@ async fn a_failed_start_is_reused_by_waiting_listings() {
         text(&failed)
     );
     assert_eq!(pids(s.workdir.path()).len(), 1);
+}
+
+// --- run_outside_sandbox (D31, #150) ---
+
+fn spawn_call(
+    client: &RunningService<RoleClient, Agent>,
+    name: &str,
+    arguments: Value,
+) -> tokio::task::JoinHandle<CallToolResult> {
+    let peer = client.peer().clone();
+    let request = CallToolRequestParams::new(name.to_owned()).with_arguments(args(arguments));
+    tokio::spawn(async move { peer.call_tool(request).await.unwrap() })
+}
+
+/// One command outside the sandbox asks in every mode, Full access
+/// included, runs in the project folder once approved, and is logged.
+#[tokio::test(flavor = "multi_thread")]
+async fn running_outside_the_sandbox_always_asks_and_is_logged() {
+    let s = setup().await;
+    let marker = s.workdir.path().join("ran-outside");
+    for (i, mode) in [Mode::FullAccess, Mode::Auto, Mode::Ask]
+        .into_iter()
+        .enumerate()
+    {
+        let agent = s.connect(mode).await;
+        assert!(
+            names(&agent.client)
+                .await
+                .contains(&"run_outside_sandbox".to_owned())
+        );
+        let pending = spawn_call(
+            &agent.client,
+            "run_outside_sandbox",
+            json!({ "command": format!("touch ran-outside && echo ok-{i}"), "reason": "npm install needs the registry" }),
+        );
+        let card = s.pending_card().await;
+        assert_eq!(card.tool, "sandbox.run_outside", "{mode:?}");
+        assert_eq!(card.risk, Risk::Confirmable);
+        assert!(
+            card.summary.contains("Outside the sandbox"),
+            "{}",
+            card.summary
+        );
+        assert!(
+            card.detail.contains("npm install needs the registry"),
+            "the reason shows"
+        );
+        assert!(!marker.exists() || i > 0, "nothing runs before the answer");
+        s.engine
+            .approve(card.id, ApprovalScope::Once)
+            .await
+            .unwrap();
+        let result = pending.await.unwrap();
+        assert!(
+            text(&result).contains(&format!("ok-{i}")),
+            "{}",
+            text(&result)
+        );
+        assert!(marker.exists());
+        let entries = s.entry_count(i + 1).await;
+        assert_eq!(entries[i].tool, "sandbox.run_outside");
+        assert!(matches!(
+            entries[i].outcome,
+            Outcome::Succeeded {
+                decided_by: DecidedBy::User { .. }
+            }
+        ));
+    }
+}
+
+/// "Always allow" grants nothing: the next call asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn running_outside_the_sandbox_cant_be_granted() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Auto).await;
+    let command = json!({ "command": "true", "reason": "r" });
+    let first = spawn_call(&agent.client, "run_outside_sandbox", command.clone());
+    let card = s.pending_card().await;
+    let _ = s.engine.approve(card.id, ApprovalScope::Project).await;
+    let _ = first.await.unwrap();
+    let second = spawn_call(&agent.client, "run_outside_sandbox", command);
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "sandbox.run_outside");
+    s.engine.deny(card.id, Some("no".into())).await.unwrap();
+    let result = second.await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+}
+
+/// A denial runs nothing and tells the agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_command_outside_never_runs() {
+    let s = setup().await;
+    let agent = s.connect(Mode::FullAccess).await;
+    let pending = spawn_call(
+        &agent.client,
+        "run_outside_sandbox",
+        json!({ "command": "touch denied-outside", "reason": "r" }),
+    );
+    let card = s.pending_card().await;
+    s.engine
+        .deny(card.id, Some("Not this one.".into()))
+        .await
+        .unwrap();
+    let result = pending.await.unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(text(&result).contains("Not this one."), "{}", text(&result));
+    assert!(!s.workdir.path().join("denied-outside").exists());
+}
+
+/// Background jobs and the Aitvaras chat never leave the sandbox: no
+/// tool, a refused call, and no way round through `call_tool`.
+#[tokio::test(flavor = "multi_thread")]
+async fn launches_that_stay_inside_get_no_way_out() {
+    let s = setup().await;
+    let agent = s
+        .connect_full(Some(s.project), s.workdir.path(), Mode::FullAccess, false)
+        .await;
+    assert!(
+        !names(&agent.client)
+            .await
+            .contains(&"run_outside_sandbox".to_owned())
+    );
+    let command = json!({ "command": "touch escaped", "reason": "r" });
+    // Refused at once: a call that got past the guard would wait on an
+    // approval card instead.
+    let direct = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        call(&agent.client, "run_outside_sandbox", command.clone()),
+    )
+    .await
+    .expect("refused at once, not waiting for an approval");
+    assert_eq!(direct.is_error, Some(true));
+    assert!(
+        text(&direct).contains("can't run commands outside"),
+        "{}",
+        text(&direct)
+    );
+    let open = s.connect(Mode::FullAccess).await;
+    let indirect = call(
+        &open.client,
+        "call_tool",
+        json!({ "name": "run_outside_sandbox", "arguments": command }),
+    )
+    .await;
+    assert_eq!(indirect.is_error, Some(true));
+    assert!(!s.workdir.path().join("escaped").exists());
+    assert!(
+        s.store.read(approvals::pending).unwrap().is_empty(),
+        "no card either"
+    );
+}
+
+/// Bad input is refused before a card shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_input_outside_never_reaches_a_card() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Auto).await;
+    for bad in [
+        json!({}),
+        json!({ "command": "ls" }),
+        json!({ "command": "", "reason": "r" }),
+        json!({ "command": "ls", "reason": "r", "timeout_seconds": 0 }),
+    ] {
+        let result = call(&agent.client, "run_outside_sandbox", bad.clone()).await;
+        assert_eq!(result.is_error, Some(true), "{bad}");
+    }
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
 }

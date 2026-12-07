@@ -63,6 +63,9 @@ struct ChatPane: View {
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             Spacer()
+            if let summary, !summary.sandboxed {
+                UnsandboxedBadge()
+            }
         }
         .padding(.horizontal, AitvarasTokens.Space.lg)
         .frame(height: AitvarasTokens.Control.heightLg + AitvarasTokens.Space.sm)
@@ -272,5 +275,20 @@ struct ChatStateIcon: View {
         case .seen:
             EmptyView()
         }
+    }
+}
+
+/// Full access in a chat the user started runs without Aitvaras's sandbox;
+/// the header always says so (D31).
+struct UnsandboxedBadge: View {
+    var body: some View {
+        Label("Outside the sandbox", systemImage: "lock.open")
+            .font(.system(size: AitvarasTokens.Text.footnote, weight: .semibold))
+            .foregroundStyle(AitvarasTokens.Color.State.failed)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .padding(.vertical, AitvarasTokens.Space.xs)
+            .background(AitvarasTokens.Color.State.failed.opacity(0.12), in: Capsule())
+            .help("Full access: this chat's agent runs with your full access to files and network, without Aitvaras's sandbox. It applies from the next message.")
+            .accessibilityLabel("Full access, outside the sandbox")
     }
 }

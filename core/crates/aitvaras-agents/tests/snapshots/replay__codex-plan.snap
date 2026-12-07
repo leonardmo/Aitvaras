@@ -31,7 +31,7 @@ expression: snapshot(&run)
     },
     {
       "event": "text_delta",
-      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into it."
+      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into the file."
     },
     {
       "commentary": false,
@@ -39,22 +39,22 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000005",
       "role": "assistant",
-      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into it."
+      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into the file."
     },
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14753,
+      "context_tokens": 14014,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14729,
-      "output_tokens": 24
+      "input_tokens": 13989,
+      "output_tokens": 25
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796626804,
       "window": "primary"
     },
     {
@@ -69,7 +69,7 @@ expression: snapshot(&run)
       "id": "plan:00000000-0000-4000-8000-000000000003",
       "kind": {
         "plan": {
-          "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into it."
+          "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into the file."
         }
       }
     },
@@ -78,47 +78,22 @@ expression: snapshot(&run)
       "id": "plan:00000000-0000-4000-8000-000000000003"
     },
     {
-      "call": "exec-00000000-0000-4000-8000-000000000009",
-      "event": "tool_started",
-      "input": {
-        "command": "/bin/zsh -lc pwd",
-        "cwd": "/tmp/project"
-      },
-      "name": "shell"
+      "event": "text_delta",
+      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
     },
     {
-      "call": "exec-00000000-0000-4000-8000-000000000009",
-      "event": "tool_finished",
-      "output": "/tmp/project\n",
-      "status": "succeeded"
-    },
-    {
-      "cache_read_tokens": 14592,
-      "cache_write_tokens": null,
-      "context_tokens": 15906,
-      "context_window": 258400,
-      "cost_usd": null,
-      "event": "usage",
-      "input_tokens": 15880,
-      "output_tokens": 26
-    },
-    {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796477665,
-      "window": "primary"
-    },
-    {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796894021,
-      "window": "secondary"
+      "commentary": true,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000009",
+      "role": "assistant",
+      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000010",
       "event": "tool_started",
       "input": {
-        "command": "/bin/zsh -lc 'printf hi > hello.txt'",
+        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
         "cwd": "/tmp/project"
       },
       "name": "shell"
@@ -128,42 +103,42 @@ expression: snapshot(&run)
       "event": "tool_finished",
       "output": {
         "aggregatedOutput": null,
-        "command": "/bin/zsh -lc 'printf hi > hello.txt'",
+        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
         "commandActions": [
           {
-            "command": "printf hi > hello.txt",
+            "command": "printf 'hi' > hello.txt",
             "type": "unknown"
           }
         ],
-        "completedAtMs": 1796461770587,
+        "completedAtMs": 1796608808534,
         "cwd": "/tmp/project",
         "durationMs": 0,
         "exitCode": 0,
         "id": "exec-00000000-0000-4000-8000-000000000010",
         "pluginId": null,
-        "processId": "66710",
+        "processId": "33928",
         "scriptPath": null,
         "source": "unifiedExecStartup",
-        "startedAtMs": 1796461770587,
+        "startedAtMs": 1796608808534,
         "status": "completed",
         "type": "commandExecution"
       },
       "status": "succeeded"
     },
     {
-      "cache_read_tokens": 15744,
+      "cache_read_tokens": 13824,
       "cache_write_tokens": null,
-      "context_tokens": 15971,
+      "context_tokens": 14903,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15941,
-      "output_tokens": 30
+      "input_tokens": 14832,
+      "output_tokens": 71
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796626806,
       "window": "primary"
     },
     {
@@ -174,7 +149,7 @@ expression: snapshot(&run)
     },
     {
       "event": "text_delta",
-      "text": "Created [hello.txt](/private/tmp/aitvaras-rec-48260-plan/hello.txt) with the content `hi`."
+      "text": "Created [hello.txt](/tmp/project/hello.txt) with the contents `hi`."
     },
     {
       "commentary": false,
@@ -182,22 +157,22 @@ expression: snapshot(&run)
       "input": null,
       "item": "msg_000000000000000000000011",
       "role": "assistant",
-      "text": "Created [hello.txt](/tmp/project/hello.txt) with the content `hi`."
+      "text": "Created [hello.txt](/tmp/project/hello.txt) with the contents `hi`."
     },
     {
-      "cache_read_tokens": 15744,
+      "cache_read_tokens": 14720,
       "cache_write_tokens": null,
-      "context_tokens": 16025,
+      "context_tokens": 14960,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 15994,
-      "output_tokens": 31
+      "input_tokens": 14930,
+      "output_tokens": 30
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796477665,
+      "resets_at": 1796626806,
       "window": "primary"
     },
     {
@@ -227,34 +202,29 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000005",
       "row": "assistant",
-      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into it."
+      "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into the file."
     },
     {
       "answered": true,
       "call": null,
       "kind": {
         "plan": {
-          "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into it."
+          "text": "1. Create `hello.txt` in the workspace.\n2. Write `hi` into the file."
         }
       },
       "request": "plan:00000000-0000-4000-8000-000000000003",
       "row": "card"
     },
     {
-      "call": "exec-00000000-0000-4000-8000-000000000009",
-      "input": {
-        "command": "/bin/zsh -lc pwd",
-        "cwd": "/tmp/project"
-      },
-      "name": "shell",
-      "output": "/tmp/project\n",
-      "row": "tool",
-      "state": "succeeded"
+      "commentary": true,
+      "item": "msg_000000000000000000000009",
+      "row": "assistant",
+      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000010",
       "input": {
-        "command": "/bin/zsh -lc 'printf hi > hello.txt'",
+        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
         "cwd": "/tmp/project"
       },
       "name": "shell",
@@ -266,7 +236,7 @@ expression: snapshot(&run)
       "commentary": false,
       "item": "msg_000000000000000000000011",
       "row": "assistant",
-      "text": "Created [hello.txt](/tmp/project/hello.txt) with the content `hi`."
+      "text": "Created [hello.txt](/tmp/project/hello.txt) with the contents `hi`."
     }
   ]
 }

@@ -135,12 +135,13 @@ marked `→ #n` moved into a new issue for the rewrite.
   - **What to enforce:** a chat is limited by what it can reach (processes,
     OS permissions, files, network, tools), never by scanning tool names or
     command text.
-  - **OS permissions:** agent CLIs are spawned so they never inherit
-    Aitvaras's OS privacy grants (mail automation, calendar, reminders,
-    microphone). A probe test proves it per preset.
+  - ✅ **OS permissions** (#150): agent CLIs are spawned so they never
+    inherit Aitvaras's OS privacy grants (mail automation, calendar,
+    reminders, microphone). A probe test proves it per preset.
+  - ✅ **Shell sandbox per preset** (#150, D31).
   - **MCP tools:** decided by their annotations plus per-project grants.
-  - **Shell:** the sandbox per preset. Destructive-command approvals are
-    optional seatbelts at most.
+  - **Shell:** destructive-command approvals are optional seatbelts at
+    most (#126).
   - **A denial is a proper deny:** the tool doesn't run, the model sees the
     reason, and the turn continues. A blocked tool shows "Blocked by
     Aitvaras: <reason>", never "Succeeded".

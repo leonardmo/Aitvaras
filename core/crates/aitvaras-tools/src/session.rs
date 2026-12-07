@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::gateway::Inner;
 use crate::launch::Launch;
+use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::tool::shorten;
 use crate::{CALL_TOOL, FIND_TOOLS};
 
@@ -62,6 +63,50 @@ impl Session {
             lines.join("\n")
         };
         CallToolResult::success(vec![ContentBlock::text(text)])
+    }
+}
+
+impl Session {
+    /// One command outside the sandbox, after the user approved it (the
+    /// tool always asks). Refused for launches that never leave it.
+    async fn run_outside(
+        &self,
+        arguments: Option<&Map<String, Value>>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> CallToolResult {
+        if !self.launch.context.may_leave_sandbox {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "This chat can't run commands outside Aitvaras's sandbox.",
+            )]);
+        }
+        let request = match Request::parse(arguments) {
+            Ok(request) => request,
+            Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
+        };
+        let input = Value::Object(arguments.cloned().unwrap_or_default());
+        let tool = Arc::new(RunOutside::new(&self.launch.context.cwd, request));
+        let as_tool: Arc<dyn aitvaras_model::Tool> = tool.clone();
+        let result = self
+            .gateway
+            .invoke(&self.launch, as_tool, input, cancelled)
+            .await;
+        match result {
+            Ok(aitvaras_policy::CallResult::Succeeded(output)) => {
+                CallToolResult::success(vec![ContentBlock::text(
+                    tool.take_result().unwrap_or(output.summary),
+                )])
+            }
+            Ok(failed @ aitvaras_policy::CallResult::Failed(_)) => {
+                CallToolResult::error(vec![ContentBlock::text(
+                    tool.take_result()
+                        .unwrap_or_else(|| failed.message_for_agent()),
+                )])
+            }
+            Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Aitvaras couldn't run this command: {error}"
+            ))]),
+        }
     }
 }
 
@@ -128,6 +173,9 @@ impl ServerHandler for Session {
             .map(|entry| entry.exposed)
             .collect();
         tools.extend(gateway_tools());
+        if self.launch.context.may_leave_sandbox {
+            tools.push(outside::exposed());
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -138,12 +186,16 @@ impl ServerHandler for Session {
     ) -> Result<CallToolResponse, McpError> {
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
+            RUN_OUTSIDE => {
+                self.run_outside(request.arguments.as_ref(), context.ct.clone())
+                    .await
+            }
             CALL_TOOL => {
                 let arguments = request.arguments.unwrap_or_default();
                 let target = arguments.get("name").and_then(Value::as_str);
                 match target {
                     // No calling the gateway's own tools through itself.
-                    Some(name) if name != FIND_TOOLS && name != CALL_TOOL => {
+                    Some(name) if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE].contains(&name) => {
                         let inner = match arguments.get("arguments") {
                             None | Some(Value::Null) => None,
                             Some(Value::Object(map)) => Some(map.clone()),

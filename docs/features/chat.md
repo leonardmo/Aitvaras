@@ -99,9 +99,12 @@ issues from that app that are still wanted.
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
   covers the agent's own tools and MCP tools alike. A change applies at the
   next turn boundary. The last manual choice in a project preselects new
-  chats there.
+  chats there; a project without one starts in Auto.
   - Full access skips confirmations. It never drops project instructions,
     skills or MCP servers.
+  - Full access in a chat the user started also runs the agent without
+    Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
+    In chats Aitvaras started it stays inside.
 - **Queue.** While a turn runs, Send queues the message, pinned above the
   composer with "Send now".
   - Queued messages go out in order as separate turns, also in the

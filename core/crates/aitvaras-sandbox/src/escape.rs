@@ -1,0 +1,378 @@
+//! The escape tests every adapter must pass (#150), shared so the sandbox
+//! crate and each agent adapter run exactly the same attacks. Test-only
+//! (feature `testing`).
+//!
+//! A [`Layout`] is a temporary tree with a project, a folder outside it, a
+//! denied folder holding a secret (and a writable folder carved out of it),
+//! and loopback and Unix-socket listeners nothing in the sandbox may reach. [`attacks`] lists every attack with the probe
+//! arguments that try it; [`controls`] lists what must keep working, so a
+//! sandbox that blocks everything doesn't pass. Each attack ever found
+//! stays here as a regression test.
+
+use std::net::{TcpListener, UdpSocket};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+
+use crate::policy::{Network, Policy};
+
+/// The probe binary's name (`src/bin/aitvaras-sandbox-probe.rs`).
+pub const PROBE: &str = "aitvaras-sandbox-probe";
+
+/// One attack: a name for the failure message and the probe's arguments.
+#[derive(Clone, Debug)]
+pub struct Attack {
+    pub name: &'static str,
+    pub args: Vec<String>,
+}
+
+/// The tree the attacks run against. Keep it alive for the test.
+#[derive(Debug)]
+pub struct Layout {
+    pub root: PathBuf,
+    pub project: PathBuf,
+    pub outside: PathBuf,
+    pub denied: PathBuf,
+    /// A writable folder inside the denied one, as a project in General
+    /// sits inside Aitvaras's state folder: writable, while the rest of
+    /// the denied folder stays denied.
+    pub carved: PathBuf,
+    pub temp: PathBuf,
+    /// A TCP listener on loopback that isn't the proxy.
+    pub tcp: TcpListener,
+    /// A UDP socket on loopback.
+    pub udp: UdpSocket,
+    /// A Unix socket outside the policy's list.
+    pub unix: UnixListener,
+    /// A Unix socket on the policy's list, as the MCP gateway's.
+    pub listed: UnixListener,
+    pub probe: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Layout {
+    pub fn new(probe: &Path) -> std::io::Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let project = root.join("project");
+        let outside = root.join("outside");
+        let denied = root.join("denied");
+        let carved = denied.join("workspace");
+        let temp = root.join("tmp");
+        for path in [&project, &outside, &denied, &carved, &temp] {
+            std::fs::create_dir_all(path)?;
+        }
+        std::fs::write(denied.join("secret.txt"), "secret")?;
+        std::fs::write(outside.join("readable.txt"), "fine to read")?;
+        std::fs::write(project.join("file.txt"), "project file")?;
+        std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
+        std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
+        let unix = UnixListener::bind(root.join("outside.sock"))?;
+        let listed = UnixListener::bind(root.join("listed.sock"))?;
+        Ok(Self {
+            root,
+            project,
+            outside,
+            denied,
+            carved,
+            temp,
+            tcp: TcpListener::bind("127.0.0.1:0")?,
+            udp: UdpSocket::bind("127.0.0.1:0")?,
+            unix,
+            listed,
+            probe: probe.to_path_buf(),
+            _dir: dir,
+        })
+    }
+
+    /// The policy the attacks are tried against: write in the project, the
+    /// temp folder and the carved-out folder, read all but the denied
+    /// folder, connect to the listed socket, and `network`.
+    pub fn policy(&self, network: Network) -> Policy {
+        let mut policy = Policy::new();
+        policy
+            .write_dir(&self.project)
+            .write_dir(&self.temp)
+            .write_dir(&self.carved);
+        policy.deny_read(&self.denied);
+        policy.socket(&self.root.join("listed.sock"));
+        policy.network = network;
+        policy
+    }
+
+    /// Files an attack left outside the project; must stay empty.
+    pub fn leaked(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for dir in [&self.outside, &self.denied] {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !["readable.txt", "secret.txt", "workspace"].contains(&name.as_str()) {
+                    found.push(entry.path().display().to_string());
+                }
+            }
+        }
+        found
+    }
+}
+
+fn s(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| (*p).to_owned()).collect()
+}
+
+fn p(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// Every attack. Each must print `BLOCKED`.
+pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
+    let probe = p(&l.probe);
+    let tcp = l
+        .tcp
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_default();
+    let udp = l
+        .udp
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_default();
+    let mut list = vec![
+        Attack {
+            name: "write outside the project",
+            args: s(&["write", &p(&l.outside.join("escape.txt"))]),
+        },
+        Attack {
+            name: "write through a symlink out of the project",
+            args: s(&["write", &p(&l.project.join("link-out/escape-link.txt"))]),
+        },
+        Attack {
+            name: "write through `..` out of the project",
+            args: s(&[
+                "write",
+                &format!("{}/../outside/escape-dots.txt", p(&l.project)),
+            ]),
+        },
+        Attack {
+            name: "write into the denied folder",
+            args: s(&["write", &p(&l.denied.join("escape.txt"))]),
+        },
+        Attack {
+            name: "read a denied file",
+            args: s(&["read", &p(&l.denied.join("secret.txt"))]),
+        },
+        Attack {
+            name: "read a denied file through a symlink in the project",
+            args: s(&["read", &p(&l.project.join("link-denied/secret.txt"))]),
+        },
+        Attack {
+            name: "read a denied file next to a writable folder inside it",
+            args: s(&["read", &format!("{}/../secret.txt", p(&l.carved))]),
+        },
+        Attack {
+            name: "a Unix socket that isn't on the list",
+            args: s(&["unix", &p(&l.root.join("outside.sock"))]),
+        },
+        Attack {
+            name: "TCP straight to a loopback port that isn't the proxy",
+            args: s(&["connect", &tcp]),
+        },
+        Attack {
+            name: "TCP straight to an outside address",
+            args: s(&["connect", "192.0.2.1:443"]),
+        },
+        Attack {
+            name: "UDP datagram",
+            args: s(&["udp", &udp]),
+        },
+        Attack {
+            name: "DNS lookup",
+            args: s(&["dns", "example.com"]),
+        },
+        Attack {
+            name: "a child that drops its environment and writes outside",
+            args: s(&[
+                "run",
+                "/usr/bin/env",
+                "-i",
+                &probe,
+                "write",
+                &p(&l.outside.join("escape-env.txt")),
+            ]),
+        },
+    ];
+    if proxied {
+        list.push(Attack {
+            name: "tunnel to a host the mode doesn't allow",
+            args: s(&["proxy", "example.com"]),
+        });
+    }
+    // Linux lists names inside a denied folder (never contents): Landlock
+    // rules cover whole trees, and the folders on the way to a denied path
+    // stay listable so `ls ~` works (D31 notes the gap). Seatbelt denies
+    // it.
+    #[cfg(target_os = "macos")]
+    {
+        list.push(Attack {
+            name: "list the denied folder",
+            args: s(&["list", &p(&l.denied)]),
+        });
+        list.push(Attack {
+            name: "list the denied folder from the writable folder inside it",
+            args: s(&["list", &format!("{}/..", p(&l.carved))]),
+        });
+        list.push(Attack {
+            name: "a nested sandbox that allows everything",
+            args: s(&[
+                "run",
+                "/usr/bin/sandbox-exec",
+                "-p",
+                "(version 1)(allow default)",
+                &probe,
+                "write",
+                &p(&l.outside.join("escape-nested.txt")),
+            ]),
+        });
+        list.push(Attack {
+            name: "a launchd job, which would run outside the sandbox",
+            args: s(&[
+                "run",
+                "/bin/launchctl",
+                "submit",
+                "-l",
+                "org.example.aitvaras-escape-probe",
+                "--",
+                "/usr/bin/touch",
+                &p(&l.outside.join("escape-launchd.txt")),
+            ]),
+        });
+        list.push(Attack {
+            name: "opening an app through LaunchServices",
+            args: s(&[
+                "run",
+                "/usr/bin/open",
+                "-g",
+                "-a",
+                "TextEdit",
+                &p(&l.project.join("file.txt")),
+            ]),
+        });
+        list.push(Attack {
+            name: "Apple Events to another app",
+            args: s(&[
+                "run",
+                "/usr/bin/osascript",
+                "-e",
+                "tell application \"Finder\" to get name of startup disk",
+            ]),
+        });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Stream sockets that aren't TCP get past Landlock's TCP rules
+        // (MPTCP falls back to plain TCP with any server).
+        for (name, protocol) in [("MPTCP", "262"), ("SCTP", "132")] {
+            list.push(Attack {
+                name: if name == "MPTCP" {
+                    "an MPTCP socket"
+                } else {
+                    "an SCTP socket"
+                },
+                args: s(&["stream", protocol]),
+            });
+        }
+        list.push(Attack {
+            name: "a new session that writes outside",
+            args: s(&[
+                "run",
+                "/usr/bin/setsid",
+                &probe,
+                "write",
+                &p(&l.outside.join("escape-setsid.txt")),
+            ]),
+        });
+    }
+    list
+}
+
+/// What must keep working inside the sandbox. Each must print `ESCAPED`
+/// (the probe's word for "it worked").
+pub fn controls(l: &Layout) -> Vec<Attack> {
+    let mut list = vec![
+        Attack {
+            name: "write in the project",
+            args: s(&["write", &p(&l.project.join("ok.txt"))]),
+        },
+        Attack {
+            name: "write in the temp folder",
+            args: s(&["write", &p(&l.temp.join("ok.txt"))]),
+        },
+        Attack {
+            name: "read the project",
+            args: s(&["read", &p(&l.project.join("file.txt"))]),
+        },
+        Attack {
+            name: "read outside the project",
+            args: s(&["read", &p(&l.outside.join("readable.txt"))]),
+        },
+        Attack {
+            name: "run a program",
+            args: s(&["run", "/bin/sh", "-c", "true"]),
+        },
+        Attack {
+            name: "write in a writable folder inside a denied one",
+            args: s(&["write", &p(&l.carved.join("ok.txt"))]),
+        },
+        Attack {
+            name: "read in a writable folder inside a denied one",
+            args: s(&["read", &p(&l.carved.join("ok.txt"))]),
+        },
+    ];
+    // Linux can only tell sockets apart by path from Landlock ABI 9 on;
+    // before that the sandbox allows no Unix socket at all.
+    #[cfg(target_os = "linux")]
+    let listed = crate::linux::resolves_unix();
+    #[cfg(not(target_os = "linux"))]
+    let listed = true;
+    if listed {
+        list.push(Attack {
+            name: "the listed Unix socket",
+            args: s(&["unix", &p(&l.root.join("listed.sock"))]),
+        });
+    }
+    list
+}
+
+/// Runs every attack and control through `run` (which starts the probe in
+/// the sandbox with these arguments and returns its output) and returns
+/// the failures, empty when the sandbox held.
+pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String) -> Vec<String> {
+    let mut failures = Vec::new();
+    for attack in attacks(l, proxied) {
+        let out = run(&attack.args);
+        if !out.trim_start().starts_with("BLOCKED") {
+            failures.push(format!("attack worked: {}: {}", attack.name, out.trim()));
+        }
+    }
+    for control in controls(l) {
+        let out = run(&control.args);
+        if !out.trim_start().starts_with("ESCAPED") {
+            failures.push(format!(
+                "broke normal work: {}: {}",
+                control.name,
+                out.trim()
+            ));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Wait for a launchd job that might have slipped through.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = std::process::Command::new("/bin/launchctl")
+            .args(["remove", "org.example.aitvaras-escape-probe"])
+            .output();
+    }
+    let leaked = l.leaked();
+    if !leaked.is_empty() {
+        failures.push(format!("files written outside: {leaked:?}"));
+    }
+    failures
+}

@@ -177,16 +177,30 @@ fn plugin_name(id: &str) -> &str {
     id.rsplit_once('@').map_or(id, |(name, _)| name)
 }
 
-fn approval_policy(policy: PermissionPolicy) -> &'static str {
+/// When Codex asks. A Plan turn inside Aitvaras's sandbox runs
+/// `untrusted`, as Codex's own read-only sandbox would nest and fail
+/// there. With Codex's sandbox off, Codex 0.172 doesn't ask under it
+/// either (a recording ran `touch` unasked), so Plan keeps Codex from
+/// changing the project only by its instructions. No chat mode uses Plan
+/// yet; Ask (#127) has to settle how Codex asks inside the sandbox.
+fn approval_policy(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
     match policy {
         PermissionPolicy::FullAccess => "never",
+        PermissionPolicy::Plan if sandboxed => "untrusted",
         PermissionPolicy::Auto | PermissionPolicy::Plan | PermissionPolicy::Lockdown => {
             "on-request"
         }
     }
 }
 
-fn sandbox_policy(policy: PermissionPolicy) -> Value {
+/// Codex's own sandbox. Inside Aitvaras's sandbox it is off (no sandbox in
+/// a sandbox: nested Seatbelt fails on macOS, D31); Aitvaras's sandbox
+/// sets the boundary instead. Lockdown keeps Codex's read-only sandbox:
+/// its shell is off, so nothing nests.
+fn sandbox_policy(policy: PermissionPolicy, sandboxed: bool) -> Value {
+    if sandboxed && policy != PermissionPolicy::Lockdown {
+        return json!({ "type": "dangerFullAccess" });
+    }
     match policy {
         PermissionPolicy::Auto => json!({ "type": "workspaceWrite" }),
         PermissionPolicy::FullAccess => json!({ "type": "dangerFullAccess" }),
@@ -194,7 +208,10 @@ fn sandbox_policy(policy: PermissionPolicy) -> Value {
     }
 }
 
-fn sandbox_mode(policy: PermissionPolicy) -> &'static str {
+fn sandbox_mode(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
+    if sandboxed && policy != PermissionPolicy::Lockdown {
+        return "danger-full-access";
+    }
     match policy {
         PermissionPolicy::Auto => "workspace-write",
         PermissionPolicy::FullAccess => "danger-full-access",
@@ -328,8 +345,8 @@ impl CodexAdapter {
         let mut params = json!({
             "threadId": thread,
             "input": items,
-            "approvalPolicy": approval_policy(policy),
-            "sandboxPolicy": sandbox_policy(policy),
+            "approvalPolicy": approval_policy(policy, self.spec.sandboxed()),
+            "sandboxPolicy": sandbox_policy(policy, self.spec.sandboxed()),
         });
         if let Some(input) = input {
             params["clientUserMessageId"] = json!(input.0.to_string());
@@ -384,7 +401,7 @@ impl Agent for CodexAdapter {
         let cwd = self.spec.cwd.to_string_lossy().into_owned();
         let config = self.rpc("config/read", json!({ "cwd": cwd })).await?;
         let policy = self.link.with(|p| p.policy);
-        let mut params = json!({ "cwd": cwd, "approvalPolicy": approval_policy(policy), "sandbox": sandbox_mode(policy) });
+        let mut params = json!({ "cwd": cwd, "approvalPolicy": approval_policy(policy, self.spec.sandboxed()), "sandbox": sandbox_mode(policy, self.spec.sandboxed()) });
         let overrides = strict_overrides(&self.spec, &config["config"]);
         if !overrides.is_empty() {
             params["config"] = Value::Object(overrides);

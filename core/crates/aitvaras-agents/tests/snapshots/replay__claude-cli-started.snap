@@ -34,7 +34,6 @@ expression: snapshot(&run)
       "event": "tool_started",
       "input": {
         "delaySeconds": 60,
-        "noop": false,
         "prompt": "Say: woke up.",
         "reason": "fixture"
       },
@@ -43,13 +42,13 @@ expression: snapshot(&run)
     {
       "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
-      "output": "Next wakeup scheduled for 10:11:00 (in 71s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
+      "output": "Next wakeup scheduled for 15:56:00 (in 120s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
       "status": "succeeded"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796467800,
+      "resets_at": 1796576400,
       "window": "five_hour"
     },
     {
@@ -60,23 +59,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000031",
+      "item": "00000000-0000-4000-8000-000000000030",
       "role": "assistant",
       "text": "scheduled."
     },
     {
       "cache_read_tokens": 33082,
-      "cache_write_tokens": 11111,
-      "context_tokens": 22220,
+      "cache_write_tokens": 11089,
+      "context_tokens": 22198,
       "context_window": 1000000,
-      "cost_usd": 0.0026234199999999996,
+      "cost_usd": 0.00260802,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 140
+      "output_tokens": 118
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000031",
+      "fork_point": "00000000-0000-4000-8000-000000000030",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -102,23 +101,23 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000046",
+      "item": "00000000-0000-4000-8000-000000000045",
       "role": "assistant",
       "text": "woke up."
     },
     {
-      "cache_read_tokens": 22218,
+      "cache_read_tokens": 22196,
       "cache_write_tokens": 16,
-      "context_tokens": 22238,
+      "context_tokens": 22216,
       "context_window": 1000000,
-      "cost_usd": 0.0028521999999999996,
+      "cost_usd": 0.00283658,
       "event": "usage",
       "input_tokens": 4,
       "output_tokens": 6
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000046",
+      "fork_point": "00000000-0000-4000-8000-000000000045",
       "inputs": [],
       "outcome": "completed",
       "without_answer": false
@@ -135,18 +134,17 @@ expression: snapshot(&run)
       "call": "toolu_000000000000000000000009",
       "input": {
         "delaySeconds": 60,
-        "noop": false,
         "prompt": "Say: woke up.",
         "reason": "fixture"
       },
       "name": "ScheduleWakeup",
-      "output": "Next wakeup scheduled for 10:11:00 (in 71s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
+      "output": "Next wakeup scheduled for 15:56:00 (in 120s). If you owe the user a status update this tick, write it now as ordinary response text; then end the turn — the harness re-invokes you when the wakeup fires or a task-notification arrives.",
       "row": "tool",
       "state": "succeeded"
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000031",
+      "item": "00000000-0000-4000-8000-000000000030",
       "row": "assistant",
       "text": "scheduled."
     },
@@ -156,7 +154,7 @@ expression: snapshot(&run)
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000046",
+      "item": "00000000-0000-4000-8000-000000000045",
       "row": "assistant",
       "text": "woke up."
     }

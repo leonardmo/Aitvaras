@@ -213,6 +213,16 @@ installed CLIs. The weekly CLI drift check will reuse it.
    snapshot changes in `git diff` like code. A failed recording leaves its
    sanitized partial log in `core/target/record-failed/`.
 
+Recordings run inside Aitvaras's sandbox, as every real launch does
+(D31), so re-recording is also the live check that the CLIs work in it.
+The sanitizer also handles a home path a stream split across two chunks.
+
+The sandbox's escape tests run against the real kernel: Seatbelt where
+the core tests run on a Mac, Landlock and seccomp in CI's Linux core job
+(GitHub's runners have Landlock ABI 4). CI's macOS jobs don't run the Rust
+tests, so run `cargo test -p aitvaras-sandbox -p aitvaras-agents` on a Mac
+before merging a sandbox change.
+
 Fixtures a CLI can't produce on demand (a usage-limit stop) are written by
 hand from recorded shapes and say `"source": "hand-written"` in their meta
 line.

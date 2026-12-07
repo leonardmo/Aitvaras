@@ -15,6 +15,7 @@ aitvaras-mesh = { path = "crates/aitvaras-mesh", version = "0.1.0" }
 aitvaras-model = { path = "crates/aitvaras-model", version = "0.1.0" }
 aitvaras-peer = { path = "crates/aitvaras-peer", version = "0.1.0" }
 aitvaras-policy = { path = "crates/aitvaras-policy", version = "0.1.0" }
+aitvaras-sandbox = { path = "crates/aitvaras-sandbox", version = "0.1.0" }
 aitvaras-store = { path = "crates/aitvaras-store", version = "0.1.0" }
 aitvaras-sync = { path = "crates/aitvaras-sync", version = "0.1.0" }
 aitvaras-testkit = { path = "crates/aitvaras-testkit", version = "0.1.0" }

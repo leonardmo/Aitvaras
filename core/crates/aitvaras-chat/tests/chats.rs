@@ -130,14 +130,12 @@ async fn approval_allowed(kind: AgentKind) {
     assert_eq!(launcher.problems(), Vec::<String>::new());
 }
 
+// Claude only: Codex asks nothing inside Aitvaras's sandbox outside
+// Lockdown (D31); `regressions::codex_approvals_are_answered` keeps its
+// answer path tested until Ask records approvals again (#127).
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_approval_goes_through_the_policy() {
     approval_allowed(CLAUDE).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn codex_approval_goes_through_the_policy() {
-    approval_allowed(CODEX).await;
 }
 
 async fn approval_denied(kind: AgentKind) {
@@ -166,11 +164,6 @@ async fn approval_denied(kind: AgentKind) {
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_denial_reaches_the_agent_and_the_turn_goes_on() {
     approval_denied(CLAUDE).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn codex_denial_reaches_the_agent_and_the_turn_goes_on() {
-    approval_denied(CODEX).await;
 }
 
 /// The open request of a kind, from the stored transcript.
@@ -826,4 +819,151 @@ async fn a_message_that_could_not_be_stored_is_not_kept() {
         .collect();
     assert_eq!(users, ["first", "retry me"]);
     assert_eq!(agent.sent(), ["first", "retry me"]);
+}
+
+/// D14, D31: a new mode applies at the next turn. The running agent keeps
+/// its mode; the next message starts it again in the new one (inside or
+/// outside the sandbox), and the old process ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_mode_applies_at_the_next_turn() {
+    use aitvaras_chat::LaunchMode;
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let first = fake.latest();
+    assert_eq!(
+        fake.modes.lock().unwrap()[0],
+        LaunchMode {
+            mode: Mode::Auto,
+            user_started: true
+        },
+        "a project without a choice starts in Auto"
+    );
+
+    // Changed while the turn runs: this turn keeps its agent.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    assert!(!first.shut_down.load(Ordering::SeqCst));
+    first.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(fake.launched(), 1);
+
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let mode = fake.modes.lock().unwrap()[1];
+    assert_eq!(
+        mode,
+        LaunchMode {
+            mode: Mode::FullAccess,
+            user_started: true
+        }
+    );
+    assert!(
+        !mode.sandboxed(),
+        "Full access in the user's chat leaves the sandbox"
+    );
+    assert!(
+        first.shut_down.load(Ordering::SeqCst),
+        "the old process ended"
+    );
+    s.wait_until("the message", |_| {
+        (fake.latest().sent().len() == 1).then_some(())
+    })
+    .await;
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+
+    // Same mode again: the agent stays.
+    s.service.send(chat, "third").await.unwrap();
+    s.wait_until("the third message", |_| {
+        (fake.latest().sent().len() == 2).then_some(())
+    })
+    .await;
+    assert_eq!(fake.launched(), 2);
+
+    // A new chat in the project starts in the project's last choice.
+    let next = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "new")
+        .await
+        .unwrap();
+    s.wait_until("the new chat's agent", |_| {
+        (fake.launched() == 3).then_some(())
+    })
+    .await;
+    assert_eq!(fake.modes.lock().unwrap()[2].mode, Mode::FullAccess);
+    assert_ne!(next, chat);
+}
+
+/// D31: the "outside the sandbox" badge never goes while a process outside
+/// it lives. Leaving Full access waits for the running turn, and ends the
+/// idle unsandboxed agent at once rather than at the next message.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_full_access_ends_the_unsandboxed_agent_at_once() {
+    use aitvaras_chat::ChatError;
+    use aitvaras_model::Mode;
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    fake.latest().end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "outside").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let outside = fake.latest();
+    assert!(!fake.modes.lock().unwrap()[1].sandboxed());
+    s.wait_until("the message", |_| (outside.sent().len() == 1).then_some(()))
+        .await;
+
+    // Into the sandbox while the turn runs outside it: refused.
+    assert!(matches!(
+        s.service.set_mode(chat, Mode::Auto).await,
+        Err(ChatError::Busy)
+    ));
+    // Ask is also inside.
+    assert!(matches!(
+        s.service.set_mode(chat, Mode::Ask).await,
+        Err(ChatError::Busy)
+    ));
+    outside.end_turn();
+    s.finish_turn(chat, None).await;
+    assert!(!outside.shut_down.load(Ordering::SeqCst));
+
+    s.service.set_mode(chat, Mode::Auto).await.unwrap();
+    assert!(
+        outside.shut_down.load(Ordering::SeqCst),
+        "the unsandboxed process ended with the badge"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn setting_the_mode_of_a_bogus_chat_fails() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake).await;
+    let bogus = ChatId::new(s.store.ids().as_ref());
+    assert!(
+        s.service
+            .set_mode(bogus, aitvaras_model::Mode::Ask)
+            .await
+            .is_err()
+    );
 }

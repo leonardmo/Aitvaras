@@ -5,7 +5,7 @@
 
 mod common;
 
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::ops::{self, list_projects};
 use aitvaras_store::{Change, StoreError};
@@ -22,6 +22,8 @@ fn new_chat(peer: &Peer) -> ChatId {
                     project: ProjectId::GENERAL,
                     agent: "claude".into(),
                     title: "Hello".into(),
+                    mode: None,
+                    user_started: true,
                 },
             )
         })
@@ -206,4 +208,107 @@ fn general_exists_once_and_cant_be_deleted() {
             .is_err()
     );
     assert_eq!(peer.store.read(list_projects).unwrap().len(), 1);
+}
+
+fn chat_in(peer: &Peer, project: ProjectId, mode: Option<Mode>, user_started: bool) -> ChatId {
+    let id = ChatId::new(peer.ids.as_ref());
+    peer.store
+        .write_blocking(move |ctx| {
+            chats::create(
+                ctx,
+                &NewChat {
+                    id,
+                    project,
+                    agent: "codex".into(),
+                    title: "T".into(),
+                    mode,
+                    user_started,
+                },
+            )
+        })
+        .unwrap();
+    id
+}
+
+fn record(peer: &Peer, chat: ChatId) -> chats::ChatRecord {
+    peer.store.read(|c| chats::get(c, chat)).unwrap().unwrap()
+}
+
+/// #150, D43 of the Swift app: new chats start in the mode the user last
+/// chose in that project, Auto in a project without one.
+#[test]
+fn new_chats_take_the_projects_last_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let other = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("Other"))
+        .unwrap()
+        .id;
+
+    let first = chat_in(&peer, ProjectId::GENERAL, None, true);
+    assert_eq!(record(&peer, first).mode, Mode::Auto);
+
+    peer.store
+        .write_blocking(move |ctx| chats::set_mode(ctx, first, Mode::FullAccess))
+        .unwrap();
+    assert_eq!(record(&peer, first).mode, Mode::FullAccess);
+    let second = chat_in(&peer, ProjectId::GENERAL, None, true);
+    assert_eq!(record(&peer, second).mode, Mode::FullAccess);
+    // Another project keeps its own default.
+    assert_eq!(
+        record(&peer, chat_in(&peer, other, None, true)).mode,
+        Mode::Auto
+    );
+
+    // The latest choice wins, and an explicit mode is taken as given.
+    peer.store
+        .write_blocking(move |ctx| chats::set_mode(ctx, second, Mode::Ask))
+        .unwrap();
+    assert_eq!(
+        record(&peer, chat_in(&peer, ProjectId::GENERAL, None, true)).mode,
+        Mode::Ask
+    );
+    let explicit = chat_in(&peer, ProjectId::GENERAL, Some(Mode::Auto), true);
+    assert_eq!(record(&peer, explicit).mode, Mode::Auto);
+    // Changing one chat leaves the others as they were.
+    assert_eq!(record(&peer, first).mode, Mode::FullAccess);
+}
+
+/// D31: only Full access in a chat the user started leaves the sandbox.
+#[test]
+fn only_full_access_in_a_users_chat_is_unsandboxed() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    for (mode, user_started, sandboxed) in [
+        (Mode::FullAccess, true, false),
+        (Mode::FullAccess, false, true),
+        (Mode::Auto, true, true),
+        (Mode::Ask, true, true),
+    ] {
+        let chat = chat_in(&peer, ProjectId::GENERAL, Some(mode), user_started);
+        let r = record(&peer, chat);
+        assert_eq!(r.user_started, user_started);
+        assert_eq!(
+            r.sandboxed(),
+            sandboxed,
+            "{mode:?} user_started={user_started}"
+        );
+    }
+}
+
+#[test]
+fn setting_the_mode_of_a_missing_chat_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let bogus = ChatId::new(peer.ids.as_ref());
+    let result = peer
+        .store
+        .write_blocking(move |ctx| chats::set_mode(ctx, bogus, Mode::FullAccess));
+    assert!(matches!(result, Err(StoreError::NotFound(_))), "{result:?}");
+    // And it chose nothing for the project.
+    assert_eq!(
+        record(&peer, chat_in(&peer, ProjectId::GENERAL, None, true)).mode,
+        Mode::Auto
+    );
 }

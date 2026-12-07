@@ -326,46 +326,46 @@ pub fn all() -> Vec<Scenario> {
             ],
             files: files.clone(),
         });
-        let needs_approval = match agent {
-            Claude => {
-                "Run the shell command `date > /tmp/aitvaras-approval-check` with the Bash tool, then say done."
-            }
-            Codex => {
-                "Run the shell command `curl -sI https://example.com` (it needs network access, so request it), then say done."
-            }
-        };
-        scenarios.push(Scenario {
-            name: "approval",
-            agent,
-            policy: Auto,
-            steps: vec![
-                Step::Send {
-                    input: 1,
-                    text: needs_approval,
-                    catch_up: None,
-                },
-                Step::Until(Wait::Request),
-                Step::Answer(Reply::Allow),
-                Step::AnswerAllUntilEnd(Reply::Allow),
-            ],
-            files: vec![],
-        });
-        scenarios.push(Scenario {
-            name: "denied",
-            agent,
-            policy: Auto,
-            steps: vec![
-                Step::Send {
-                    input: 1,
-                    text: needs_approval,
-                    catch_up: None,
-                },
-                Step::Until(Wait::Request),
-                Step::Answer(Reply::Deny("Not now, the user wants to review first.")),
-                Step::AnswerAllUntilEnd(Reply::Deny("Not now.")),
-            ],
-            files: vec![],
-        });
+        // Claude Code asks before a shell command in Auto; GitHub is
+        // reachable then (through the sandbox's proxy), so the approved
+        // command succeeds. Codex doesn't ask: inside Aitvaras's sandbox
+        // its own is off (D31), so it runs commands without asking. Its
+        // approvals come back with Ask (#127), which records them.
+        let needs_approval = "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done.";
+        if agent == Claude {
+            scenarios.push(Scenario {
+                name: "approval",
+                agent,
+                policy: Auto,
+                steps: vec![
+                    Step::Send {
+                        input: 1,
+                        text: needs_approval,
+                        catch_up: None,
+                    },
+                    Step::Until(Wait::Request),
+                    Step::Answer(Reply::Allow),
+                    Step::AnswerAllUntilEnd(Reply::Allow),
+                ],
+                files: vec![],
+            });
+            scenarios.push(Scenario {
+                name: "denied",
+                agent,
+                policy: Auto,
+                steps: vec![
+                    Step::Send {
+                        input: 1,
+                        text: needs_approval,
+                        catch_up: None,
+                    },
+                    Step::Until(Wait::Request),
+                    Step::Answer(Reply::Deny("Not now, the user wants to review first.")),
+                    Step::AnswerAllUntilEnd(Reply::Deny("Not now.")),
+                ],
+                files: vec![],
+            });
+        }
         scenarios.push(Scenario {
             name: "plan",
             agent,

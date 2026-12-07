@@ -246,11 +246,18 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                 AgentKind::Claude => claude::arguments(&spec, &start),
                 AgentKind::Codex => codex::arguments(&spec),
             };
+            // Recorded inside Aitvaras's sandbox, as every real launch runs
+            // (D31): this is the live check that the CLIs work in it.
+            let host = aitvaras_agents::sandbox::Host {
+                home: std::env::var_os("HOME").map(PathBuf::from),
+                deny: Vec::new(),
+            };
             let process = aitvaras_agents::ProcessSpec {
                 program,
                 args,
                 cwd: spec.cwd.clone(),
                 env,
+                sandbox: aitvaras_agents::sandbox::for_launch(kind, &spec, &host),
             };
             let transport = Arc::new(ProcessTransport::spawn(&process).map_err(|e| e.to_string())?);
             let recording = Arc::new(Recording::with_log(transport, log));
@@ -288,13 +295,7 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_default();
     let mut sanitizer = Sanitizer::new(&project.to_string_lossy(), &home_dir, &user, &host);
-    let entries = log
-        .iter()
-        .map(|entry| match entry {
-            Entry::Send(frame) => Entry::Send(sanitizer.value(frame)),
-            Entry::Recv(frame) => Entry::Recv(sanitizer.value(frame)),
-        })
-        .collect();
+    let entries = sanitizer.entries(&log);
     let meta = json!({
         "cli": match scenario.agent { AgentKind::Claude => "claude", AgentKind::Codex => "codex" },
         "version": sanitizer.text(&version),

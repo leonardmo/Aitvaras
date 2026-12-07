@@ -44,7 +44,7 @@ pub use activity::{
     WindowRequest,
 };
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
-pub use chats::{ChatAgent, ChatState, ChatSummary, ChatsListener, ChatsPatch};
+pub use chats::{ChatAgent, ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};

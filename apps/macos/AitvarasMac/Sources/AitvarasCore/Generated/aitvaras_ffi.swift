@@ -899,6 +899,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func sendMessage(chatId: String, text: String) async throws 
     
     /**
+     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
+     * next turn, and new chats in its project start in it.
+     */
+    func setChatMode(chatId: String, mode: ChatMode) async throws 
+    
+    /**
      * Switches a server on or off in one project.
      */
     func setMcpServerOn(serverId: String, projectId: String, on: Bool) async throws 
@@ -1321,6 +1327,26 @@ open func sendMessage(chatId: String, text: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets the chat's mode (Ask, Auto, Full access); it applies from the
+     * next turn, and new chats in its project start in it.
+     */
+open func setChatMode(chatId: String, mode: ChatMode)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_mode(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeChatMode_lower(mode)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2948,6 +2974,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 58985) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 51981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {

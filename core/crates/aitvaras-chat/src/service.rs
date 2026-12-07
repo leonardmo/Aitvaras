@@ -19,7 +19,7 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use crate::bridge::{AgentApproval, agent_name, agent_title, definition};
-use crate::launcher::Launcher;
+use crate::launcher::{LaunchMode, Launcher};
 use crate::title::placeholder_title;
 
 /// Live tool output and other frequent changes are stored at most this
@@ -83,6 +83,10 @@ struct Session {
     state: tokio::sync::Mutex<SessionState>,
     live: Mutex<Live>,
     agent: Mutex<Option<Arc<dyn Agent>>>,
+    /// The mode the running agent was started in. A turn after the user
+    /// changed it starts the agent again (resuming its session), so a new
+    /// mode and sandbox apply at the next turn (D14, D31).
+    launched: Mutex<Option<LaunchMode>>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -206,12 +210,7 @@ impl ChatService {
             return Err(ChatError::NotFound("project"));
         }
         let id = ChatId::new(self.store.ids().as_ref());
-        let chat = NewChat {
-            id,
-            project,
-            agent: agent_name(kind).to_owned(),
-            title: placeholder_title(&text),
-        };
+        let chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
         self.store
             .write(move |ctx| chats::create(ctx, &chat))
             .await?;
@@ -377,6 +376,41 @@ impl ChatService {
         Ok(())
     }
 
+    /// The user chose a mode for the chat (Ask / Auto / Full access). It
+    /// applies from the next turn; a running turn keeps its mode. New chats
+    /// in the project start in it. Leaving Full access in the user's chat
+    /// is refused while a turn runs ([`ChatError::Busy`]) and ends the idle
+    /// agent outside the sandbox at once.
+    pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let wanted = LaunchMode {
+            mode,
+            user_started: record.user_started,
+        };
+        // Back into the sandbox: the "outside the sandbox" badge goes with
+        // the process outside it (D31). Not while that process runs a
+        // turn; once it's idle, it ends now, not at the next message.
+        let entering = !record.sandboxed() && wanted.sandboxed();
+        let session = lock(&self.sessions).get(&chat).cloned();
+        if let (true, Some(session)) = (entering, session) {
+            // No turn starts meanwhile (`send` holds the same lock).
+            let _sending = session.sending.lock().await;
+            if self.record(chat).await?.status.is_active() {
+                return Err(ChatError::Busy);
+            }
+            self.store
+                .write(move |ctx| chats::set_mode(ctx, chat, mode))
+                .await?;
+            let _launching = session.launching.lock().await;
+            self.detach(&session).await;
+            return Ok(());
+        }
+        self.store
+            .write(move |ctx| chats::set_mode(ctx, chat, mode))
+            .await?;
+        Ok(())
+    }
+
     /// The chat's live state (streaming text, open requests).
     pub fn live(&self, chat: ChatId) -> Live {
         lock(&self.sessions)
@@ -420,6 +454,13 @@ impl ChatService {
             if !session.is_current(turn) {
                 return;
             }
+            let wanted = LaunchMode {
+                mode: record.mode,
+                user_started: record.user_started,
+            };
+            if session.agent().is_some() && *lock(&session.launched) != Some(wanted) {
+                self.detach(&session).await;
+            }
             match session.agent() {
                 Some(agent) => agent,
                 None => match self.attach(&session, &record).await {
@@ -455,6 +496,21 @@ impl ChatService {
         }
     }
 
+    /// Ends the chat's agent and its event loop between turns; the next turn
+    /// starts it again and resumes its session.
+    async fn detach(&self, session: &Session) {
+        let events = lock(&session.events).take();
+        if let Some(events) = events {
+            events.abort();
+            let _ = events.await;
+        }
+        let agent = lock(&session.agent).take();
+        *lock(&session.launched) = None;
+        if let Some(agent) = agent {
+            agent.shutdown().await;
+        }
+    }
+
     /// Starts the chat's agent (resuming its native session if it has one)
     /// and its event loop.
     async fn attach(
@@ -469,12 +525,17 @@ impl ChatService {
             },
             None => SessionStart::New,
         };
+        let mode = LaunchMode {
+            mode: record.mode,
+            user_started: record.user_started,
+        };
         let agent = self
             .launcher
-            .launch(session.kind, &cwd, start)
+            .launch(session.kind, &cwd, start, mode)
             .await
             .map_err(|error| error.to_string())?;
         *lock(&session.agent) = Some(agent.clone());
+        *lock(&session.launched) = Some(mode);
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
@@ -843,6 +904,7 @@ impl ChatService {
                         ..Live::default()
                     }),
                     agent: Mutex::new(None),
+                    launched: Mutex::new(None),
                     events: Mutex::new(None),
                     approvals: Mutex::new(HashMap::new()),
                     turn: AtomicU64::new(0),

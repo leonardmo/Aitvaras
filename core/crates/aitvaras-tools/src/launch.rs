@@ -37,6 +37,10 @@ pub struct LaunchContext {
     /// The account profile it runs on.
     pub profile: String,
     pub state: watch::Receiver<CallState>,
+    /// The launch may ask to run one command outside Aitvaras's sandbox
+    /// (`run_outside_sandbox`, D31). Never for background jobs or the
+    /// Aitvaras chat.
+    pub may_leave_sandbox: bool,
 }
 
 /// A launch's token, for the CLI's environment only. Never in `Debug`
@@ -160,6 +164,7 @@ mod tests {
             agent: "claude".into(),
             profile: "default".into(),
             state,
+            may_leave_sandbox: false,
         }
     }
 
