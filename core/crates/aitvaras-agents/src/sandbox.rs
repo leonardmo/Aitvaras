@@ -344,6 +344,15 @@ pub fn leaves_sandbox(spec: &LaunchSpec) -> bool {
     spec.unsandboxed && spec.policy == PermissionPolicy::FullAccess && !spec.one_shot
 }
 
+/// Whether a launch may ask to run one command outside the sandbox
+/// (`run_outside_sandbox`, D31): only a launch that writes in its project
+/// (the Workspace preset) and runs inside the sandbox. Never Lockdown (the
+/// Aitvaras chat) or a one-shot run (background jobs). The gateway's launch
+/// context takes it from here, so it can't disagree with the preset.
+pub fn may_leave_sandbox(spec: &LaunchSpec) -> bool {
+    Preset::for_launch(spec) == Preset::Workspace && !leaves_sandbox(spec)
+}
+
 /// The sandbox for one launch, or `None` when it runs without one
 /// ([`leaves_sandbox`]).
 pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<SandboxSpec> {
@@ -525,6 +534,23 @@ mod tests {
             home: Some(f.home.clone()),
             deny: vec![f.home.join("state")],
         }
+    }
+
+    #[test]
+    fn only_workspace_launches_inside_the_sandbox_may_leave_it() {
+        let f = fixture();
+        let leaves = |policy, edit: fn(&mut LaunchSpec)| {
+            let mut spec = spec(&f, policy);
+            edit(&mut spec);
+            may_leave_sandbox(&spec)
+        };
+        assert!(leaves(PermissionPolicy::Auto, |_| {}));
+        assert!(leaves(PermissionPolicy::Plan, |_| {}));
+        assert!(leaves(PermissionPolicy::FullAccess, |_| {}));
+        assert!(!leaves(PermissionPolicy::Lockdown, |_| {}));
+        assert!(!leaves(PermissionPolicy::Lockdown, |s| s.unsandboxed = true));
+        assert!(!leaves(PermissionPolicy::Auto, |s| s.one_shot = true));
+        assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
     }
 
     #[test]

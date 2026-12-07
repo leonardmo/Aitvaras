@@ -97,7 +97,10 @@ Every agent process starts through one place (`ProcessSpec` in
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout
   (2 minutes, at most 10) and the output cut at 32 KiB per stream. Launches
-  that never leave the sandbox don't get it.
+  that never leave the sandbox don't get it: whether one may comes only
+  from its launch spec (`sandbox::may_leave_sandbox`: the Workspace preset
+  inside the sandbox), which the gateway's launch context is built from.
+  In Lockdown both adapters also decline the tool by name, before a card.
 - **Escape tests** (`aitvaras-sandbox/tests/escape.rs` and, per adapter,
   `aitvaras-agents/tests/sandbox.rs`) try every way out found so far:
   writes outside the project (directly, through a symlink, through `..`),

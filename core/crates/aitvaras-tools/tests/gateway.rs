@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aitvaras_agents::PermissionPolicy;
+use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_model::{
     ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, DefinitionHash, Grant,
     McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting, SettingValue,
@@ -139,7 +141,7 @@ impl Setup {
         cwd: &std::path::Path,
         mode: Mode,
     ) -> (LaunchRegistration, watch::Sender<CallState>) {
-        self.launch_full(project, cwd, mode, true)
+        self.launch_full(project, cwd, mode, |_| {})
     }
 
     fn launch_full(
@@ -147,7 +149,7 @@ impl Setup {
         project: Option<ProjectId>,
         cwd: &std::path::Path,
         mode: Mode,
-        may_leave_sandbox: bool,
+        edit: fn(&mut LaunchSpec),
     ) -> (LaunchRegistration, watch::Sender<CallState>) {
         let (sender, state) = watch::channel(CallState {
             mode,
@@ -155,14 +157,11 @@ impl Setup {
         });
         let registration = self
             .gateway
-            .register_launch(LaunchContext {
-                chat: None,
-                project,
-                cwd: cwd.to_owned(),
-                agent: "claude".into(),
-                profile: "default".into(),
-                state,
-                may_leave_sandbox,
+            .register_launch({
+                // A chat launch in Auto unless the test edits it.
+                let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
+                edit(&mut spec);
+                LaunchContext::new(&spec, "claude", None, project, state)
             })
             .unwrap();
         (registration, sender)
@@ -183,7 +182,7 @@ impl Setup {
         cwd: &std::path::Path,
         mode: Mode,
     ) -> Connected {
-        self.connect_full(project, cwd, mode, true).await
+        self.connect_full(project, cwd, mode, |_| {}).await
     }
 
     async fn connect_full(
@@ -191,9 +190,9 @@ impl Setup {
         project: Option<ProjectId>,
         cwd: &std::path::Path,
         mode: Mode,
-        may_leave_sandbox: bool,
+        edit: fn(&mut LaunchSpec),
     ) -> Connected {
-        let (registration, mode) = self.launch_full(project, cwd, mode, may_leave_sandbox);
+        let (registration, mode) = self.launch_full(project, cwd, mode, edit);
         let (mut ours, theirs) = tokio::io::duplex(1 << 16);
         ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
             .await
@@ -1219,9 +1218,25 @@ async fn a_denied_command_outside_never_runs() {
 /// tool, a refused call, and no way round through `call_tool`.
 #[tokio::test(flavor = "multi_thread")]
 async fn launches_that_stay_inside_get_no_way_out() {
+    // The Aitvaras chat (Lockdown), even unsandboxed, and a background job
+    // (one-shot).
+    let inside: [fn(&mut LaunchSpec); 3] = [
+        |spec| spec.policy = PermissionPolicy::Lockdown,
+        |spec| {
+            spec.policy = PermissionPolicy::Lockdown;
+            spec.unsandboxed = true;
+        },
+        |spec| spec.one_shot = true,
+    ];
+    for edit in inside {
+        stays_inside(edit).await;
+    }
+}
+
+async fn stays_inside(edit: fn(&mut LaunchSpec)) {
     let s = setup().await;
     let agent = s
-        .connect_full(Some(s.project), s.workdir.path(), Mode::FullAccess, false)
+        .connect_full(Some(s.project), s.workdir.path(), Mode::FullAccess, edit)
         .await;
     assert!(
         !names(&agent.client)
