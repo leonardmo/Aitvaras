@@ -172,10 +172,12 @@ cargo-deny`) to run exactly what CI runs.
   `aitvaras-store/tests/backup.rs`.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
-- **The weekly workflow** runs the property tests with 20,000 cases and an
-  advisory check, and opens or updates one "Weekly suite failed" issue on
-  failure. The live, device and fuzz suites join it as their code and the
-  self-hosted runner arrive.
+- **The weekly workflow** runs most property tests with 20,000 cases. The
+  view-model integration tests get 2,000 cases because they exercise SQLite
+  and frame delivery in each case. The workflow also runs an advisory check
+  and opens or updates one "Weekly suite failed" issue on failure. The live,
+  device and fuzz suites join it as their code and the self-hosted runner
+  arrive.
 - **Agent adapters** (`aitvaras-agents`) run against recorded Claude Code and
   Codex sessions in `core/crates/aitvaras-testkit/fixtures/`, in process and
   through the `aitvaras-replay` stub process (crash, exit, garbage output).

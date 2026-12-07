@@ -212,6 +212,9 @@ title generation, routine review, drafting a proposal, and the like.
     loopback, where another local account could reach it too. The helper's first line is
     `aitvaras-mcp/1 <token>`; a wrong, late or malformed line closes the
     connection without a byte sent back.
+  - The gateway checks that the socket path fits the platform's Unix socket
+    address before creating its directory. Startup reports an invalid gateway
+    socket path if the configured state path is too long.
   - A stdio server gets a cleared environment: the basics (`PATH`, `HOME`,
     locale), its own settings and its secrets. Nothing else from Aitvaras's
     environment, the launch token included, reaches it.
