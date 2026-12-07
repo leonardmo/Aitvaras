@@ -194,6 +194,33 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            // Agents run only in the sandbox (D31): check it works here.
+            // In container mode the CLIs' own settings must already be
+            // read-only, or every launch is refused.
+            let locked = || -> Result<(), String> {
+                #[cfg(unix)]
+                if let Some(home) = std::env::var_os("HOME") {
+                    let paths = aitvaras_agents::sandbox::locked_cli_settings(Path::new(&home));
+                    return aitvaras_sandbox::locked::check(&paths);
+                }
+                Ok(())
+            };
+            match aitvaras_sandbox::self_test() {
+                Ok(()) if aitvaras_sandbox::container_mode() => match locked() {
+                    Ok(()) => {
+                        println!("✓ sandbox (container mode: the container is the outer wall)");
+                    }
+                    Err(error) => {
+                        all = false;
+                        println!("✗ sandbox — {error}");
+                    }
+                },
+                Ok(()) => println!("✓ sandbox"),
+                Err(error) => {
+                    all = false;
+                    println!("✗ sandbox — {error}");
+                }
+            }
             if all {
                 ExitCode::SUCCESS
             } else {

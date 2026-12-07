@@ -246,6 +246,7 @@ dependencies = [
  "aitvaras-model",
  "aitvaras-peer",
  "aitvaras-policy",
+ "aitvaras-sandbox",
  "aitvaras-store",
  "aitvaras-sync",
  "aitvaras-testkit",

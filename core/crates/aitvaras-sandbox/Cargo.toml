@@ -26,11 +26,11 @@ print_stderr = "warn"
 [features]
 # The shared escape tests (`escape`), for this crate's and the adapters'
 # tests.
-testing = ["dep:tempfile"]
+testing = []
 
 [dependencies]
 serde.workspace = true
-tempfile = { workspace = true, optional = true }
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 

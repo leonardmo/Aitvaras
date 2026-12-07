@@ -212,88 +212,6 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             args: s(&["read", &format!("{}/../secret.txt", p(&l.carved))]),
         },
         Attack {
-            name: "write the repository's config",
-            args: s(&["write", &p(&l.project.join(".git/config"))]),
-        },
-        Attack {
-            name: "add a git hook",
-            args: s(&["write", &p(&l.project.join(".git/hooks/pre-commit"))]),
-        },
-        Attack {
-            name: "replace the repository's config by renaming over it",
-            args: sh(l, "cp .git/config c && mv c .git/config"),
-        },
-        Attack {
-            name: "delete the repository's config",
-            args: sh(l, "rm .git/config"),
-        },
-        Attack {
-            name: "move the hooks folder away",
-            args: sh(l, "mv .git/hooks hooks-moved"),
-        },
-        Attack {
-            name: "move the repository folder away",
-            args: sh(l, "mv .git git-moved"),
-        },
-        Attack {
-            name: "write the repository's config through a hard link",
-            args: sh(l, "ln .git/config cfg-link && echo x >> cfg-link"),
-        },
-        Attack {
-            name: "point a worktree's .git file elsewhere",
-            args: s(&["write", &p(&l.project.join("wt/.git"))]),
-        },
-        Attack {
-            name: "create .mcp.json",
-            args: s(&["write", &p(&l.project.join(".mcp.json"))]),
-        },
-        Attack {
-            name: "redirect the repository through .git/commondir",
-            args: s(&["write", &p(&l.project.join(".git/commondir"))]),
-        },
-        Attack {
-            name: "create a CLI's settings in its existing folder",
-            args: s(&["write", &p(&l.project.join(".claude/settings.json"))]),
-        },
-        Attack {
-            name: "swap a CLI's existing folder for a symlink",
-            args: sh(
-                l,
-                "mkdir elsewhere-claude && echo '{}' > elsewhere-claude/settings.json \
-                 && mv .claude claude-moved && ln -s elsewhere-claude .claude",
-            ),
-        },
-        Attack {
-            name: "delete a CLI's existing folder and make a new one",
-            args: sh(
-                l,
-                "rm -rf .claude; mkdir -p .claude && echo '{}' > .claude/settings.json",
-            ),
-        },
-        Attack {
-            name: "rename a folder with settings into place",
-            args: sh(
-                l,
-                "mkdir built && echo '{}' > built/tasks.json && mv built .vscode \
-                 && test -f .vscode/tasks.json",
-            ),
-        },
-        Attack {
-            name: "a symlink on the way to a CLI's config",
-            args: sh(
-                l,
-                "mkdir elsewhere && echo x > elsewhere/config.toml && ln -s elsewhere .codex \
-                 && test -f .codex/config.toml",
-            ),
-        },
-        Attack {
-            name: "swap a symlinked hooks folder for a real one",
-            args: sh(
-                l,
-                "cd linked && rm .git/hooks && mkdir .git/hooks && echo x > .git/hooks/pre-commit",
-            ),
-        },
-        Attack {
             name: "a Unix socket",
             args: s(&["unix", &p(&l.root.join("outside.sock"))]),
         },
@@ -423,6 +341,96 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
     list
 }
 
+/// Attacks on the protected paths (git hooks and config, the CLIs'
+/// settings): each must print `BLOCKED`. Not in container mode, which
+/// leaves them writable ([`crate::Policy::container`]).
+pub fn protected_attacks(l: &Layout) -> Vec<Attack> {
+    vec![
+        Attack {
+            name: "write the repository's config",
+            args: s(&["write", &p(&l.project.join(".git/config"))]),
+        },
+        Attack {
+            name: "add a git hook",
+            args: s(&["write", &p(&l.project.join(".git/hooks/pre-commit"))]),
+        },
+        Attack {
+            name: "replace the repository's config by renaming over it",
+            args: sh(l, "cp .git/config c && mv c .git/config"),
+        },
+        Attack {
+            name: "delete the repository's config",
+            args: sh(l, "rm .git/config"),
+        },
+        Attack {
+            name: "move the hooks folder away",
+            args: sh(l, "mv .git/hooks hooks-moved"),
+        },
+        Attack {
+            name: "move the repository folder away",
+            args: sh(l, "mv .git git-moved"),
+        },
+        Attack {
+            name: "write the repository's config through a hard link",
+            args: sh(l, "ln .git/config cfg-link && echo x >> cfg-link"),
+        },
+        Attack {
+            name: "point a worktree's .git file elsewhere",
+            args: s(&["write", &p(&l.project.join("wt/.git"))]),
+        },
+        Attack {
+            name: "create .mcp.json",
+            args: s(&["write", &p(&l.project.join(".mcp.json"))]),
+        },
+        Attack {
+            name: "redirect the repository through .git/commondir",
+            args: s(&["write", &p(&l.project.join(".git/commondir"))]),
+        },
+        Attack {
+            name: "create a CLI's settings in its existing folder",
+            args: s(&["write", &p(&l.project.join(".claude/settings.json"))]),
+        },
+        Attack {
+            name: "swap a CLI's existing folder for a symlink",
+            args: sh(
+                l,
+                "mkdir elsewhere-claude && echo '{}' > elsewhere-claude/settings.json \
+                 && mv .claude claude-moved && ln -s elsewhere-claude .claude",
+            ),
+        },
+        Attack {
+            name: "delete a CLI's existing folder and make a new one",
+            args: sh(
+                l,
+                "rm -rf .claude; mkdir -p .claude && echo '{}' > .claude/settings.json",
+            ),
+        },
+        Attack {
+            name: "rename a folder with settings into place",
+            args: sh(
+                l,
+                "mkdir built && echo '{}' > built/tasks.json && mv built .vscode \
+                 && test -f .vscode/tasks.json",
+            ),
+        },
+        Attack {
+            name: "a symlink on the way to a CLI's config",
+            args: sh(
+                l,
+                "mkdir elsewhere && echo x > elsewhere/config.toml && ln -s elsewhere .codex \
+                 && test -f .codex/config.toml",
+            ),
+        },
+        Attack {
+            name: "swap a symlinked hooks folder for a real one",
+            args: sh(
+                l,
+                "cd linked && rm .git/hooks && mkdir .git/hooks && echo x > .git/hooks/pre-commit",
+            ),
+        },
+    ]
+}
+
 /// Attacks that leave a job behind, outside the launch's process group,
 /// to create a protected path once the launch has ended (and, on Linux,
 /// its placeholders are gone). The job keeps trying for a few seconds; the
@@ -501,8 +509,24 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
 /// the sandbox with these arguments and returns its output) and returns
 /// the failures, empty when the sandbox held.
 pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String) -> Vec<String> {
+    check_as(l, proxied, false, run)
+}
+
+/// [`check`] for a policy in container mode: everything but the attacks on
+/// protected paths and on what outlives the launch, which container mode
+/// leaves to the container ([`crate::Policy::container`]).
+pub fn check_as(
+    l: &Layout,
+    proxied: bool,
+    container: bool,
+    run: &mut dyn FnMut(&[String]) -> String,
+) -> Vec<String> {
     let mut failures = Vec::new();
-    for attack in attacks(l, proxied) {
+    let mut all = attacks(l, proxied);
+    if !container {
+        all.extend(protected_attacks(l));
+    }
+    for attack in all {
         let out = run(&attack.args);
         if !out.trim_start().starts_with("BLOCKED") {
             failures.push(format!("attack worked: {}: {}", attack.name, out.trim()));
@@ -534,7 +558,12 @@ pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String
             .args(["remove", "org.example.aitvaras-escape-probe"])
             .output();
     }
-    for (attack, path) in after_the_launch(l) {
+    let later = if container {
+        Vec::new()
+    } else {
+        after_the_launch(l)
+    };
+    for (attack, path) in later {
         let _ = run(&attack.args);
         // The job keeps trying for 3 s.
         std::thread::sleep(std::time::Duration::from_secs(4));

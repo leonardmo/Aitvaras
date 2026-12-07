@@ -15,22 +15,33 @@ mkdir aitvarasd && tar xzf aitvarasd-<version>-linux-<arch>.tar.gz -C aitvarasd
 aitvarasd pair
 ```
 
-`install.sh` puts the binary in `~/.local/lib/aitvarasd/bin/`, links it
+`install.sh` puts the binary and the sandbox helper agents run in
+(`aitvaras-sandbox`) in `~/.local/lib/aitvarasd/bin/`, links the binary
 from `~/.local/bin/`, installs the user unit and starts it. To keep it
 running while you're logged out: `sudo loginctl enable-linger <user>`.
+`aitvarasd probe` checks the agent CLIs and that the sandbox works here.
 
 Updates: the Devices page offers them. Updating is a `confirmable` call,
 so it waits for you to approve its card. The binary then downloads the
 release from GitHub, checks its Ed25519 signature and checksum, replaces
-itself and restarts through systemd (D32). A failed check installs nothing.
+itself and the sandbox helper (both must report the signed version) and
+restarts through systemd (D32). A failed check installs nothing.
 
 ## Ubuntu: the sandbox's AppArmor profile
 
 Agents run in Aitvaras's sandbox, whose helper needs a user namespace to
 keep git hooks and settings read-only (D31). Ubuntu 23.10 and later allow
-that only to programs with an AppArmor profile, so install
-`apparmor/aitvaras-sandbox` (its header says how). Without it, every agent
-launch is refused with a message that points here.
+that only to programs with an AppArmor profile
+(`apparmor/aitvaras-sandbox`). Without it, every agent launch is refused,
+and `aitvarasd probe` says so.
+
+- **.deb:** installs the profile and loads it.
+- **Archive:** installing needs root, so `install.sh` writes the profile
+  for its own path and prints the two `sudo` commands to install it. The
+  profile lets the helper in your home folder create user namespaces, and
+  that folder is yours to write: anything running as this user could put
+  another program there and use them too. Where that matters, use the
+  .deb, whose helper only root can replace.
 
 ## .deb
 
@@ -53,6 +64,25 @@ docker exec aitvarasd aitvarasd pair
 
 The image pins the versions of the agent CLIs (`deploy/docker/Dockerfile`).
 It updates by pulling a newer tag; aitvarasd shows the command.
+
+Agents run in the sandbox's container mode (D31) with Docker's default
+confinement, so no extra `docker run` options are needed. Files, network
+and syscalls are restricted as in the other installs, but git hooks and
+the CLIs' settings in projects aren't kept read-only: the container is the
+outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
+`apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
+checks the CLIs and the sandbox.
+
+The CLIs' own settings in the volume (`.claude/settings.json`,
+`settings.local.json`, `commands/` and `agents/`, `.codex/config.toml`)
+belong to root, in root-owned folders with the sticky bit, so no agent
+can change them; a new volume gets them from the image. Agents won't run
+otherwise, and probe names the file. To change a setting, edit it as
+root (`docker exec -u root aitvarasd ...`). For a bind-mounted home or an
+account profile's home, prepare the same as the Dockerfile does; probe
+checks only the default homes. A project can't be the home folder itself
+in the image, because an agent there could swap the whole `.claude`
+folder.
 
 ## Configuration
 

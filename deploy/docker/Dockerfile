@@ -8,7 +8,9 @@
 #
 # The agent CLIs are pinned here; the image updates by pulling a new tag
 # (aitvarasd shows the command, D32). Sign-ins stay in the volume's home.
-FROM node:22-bookworm-slim
+# Debian 13: the release binaries are built on Ubuntu 24.04 and need its
+# glibc (2.39) or newer.
+FROM node:22-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.337
 ARG CODEX_VERSION=0.174.0
@@ -33,13 +35,31 @@ RUN set -eu; \
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force
 
-COPY aitvarasd /usr/local/bin/aitvarasd
+COPY aitvarasd aitvaras-sandbox /usr/local/bin/
 
 RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
+# The CLIs' own settings, which every launch loads, belong to root in
+# folders with the sticky bit: the CLIs write their logins and sessions
+# there, but no agent can change, replace or add settings, hooks or
+# commands (container mode has no read-only mounts, D31). The sandbox
+# refuses launches unless they are like this. A new volume gets them from
+# the image.
+RUN set -eu; h=/var/lib/aitvarasd; \
+    install -d -o root -g aitvaras -m 1770 "$h/.claude" "$h/.codex"; \
+    install -d -o root -g root -m 0755 "$h/.claude/commands" "$h/.claude/agents"; \
+    for f in .claude/settings.json .claude/settings.local.json; do \
+      printf '{}' > "$h/$f"; chmod 0644 "$h/$f"; \
+    done; \
+    : > "$h/.codex/config.toml"; chmod 0644 "$h/.codex/config.toml"
 USER aitvaras
+# Agents run in Aitvaras's sandbox in container mode (D31): Landlock,
+# seccomp and the proxy as everywhere, but no user namespace, which
+# Docker's default confinement rightly refuses. The container is the outer
+# wall, with Docker's confinement left on.
 ENV HOME=/var/lib/aitvarasd \
     AITVARASD_STATE_DIR=/var/lib/aitvarasd/state \
-    AITVARASD_PORT=7443
+    AITVARASD_PORT=7443 \
+    AITVARAS_SANDBOX=container
 VOLUME ["/var/lib/aitvarasd"]
 EXPOSE 7443/udp
 ENTRYPOINT ["/usr/local/bin/aitvarasd"]

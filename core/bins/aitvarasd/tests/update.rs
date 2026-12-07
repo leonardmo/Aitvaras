@@ -10,7 +10,7 @@ use std::sync::Arc;
 use aitvaras_model::Tool;
 use aitvarasd::install::InstallKind;
 use aitvarasd::update::{
-    self, ARCHIVE_BINARY, UpdateError, UpdateKey, clean_leftovers, verify_offer,
+    self, ARCHIVE_BINARY, ARCHIVE_HELPER, UpdateError, UpdateKey, clean_leftovers, verify_offer,
 };
 use aitvarasd::updater::{UpdateTool, Updater};
 use common::*;
@@ -132,7 +132,44 @@ async fn a_good_update_replaces_the_binary_and_keeps_the_previous_one() {
         std::fs::read(dir.path().join("bin/aitvarasd.previous")).expect("prev"),
         old
     );
+    // The sandbox helper agents run in comes with it.
+    assert_eq!(
+        std::fs::read(dir.path().join("bin/aitvaras-sandbox")).expect("helper"),
+        fake_helper(NEWER)
+    );
     assert_eq!(leftovers(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn an_older_install_without_a_helper_gets_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    std::fs::remove_file(dir.path().join("bin/aitvaras-sandbox")).expect("rm");
+    let path = dir.path().join("a.tar.gz");
+    std::fs::write(&path, good_archive(NEWER)).expect("write");
+    update::install_archive(&path, NEWER, &exe).expect("install");
+    assert_eq!(
+        std::fs::read(dir.path().join("bin/aitvaras-sandbox")).expect("helper"),
+        fake_helper(NEWER)
+    );
+}
+
+#[test]
+fn if_the_binary_cant_be_swapped_the_old_helper_comes_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed(dir.path(), RUNNING);
+    let helper = dir.path().join("bin/aitvaras-sandbox");
+    let before = std::fs::read(&helper).expect("read");
+    let path = dir.path().join("a.tar.gz");
+    std::fs::write(&path, good_archive(NEWER)).expect("write");
+    // Keeping the old binary as `.previous` fails: it can't be read.
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let result = update::install_archive(&path, NEWER, &exe);
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&helper).expect("read"), before);
+    assert_eq!(std::fs::read(&exe).expect("read"), fake_binary(RUNNING));
 }
 
 #[tokio::test]
@@ -194,6 +231,7 @@ fn traversal_entries_in_the_archive_write_nothing_outside() {
             Entry::RawName("/tmp/aitvarasd-test-absolute", b"pwned".to_vec()),
             Entry::RawName("bin/../../escaped2", b"pwned".to_vec()),
             Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+            Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
         ]),
     )
     .expect("write");
@@ -233,7 +271,30 @@ fn hostile_or_broken_archives_leave_the_binary_alone() {
         // Signed and complete, but the binary isn't the signed version.
         (
             "wrong version",
-            archive(vec![Entry::File(ARCHIVE_BINARY, fake_binary("1.2.3"))]),
+            archive(vec![
+                Entry::File(ARCHIVE_BINARY, fake_binary("1.2.3")),
+                Entry::File(ARCHIVE_HELPER, fake_helper(NEWER)),
+            ]),
+        ),
+        // The server without the sandbox its agents need.
+        (
+            "helper missing",
+            archive(vec![Entry::File(ARCHIVE_BINARY, fake_binary(NEWER))]),
+        ),
+        (
+            "helper symlink",
+            archive(vec![
+                Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+                Entry::Symlink(ARCHIVE_HELPER, "/bin/sh"),
+            ]),
+        ),
+        // A helper from another release.
+        (
+            "helper wrong version",
+            archive(vec![
+                Entry::File(ARCHIVE_BINARY, fake_binary(NEWER)),
+                Entry::File(ARCHIVE_HELPER, fake_helper("1.2.3")),
+            ]),
         ),
         ("not gzip", b"definitely not a tarball".to_vec()),
     ];
@@ -241,6 +302,8 @@ fn hostile_or_broken_archives_leave_the_binary_alone() {
         let dir = tempfile::tempdir().expect("dir");
         let exe = installed(dir.path(), RUNNING);
         let before = std::fs::read(&exe).expect("read");
+        let helper = dir.path().join("bin/aitvaras-sandbox");
+        let helper_before = std::fs::read(&helper).expect("read");
         let path = dir.path().join("a.tar.gz");
         std::fs::write(&path, bytes).expect("write");
         let err = update::install_archive(&path, NEWER, &exe).expect_err(name);
@@ -251,11 +314,22 @@ fn hostile_or_broken_archives_leave_the_binary_alone() {
             }
             "twice" => matches!(&err, UpdateError::Archive(m) if m.contains("twice")),
             "missing" => matches!(&err, UpdateError::Archive(m) if m.contains("no bin/aitvarasd")),
-            "wrong version" => matches!(err, UpdateError::NewBinary(_)),
+            "wrong version" | "helper wrong version" => matches!(err, UpdateError::NewBinary(_)),
+            "helper missing" => {
+                matches!(&err, UpdateError::Archive(m) if m.contains("no bin/aitvaras-sandbox"))
+            }
+            "helper symlink" => {
+                matches!(&err, UpdateError::Archive(m) if m.contains("not a regular file"))
+            }
             _ => matches!(err, UpdateError::Archive(_)),
         };
         assert!(expected, "{name}: {err}");
         assert_eq!(std::fs::read(&exe).expect("read"), before, "{name}");
+        assert_eq!(
+            std::fs::read(&helper).expect("read"),
+            helper_before,
+            "{name}"
+        );
         assert!(
             !dir.path().join("bin/aitvarasd.previous").exists(),
             "{name}"
@@ -385,7 +459,15 @@ fn leftovers(dir: &std::path::Path) -> Vec<String> {
         .expect("dir")
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n != "aitvarasd" && n != "aitvarasd.previous")
+        .filter(|n| {
+            ![
+                "aitvarasd",
+                "aitvarasd.previous",
+                "aitvaras-sandbox",
+                "aitvaras-sandbox.previous",
+            ]
+            .contains(&n.as_str())
+        })
         .collect();
     names.sort();
     names

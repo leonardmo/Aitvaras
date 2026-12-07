@@ -1,0 +1,16 @@
+#!/bin/sh
+# Loads the sandbox helper's AppArmor profile (D31): Ubuntu 23.10 and later
+# let only programs with a profile like it create the user namespace the
+# helper needs. Elsewhere (no AppArmor, or an AppArmor too old for the
+# profile's `userns` rule) it isn't needed, and loading it is skipped.
+set -e
+profile=/etc/apparmor.d/aitvaras-sandbox
+if [ "$1" = configure ] && command -v apparmor_parser >/dev/null 2>&1 \
+    && [ -d /sys/kernel/security/apparmor ]; then
+    if ! apparmor_parser -r -T -W "$profile" 2>/dev/null; then
+        if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            echo "aitvarasd: couldn't load $profile; agents can't run until it loads" >&2
+        fi
+    fi
+fi
+exit 0

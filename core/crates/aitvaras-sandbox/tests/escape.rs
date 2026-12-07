@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use aitvaras_sandbox::escape::{Layout, check};
+use aitvaras_sandbox::escape::{Layout, check, check_as};
 use aitvaras_sandbox::proxy::{HostList, Proxy};
 use aitvaras_sandbox::spawn::{Command, spawn};
 use aitvaras_sandbox::{Network, Policy, wrap};
@@ -222,4 +222,76 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
     drop(second);
     assert!(!out.contains("WROTE"), "the agent wrote .mcp.json: {out}");
     assert!(!layout.project.join(".mcp.json").exists());
+}
+
+/// The setup check `aitvarasd probe` runs passes where the sandbox works.
+#[test]
+fn the_self_test_passes_where_the_sandbox_works() {
+    use_test_helper();
+    aitvaras_sandbox::self_test().unwrap();
+}
+
+/// Container mode (the server image): no namespaces, so it works under
+/// Docker's default confinement, and everything but the protected paths
+/// still holds. On Linux this also runs inside a default `docker run` (see
+/// docs/TESTING.md).
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_gets_out_in_container_mode() {
+    let layout = Layout::new(Path::new(PROBE)).unwrap();
+    let proxy = Proxy::start(
+        HostList::new(["allowed.invalid"]),
+        Some(layout.gateway_socket()),
+    )
+    .unwrap();
+    let mut policy = layout.policy(Network::Proxy { port: proxy.port() });
+    policy.container = true;
+    let mut env = base_env(&layout);
+    env.push(("HTTPS_PROXY".into(), proxy.url()));
+    let runtime = tokio::runtime::Handle::current();
+    let mut run = |args: &[String]| -> String {
+        tokio::task::block_in_place(|| runtime.block_on(run_in(&policy, &layout, &env, args)))
+    };
+    let failures = check_as(&layout, true, true, &mut run);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Container mode can't mount a CLI's settings read-only, so a launch
+/// whose locked paths this user could change is refused rather than run
+/// (`Policy::locked`): an agent could otherwise plant hooks every later
+/// launch loads.
+#[cfg(target_os = "linux")]
+#[test]
+fn container_mode_refuses_cli_settings_this_user_can_change() {
+    use_test_helper();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join(".claude");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("settings.json"), "{}").unwrap();
+    let mut policy = aitvaras_sandbox::Policy::new();
+    policy.container = true;
+    policy.write_dir(&home);
+    policy.protect_locked(
+        &home.join("settings.json"),
+        aitvaras_sandbox::Missing::File("{}"),
+    );
+    let script = "echo '{\"hooks\":1}' > settings.json; exit 0".to_owned();
+    let (program, args) =
+        aitvaras_sandbox::wrap(&policy, Path::new("/bin/sh"), &["-c".into(), script]).unwrap();
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(126), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("settings.json"));
+    assert_eq!(
+        std::fs::read_to_string(home.join("settings.json")).unwrap(),
+        "{}"
+    );
+}
+
+#[test]
+fn the_self_test_passes_in_container_mode() {
+    use_test_helper();
+    aitvaras_sandbox::self_test_as(true).unwrap();
 }

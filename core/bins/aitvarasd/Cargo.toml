@@ -16,6 +16,7 @@ aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-policy.workspace = true
+aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
 aitvaras-viewmodels.workspace = true

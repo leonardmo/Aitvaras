@@ -222,7 +222,12 @@ the core tests run on a Mac, Landlock, seccomp and the mount namespace in
 CI's Linux core job (GitHub's runners have Landlock ABI 4; the job installs
 `deploy/apparmor/aitvaras-sandbox` for the test helpers first). CI's macOS jobs don't run the Rust
 tests, so run `cargo test -p aitvaras-sandbox -p aitvaras-agents` on a Mac
-before merging a sandbox change.
+before merging a sandbox change. Container mode (D31) is meant for Docker's
+default confinement, so check `nothing_gets_out_in_container_mode` inside a
+plain `docker run` (no `--security-opt`) after changing it. The server
+release workflow checks the shipped installs on Ubuntu 24.04: the archive's
+and the .deb's AppArmor profiles (also under `no_new_privs`, as the
+systemd units run) and the image's container mode.
 
 Fixtures a CLI can't produce on demand (a usage-limit stop) are written by
 hand from recorded shapes and say `"source": "hand-written"` in their meta

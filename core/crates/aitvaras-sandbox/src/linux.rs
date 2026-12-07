@@ -20,6 +20,9 @@
 //!   `deploy/apparmor/aitvaras-sandbox`) the launch is refused. Landlock
 //!   and seccomp then forbid any further mount, so nothing below can undo
 //!   it.
+//! - **Container mode** (`Policy::container`, the server image): the
+//!   namespaces are skipped, because Docker's default confinement refuses
+//!   them; everything else below applies unchanged.
 //! - **Nothing outlives the launch:** in the PID namespace the helper
 //!   stays as its init, runs the program as its child and ends with it.
 //!   The kernel then ends everything else in it, a job that left the
@@ -222,7 +225,17 @@ fn helper_fail(message: &str) -> std::process::ExitCode {
 /// process ([`run_as_init`]), not replace it.
 pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
     policy.validate()?;
-    let namespaced = protect(policy)?;
+    // A container's own confinement doesn't allow the namespaces; its
+    // walls take their place (`Policy::container`).
+    let namespaced = if policy.container {
+        // What every later launch loads must stay read-only all the same.
+        crate::locked::check(&policy.locked).map_err(SandboxError::Unavailable)?;
+        crate::locked::check_folders(&policy.write_dirs, &policy.locked)
+            .map_err(SandboxError::Unavailable)?;
+        false
+    } else {
+        protect(policy)?
+    };
     landlock(policy)?;
     seccomp()?;
     Ok(namespaced)
@@ -264,7 +277,8 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         SandboxError::Unavailable(format!(
             "can't keep git hooks and settings read-only ({what}: {error}); \
              if this system restricts user namespaces (Ubuntu), install \
-             deploy/apparmor/aitvaras-sandbox"
+             the helper's AppArmor profile (the server's .deb does; see \
+             deploy/README.md for the others)"
         ))
     };
     // SAFETY: plain syscalls on this single-threaded helper before it runs

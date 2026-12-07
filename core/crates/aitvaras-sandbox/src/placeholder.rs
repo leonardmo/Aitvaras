@@ -76,6 +76,10 @@ impl Placeholders {
     /// an error, and the launch must not start: the path would stay open.
     pub fn create(policy: &Policy) -> io::Result<Self> {
         let mut this = Self::default();
+        // Nothing mounts them in container mode.
+        if policy.container {
+            return Ok(this);
+        }
         let mut wanted: Vec<_> = policy.placeholders.iter().collect();
         wanted.sort_by_key(|p| p.path.components().count());
         let mut guard = held();

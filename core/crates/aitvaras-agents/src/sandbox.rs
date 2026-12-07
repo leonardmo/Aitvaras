@@ -252,6 +252,25 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
     }
 }
 
+/// The CLIs' own settings in their default homes below `home`, which
+/// container mode needs read-only before any launch (`aitvarasd probe`
+/// checks them there).
+pub fn locked_cli_settings(home: &Path) -> Vec<PathBuf> {
+    [AgentKind::Claude, AgentKind::Codex]
+        .into_iter()
+        .flat_map(|kind| {
+            let dir = match default_home(kind, home).into_iter().next() {
+                Some(HomePath::Dir(dir)) => dir,
+                _ => return Vec::new(),
+            };
+            protected_in_cli_home(kind)
+                .iter()
+                .map(|(path, _)| dir.join(path))
+                .collect()
+        })
+        .collect()
+}
+
 /// Hosts each agent's CLI needs to reach its provider (and sign in).
 pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
     match kind {
@@ -357,8 +376,10 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             HomePath::Dir(dir) => {
                 policy.write_dir(&dir);
                 if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
+                    // Every later launch loads them: read-only in container
+                    // mode too (`Policy::locked`).
                     for (path, missing) in protected_in_cli_home(kind) {
-                        policy.protect(&dir.join(path), *missing);
+                        policy.protect_locked(&dir.join(path), *missing);
                     }
                 }
             }
@@ -524,6 +545,22 @@ mod tests {
         // The other agent's login is off limits.
         assert!(p.is_read_denied(&f.home.join(".codex/auth.json")));
         assert!(!p.is_read_denied(&f.home.join(".claude/settings.json")));
+        // The CLI's own settings stay read-only in container mode too; the
+        // project's are protected only where the namespaces are.
+        assert!(p.locked.contains(&f.home.join(".claude/settings.json")));
+        assert!(p.locked.contains(&f.home.join(".claude/commands")));
+        assert!(!p.locked.iter().any(|l| l.starts_with(&f.project)));
+        assert_eq!(
+            locked_cli_settings(&f.home),
+            [
+                ".claude/settings.json",
+                ".claude/settings.local.json",
+                ".claude/commands",
+                ".claude/agents",
+                ".codex/config.toml"
+            ]
+            .map(|path| f.home.join(path))
+        );
         assert!(sandbox.hosts.allows("api.anthropic.com"));
         assert!(sandbox.hosts.allows("github.com"));
         assert!(!sandbox.hosts.allows("chatgpt.com"));

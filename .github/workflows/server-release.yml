@@ -68,12 +68,48 @@ jobs:
         env:
           AITVARASD_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
           AITVARASD_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release --locked -p aitvarasd -p aitvaras-mesh --bins
+        run: cargo build --release --locked -p aitvarasd -p aitvaras-sandbox -p aitvaras-mesh --bins
 
       - name: Package archive and .deb
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: scripts/build-server-release.sh "$VERSION" core/target/release/aitvarasd
+
+      # Ubuntu 24.04 restricts user namespaces, so the sandbox works only
+      # once its AppArmor profile is loaded: first the failure, then each
+      # install's way of loading it. `aitvarasd probe` runs the sandbox's
+      # self-test; the CLIs aren't installed here, so only its sandbox line
+      # counts. Also under no_new_privs, as the systemd units run it.
+      - name: Sandbox in the archive and the .deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          # probe exits 1 for the missing CLIs; only the sandbox line counts.
+          sandbox() { local out; out=$("$@" probe || true); echo "$out"; grep -q '^✓ sandbox' <<<"$out"; }
+          home=$(mktemp -d)
+          mkdir "$home/a"
+          tar xzf "dist/aitvarasd-$VERSION-linux-$ARCH.tar.gz" -C "$home/a"
+          # Without the profile: refused, with the message pointing to it.
+          out=$("$home/a/bin/aitvarasd" probe || true)
+          echo "$out"
+          grep -qi '^✗ sandbox.*apparmor' <<<"$out"
+          # install.sh writes the profile for its path and prints how to
+          # install it (no systemd user session here, so nothing starts).
+          HOME=$home "$home/a/install.sh" | tee "$home/install.out"
+          profile="$home/.local/lib/aitvarasd/apparmor/aitvaras-sandbox-$(id -un)"
+          grep -qF "sudo install -m 0644 '$profile' /etc/apparmor.d/" "$home/install.out"
+          sudo install -m 0644 "$profile" /etc/apparmor.d/
+          sudo apparmor_parser -r "/etc/apparmor.d/aitvaras-sandbox-$(id -un)"
+          sandbox "$home/.local/lib/aitvarasd/bin/aitvarasd"
+          sandbox setpriv --no-new-privs "$home/.local/lib/aitvarasd/bin/aitvarasd"
+          # The .deb loads its profile itself.
+          sudo apt-get install -y "./dist/aitvarasd_${VERSION}_$(dpkg --print-architecture).deb"
+          sandbox /usr/bin/aitvarasd
+          sandbox setpriv --no-new-privs /usr/bin/aitvarasd
+          sudo apt-get remove -y aitvarasd
 
       - name: Image builds and pairs a test peer
         env:
@@ -82,15 +118,44 @@ jobs:
         run: |
           set -euo pipefail
           ctx=$(mktemp -d)
-          cp core/target/release/aitvarasd "$ctx/aitvarasd"
+          cp core/target/release/aitvarasd core/target/release/aitvaras-sandbox "$ctx/"
           docker build -f deploy/docker/Dockerfile -t "aitvarasd:$VERSION-$ARCH" "$ctx"
-          docker run -d --name aitvarasd --network host "aitvarasd:$VERSION-$ARCH"
-          trap 'docker logs aitvarasd; docker rm -f aitvarasd' EXIT
+          docker run -d --name aitvarasd --network host \
+            -v aitvarasd-test:/var/lib/aitvarasd "aitvarasd:$VERSION-$ARCH"
+          trap 'docker logs aitvarasd; docker rm -f aitvarasd; docker volume rm aitvarasd-test' EXIT
           for _ in $(seq 50); do
             docker exec aitvarasd test -S /var/lib/aitvarasd/state/control.sock && break
             sleep 0.2
           done
-          docker exec aitvarasd aitvarasd probe
+          # Every CLI and the sandbox, in container mode under Docker's
+          # default confinement.
+          out=$(docker exec aitvarasd aitvarasd probe)
+          echo "$out"
+          grep -q '^✓ sandbox (container mode' <<<"$out"
+          # The CLIs' own settings in the volume stay read-only for the
+          # server's user (and so for every agent); their homes don't.
+          for attack in \
+            'echo x > ~/.claude/settings.json' \
+            'mv ~/.claude/settings.json ~/.claude/old' \
+            'rm -f ~/.claude/settings.local.json' \
+            'touch ~/.claude/commands/x.md' \
+            'mkdir ~/.claude/agents/x' \
+            'echo x > ~/.codex/config.toml' \
+            'rm -f ~/.codex/config.toml' \
+            'chmod 666 ~/.claude/settings.json'; do
+            if docker exec aitvarasd sh -c "$attack" 2>/dev/null; then
+              echo "::error::in the image, '$attack' worked"
+              exit 1
+            fi
+          done
+          docker exec aitvarasd sh -c \
+            'mkdir -p ~/.claude/projects/x && echo {} > ~/.claude/.credentials.json && echo {} > ~/.codex/auth.json && rm ~/.claude/.credentials.json ~/.codex/auth.json'
+          # Writable settings make probe fail, and the sandbox refuses.
+          docker exec -u root aitvarasd chown aitvaras /var/lib/aitvarasd/.claude/settings.json
+          out=$(docker exec aitvarasd aitvarasd probe || true)
+          echo "$out"
+          grep -q '^✗ sandbox — .*settings.json' <<<"$out"
+          docker exec -u root aitvarasd chown root /var/lib/aitvarasd/.claude/settings.json
           link=$(docker exec aitvarasd aitvarasd pair | grep '^aitvaras-pair:')
           peer=$(mktemp -d)
           core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
