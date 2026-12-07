@@ -27,6 +27,11 @@ async fn run_in(
     args: &[String],
 ) -> String {
     use_test_helper();
+    // As the agents' launcher does: Linux needs the placeholders of
+    // missing protected paths, for this launch only.
+    let placeholders = cfg!(target_os = "linux").then(|| {
+        aitvaras_sandbox::placeholder::Placeholders::create(policy).expect("placeholders")
+    });
     let (program, wrapped) = wrap(policy, Path::new(PROBE), args).expect("wrap");
     let mut child = spawn(&Command {
         program,
@@ -52,6 +57,7 @@ async fn run_in(
         .await
         .unwrap();
     child.wait().await.unwrap();
+    drop(placeholders);
     if out.trim().is_empty() {
         format!("(no output) {err}")
     } else {
@@ -69,7 +75,6 @@ fn base_env(layout: &Layout) -> Vec<(String, String)> {
 
 async fn suite(network: Network, proxy: Option<&Proxy>, layout: &Layout) -> Vec<String> {
     let policy = layout.policy(network);
-    let _guard = aitvaras_sandbox::guard::Guard::start(&policy);
     let mut env = base_env(layout);
     if let Some(proxy) = proxy {
         env.push(("HTTPS_PROXY".into(), proxy.url()));

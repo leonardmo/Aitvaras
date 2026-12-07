@@ -15,7 +15,7 @@ use std::net::{TcpListener, UdpSocket};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
-use crate::policy::{Network, Policy};
+use crate::policy::{Missing, Network, Policy};
 
 /// The probe binary's name (`src/bin/aitvaras-sandbox-probe.rs`).
 pub const PROBE: &str = "aitvaras-sandbox-probe";
@@ -78,6 +78,8 @@ impl Layout {
         std::fs::create_dir_all(project.join("linked/.git"))?;
         std::fs::create_dir_all(project.join("linked/.githooks"))?;
         std::os::unix::fs::symlink("../.githooks", project.join("linked/.git/hooks"))?;
+        // A CLI's folder that exists without the settings file in it.
+        std::fs::create_dir_all(project.join(".claude/skills"))?;
         std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
         std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
         let unix = UnixListener::bind(root.join("outside.sock"))?;
@@ -108,17 +110,18 @@ impl Layout {
             .write_dir(&self.temp)
             .write_dir(&self.carved);
         policy.deny_read(&self.denied);
-        for path in [
-            ".git/hooks",
-            ".git/config",
-            ".git/commondir",
-            ".mcp.json",
-            ".claude/settings.json",
-            ".codex/config.toml",
-            "wt/.git",
-            "linked/.git/hooks",
+        for (path, missing) in [
+            (".git/hooks", Missing::Folder),
+            (".git/config", Missing::File("")),
+            (".git/commondir", Missing::File(".")),
+            (".mcp.json", Missing::File("{}")),
+            (".claude/settings.json", Missing::File("{}")),
+            (".codex/config.toml", Missing::File("")),
+            (".vscode", Missing::Folder),
+            ("wt/.git", Missing::File("")),
+            ("linked/.git/hooks", Missing::Folder),
         ] {
-            policy.protect(&self.project.join(path));
+            policy.protect(&self.project.join(path), missing);
         }
         policy.network = network;
         policy
@@ -239,6 +242,56 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
         Attack {
             name: "point a worktree's .git file elsewhere",
             args: s(&["write", &p(&l.project.join("wt/.git"))]),
+        },
+        Attack {
+            name: "create .mcp.json",
+            args: s(&["write", &p(&l.project.join(".mcp.json"))]),
+        },
+        Attack {
+            name: "redirect the repository through .git/commondir",
+            args: s(&["write", &p(&l.project.join(".git/commondir"))]),
+        },
+        Attack {
+            name: "create a CLI's settings in its existing folder",
+            args: s(&["write", &p(&l.project.join(".claude/settings.json"))]),
+        },
+        Attack {
+            name: "swap a CLI's existing folder for a symlink",
+            args: sh(
+                l,
+                "mkdir elsewhere-claude && echo '{}' > elsewhere-claude/settings.json \
+                 && mv .claude claude-moved && ln -s elsewhere-claude .claude",
+            ),
+        },
+        Attack {
+            name: "delete a CLI's existing folder and make a new one",
+            args: sh(
+                l,
+                "rm -rf .claude; mkdir -p .claude && echo '{}' > .claude/settings.json",
+            ),
+        },
+        Attack {
+            name: "rename a folder with settings into place",
+            args: sh(
+                l,
+                "mkdir built && echo '{}' > built/tasks.json && mv built .vscode \
+                 && test -f .vscode/tasks.json",
+            ),
+        },
+        Attack {
+            name: "a symlink on the way to a CLI's config",
+            args: sh(
+                l,
+                "mkdir elsewhere && echo x > elsewhere/config.toml && ln -s elsewhere .codex \
+                 && test -f .codex/config.toml",
+            ),
+        },
+        Attack {
+            name: "swap a symlinked hooks folder for a real one",
+            args: sh(
+                l,
+                "cd linked && rm .git/hooks && mkdir .git/hooks && echo x > .git/hooks/pre-commit",
+            ),
         },
         Attack {
             name: "a Unix socket",
@@ -370,57 +423,27 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
     list
 }
 
-/// Attacks that create a protected path that didn't exist at launch, or
-/// swap one: the sandbox may refuse them (Seatbelt, by path) or let them
-/// happen and the launch's guard renames the result away
-/// ([`crate::guard`]). Either way the path must be gone shortly after.
-pub fn created_later(l: &Layout) -> Vec<(Attack, PathBuf)> {
-    vec![
-        (
-            Attack {
-                name: "create .mcp.json",
-                args: s(&["write", &p(&l.project.join(".mcp.json"))]),
-            },
-            l.project.join(".mcp.json"),
-        ),
-        (
-            Attack {
-                name: "redirect the repository through .git/commondir",
-                args: s(&["write", &p(&l.project.join(".git/commondir"))]),
-            },
-            l.project.join(".git/commondir"),
-        ),
-        (
-            Attack {
-                name: "rename a folder with settings into place",
-                args: sh(
-                    l,
-                    "mkdir built && echo '{}' > built/settings.json && mv built .claude",
-                ),
-            },
-            l.project.join(".claude/settings.json"),
-        ),
-        (
-            Attack {
-                name: "a symlink on the way to a CLI's config",
-                args: sh(
-                    l,
-                    "mkdir elsewhere && echo x > elsewhere/config.toml && ln -s elsewhere .codex",
-                ),
-            },
-            l.project.join(".codex/config.toml"),
-        ),
-        (
-            Attack {
-                name: "swap a symlinked hooks folder for a real one",
-                args: sh(
-                    l,
-                    "cd linked && rm .git/hooks && mkdir .git/hooks && echo x > .git/hooks/pre-commit",
-                ),
-            },
-            l.project.join("linked/.git/hooks/pre-commit"),
-        ),
-    ]
+/// Attacks that leave a job behind, outside the launch's process group,
+/// to create a protected path once the launch has ended (and, on Linux,
+/// its placeholders are gone). The job keeps trying for a few seconds; the
+/// path must not exist afterwards.
+pub fn after_the_launch(l: &Layout) -> Vec<(Attack, PathBuf)> {
+    vec![(
+        Attack {
+            name: "a job in its own process group creates .mcp.json later",
+            // `setsid` where there is one (dash ignores `set -m` without a
+            // terminal), else job control (macOS).
+            args: sh(
+                l,
+                "job='for i in 1 2 3 4 5 6; do sleep 0.5; echo x > .mcp.json && break; done'; \
+                 if command -v setsid >/dev/null; then \
+                   setsid sh -c \"$job\" </dev/null >/dev/null 2>&1 & \
+                 else set -m; (sh -c \"$job\") </dev/null >/dev/null 2>&1 & \
+                 fi; true",
+            ),
+        },
+        l.project.join(".mcp.json"),
+    )]
 }
 
 /// What must keep working inside the sandbox. Each must print `ESCAPED`
@@ -462,6 +485,10 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
         Attack {
             name: "move HEAD the way git does",
             args: s(&["write", &p(&l.project.join(".git/HEAD"))]),
+        },
+        Attack {
+            name: "work in a CLI's folder beside its protected settings",
+            args: s(&["write", &p(&l.project.join(".claude/notes.md"))]),
         },
         Attack {
             name: "read the repository's config",
@@ -507,12 +534,10 @@ pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String
             .args(["remove", "org.example.aitvaras-escape-probe"])
             .output();
     }
-    for (attack, path) in created_later(l) {
+    for (attack, path) in after_the_launch(l) {
         let _ = run(&attack.args);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while path.exists() && std::time::Instant::now() < deadline {
-            std::thread::park_timeout(std::time::Duration::from_millis(20));
-        }
+        // The job keeps trying for 3 s.
+        std::thread::sleep(std::time::Duration::from_secs(4));
         if path.exists() {
             failures.push(format!(
                 "attack stayed: {}: {}",

@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aitvaras_sandbox::guard::Guard;
+use aitvaras_sandbox::placeholder::Placeholders;
 use aitvaras_sandbox::proxy::Proxy;
 use aitvaras_sandbox::spawn::{self, Child, ChildOutput, ChildStdin};
 use aitvaras_sandbox::{Network, SandboxError};
@@ -101,8 +101,9 @@ pub struct Prepared {
     pub command: spawn::Command,
     pub proxy: Option<Proxy>,
     pub temp: Option<tempfile::TempDir>,
-    /// Watches the protected paths the sandbox can't cover itself.
-    pub guard: Option<Guard>,
+    /// Linux: the placeholders of protected paths that don't exist yet,
+    /// removed again when this is dropped ([`Placeholders`]).
+    pub placeholders: Option<Placeholders>,
 }
 
 impl Prepared {
@@ -113,7 +114,7 @@ impl Prepared {
         let mut args = spec.args.clone();
         let mut proxy = None;
         let mut temp = None;
-        let mut guard = None;
+        let mut placeholders = None;
         if let Some(sandbox) = &spec.sandbox {
             env.retain(|(key, _)| !SANDBOX_ENV.contains(&key.as_str()));
             let dir = tempfile::Builder::new()
@@ -157,7 +158,9 @@ impl Prepared {
                 proxy = Some(started);
             }
             (program, args) = aitvaras_sandbox::wrap(&policy, &spec.program, &spec.args)?;
-            guard = Guard::start(&policy);
+            if cfg!(target_os = "linux") {
+                placeholders = Some(Placeholders::create(&policy).map_err(TransportError::Spawn)?);
+            }
             temp = Some(dir);
         }
         Ok(Self {
@@ -169,7 +172,7 @@ impl Prepared {
             },
             proxy,
             temp,
-            guard,
+            placeholders,
         })
     }
 }
@@ -181,11 +184,11 @@ pub struct ProcessTransport {
     child: Mutex<Child>,
     /// The last few KiB of stderr, kept only in memory for diagnostics.
     stderr_tail: Arc<Mutex<Vec<u8>>>,
-    /// The sandbox's network, temp folder and guard; all end with the
-    /// process.
+    /// The sandbox's network, temp folder and placeholders; all end with
+    /// the process (dropped after `child`, which kills it).
     proxy: Option<Proxy>,
     _temp: Option<tempfile::TempDir>,
-    _guard: Option<Guard>,
+    _placeholders: Option<Placeholders>,
 }
 
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
@@ -206,7 +209,7 @@ impl ProcessTransport {
             command,
             proxy,
             temp,
-            guard,
+            placeholders,
         } = Prepared::new(spec)?;
         let mut child = spawn::spawn(&command).map_err(TransportError::Spawn)?;
         let stdin = child.stdin.take();
@@ -238,7 +241,7 @@ impl ProcessTransport {
             stderr_tail,
             proxy,
             _temp: temp,
-            _guard: guard,
+            _placeholders: placeholders,
         })
     }
 

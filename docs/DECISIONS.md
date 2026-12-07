@@ -446,26 +446,36 @@ command comes with something they can judge.
   repository up to three levels inside it: git's hooks and config (which
   can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
   that point git at another config (`commondir`, `config.worktree`, a
-  worktree's `.git` file), the same in each submodule's git folder;
-  `.mcp.json`, the CLIs' project settings, commands and agents, editors'
-  task folders, and shell startup files. In the CLI's home: its settings
-  and commands. They can't be written, replaced, moved or deleted, nor the
-  folders on the way to them moved. A legitimate change, such as
+  worktree's `.git` file), the same in each submodule's and linked
+  worktree's git folder; `.mcp.json`, the CLIs' project settings, commands
+  and agents, and editors' task folders; in a project that is the home
+  folder, git's and the shells' startup files too. In the CLI's home: its
+  settings and commands. They can't be written, created, replaced, moved
+  or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
-  - **How:** Seatbelt refuses them by path; Linux mounts each existing one
-    read-only in the helper's own user and mount namespace (seccomp then
-    refuses every mount call). What the sandbox can't refuse (a missing
-    path created later, a folder built elsewhere and renamed into place, a
-    new symlink on the way, a protected symlink swapped) a guard outside
-    the sandbox renames to `<name>.aitvaras-blocked` within a tenth of a
-    second, and once more when the launch ends.
+  - **How:** Seatbelt refuses them by path, a missing one included (its
+    first missing part is refused too). Linux mounts each one read-only in
+    the helper's own user, mount and PID namespace (seccomp then refuses
+    every mount call), a symlink over itself; it can only mount what
+    exists, so the launcher first creates a placeholder for each missing
+    one, as Claude Code's own sandbox does: an empty folder or a file that
+    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
+    sandbox the user and their tools can still write it; when the launch
+    ends it is removed if still untouched. The PID namespace ends every
+    process the agent left behind with the launch, so nothing creates a
+    protected path once the placeholders are gone. Nothing is watched or
+    renamed after the fact: that can't tell the agent's writes from the
+    user's, and an agent can outrun it.
   - **Not covered:** hooks the project itself names in its own files
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
     call) are project code, the user's to review like any other; a
     repository or submodule the agent creates is the agent's own;
     `~/.claude.json` (MCP servers per project) and Claude Code's plugin
     folder stay writable, because the CLI writes them as it runs.
+    Repositories are looked for in at most 20,000 folders, so one an
+    agent hides behind more folders than that stays unprotected (it would
+    have to create them in an earlier launch).
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its
