@@ -65,6 +65,14 @@ docker exec aitvarasd aitvarasd pair
 The image pins the versions of the agent CLIs (`deploy/docker/Dockerfile`).
 It updates by pulling a newer tag; aitvarasd shows the command.
 
+Agents run in the sandbox's container mode (D31) with Docker's default
+confinement, so no extra `docker run` options are needed. Files, network
+and syscalls are restricted as in the other installs, but git hooks and
+the CLIs' settings in projects aren't kept read-only: the container is the
+outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
+`apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
+checks the CLIs and the sandbox.
+
 ## Configuration
 
 Only three settings, as flags or environment variables. Everything else

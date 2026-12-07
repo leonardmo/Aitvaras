@@ -50,7 +50,24 @@ pub struct Policy {
     /// ([`crate::placeholder::Placeholders`]).
     #[serde(default)]
     pub placeholders: Vec<Placeholder>,
+    /// Inside a container whose own confinement is the outer wall (the
+    /// server image sets `AITVARAS_SANDBOX=container`, [`container_mode`]):
+    /// Linux skips the user, mount and PID namespace, which a container
+    /// with Docker's default confinement can't create. Files, network and
+    /// syscalls stay restricted (Landlock, seccomp, the proxy); protected
+    /// paths stay writable and processes the agent leaves behind aren't
+    /// ended with the launch (D31).
+    #[serde(default)]
+    pub container: bool,
     pub network: Network,
+}
+
+/// Whether this process runs in a container that asked for container
+/// mode (`AITVARAS_SANDBOX=container` in its own environment, set by the
+/// server image; an agent can't change it). Linux only.
+pub fn container_mode() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::var_os("AITVARAS_SANDBOX").is_some_and(|value| value == "container")
 }
 
 /// What a missing protected path would be, so a placeholder for it is
@@ -88,6 +105,7 @@ impl Policy {
             deny_read: Vec::new(),
             protect: Vec::new(),
             placeholders: Vec::new(),
+            container: container_mode(),
             network: Network::Off,
         }
     }

@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use aitvaras_sandbox::escape::{Layout, check};
+use aitvaras_sandbox::escape::{Layout, check, check_as};
 use aitvaras_sandbox::proxy::{HostList, Proxy};
 use aitvaras_sandbox::spawn::{Command, spawn};
 use aitvaras_sandbox::{Network, Policy, wrap};
@@ -229,4 +229,34 @@ async fn a_launch_ending_keeps_the_placeholders_of_one_still_running() {
 fn the_self_test_passes_where_the_sandbox_works() {
     use_test_helper();
     aitvaras_sandbox::self_test().unwrap();
+}
+
+/// Container mode (the server image): no namespaces, so it works under
+/// Docker's default confinement, and everything but the protected paths
+/// still holds. On Linux this also runs inside a default `docker run` (see
+/// docs/TESTING.md).
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_gets_out_in_container_mode() {
+    let layout = Layout::new(Path::new(PROBE)).unwrap();
+    let proxy = Proxy::start(
+        HostList::new(["allowed.invalid"]),
+        Some(layout.gateway_socket()),
+    )
+    .unwrap();
+    let mut policy = layout.policy(Network::Proxy { port: proxy.port() });
+    policy.container = true;
+    let mut env = base_env(&layout);
+    env.push(("HTTPS_PROXY".into(), proxy.url()));
+    let runtime = tokio::runtime::Handle::current();
+    let mut run = |args: &[String]| -> String {
+        tokio::task::block_in_place(|| runtime.block_on(run_in(&policy, &layout, &env, args)))
+    };
+    let failures = check_as(&layout, true, true, &mut run);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn the_self_test_passes_in_container_mode() {
+    use_test_helper();
+    aitvaras_sandbox::self_test_as(true).unwrap();
 }

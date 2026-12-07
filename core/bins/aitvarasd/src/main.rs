@@ -196,6 +196,9 @@ fn main() -> ExitCode {
             }
             // Agents run only in the sandbox (D31): check it works here.
             match aitvaras_sandbox::self_test() {
+                Ok(()) if aitvaras_sandbox::container_mode() => {
+                    println!("✓ sandbox (container mode: the container is the outer wall)");
+                }
                 Ok(()) => println!("✓ sandbox"),
                 Err(error) => {
                     all = false;

@@ -126,40 +126,16 @@ jobs:
             docker exec aitvarasd test -S /var/lib/aitvarasd/state/control.sock && break
             sleep 0.2
           done
-          docker exec aitvarasd aitvarasd probe || true
+          # Every CLI and the sandbox, in container mode under Docker's
+          # default confinement.
+          out=$(docker exec aitvarasd aitvarasd probe)
+          echo "$out"
+          grep -q '^✓ sandbox (container mode' <<<"$out"
           link=$(docker exec aitvarasd aitvarasd pair | grep '^aitvaras-pair:')
           peer=$(mktemp -d)
           core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
           grep -q PAIRED "$peer/out"
           docker save "aitvarasd:$VERSION-$ARCH" | gzip > "dist/aitvarasd-image-$ARCH.tar.gz"
-
-      - name: EXPERIMENT which docker options the sandbox needs
-        continue-on-error: true
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          ARCH: ${{ matrix.docker }}
-        run: |
-          set -u
-          img="aitvarasd:$VERSION-$ARCH"
-          try0() {
-            echo "=== (no host profile) $*"
-            docker run --rm "$@" --entrypoint /usr/local/bin/aitvarasd "$img" probe 2>&1 | grep -i sandbox || echo "(no sandbox line)"
-          }
-          try0 --security-opt seccomp=unconfined --security-opt apparmor=unconfined
-          sed -e 's|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-image /usr/local/bin/aitvaras-sandbox |' \
-              -e 's|<local/aitvaras-sandbox>|<local/aitvaras-sandbox-image>|' \
-              deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-image >/dev/null
-          sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox-image && echo loaded image profile
-          try() {
-            echo "=== $*"
-            docker run --rm "$@" --entrypoint /usr/local/bin/aitvarasd "$img" probe 2>&1 | grep -i sandbox || echo "(no sandbox line)"
-          }
-          try
-          try --security-opt seccomp=unconfined
-          try --security-opt apparmor=unconfined
-          try --security-opt seccomp=unconfined --security-opt apparmor=unconfined
-          try --security-opt seccomp=unconfined --security-opt apparmor=aitvaras-sandbox-image
-          try --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
 
       - uses: actions/upload-artifact@v7
         with:

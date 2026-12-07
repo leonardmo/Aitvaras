@@ -39,9 +39,14 @@ COPY aitvarasd aitvaras-sandbox /usr/local/bin/
 
 RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
 USER aitvaras
+# Agents run in Aitvaras's sandbox in container mode (D31): Landlock,
+# seccomp and the proxy as everywhere, but no user namespace, which
+# Docker's default confinement rightly refuses. The container is the outer
+# wall, with Docker's confinement left on.
 ENV HOME=/var/lib/aitvarasd \
     AITVARASD_STATE_DIR=/var/lib/aitvarasd/state \
-    AITVARASD_PORT=7443
+    AITVARASD_PORT=7443 \
+    AITVARAS_SANDBOX=container
 VOLUME ["/var/lib/aitvarasd"]
 EXPOSE 7443/udp
 ENTRYPOINT ["/usr/local/bin/aitvarasd"]

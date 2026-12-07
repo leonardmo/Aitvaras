@@ -86,7 +86,10 @@ Every agent process starts through one place (`ProcessSpec` in
   the CLI started ends with it. It refuses to start on a kernel
   without Landlock ABI 4, and where user namespaces are restricted without
   its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
-  later).
+  later). The server ships the helper next to `aitvarasd` in the archive
+  and the .deb, and updates it with the server. In the container image it
+  runs in container mode (D31): no namespaces, the rest as everywhere.
+  `aitvarasd probe` runs a sandbox self-test.
 - **Every process group ends with the agent**, so commands it left running
   don't outlive it.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
