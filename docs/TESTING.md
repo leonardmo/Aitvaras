@@ -132,7 +132,7 @@ Jobs run in parallel and each is required:
 | `make core` | Rust: fmt, clippy, tests (nextest when installed), cargo-deny when installed | ✅ |
 | `make check` | privacy + rules + `core` + the frozen Swift app's package tests | ✅ |
 | `make app-mac` / `make app-android` | that app's build, unit and screenshot tests | with the apps |
-| `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move and mirrors later) |
+| `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move per storage mode in `move_chats`; mirrors later) |
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
@@ -170,6 +170,19 @@ cargo-deny`) to run exactly what CI runs.
   `AITVARASD_TEST_UPDATE_FEED`; release builds ignore both. A failed
   migration restoring its backup is tested in
   `aitvaras-store/tests/backup.rs`.
+- **Moving chats** (#162) runs in three places:
+  - `aitvaras-viewmodels/tests/moves.rs` (in-memory mesh): every storage
+    mode, a dropped connection or lost reply at each handover step
+    (exactly one owner afterwards), the timeout, a Move during a turn,
+    restarts mid-Move, and the attacks: unpaired and revoked devices, a
+    replayed or garbled offer, a bundle with a path outside the repository,
+    a fingerprint mismatch.
+  - `aitvarasd/tests/move_chats.rs`: a headless Mac core moves chats into a
+    real `aitvarasd` over QUIC, once per storage mode.
+  - `aitvaras-viewmodels/tests/live_move.rs` (ignored; run it with
+    `cargo test -p aitvaras-viewmodels --test live_move -- --ignored`):
+    real Claude Code and Codex chats on the cheapest models, in the
+    recording profile, move and answer from the catch-up.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

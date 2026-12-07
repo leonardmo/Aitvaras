@@ -1,0 +1,495 @@
+//! Moving a chat between devices (D11, devices-and-sync.md, "Move").
+//!
+//! A Move has a row on each side. The source's row decides who owns the
+//! chat: until it says `committed`, the source does. The source freezes the
+//! chat (status `moving`), the target stages a hidden copy (`arriving`),
+//! and only once the target said it has everything does the source commit,
+//! in one transaction with deleting its copy. Every other ending leaves the
+//! source the owner and the target drops its copy, so there is always
+//! exactly one owner.
+
+use aitvaras_model::{ChatId, Mode, ProjectId};
+use rusqlite::{Connection, OptionalExtension, params};
+use uuid::Uuid;
+
+use crate::chats::{self, COLUMNS, ChatRecord, ChatStatus};
+use crate::error::StoreError;
+use crate::store::{Change, WriteCtx};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Source,
+    Target,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::Source => "source",
+            Role::Target => "target",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveState {
+    /// Source: frozen and offered; the source still owns the chat.
+    Offered,
+    /// Source: the target owns the chat now.
+    Committed,
+    /// Source: the Move failed; the source owns the chat again.
+    Aborted,
+    /// Target: receiving; not yet told the source it has everything.
+    Staged,
+    /// Target: told the source it has everything; waits for its answer.
+    Ready,
+    /// Target: owns the chat.
+    Owned,
+    /// Target: dropped what it received.
+    Dropped,
+}
+
+impl MoveState {
+    fn as_str(self) -> &'static str {
+        match self {
+            MoveState::Offered => "offered",
+            MoveState::Committed => "committed",
+            MoveState::Aborted => "aborted",
+            MoveState::Staged => "staged",
+            MoveState::Ready => "ready",
+            MoveState::Owned => "owned",
+            MoveState::Dropped => "dropped",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, StoreError> {
+        Ok(match text {
+            "offered" => MoveState::Offered,
+            "committed" => MoveState::Committed,
+            "aborted" => MoveState::Aborted,
+            "staged" => MoveState::Staged,
+            "ready" => MoveState::Ready,
+            "owned" => MoveState::Owned,
+            "dropped" => MoveState::Dropped,
+            other => return Err(StoreError::Corrupt(format!("move state {other:?}"))),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveRecord {
+    pub id: Uuid,
+    pub chat: ChatId,
+    pub role: Role,
+    /// The other device's mesh ID (hex).
+    pub peer: String,
+    pub state: MoveState,
+}
+
+/// What the target stores for an arriving chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrivingChat {
+    pub id: ChatId,
+    pub project: ProjectId,
+    pub agent: String,
+    pub title: String,
+    pub mode: Mode,
+    pub user_started: bool,
+    pub created_ms: u64,
+}
+
+fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
+    let id: Vec<u8> = row.get(0)?;
+    let chat: Vec<u8> = row.get(1)?;
+    let role: String = row.get(2)?;
+    let state: String = row.get(4)?;
+    Ok(MoveRecord {
+        id: Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("move id".into()))?,
+        chat: ChatId::from_slice(&chat).ok_or_else(|| StoreError::Corrupt("move chat".into()))?,
+        role: match role.as_str() {
+            "source" => Role::Source,
+            "target" => Role::Target,
+            other => return Err(StoreError::Corrupt(format!("move role {other:?}"))),
+        },
+        peer: row.get(3)?,
+        state: MoveState::parse(&state)?,
+    })
+}
+
+const MOVE_COLUMNS: &str = "id, chat, role, peer, state";
+
+pub fn get(conn: &Connection, id: Uuid) -> Result<Option<MoveRecord>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {MOVE_COLUMNS} FROM chat_moves WHERE id = ?1"
+    ))?;
+    let mut rows = statement.query([id.as_bytes().as_slice()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(move_record(row)?)),
+        None => Ok(None),
+    }
+}
+
+/// Moves of one role in the given states, oldest first.
+pub fn in_states(
+    conn: &Connection,
+    role: Role,
+    states: &[MoveState],
+) -> Result<Vec<MoveRecord>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {MOVE_COLUMNS} FROM chat_moves WHERE role = ?1 ORDER BY created_ms, id"
+    ))?;
+    let mut rows = statement.query([role.as_str()])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let record = move_record(row)?;
+        if states.contains(&record.state) {
+            out.push(record);
+        }
+    }
+    Ok(out)
+}
+
+/// The device a chat this device owned was moved to, if it was.
+pub fn moved_to(conn: &Connection, chat: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT peer FROM chat_moves WHERE chat = ?1 AND role = 'source' \
+             AND state = 'committed' ORDER BY updated_ms DESC LIMIT 1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn set_state(ctx: &mut WriteCtx<'_>, id: Uuid, state: MoveState) -> Result<(), StoreError> {
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "UPDATE chat_moves SET state = ?2, updated_ms = ?3 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), state.as_str(), now],
+    )?;
+    Ok(())
+}
+
+fn insert(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    chat: ChatId,
+    role: Role,
+    peer: &str,
+    state: MoveState,
+    prior: Option<ChatStatus>,
+) -> Result<(), StoreError> {
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "INSERT INTO chat_moves (id, chat, role, peer, state, prior_status, created_ms, updated_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            role.as_str(),
+            peer,
+            state.as_str(),
+            prior.map(ChatStatus::as_str),
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+// MARK: Source
+
+/// Freezes an idle chat for a Move to `peer`. Refused while a turn runs or
+/// waits, or while another Move of it is open.
+pub fn freeze(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    chat: ChatId,
+    peer: &str,
+) -> Result<ChatRecord, StoreError> {
+    let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+    if record.status.is_active() {
+        return Err(StoreError::Refused("a turn is running"));
+    }
+    if record.status == ChatStatus::Moving {
+        return Err(StoreError::Refused("the chat is already moving"));
+    }
+    insert(
+        ctx,
+        id,
+        chat,
+        Role::Source,
+        peer,
+        MoveState::Offered,
+        Some(record.status),
+    )?;
+    chats::set_status(ctx, chat, ChatStatus::Moving, None)?;
+    chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))
+}
+
+/// Ends an offered Move without handing the chat over: the chat is
+/// unfrozen and stays here. Returns false when the Move wasn't offered
+/// (already committed or aborted).
+pub fn abort(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<bool, StoreError> {
+    let (state, chat, prior): (String, Vec<u8>, Option<String>) = match ctx
+        .conn()
+        .query_row(
+            "SELECT state, chat, prior_status FROM chat_moves WHERE id = ?1 AND role = 'source'",
+            [id.as_bytes().as_slice()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+    {
+        Some(found) => found,
+        None => return Ok(false),
+    };
+    if state != MoveState::Offered.as_str() {
+        return Ok(false);
+    }
+    set_state(ctx, id, MoveState::Aborted)?;
+    let chat = ChatId::from_slice(&chat).ok_or_else(|| StoreError::Corrupt("move chat".into()))?;
+    let prior = match prior.as_deref() {
+        Some(text) => ChatStatus::parse(text)?,
+        None => ChatStatus::Idle,
+    };
+    if chats::get(ctx.conn(), chat)?.is_some() {
+        chats::set_status(ctx, chat, prior, None)?;
+    }
+    Ok(true)
+}
+
+/// The target has everything: the chat is its now. Deletes this device's
+/// copy in the same transaction. Returns whether the Move is committed
+/// (also when it already was); false when it was aborted.
+pub fn commit(ctx: &mut WriteCtx<'_>, id: Uuid, peer: &str) -> Result<bool, StoreError> {
+    let Some(record) = get(ctx.conn(), id)? else {
+        return Ok(false);
+    };
+    if record.role != Role::Source || record.peer != peer {
+        return Ok(false);
+    }
+    match record.state {
+        MoveState::Committed => return Ok(true),
+        MoveState::Offered => {}
+        _ => return Ok(false),
+    }
+    set_state(ctx, id, MoveState::Committed)?;
+    let chat = record.chat.as_bytes().as_slice().to_vec();
+    ctx.conn()
+        .execute("DELETE FROM transcript WHERE chat = ?1", [&chat])?;
+    ctx.conn()
+        .execute("DELETE FROM chats WHERE id = ?1", [&chat])?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(record.chat));
+    Ok(true)
+}
+
+/// At startup: an offered Move can't finish once the source restarted,
+/// so each is aborted and its chat unfrozen.
+pub fn abort_offered(ctx: &mut WriteCtx<'_>) -> Result<Vec<MoveRecord>, StoreError> {
+    let open = in_states(ctx.conn(), Role::Source, &[MoveState::Offered])?;
+    for record in &open {
+        abort(ctx, record.id)?;
+    }
+    Ok(open)
+}
+
+// MARK: Target
+
+/// Stages an arriving chat, hidden until the Move commits. Refused when
+/// this device already has the chat (or another Move of it). Staging the
+/// same Move again changes nothing.
+pub fn stage(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    chat: &ArrivingChat,
+    peer: &str,
+) -> Result<(), StoreError> {
+    if let Some(existing) = get(ctx.conn(), id)? {
+        return if existing.role == Role::Target
+            && existing.peer == peer
+            && existing.chat == chat.id
+            && existing.state == MoveState::Staged
+        {
+            Ok(())
+        } else {
+            Err(StoreError::Refused("this Move was already handled"))
+        };
+    }
+    let present: bool = ctx.conn().query_row(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1)",
+        [chat.id.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    if present {
+        return Err(StoreError::Refused("this device already has the chat"));
+    }
+    insert(
+        ctx,
+        id,
+        chat.id,
+        Role::Target,
+        peer,
+        MoveState::Staged,
+        None,
+    )?;
+    ctx.conn().execute(
+        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
+         user_started, arriving) VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9)",
+        params![
+            chat.id.as_bytes().as_slice(),
+            chat.project.as_bytes().as_slice(),
+            chat.agent,
+            chat.title,
+            chat.created_ms as i64,
+            ctx.now_ms() as i64,
+            chat.mode.as_str(),
+            i64::from(chat.user_started),
+            id.as_bytes().as_slice(),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Stores an arriving chat's transcript, numbered from 1 without gaps.
+pub fn write_arriving_rows(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    chat: ChatId,
+    rows: &[String],
+) -> Result<(), StoreError> {
+    let arriving: Option<Vec<u8>> = ctx
+        .conn()
+        .query_row(
+            "SELECT arriving FROM chats WHERE id = ?1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if arriving.as_deref() != Some(id.as_bytes().as_slice()) {
+        return Err(StoreError::NotFound("arriving chat"));
+    }
+    let key = chat.as_bytes().as_slice().to_vec();
+    ctx.conn()
+        .execute("DELETE FROM transcript WHERE chat = ?1", [&key])?;
+    {
+        let mut insert = ctx.conn().prepare_cached(
+            "INSERT INTO transcript (chat, seq, rev, row) VALUES (?1, ?2, 1, ?3)",
+        )?;
+        for (index, row) in rows.iter().enumerate() {
+            insert.execute(params![key, index as i64 + 1, row])?;
+        }
+    }
+    ctx.conn().execute(
+        "UPDATE chats SET rows = ?2, rev = 1 WHERE id = ?1",
+        params![key, rows.len() as i64],
+    )?;
+    Ok(())
+}
+
+/// The target is about to tell the source it has everything. From here on
+/// only the source's answer decides (see [`own`] and [`drop_arriving`]).
+pub fn mark_ready(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
+    match get(ctx.conn(), id)? {
+        Some(record) if record.role == Role::Target && record.state == MoveState::Staged => {
+            set_state(ctx, id, MoveState::Ready)
+        }
+        Some(record) if record.role == Role::Target && record.state == MoveState::Ready => Ok(()),
+        _ => Err(StoreError::NotFound("staged move")),
+    }
+}
+
+/// The source committed: the arriving chat is this device's now, with the
+/// catch-up for its first turn here and a system row in its transcript.
+pub fn own(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    catch_up: &str,
+    row: &str,
+) -> Result<Option<ChatId>, StoreError> {
+    let Some(record) = get(ctx.conn(), id)? else {
+        return Ok(None);
+    };
+    if record.role != Role::Target {
+        return Ok(None);
+    }
+    match record.state {
+        MoveState::Owned => return Ok(Some(record.chat)),
+        MoveState::Staged | MoveState::Ready => {}
+        _ => return Ok(None),
+    }
+    set_state(ctx, id, MoveState::Owned)?;
+    let key = record.chat.as_bytes().as_slice().to_vec();
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "UPDATE chats SET arriving = NULL, catch_up = ?2, updated_ms = ?3 WHERE id = ?1",
+        params![key, catch_up, now],
+    )?;
+    let length = chats::get(ctx.conn(), record.chat)?
+        .ok_or(StoreError::NotFound("chat"))?
+        .rows;
+    chats::write_rows(ctx, record.chat, &[(length + 1, row.to_owned())])?;
+    ctx.changed(Change::Chats);
+    Ok(Some(record.chat))
+}
+
+/// The Move failed: drops what arrived. Returns whether there was
+/// something to drop.
+pub fn drop_arriving(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<bool, StoreError> {
+    let Some(record) = get(ctx.conn(), id)? else {
+        return Ok(false);
+    };
+    if record.role != Role::Target || !matches!(record.state, MoveState::Staged | MoveState::Ready)
+    {
+        return Ok(false);
+    }
+    set_state(ctx, id, MoveState::Dropped)?;
+    let key = record.chat.as_bytes().as_slice().to_vec();
+    let mine: bool = ctx.conn().query_row(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND arriving = ?2)",
+        params![key, id.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    if mine {
+        ctx.conn()
+            .execute("DELETE FROM transcript WHERE chat = ?1", [&key])?;
+        ctx.conn()
+            .execute("DELETE FROM chats WHERE id = ?1", [&key])?;
+    }
+    Ok(true)
+}
+
+/// An arriving chat as stored (for tests and the target's checks).
+pub fn arriving(conn: &Connection, chat: ChatId) -> Result<Option<ChatRecord>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM chats WHERE id = ?1 AND arriving IS NOT NULL"
+    ))?;
+    let mut rows = statement.query([chat.as_bytes().as_slice()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(chats::record(row)?)),
+        None => Ok(None),
+    }
+}
+
+// MARK: Catch-up
+
+/// The note waiting for the chat's next turn.
+pub fn catch_up(conn: &Connection, chat: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT catch_up FROM chats WHERE id = ?1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The agent got the note.
+pub fn clear_catch_up(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET catch_up = NULL WHERE id = ?1",
+        [chat.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}

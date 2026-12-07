@@ -21,7 +21,7 @@ use async_trait::async_trait;
 
 use crate::remote::client::RemoteClient;
 use crate::remote::host::ScreenHost;
-use crate::remote::wire::AppMessage;
+use crate::remote::wire::{AppMessage, Reply};
 
 /// The mesh as the core uses it: calls, plus pairing and unpairing.
 #[async_trait]
@@ -64,6 +64,7 @@ impl Network for MemoryMesh {
 pub(crate) struct AppRouter {
     pub(crate) host: Option<Arc<ScreenHost>>,
     pub(crate) client: Arc<RemoteClient>,
+    pub(crate) mover: Arc<crate::moves::Mover>,
 }
 
 #[async_trait]
@@ -79,6 +80,15 @@ impl AppHandler for AppRouter {
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?
             }
+            m @ (AppMessage::MoveCheck { .. }
+            | AppMessage::MoveOffer { .. }
+            | AppMessage::MoveFetch { .. }
+            | AppMessage::MoveReady { .. }
+            | AppMessage::MoveFailed { .. }
+            | AppMessage::MoveOutcome { .. }) => match self.mover.handle(from, m).await {
+                Ok(reply) => reply,
+                Err(error) => Reply::Failed { error },
+            },
             m => match &self.host {
                 Some(host) => host.handle(from, m).await?,
                 None => return Err("this device doesn't serve screens".into()),

@@ -114,7 +114,11 @@ struct Composer: View {
     let session: AppSession
     @State private var text = ""
     @State private var agent: ChatAgent = .claudeCode
-    @State private var place: Place = .mac
+    /// The device the user picked for a new chat; `nil` follows the
+    /// project's "New chats run on".
+    @State private var place: Place?
+    /// The device the open chat is about to move to (the Move sheet).
+    @State private var moving: Place?
     @State private var sending = false
     @State private var draftMode: ChatMode?
     @State private var settingMode = false
@@ -133,12 +137,18 @@ struct Composer: View {
     /// project has a folder on more than one device.
     private var places: [Place] { session.places(for: newChatProject) }
 
-    /// The chosen place if still offered, else the first.
-    private var runOn: Place { places.contains(place) ? place : places.first ?? .mac }
+    /// The chosen place if still offered, else the project's default.
+    private var runOn: Place {
+        if let place, places.contains(place) { return place }
+        return session.defaultPlace(for: newChatProject)
+    }
 
     /// A turn is in progress: Send is refused until it ends (queueing
     /// comes later), Stop is offered instead.
     private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
+
+    /// The chat is on its way to another device: it takes no messages.
+    private var isMoving: Bool { openSummary?.state == .moving }
 
     private var selectedMode: ChatMode? {
         if session.openChat != nil { return openSummary?.mode }
@@ -177,7 +187,7 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isWorking && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !settingMode && !isWorking && !isMoving && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -198,7 +208,7 @@ struct Composer: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(isWorking ? "The agent is working…" : "Message")
+                        Text(isMoving ? "Moving to another device…" : isWorking ? "The agent is working…" : "Message")
                             .font(.system(size: AitvarasTokens.Chat.size))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                             .padding(.leading, 5)
@@ -230,6 +240,7 @@ struct Composer: View {
                             .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
                     }
                 }
+                if let chat = session.openChat { deviceChip(chat) }
                 if canChooseMode { modePicker }
                 Spacer()
                 if isWorking {
@@ -267,6 +278,32 @@ struct Composer: View {
             focused = true
         }
         .onChange(of: runOn) { draftMode = nil }
+        .onChange(of: newChatProject) { place = nil }
+        .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
+            if let chat = session.openChat {
+                MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
+            }
+        }
+    }
+
+    /// Where the open chat runs; choosing another device moves it there.
+    @ViewBuilder
+    private func deviceChip(_ chat: OpenChat) -> some View {
+        let targets = session.moveTargets(from: chat.place)
+        Menu {
+            Section("Move to") {
+                ForEach(targets, id: \.self) { target in
+                    Button(session.name(of: target)) { moving = target }
+                }
+            }
+        } label: {
+            Label(session.name(of: chat.place), systemImage: chat.place == .mac ? "laptopcomputer" : "server.rack")
+        }
+        .fixedSize()
+        .disabled(targets.isEmpty || isMoving || sending)
+        .help(targets.isEmpty
+            ? "Runs on \(session.name(of: chat.place)); no other device is online"
+            : "Runs on \(session.name(of: chat.place)). Choose another device to move the chat there.")
     }
 
     private func send() {
@@ -316,6 +353,11 @@ struct ChatStateIcon: View {
             Image(systemName: "pause.circle.fill")
                 .foregroundStyle(AitvarasTokens.Color.State.stopped)
                 .help("Stopped")
+        case .moving:
+            Image(systemName: "arrow.right.circle.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.running)
+                .symbolEffect(.pulse)
+                .help("Moving to another device")
         case .seen:
             EmptyView()
         }

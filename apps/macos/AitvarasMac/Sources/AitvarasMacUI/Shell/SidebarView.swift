@@ -147,6 +147,11 @@ private struct ProjectHeader: View {
                         }
                     }
                 }
+                if !project.isGeneral {
+                    Divider()
+                    storageMenu
+                    runsOnMenu
+                }
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -166,6 +171,57 @@ private struct ProjectHeader: View {
         .sheet(item: $picking) { device in
             FolderPicker(session: session, project: project, device: device) { picking = nil }
         }
+    }
+
+    private var storage: ProjectStorage { project.storage ?? .linkedFolder }
+    private var runsOn: NewChatsRunOn { project.runsOn ?? .thisDevice }
+
+    /// How the project's files reach other devices (projects.md,
+    /// "Storage modes").
+    private var storageMenu: some View {
+        Menu("Files") {
+            Toggle("Linked Folder", isOn: binding(storage == .linkedFolder) {
+                session.setStorage(.linkedFolder, for: project.id)
+            })
+            Toggle("Git", isOn: binding(storage == .git) {
+                session.setStorage(.git, for: project.id)
+            })
+            Section("Only on one device") {
+                ForEach(devicePlaces, id: \.self) { place in
+                    if let id = session.deviceId(of: place) {
+                        Toggle(session.name(of: place), isOn: binding(storage == .oneDevice(device: id)) {
+                            session.setStorage(.oneDevice(device: id), for: project.id)
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which device new chats start on.
+    private var runsOnMenu: some View {
+        Menu("New Chats Run On") {
+            Toggle("The Device You Start Them On", isOn: binding(runsOn == .thisDevice) {
+                session.setRunsOn(.thisDevice, for: project.id)
+            })
+            ForEach(devicePlaces, id: \.self) { place in
+                if let id = session.deviceId(of: place) {
+                    Toggle(session.name(of: place), isOn: binding(runsOn == .device(device: id)) {
+                        session.setRunsOn(.device(device: id), for: project.id)
+                    })
+                }
+            }
+        }
+    }
+
+    /// This Mac and every paired device.
+    private var devicePlaces: [Place] {
+        [.mac] + session.devices.map { .device($0.id) }
+    }
+
+    /// A menu checkmark that runs `choose` when picked.
+    private func binding(_ on: Bool, _ choose: @escaping () -> Void) -> Binding<Bool> {
+        Binding(get: { on }, set: { if $0 { choose() } })
     }
 
     private func chooseFolder() {
@@ -189,7 +245,7 @@ private struct ChatRow: View {
     private var emphasis: (weight: Font.Weight, color: Color) {
         switch chat.state {
         case .needsYou, .finished, .failed: (.semibold, AitvarasTokens.Color.Text.primary)
-        case .running: (.regular, AitvarasTokens.Color.Text.primary)
+        case .running, .moving: (.regular, AitvarasTokens.Color.Text.primary)
         case .stopped, .seen: (.regular, AitvarasTokens.Color.Text.secondary)
         }
     }

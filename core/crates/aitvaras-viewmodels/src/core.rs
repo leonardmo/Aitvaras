@@ -33,7 +33,9 @@ use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Login
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::ProjectsPatch;
-use crate::projects::{ProjectRow, ProjectsListener, ProjectsScreen};
+use crate::projects::{
+    NewChatsRunOn, ProjectRow, ProjectStorage, ProjectsListener, ProjectsScreen,
+};
 use crate::remote::client::RemoteClient;
 use crate::remote::devices::{DeviceListener, DevicePatch, DevicesListener, DevicesPatch};
 use crate::remote::host::ScreenHost;
@@ -75,7 +77,15 @@ pub struct CoreConfig {
     /// This user's home folder: where the folder picker starts and
     /// `~/Aitvaras/Projects` is. `HOME` when `None`.
     pub home: Option<PathBuf>,
+    /// How long a Move may take before the source keeps the chat
+    /// ([`MOVE_TIMEOUT`] by default).
+    pub move_timeout: Duration,
+    /// How often a target asks about Moves whose outcome it missed.
+    pub move_retry: Duration,
 }
+
+/// How long a Move may take by default: enough for a large branch.
+pub const MOVE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Where chats get their agents.
 #[derive(Clone, Debug)]
@@ -124,6 +134,8 @@ impl CoreConfig {
             logins: None,
             login_window: LOGIN_WINDOW,
             home: None,
+            move_timeout: MOVE_TIMEOUT,
+            move_retry: Duration::from_secs(5),
         }
     }
 }
@@ -151,12 +163,20 @@ pub struct Core {
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// Where Moves keep what they send and receive.
+    moves_dir: PathBuf,
+    move_timeout: Duration,
+    move_retry: Duration,
 }
 
-struct MeshLink {
+pub(crate) struct MeshLink {
+    /// What this device calls itself and the agent CLIs it has, once its
+    /// status said.
+    name: Arc<OnceLock<(String, Vec<String>)>>,
     network: Arc<dyn Network>,
     client: Arc<RemoteClient>,
     host: Option<Arc<ScreenHost>>,
+    mover: Arc<crate::moves::Mover>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -216,6 +236,11 @@ impl Core {
             .db_path
             .parent()
             .map_or_else(|| PathBuf::from("logins"), |dir| dir.join("logins"));
+        let moves_dir = config
+            .db_path
+            .parent()
+            .map_or_else(|| PathBuf::from("moves"), |dir| dir.join("moves"));
+        let (move_timeout, move_retry) = (config.move_timeout, config.move_retry);
         let store_config = StoreConfig {
             path: config.db_path,
             clock: config.clock.unwrap_or_else(|| Arc::new(SystemClock)),
@@ -239,6 +264,8 @@ impl Core {
             .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
         let logins = Logins::new(runner, scratch, config.login_window);
         tools.register(LoginTool::new(logins.clone()));
+        tools.register(crate::moves::MoveTool::sending());
+        tools.register(crate::moves::MoveTool::receiving());
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
@@ -262,7 +289,7 @@ impl Core {
             input_ids,
         );
         chats.recover().await?;
-        Ok(Arc::new(Core {
+        let core = Arc::new(Core {
             store,
             engine,
             chats,
@@ -273,7 +300,13 @@ impl Core {
             logins,
             link: OnceLock::new(),
             home,
-        }))
+            moves_dir,
+            move_timeout,
+            move_retry,
+        });
+        core.chats
+            .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
+        Ok(core)
     }
 
     pub fn store(&self) -> &Store {
@@ -286,6 +319,67 @@ impl Core {
 
     pub fn logins(&self) -> &Arc<Logins> {
         &self.logins
+    }
+
+    pub(crate) fn chats(&self) -> &Arc<ChatService> {
+        &self.chats
+    }
+
+    pub(crate) fn home(&self) -> &std::path::Path {
+        &self.home
+    }
+
+    /// A paired device's name, or its short ID before it said.
+    pub(crate) fn device_name(&self, id: &DeviceId) -> String {
+        let hex = id.to_hex();
+        self.link
+            .get()
+            .and_then(|l| {
+                l.client
+                    .devices()
+                    .borrow()
+                    .iter()
+                    .find(|row| row.id == hex)
+                    .map(|row| row.name.clone())
+            })
+            .unwrap_or_else(|| hex.chars().take(8).collect())
+    }
+
+    /// What moving `chat` to `device` would do: the Move card.
+    pub async fn preview_move(
+        &self,
+        chat: &str,
+        device: &str,
+        folder: Option<String>,
+    ) -> Result<crate::moves::MovePreview, CoreError> {
+        self.mesh_link()?.mover.preview(chat, device, folder).await
+    }
+
+    /// Moves `chat` to `device` (D11). While a turn runs, it moves once the
+    /// turn ends; a waiting card must be answered first.
+    pub async fn move_chat(
+        &self,
+        chat: &str,
+        device: &str,
+        options: crate::moves::MoveOptions,
+    ) -> Result<crate::moves::MoveStarted, CoreError> {
+        self.mesh_link()?
+            .mover
+            .start(chat, device, options, None)
+            .await
+    }
+
+    pub(crate) async fn move_chat_for(
+        &self,
+        chat: &str,
+        device: &str,
+        options: crate::moves::MoveOptions,
+        requested_by: DeviceId,
+    ) -> Result<crate::moves::MoveStarted, CoreError> {
+        self.mesh_link()?
+            .mover
+            .start(chat, device, options, Some(requested_by))
+            .await
     }
 
     /// Adds a tool only this peer has (the server's `device.update`).
@@ -317,11 +411,20 @@ impl Core {
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
+        let name = Arc::new(OnceLock::new());
+        let mover = crate::moves::Mover::new(
+            self,
+            mesh.clone(),
+            name.clone(),
+            self.moves_dir.clone(),
+            self.move_timeout,
+        );
         let server = Arc::new(
-            PeerServer::new(self.store.clone(), self.engine.clone(), setup.info).with_app(
+            PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
                 Arc::new(AppRouter {
                     host: host.clone(),
                     client: client.clone(),
+                    mover: mover.clone(),
                 }),
             ),
         );
@@ -339,10 +442,30 @@ impl Core {
             let _guard = self.runtime.enter();
             client.start_background()
         };
+        {
+            let name = name.clone();
+            let info = setup.info.clone();
+            self.runtime.spawn_blocking(move || {
+                let report = info.status();
+                let agents = report
+                    .tools
+                    .iter()
+                    .filter(|tool| tool.found)
+                    .map(|tool| tool.name.clone())
+                    .collect();
+                let _ = name.set((report.name, agents));
+            });
+        }
+        {
+            let _guard = self.runtime.enter();
+            mover.start_background(self.move_retry);
+        }
         let link = MeshLink {
+            name,
             network: setup.network,
             client,
             host,
+            mover,
             tasks: vec![serve, background],
         };
         self.link.set(link).map_err(|_| CoreError::Invalid {
@@ -793,6 +916,63 @@ impl Core {
         Ok(ProjectRow::from(&project))
     }
 
+    /// Sets where the project's files live (D22). Replicated, so every
+    /// device sees it; a one-device project names a device this one knows.
+    pub async fn set_project_storage(
+        &self,
+        project: &str,
+        storage: ProjectStorage,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        if let ProjectStorage::OneDevice { device } = &storage {
+            self.known_device(device)?;
+        }
+        let storage: aitvaras_model::StorageMode = storage.into();
+        self.store
+            .write(move |ctx| ctx.set_project_storage(project, &storage))
+            .await?;
+        Ok(())
+    }
+
+    /// Sets which device the project's new chats preselect.
+    pub async fn set_project_runs_on(
+        &self,
+        project: &str,
+        runs_on: NewChatsRunOn,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        if let NewChatsRunOn::Device { device } = &runs_on {
+            self.known_device(device)?;
+        }
+        let runs_on: aitvaras_model::RunsOn = runs_on.into();
+        self.store
+            .write(move |ctx| ctx.set_project_runs_on(project, &runs_on))
+            .await?;
+        Ok(())
+    }
+
+    /// The devices as an agent may see them, for the gateway's
+    /// `aitvaras_devices` tool.
+    pub fn device_directory(self: &Arc<Self>) -> Arc<dyn aitvaras_tools::devices::DeviceDirectory> {
+        Arc::new(DeviceFacts(Arc::downgrade(self)))
+    }
+
+    /// This device's mesh ID (hex), once the mesh is attached.
+    pub fn device_id(&self) -> Option<String> {
+        self.link.get().map(|l| l.network.local_id().to_hex())
+    }
+
+    /// `device` is this device or a paired one.
+    fn known_device(&self, device: &str) -> Result<DeviceId, CoreError> {
+        let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
+        let mesh = self.mesh_link()?;
+        if mesh.network.local_id() == id || mesh.client.paired().contains(&id) {
+            Ok(id)
+        } else {
+            Err(CoreError::not_found("device"))
+        }
+    }
+
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
         let scope = if for_project {
@@ -937,6 +1117,9 @@ impl From<ChatError> for CoreError {
             ChatError::Busy => CoreError::Invalid {
                 message: "The agent is still working. Stop it or wait until it's done.".into(),
             },
+            ChatError::Moving => CoreError::Invalid {
+                message: "This chat is moving to another device.".into(),
+            },
             ChatError::Invalid(message) => CoreError::Invalid { message },
             ChatError::Store(error) => error.into(),
         }
@@ -945,6 +1128,128 @@ impl From<ChatError> for CoreError {
 
 fn project_id(id: &str) -> Result<ProjectId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("project"))
+}
+
+/// The chat service's view of this device (agents.md, "Where the agent
+/// runs").
+struct DeviceFacts(std::sync::Weak<Core>);
+
+impl aitvaras_chat::TurnContext for DeviceFacts {
+    fn device(&self) -> Option<String> {
+        self.0.upgrade()?.device_id()
+    }
+
+    fn facts(&self, folder: &std::path::Path) -> Option<String> {
+        let core = self.0.upgrade()?;
+        let link = core.link.get();
+        let name = link
+            .and_then(|l| l.name.get().map(|(name, _)| name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "this device".to_owned());
+        let others: Vec<String> = link
+            .map(|l| {
+                l.client
+                    .devices()
+                    .borrow()
+                    .iter()
+                    .map(|row| {
+                        let state = if row.link == crate::DeviceLink::Online {
+                            "online"
+                        } else {
+                            "offline"
+                        };
+                        format!("{} ({state})", row.name)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(facts_line(&name, folder, &others))
+    }
+}
+
+impl aitvaras_tools::devices::DeviceDirectory for DeviceFacts {
+    fn devices(&self) -> Vec<aitvaras_tools::devices::DeviceInfo> {
+        use aitvaras_tools::devices::{DeviceInfo, ModelInfo};
+        let Some(core) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        let models = |agents: Vec<String>| -> Vec<ModelInfo> {
+            agents
+                .into_iter()
+                .map(|name| ModelInfo { name, cloud: true })
+                .collect()
+        };
+        let capabilities = |models: &[ModelInfo]| -> Vec<String> {
+            if models.is_empty() {
+                Vec::new()
+            } else {
+                vec!["chats".to_owned()]
+            }
+        };
+        let link = core.link.get();
+        let (name, agents) = link
+            .and_then(|l| l.name.get().cloned())
+            .unwrap_or_else(|| ("This device".to_owned(), Vec::new()));
+        let mine = models(agents);
+        let mut devices = vec![DeviceInfo {
+            name,
+            this_device: true,
+            online: true,
+            os: Some(aitvaras_peer::protocol::os_name().to_owned()),
+            capabilities: capabilities(&mine),
+            models: mine,
+        }];
+        if let Some(link) = link {
+            for row in link.client.devices().borrow().iter() {
+                let Some(id) = DeviceId::from_hex(&row.id) else {
+                    continue;
+                };
+                let (os, agents) = link.client.report(&id);
+                let theirs = models(agents);
+                devices.push(DeviceInfo {
+                    name: row.name.clone(),
+                    this_device: false,
+                    online: row.link == crate::DeviceLink::Online,
+                    os,
+                    capabilities: capabilities(&theirs),
+                    models: theirs,
+                });
+            }
+        }
+        devices
+    }
+
+    /// There is no local-only switch yet; the agent CLIs are all cloud
+    /// agents, so the gateway lists them.
+    fn local_only(&self) -> bool {
+        false
+    }
+}
+
+/// "You run on Server (Linux, aarch64) in `/srv/app`; devices: Mac
+/// (online)." Names come from the devices themselves, so they're quoted as
+/// data; no address, port or key ever appears.
+pub(crate) fn facts_line(name: &str, folder: &std::path::Path, others: &[String]) -> String {
+    let os = aitvaras_peer::protocol::os_name();
+    let clean = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect::<String>()
+    };
+    let mut line = format!(
+        "[Aitvaras] You run on {} ({os}, {}) in `{}`",
+        clean(name),
+        std::env::consts::ARCH,
+        folder.display()
+    );
+    if others.is_empty() {
+        line.push('.');
+    } else {
+        let list: Vec<String> = others.iter().map(|o| clean(o)).collect();
+        line.push_str(&format!("; other devices: {}.", list.join(", ")));
+    }
+    line
 }
 
 /// Another paired device's screens and actions, as [`Core::on`] gives
@@ -1187,6 +1492,42 @@ impl RemoteDevice {
     ) -> Result<FolderListing, CoreError> {
         match self.act(Action::ListFolder { path, hidden }).await? {
             Reply::Folder { listing } => Ok(listing),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// What moving one of that device's chats to `to` would do.
+    pub async fn preview_move(
+        &self,
+        chat: &str,
+        to: &str,
+        folder: Option<String>,
+    ) -> Result<crate::moves::MovePreview, CoreError> {
+        let action = Action::PreviewMove {
+            chat: chat.to_owned(),
+            to: to.to_owned(),
+            folder,
+        };
+        match self.act(action).await? {
+            Reply::Preview { preview } => Ok(preview),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Moves one of that device's chats to `to` (which may be this device).
+    pub async fn move_chat(
+        &self,
+        chat: &str,
+        to: &str,
+        options: crate::moves::MoveOptions,
+    ) -> Result<crate::moves::MoveStarted, CoreError> {
+        let action = Action::MoveChat {
+            chat: chat.to_owned(),
+            to: to.to_owned(),
+            options,
+        };
+        match self.act(action).await? {
+            Reply::Moved { started } => Ok(started),
             _ => Err(unexpected()),
         }
     }

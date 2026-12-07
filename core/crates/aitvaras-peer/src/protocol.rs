@@ -16,7 +16,19 @@ use uuid::Uuid;
 /// This build's peer protocol. Major changes break compatibility (no sync,
 /// "update needed"); minor changes only add things the other side may
 /// ignore ("update available" on the older side).
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
+
+/// This build's operating system as people name it.
+pub fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "android" => "Android",
+        "ios" => "iOS",
+        "windows" => "Windows",
+        other => other,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProtocolVersion {
@@ -148,6 +160,10 @@ pub struct StatusReport {
     /// Author IDs whose operations are waiting for this peer's clock.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clock_off_devices: Vec<String>,
+    /// The peer's operating system, such as "macOS" or "Linux". Added in
+    /// 1.3; filled in by the peer server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
     /// Agent CLIs found on this peer, and how to install missing ones.
     pub tools: Vec<ToolProbe>,
     pub update: UpdateStatus,

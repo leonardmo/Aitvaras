@@ -305,7 +305,7 @@ pub enum ControlReply {
         device: String,
         port: u16,
         paired: Vec<String>,
-        report: StatusReport,
+        report: Box<StatusReport>,
     },
     Unpaired,
     Error {
@@ -375,7 +375,7 @@ fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> Contr
                 p.sort();
                 p
             },
-            report: host.status(),
+            report: Box::new(host.status()),
         },
         Control::Unpair { device } => match DeviceId::from_hex(&device) {
             Some(id) if mesh.trust().is_pinned(&id) => {

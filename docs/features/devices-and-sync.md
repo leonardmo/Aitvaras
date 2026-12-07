@@ -103,20 +103,41 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Move.** Both devices online, the chat idle. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
   first. It can be started from any device; the source's policy checks it
-  (`reversibleWrite`) and both sides log it.
-  - **Handover.** The source freezes the chat, sends the transcript and
-    files, and the target confirms. Only then does the source write the
-    ownership change. A failure or timeout unfreezes the source, which stays
-    the owner, and the target drops what it received.
-  - **Files** per storage mode ([projects.md](projects.md)).
-  - **Chat state** that is Aitvaras's own moves with it: mode, grants for
-    this chat, queue, wake-ups.
+  (`chat.move`, `reversibleWrite`), the target's policy checks taking it
+  (`chat.receive`), and both sides log it. Only paired devices can ask, and
+  only a paired device can be the target.
+  - **Handover.** Exactly one device owns the chat at every point, also
+    when the connection drops or a device restarts mid-Move:
+    1. The source checks the target (folder, differences, a clone with
+       changes of its own) before anything freezes.
+    2. The source freezes the chat (it takes no messages and shows
+       "Moving") and offers it: the transcript and the files, as parts the
+       target fetches in chunks and checks against their SHA-256.
+    3. The target stores the chat hidden, marks it ready, and tells the
+       source with a digest of what it received.
+    4. The source checks the digest, deletes its copy and commits; the
+       target then shows the chat. A target that heard nothing asks the
+       source for the outcome until it gets one.
+    A failure, a refusal or the timeout (10 minutes) unfreezes the source,
+    which stays the owner, and the target drops what it received. A restart
+    of the source aborts its open offers; a restart of the target drops
+    what it hadn't marked ready.
+  - **Files** per storage mode ([projects.md](projects.md)). A project that
+    lives on one device never moves its chats.
+  - **Chat state** that is Aitvaras's own moves with it: the mode. Grants
+    for one chat, the queue and wake-ups will move too once they exist.
   - **Agent session:** the target starts a fresh native session. Provider
     session files are never copied.
   - **Catch-up note.** The first turn on the target gets a short note,
     built only from facts, and the transcript shows it as a system row:
-    where the chat came from and where it runs now, and what didn't move
-    (files that differed or were left out, processes the chat had running).
+    where the chat came from and where it runs now, the folder and branch,
+    what didn't move (ignored files, files that differed), and a summary of
+    the conversation so far (at most 6 KB). Processes the chat had running
+    aren't tracked yet, so the note doesn't list them.
+  - **Every turn** starts with one fact line: the device the agent runs on
+    (name, OS, architecture), its folder, and the other devices with
+    whether they're online. The `aitvaras_devices` tool ([agents.md](agents.md))
+    gives the details.
 - **Continue from mirror.** Owner offline. It creates a linked new chat on
   this device, seeded from the mirror. The original stays untouched, both
   chats link to each other, and nothing merges automatically.
@@ -124,12 +145,14 @@ Decisions: D1, D5, D7, D8, D9, D11.
     original chat's branch this device has (from an earlier Move or a
     push), otherwise from the default branch, and its first message says
     which.
-- **Where chats run.** Each project's "New chats run on" setting (this
-  device, the server, or ask) preselects the composer's Device picker, so
-  long-running work starts on the server and never needs moving. Nothing
-  moves automatically when a Mac sleeps.
-- **Until #162** a new chat runs on the device that has the project's
-  folder. When this Mac and another device both have one, the composer
-  offers a plain "This Mac / <device>" choice, with this Mac first. The
-  sidebar shows every device's chats under their project, marked with the
-  device.
+- **Where chats run.** Each project's "New chats run on" setting (the
+  device you start them on, or a named device) is replicated and
+  preselects the composer's device picker, so long-running work starts on
+  the server and never needs moving. Only this device or a paired one can
+  be named. The core also knows "ask"; the Mac doesn't offer it yet.
+  Nothing moves automatically when a Mac sleeps.
+  - The picker offers the devices that have the project's folder (this Mac
+    first). A project that lives on one device runs its chats only there.
+  - The sidebar shows every device's chats under their project, marked
+    with the device. In an open chat the device chip names where it runs;
+    choosing another device opens the Move sheet.

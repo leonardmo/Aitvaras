@@ -375,9 +375,19 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_mark_chat_seen(uint64_t ptr,
 RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_metrics(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_MOVE_CHAT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PAIR
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_pair(uint64_t ptr, RustBuffer link
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PREVIEW_MOVE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_PREVIEW_MOVE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_preview_move(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer folder
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_RUN_DEMO
@@ -413,6 +423,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_on(uint64_t p
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_FOLDER
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_folder(uint64_t ptr, RustBuffer project_id, RustBuffer folder
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_RUNS_ON
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_RUNS_ON
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_runs_on(uint64_t ptr, RustBuffer project_id, RustBuffer runs_on
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_STORAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_PROJECT_STORAGE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_storage(uint64_t ptr, RustBuffer project_id, RustBuffer storage
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SHUTDOWN
@@ -550,9 +570,19 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(uint64_t ptr, Rust
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(uint64_t ptr, RustBuffer chat_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_MOVE_CHAT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_paste_login_code(uint64_t ptr, RustBuffer login, RustBuffer code
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PREVIEW_MOVE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PREVIEW_MOVE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_preview_move(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer folder
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_RELAY_LOGIN
@@ -999,9 +1029,21 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_MOVE_CHAT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PAIR
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PREVIEW_MOVE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_PREVIEW_MOVE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move(void
     
 );
 #endif
@@ -1044,6 +1086,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_FOLDER
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_RUNS_ON
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_RUNS_ON
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_runs_on(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_STORAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_PROJECT_STORAGE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_storage(void
     
 );
 #endif
@@ -1179,9 +1233,21 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_MOVE_CHAT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_MOVE_CHAT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PREVIEW_MOVE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PREVIEW_MOVE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_preview_move(void
     
 );
 #endif

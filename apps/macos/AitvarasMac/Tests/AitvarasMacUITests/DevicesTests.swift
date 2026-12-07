@@ -139,6 +139,32 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(session.name(of: .mac), "This Mac")
     }
 
+    /// A project's storage and "New chats run on" (#162): set from the Mac,
+    /// shown on its row, and only ever naming this Mac or a paired device.
+    func testStorageAndRunsOnChooseWhereChatsRun() async throws {
+        await connect(session, keys: MemoryKeyStore())
+        let me = try XCTUnwrap(session.deviceId)
+        session.createProject(named: "Garden")
+        try await until("the project") { session.projects.rows.count == 2 }
+        let garden = session.projects.rows[1].id
+        XCTAssertEqual(session.projects.rows[1].storage, .linkedFolder)
+        XCTAssertEqual(session.projects.rows[1].runsOn, .thisDevice)
+
+        session.setStorage(.oneDevice(device: me), for: garden)
+        try await until("one device") { session.projects.rows[1].storage == .oneDevice(device: me) }
+        XCTAssertEqual(session.places(for: garden), [.mac])
+        session.setRunsOn(.device(device: me), for: garden)
+        try await until("runs on") { session.projects.rows[1].runsOn == .device(device: me) }
+        XCTAssertEqual(session.defaultPlace(for: garden), .mac)
+
+        // A device that isn't paired is refused, and nothing changes.
+        let stranger = String(repeating: "ab", count: 32)
+        session.setStorage(.oneDevice(device: stranger), for: garden)
+        try await until("the refusal") { session.lastError != nil }
+        XCTAssertEqual(session.projects.rows[1].storage, .oneDevice(device: me))
+        XCTAssertTrue(session.moveTargets(from: .mac).isEmpty, "no paired device to move to")
+    }
+
     /// A relay or its problem lasts only while its sign-in is under way: a
     /// later click on a sign-in whose listener ended binds again.
     func testRelaysEndWithTheirSignIn() {

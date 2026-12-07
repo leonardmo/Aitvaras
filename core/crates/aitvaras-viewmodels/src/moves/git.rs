@@ -1,0 +1,460 @@
+//! A git project's files for a Move (projects.md, "Moving a git chat").
+//!
+//! The source packs its branch and, when there is uncommitted work, one
+//! WIP commit on top (untracked files included, ignored ones left out)
+//! into a bundle with exactly one ref. The source's own index, working
+//! tree and refs stay as they are. The target checks the bundle's ref,
+//! fetches it with object checks on (a tree entry like `..` or `.git` is
+//! refused), and only once the Move is committed checks the branch out and
+//! uncommits the WIP commit again.
+//!
+//! Every command runs without the repository's hooks and never prompts.
+
+use std::path::{Path, PathBuf};
+
+use tokio::process::Command;
+
+/// The ref a bundle carries: `refs/aitvaras/moves/<move>`.
+pub(crate) fn bundle_ref(id: &uuid::Uuid) -> String {
+    format!("refs/aitvaras/moves/{id}")
+}
+
+/// Where the target keeps a received branch until the Move commits.
+pub(crate) fn incoming_ref(id: &uuid::Uuid) -> String {
+    format!("refs/aitvaras/incoming/{id}")
+}
+
+/// Message of the WIP commit, so it reads clearly if it ever shows up.
+const WIP_MESSAGE: &str = "Aitvaras: uncommitted work that moved with a chat";
+
+/// Ignored files listed in the catch-up at most.
+pub(crate) const MAX_LEFT_OUT: usize = 50;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum GitError {
+    #[error("git isn't installed on this device")]
+    Missing,
+    #[error("{0}")]
+    Refused(String),
+    #[error("git {command} failed: {message}")]
+    Failed { command: String, message: String },
+}
+
+/// What the source packed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Packed {
+    /// The branch the chat worked on (a made-up one for a detached HEAD).
+    pub branch: String,
+    /// The bundle's one commit: the WIP commit, or HEAD without one.
+    pub tip: String,
+    pub wip: bool,
+    /// `origin`, without any user name or password in it.
+    pub remote: Option<String>,
+    /// Ignored files and folders that stay behind, at most
+    /// [`MAX_LEFT_OUT`], and how many there are.
+    pub left_out: Vec<String>,
+    pub left_out_count: usize,
+}
+
+/// A target folder as git sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Folder {
+    /// Not there, or empty: a clone (or the bundle) goes there.
+    Empty,
+    /// The top of a repository; `clean` without changes or untracked files.
+    Repo { clean: bool },
+    /// Something else: files, or a folder inside a repository.
+    Other,
+}
+
+fn git(dir: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(dir)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .kill_on_drop(true);
+    command
+}
+
+async fn run(mut command: Command, what: &str) -> Result<String, GitError> {
+    let output = command.output().await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            GitError::Missing
+        } else {
+            GitError::Failed {
+                command: what.to_owned(),
+                message: error.to_string(),
+            }
+        }
+    })?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_owned())
+    } else {
+        let message = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" ");
+        Err(GitError::Failed {
+            command: what.to_owned(),
+            message,
+        })
+    }
+}
+
+async fn ok(command: Command) -> bool {
+    let mut command = command;
+    command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command.status().await.is_ok_and(|s| s.success())
+}
+
+/// The repository's top folder, if `folder` is in one.
+async fn top(folder: &Path) -> Option<PathBuf> {
+    let mut command = git(folder);
+    command.args(["rev-parse", "--show-toplevel"]);
+    run(command, "rev-parse").await.ok().map(PathBuf::from)
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Removes a user name and password from a remote URL; scp-like
+/// addresses (`git@host:path`) carry none.
+pub(crate) fn clean_remote(remote: &str) -> Option<String> {
+    let remote = remote.trim();
+    if remote.is_empty() || remote.chars().any(char::is_control) {
+        return None;
+    }
+    match url::Url::parse(remote) {
+        Ok(mut parsed) => {
+            if !matches!(parsed.scheme(), "https" | "http" | "ssh" | "git") {
+                return None;
+            }
+            let _ = parsed.set_password(None);
+            if parsed.scheme() != "ssh" {
+                let _ = parsed.set_username("");
+            }
+            Some(parsed.to_string())
+        }
+        // `user@host:path`: no secrets, and no options either.
+        Err(_) if !remote.starts_with('-') && remote.contains(':') => Some(remote.to_owned()),
+        Err(_) => None,
+    }
+}
+
+/// Packs the source's branch into `bundle`. The project's folder must be
+/// its repository's top folder and have at least one commit.
+pub(crate) async fn pack(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+    scratch: &Path,
+) -> Result<Packed, GitError> {
+    match top(folder).await {
+        Some(top) if same(&top, folder) => {}
+        Some(_) => {
+            return Err(GitError::Refused(
+                "The project's folder is inside a repository, not its top folder.".into(),
+            ));
+        }
+        None => {
+            return Err(GitError::Refused(
+                "The project's folder isn't a git repository.".into(),
+            ));
+        }
+    }
+    let mut command = git(folder);
+    command.args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
+    let head = run(command, "rev-parse")
+        .await
+        .map_err(|_| GitError::Refused("The repository has no commit yet.".into()))?;
+    let mut command = git(folder);
+    command.args(["symbolic-ref", "--short", "-q", "HEAD"]);
+    let branch = match run(command, "symbolic-ref").await {
+        Ok(branch) if !branch.is_empty() => branch,
+        _ => format!("aitvaras/moved-{}", &id.simple().to_string()[..8]),
+    };
+
+    // Uncommitted work, untracked files included, through a scratch index
+    // so the user's own index stays as it is.
+    tokio::fs::create_dir_all(scratch)
+        .await
+        .map_err(|e| GitError::Refused(format!("Can't prepare the Move: {e}")))?;
+    let index = scratch.join("index");
+    let with_index = |args: &[&str]| {
+        let mut command = git(folder);
+        command.env("GIT_INDEX_FILE", &index).args(args);
+        command
+    };
+    run(with_index(&["read-tree", "HEAD"]), "read-tree").await?;
+    run(with_index(&["add", "-A", "--", "."]), "add").await?;
+    let tree = run(with_index(&["write-tree"]), "write-tree").await?;
+    let _ = tokio::fs::remove_file(&index).await;
+    let mut command = git(folder);
+    command.args(["rev-parse", "HEAD^{tree}"]);
+    let head_tree = run(command, "rev-parse").await?;
+    let wip = tree != head_tree;
+    let tip = if wip {
+        let mut command = git(folder);
+        command
+            .args(["commit-tree", &tree, "-p", &head, "-m", WIP_MESSAGE])
+            .env("GIT_AUTHOR_NAME", "Aitvaras")
+            .env("GIT_AUTHOR_EMAIL", "aitvaras@aitvaras.invalid")
+            .env("GIT_COMMITTER_NAME", "Aitvaras")
+            .env("GIT_COMMITTER_EMAIL", "aitvaras@aitvaras.invalid");
+        run(command, "commit-tree").await?
+    } else {
+        head.clone()
+    };
+
+    let name = bundle_ref(id);
+    let mut command = git(folder);
+    command.args(["update-ref", &name, &tip]);
+    run(command, "update-ref").await?;
+    let mut command = git(folder);
+    command
+        .args(["bundle", "create", "-q"])
+        .arg(bundle)
+        .arg(&name);
+    let created = run(command, "bundle create").await;
+    let mut command = git(folder);
+    command.args(["update-ref", "-d", &name]);
+    let _ = run(command, "update-ref").await;
+    created?;
+
+    let mut command = git(folder);
+    command.args(["remote", "get-url", "origin"]);
+    let remote = run(command, "remote")
+        .await
+        .ok()
+        .and_then(|r| clean_remote(&r));
+
+    let mut command = git(folder);
+    command.args([
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ]);
+    let ignored = run(command, "ls-files").await.unwrap_or_default();
+    let all: Vec<&str> = ignored.split('\0').filter(|p| !p.is_empty()).collect();
+    Ok(Packed {
+        branch,
+        tip,
+        wip,
+        remote,
+        left_out: all
+            .iter()
+            .take(MAX_LEFT_OUT)
+            .map(|p| (*p).to_owned())
+            .collect(),
+        left_out_count: all.len(),
+    })
+}
+
+/// How a target folder looks to git.
+pub(crate) async fn inspect(folder: &Path) -> Folder {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return Folder::Other,
+    };
+    if !entries {
+        return Folder::Empty;
+    }
+    match top(folder).await {
+        Some(top) if same(&top, folder) => {
+            let mut command = git(folder);
+            command.args(["status", "--porcelain", "--untracked-files=all"]);
+            let clean = run(command, "status").await.is_ok_and(|s| s.is_empty());
+            Folder::Repo { clean }
+        }
+        _ => Folder::Other,
+    }
+}
+
+/// The target's half before the Move commits: makes sure there is a
+/// repository (a clone from `remote` with this device's own login, or a new
+/// one for the bundle) and fetches the bundle's one ref into
+/// [`incoming_ref`], checking every object. Returns whether it created the
+/// repository, so a dropped Move can take it away again.
+pub(crate) async fn receive(
+    folder: &Path,
+    id: &uuid::Uuid,
+    bundle: &Path,
+    tip: &str,
+    remote: Option<&str>,
+) -> Result<bool, GitError> {
+    // The bundle must carry exactly the ref and commit that were offered.
+    let mut command = git(bundle.parent().unwrap_or(Path::new("/")));
+    command.args(["bundle", "list-heads"]).arg(bundle);
+    let heads = run(command, "bundle list-heads").await?;
+    let expected = format!("{tip} {}", bundle_ref(id));
+    if heads.lines().map(str::trim).collect::<Vec<_>>() != [expected.as_str()] {
+        return Err(GitError::Refused(
+            "The branch that arrived isn't the one offered.".into(),
+        ));
+    }
+    let created = match inspect(folder).await {
+        Folder::Repo { clean: true } => false,
+        Folder::Repo { clean: false } => {
+            return Err(GitError::Refused(
+                "The project's folder here has changes of its own. Commit or stash them first."
+                    .into(),
+            ));
+        }
+        Folder::Other => {
+            return Err(GitError::Refused(
+                "The project's folder here isn't the top of a git repository.".into(),
+            ));
+        }
+        Folder::Empty => {
+            tokio::fs::create_dir_all(folder)
+                .await
+                .map_err(|e| GitError::Refused(format!("Can't create the folder: {e}")))?;
+            let parent = folder.parent().unwrap_or(Path::new("/"));
+            match remote {
+                Some(remote) => {
+                    let mut command = git(parent);
+                    command.args(["clone", "-q", "--", remote]).arg(folder);
+                    run(command, "clone").await.map_err(|error| {
+                        GitError::Refused(format!(
+                            "Couldn't clone the repository here with this device's own login: \
+                             {error}"
+                        ))
+                    })?;
+                }
+                None => {
+                    let mut command = git(folder);
+                    command.args(["init", "-q"]);
+                    run(command, "init").await?;
+                }
+            }
+            true
+        }
+    };
+    let mut command = git(folder);
+    command
+        .args([
+            "-c",
+            "transfer.fsckObjects=true",
+            "-c",
+            "fetch.fsckObjects=true",
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-write-fetch-head",
+        ])
+        .arg(bundle)
+        .arg(format!("{}:{}", bundle_ref(id), incoming_ref(id)));
+    if let Err(error) = run(command, "fetch").await {
+        drop_received(folder, id, created).await;
+        return Err(error);
+    }
+    Ok(created)
+}
+
+/// Takes back what [`receive`] did: the incoming ref, and the repository if
+/// this Move created it.
+pub(crate) async fn drop_received(folder: &Path, id: &uuid::Uuid, created: bool) {
+    if created {
+        if let Ok(entries) = std::fs::read_dir(folder) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let _ = if path.is_dir() && !path.is_symlink() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+            }
+        }
+        return;
+    }
+    let mut command = git(folder);
+    command.args(["update-ref", "-d", &incoming_ref(id)]);
+    let _ = ok(command).await;
+}
+
+/// After the Move committed: checks the branch out and uncommits the WIP
+/// commit. A branch of the same name that isn't part of the incoming one
+/// is never overwritten; the chat's branch gets a new name instead.
+/// Returns the branch it checked out.
+pub(crate) async fn apply(
+    folder: &Path,
+    id: &uuid::Uuid,
+    branch: &str,
+    wip: bool,
+) -> Result<String, GitError> {
+    if inspect(folder).await != (Folder::Repo { clean: true }) {
+        return Err(GitError::Refused(
+            "The project's folder here changed during the Move.".into(),
+        ));
+    }
+    let incoming = incoming_ref(id);
+    let mut name = if valid_branch(folder, branch).await {
+        branch.to_owned()
+    } else {
+        format!("aitvaras/moved-{}", &id.simple().to_string()[..8])
+    };
+    for n in 2..100 {
+        let mut command = git(folder);
+        command.args(["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")]);
+        if !ok(command).await {
+            break;
+        }
+        let mut command = git(folder);
+        command.args([
+            "merge-base",
+            "--is-ancestor",
+            &format!("refs/heads/{name}"),
+            &incoming,
+        ]);
+        if ok(command).await {
+            break;
+        }
+        name = format!("{branch}-moved-{n}");
+    }
+    let mut command = git(folder);
+    command.args(["checkout", "-q", "-B", &name, &incoming, "--"]);
+    run(command, "checkout").await?;
+    if wip {
+        let mut command = git(folder);
+        command.args(["reset", "-q", "--mixed", "HEAD~1", "--"]);
+        run(command, "reset").await?;
+    }
+    let mut command = git(folder);
+    command.args(["update-ref", "-d", &incoming]);
+    let _ = ok(command).await;
+    Ok(name)
+}
+
+async fn valid_branch(folder: &Path, branch: &str) -> bool {
+    if branch.starts_with('-') || branch.len() > 200 {
+        return false;
+    }
+    let mut command = git(folder);
+    command.args(["check-ref-format", "--branch", branch]);
+    ok(command).await
+}

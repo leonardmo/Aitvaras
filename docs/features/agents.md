@@ -226,6 +226,12 @@ title generation, routine review, drafting a proposal, and the like.
     environment, the launch token included, reaches it.
   - The tool hints the agent sees (`readOnlyHint`, `destructiveHint`) say
     what Aitvaras decided, the tool's mark, not what the server claimed.
+- **`aitvaras_devices`** (read-only) lists this device and the paired ones:
+  name, online, OS, what they can run, and their models, cloud models left
+  out in local-only mode. Agents use it to say where work could run; the
+  per-turn fact line names the devices without it. It is served by the
+  gateway, which chat launches don't use yet (#123), so agents get it once
+  that lands.
 - **New tools reach running sessions.** The gateway sends
   `tools/list_changed`. Where an agent doesn't refresh (Codex by default),
   two gateway tools, `find_tools` and `call_tool`, find and call any current

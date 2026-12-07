@@ -24,6 +24,8 @@ pub enum ChatStatus {
     Failed,
     /// The last turn was stopped (by the user, or the app quit).
     Stopped,
+    /// Frozen while it moves to another device: nothing runs or changes.
+    Moving,
 }
 
 impl ChatStatus {
@@ -34,16 +36,18 @@ impl ChatStatus {
             ChatStatus::NeedsYou => "needs_you",
             ChatStatus::Failed => "failed",
             ChatStatus::Stopped => "stopped",
+            ChatStatus::Moving => "moving",
         }
     }
 
-    fn parse(text: &str) -> Result<Self, StoreError> {
+    pub(crate) fn parse(text: &str) -> Result<Self, StoreError> {
         Ok(match text {
             "idle" => ChatStatus::Idle,
             "running" => ChatStatus::Running,
             "needs_you" => ChatStatus::NeedsYou,
             "failed" => ChatStatus::Failed,
             "stopped" => ChatStatus::Stopped,
+            "moving" => ChatStatus::Moving,
             other => return Err(StoreError::Corrupt(format!("chat status {other:?}"))),
         })
     }
@@ -126,10 +130,10 @@ pub struct StoredRow {
     pub json: String,
 }
 
-const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
+pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started";
 
-fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
+pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
     let project: Vec<u8> = row.get(1)?;
     let status: String = row.get(5)?;
@@ -209,8 +213,9 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
 }
 
 pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreError> {
-    let mut statement =
-        conn.prepare_cached(&format!("SELECT {COLUMNS} FROM chats WHERE id = ?1"))?;
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM chats WHERE id = ?1 AND arriving IS NULL"
+    ))?;
     let mut rows = statement.query(params![id.as_bytes().as_slice()])?;
     match rows.next()? {
         Some(row) => Ok(Some(record(row)?)),
@@ -221,7 +226,7 @@ pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreErr
 /// Every chat, most recently active first.
 pub fn list(conn: &Connection) -> Result<Vec<ChatRecord>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM chats ORDER BY updated_ms DESC, id DESC"
+        "SELECT {COLUMNS} FROM chats WHERE arriving IS NULL ORDER BY updated_ms DESC, id DESC"
     ))?;
     let mut rows = statement.query([])?;
     let mut chats = Vec::new();

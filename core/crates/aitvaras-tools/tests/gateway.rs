@@ -1289,3 +1289,66 @@ async fn bad_input_outside_never_reaches_a_card() {
     }
     assert!(s.store.read(approvals::pending).unwrap().is_empty());
 }
+
+struct Directory;
+
+impl aitvaras_tools::devices::DeviceDirectory for Directory {
+    fn devices(&self) -> Vec<aitvaras_tools::devices::DeviceInfo> {
+        use aitvaras_tools::devices::{DeviceInfo, ModelInfo};
+        vec![
+            DeviceInfo {
+                name: "Server".into(),
+                this_device: true,
+                online: true,
+                os: Some("Linux".into()),
+                capabilities: vec!["chats".into()],
+                models: vec![ModelInfo {
+                    name: "Codex".into(),
+                    cloud: true,
+                }],
+            },
+            DeviceInfo {
+                name: "Mac".into(),
+                this_device: false,
+                online: false,
+                os: None,
+                capabilities: vec![],
+                models: vec![],
+            },
+        ]
+    }
+    fn local_only(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_devices_tool_appears_with_a_directory_and_is_never_called_through_call_tool() {
+    let s = setup().await;
+    let before = s.connect_to(None, Mode::Ask).await;
+    assert!(
+        !names(&before.client)
+            .await
+            .contains(&"aitvaras_devices".to_owned())
+    );
+    s.gateway.set_devices(Arc::new(Directory));
+    let agent = s.connect_to(None, Mode::Ask).await;
+    assert!(
+        names(&agent.client)
+            .await
+            .contains(&"aitvaras_devices".to_owned())
+    );
+    let result = call(&agent.client, "aitvaras_devices", json!({})).await;
+    assert_ne!(result.is_error, Some(true));
+    let listed = text(&result);
+    assert!(listed.contains("\"Server\"") && listed.contains("\"thisDevice\": true"));
+    assert!(listed.contains("\"Mac\"") && listed.contains("\"online\": false"));
+    // The gateway's own tools are never reached through `call_tool`.
+    let through = call(
+        &agent.client,
+        "call_tool",
+        json!({"name": "aitvaras_devices", "arguments": {}}),
+    )
+    .await;
+    assert_eq!(through.is_error, Some(true));
+}

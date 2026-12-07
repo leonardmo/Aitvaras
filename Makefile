@@ -59,7 +59,7 @@ record-agents: ## Re-record agent CLI fixtures (recording profile, cheapest mode
 	@echo "Review the fixture and snapshot changes with git diff before committing."
 
 e2e-mesh: ## The multi-process mesh suite: aitvarasd as a real process with headless peers
-	cd core && cargo test -p aitvarasd --test two_process --locked
+	cd core && cargo test -p aitvarasd --test two_process --test move_chats --locked
 
 e2e-mac-server: bindings ## The Mac app's session paired with a real aitvarasd process
 	cd core && cargo build -p aitvarasd --locked

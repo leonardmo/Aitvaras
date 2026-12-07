@@ -1,0 +1,1273 @@
+//! Moving a chat between devices over the in-memory mesh (#162): a "Mac"
+//! core hands chats to a "server" core in each storage mode, every step of
+//! the handover fails once (exactly one device owns the chat afterwards),
+//! and the attacks on that path fail.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh, MeshError, PairingLink};
+use aitvaras_model::ChatId;
+use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_store::chats;
+use aitvaras_store::moves::{self, MoveState, Role};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::{
+    AgentSource, ChatAgent, ChatMode, Core, CoreConfig, MeshSetup, MoveOptions, MoveStarted,
+    Network, NewChatsRunOn, ProjectStorage,
+};
+use async_trait::async_trait;
+use common::chat::{FakeLauncher, message};
+
+fn device(n: u8) -> DeviceId {
+    DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
+}
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+/// A rule that makes one kind of request fail: before it's delivered, or
+/// after (the answer is lost).
+#[derive(Clone, Debug)]
+struct Rule {
+    needle: String,
+    lose_reply: bool,
+    times: usize,
+}
+
+/// The in-memory mesh with failures on demand.
+#[derive(Clone, Debug)]
+struct Faulty {
+    inner: MemoryMesh,
+    rules: Arc<Mutex<Vec<Rule>>>,
+}
+
+impl Faulty {
+    /// The next `times` requests whose body names `kind` (an app message
+    /// type such as `moveReady`) fail.
+    fn fail(&self, kind: &str, lose_reply: bool, times: usize) {
+        self.rules.lock().unwrap().push(Rule {
+            needle: format!("\"type\":\"{kind}\""),
+            lose_reply,
+            times,
+        });
+    }
+
+    fn hit(&self, body: &[u8]) -> Option<bool> {
+        let text = String::from_utf8_lossy(body);
+        let mut rules = self.rules.lock().unwrap();
+        let rule = rules
+            .iter_mut()
+            .find(|r| r.times > 0 && text.contains(&r.needle))?;
+        rule.times -= 1;
+        Some(rule.lose_reply)
+    }
+}
+
+#[async_trait]
+impl Mesh for Faulty {
+    fn local_id(&self) -> DeviceId {
+        self.inner.local_id()
+    }
+    async fn request(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Vec<u8>, MeshError> {
+        match self.hit(&body) {
+            None => self.inner.request(to, body, deadline).await,
+            Some(false) => Err(MeshError::Protocol("dropped before delivery".into())),
+            Some(true) => {
+                let _ = self.inner.request(to, body, deadline).await;
+                Err(MeshError::Protocol("the answer was lost".into()))
+            }
+        }
+    }
+    async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
+        self.inner.send(to, body, deadline).await
+    }
+}
+
+#[async_trait]
+impl Network for Faulty {
+    async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
+        self.inner.pair(link).await
+    }
+    fn revoke(&self, id: &DeviceId) {
+        self.inner.trust().revoke(id);
+    }
+    fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: Faulty,
+    launcher: Arc<FakeLauncher>,
+    dir: tempfile::TempDir,
+}
+
+impl Peer {
+    fn id(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
+    fn store(&self) -> &aitvaras_store::Store {
+        self.core.store()
+    }
+
+    fn owns(&self, chat: &str) -> bool {
+        let chat: ChatId = chat.parse().unwrap();
+        self.store()
+            .read(|conn| chats::get(conn, chat))
+            .unwrap()
+            .is_some()
+    }
+
+    fn status(&self, chat: &str) -> Option<chats::ChatStatus> {
+        let chat: ChatId = chat.parse().unwrap();
+        self.store()
+            .read(|conn| chats::get(conn, chat))
+            .unwrap()
+            .map(|r| r.status)
+    }
+
+    fn arriving(&self, chat: &str) -> bool {
+        let chat: ChatId = chat.parse().unwrap();
+        self.store()
+            .read(|conn| moves::arriving(conn, chat))
+            .unwrap()
+            .is_some()
+    }
+
+    fn rows(&self, chat: &str) -> Vec<String> {
+        let chat: ChatId = chat.parse().unwrap();
+        self.store()
+            .read(|conn| {
+                let record = chats::get(conn, chat)?.unwrap();
+                chats::range(conn, chat, 1, record.rows)
+            })
+            .unwrap()
+            .into_iter()
+            .map(|r| r.json)
+            .collect()
+    }
+
+    fn catch_up(&self, chat: &str) -> Option<String> {
+        let chat: ChatId = chat.parse().unwrap();
+        self.store()
+            .read(|conn| moves::catch_up(conn, chat))
+            .unwrap()
+    }
+
+    fn moves(&self, role: Role) -> Vec<MoveState> {
+        self.store()
+            .read(|conn| {
+                moves::in_states(
+                    conn,
+                    role,
+                    &[
+                        MoveState::Offered,
+                        MoveState::Committed,
+                        MoveState::Aborted,
+                        MoveState::Staged,
+                        MoveState::Ready,
+                        MoveState::Owned,
+                        MoveState::Dropped,
+                    ],
+                )
+            })
+            .unwrap()
+            .into_iter()
+            .map(|m| m.state)
+            .collect()
+    }
+}
+
+async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration) -> Peer {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::with_prefix(100 + u64::from(n)),
+    };
+    config.home = Some(dir.path().join("home"));
+    config.move_timeout = timeout;
+    config.move_retry = Duration::from_millis(50);
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let (inner, inbox) = net.join(device(n));
+    let mesh = Faulty {
+        inner,
+        rules: Arc::default(),
+    };
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: dir.path().join("peers.json"),
+        info: Arc::new(Info(name)),
+        serve_screens: name == "Server",
+    })
+    .unwrap();
+    Peer {
+        core,
+        mesh,
+        launcher,
+        dir,
+    }
+}
+
+/// A server and a Mac, paired, with a project both know.
+async fn pair_with(timeout: Duration) -> (Peer, Peer, MemoryNetwork, String) {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server", timeout).await;
+    let mac = peer(&net, 2, "Mac", timeout).await;
+    let link = server.mesh.inner.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    let project = mac.core.create_project("Site").await.unwrap().id;
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| aitvaras_store::ops::get_project(conn, p))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    (server, mac, net, project)
+}
+
+async fn pair() -> (Peer, Peer, MemoryNetwork, String) {
+    pair_with(Duration::from_secs(10)).await
+}
+
+/// Waits until `done` holds; 10 s at most.
+async fn eventually(mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Sets the project's storage and waits until the other device has it.
+async fn set_storage(mac: &Peer, server: &Peer, project: &str, storage: ProjectStorage) {
+    mac.core
+        .set_project_storage(project, storage.clone())
+        .await
+        .unwrap();
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    let wanted: aitvaras_model::StorageMode = storage.into();
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| aitvaras_store::ops::project_settings(conn, p))
+            .unwrap()
+            .storage
+            == wanted
+    })
+    .await;
+}
+
+fn folder(peer: &Peer, name: &str) -> PathBuf {
+    let path = peer.dir.path().join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, text).unwrap();
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+/// A chat on the Mac with one finished turn: "Fix it" / "Done: fixed".
+async fn chat_on(mac: &Peer, project: &str) -> String {
+    let before = mac.launcher.launched();
+    let chat = mac
+        .core
+        .start_chat_in_mode(project, ChatAgent::ClaudeCode, "Fix it", ChatMode::Ask)
+        .await
+        .unwrap();
+    eventually(|| mac.launcher.launched() > before).await;
+    let agent = mac.launcher.latest().await;
+    agent.emit(message("m1", "Done: fixed"));
+    agent.end_turn();
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    chat
+}
+
+/// A linked-folder project with the same file on both devices.
+async fn linked(mac: &Peer, server: &Peer, project: &str) {
+    set_storage(mac, server, project, ProjectStorage::LinkedFolder).await;
+    for peer in [mac, server] {
+        let dir = folder(peer, "site");
+        write(&dir.join("index.html"), "<h1>hi</h1>");
+        peer.core
+            .set_project_folder(project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    assert_eq!(preview.refused, None);
+    assert_eq!(preview.differences, None, "the folders match");
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat), "exactly one owner");
+    assert_eq!(mac.moves(Role::Source), [MoveState::Committed]);
+    assert_eq!(server.moves(Role::Target), [MoveState::Owned]);
+    let rows = server.rows(&chat);
+    assert!(rows[0].contains("Fix it") && rows[1].contains("Done: fixed"));
+    assert!(rows.last().unwrap().contains("moved from Mac to Server"));
+    let record = server
+        .store()
+        .read(|conn| chats::get(conn, chat.parse().unwrap()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        record.mode,
+        aitvaras_model::Mode::Ask,
+        "the mode moved along"
+    );
+    assert_eq!(record.session, None, "a fresh native session");
+
+    // The first turn there gets the catch-up after the fact line, once.
+    server.core.send_message(&chat, "Go on").await.unwrap();
+    let agent = server.launcher.latest().await;
+    eventually(|| !agent.catch_ups().is_empty()).await;
+    let first = agent.catch_ups()[0].clone().unwrap();
+    assert!(first.starts_with("[Aitvaras] You run on Server"), "{first}");
+    assert!(first.contains("moved from Mac to Server"), "{first}");
+    assert!(first.contains("User: Fix it") && first.contains("Agent: Done: fixed"));
+    eventually(|| server.catch_up(&chat).is_none()).await;
+    agent.end_turn();
+    eventually(|| server.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    server.core.send_message(&chat, "And now?").await.unwrap();
+    eventually(|| agent.catch_ups().len() == 2).await;
+    let second = agent.catch_ups()[1].clone().unwrap();
+    assert!(!second.contains("moved from"), "the note goes out once");
+
+    // Both sides logged it.
+    for (peer, needle) in [(&mac, "Move"), (&server, "Take")] {
+        let hits = peer.core.search_activity(needle.into(), 10).await.unwrap();
+        assert_eq!(hits.hits.len(), 1, "{needle}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_folder_that_differs_asks_first_and_the_catch_up_lists_it() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    write(&folder(&mac, "site").join("new.css"), "body {}");
+    write(&folder(&server, "site").join("index.html"), "<h1>old</h1>!");
+    let chat = chat_on(&mac, &project).await;
+
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    let differences = preview.differences.unwrap();
+    assert_eq!(
+        (
+            differences.differ,
+            differences.missing_on_target,
+            differences.only_on_target
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(differences.paths, ["index.html", "new.css"]);
+    let refused = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("differs"), "{refused}");
+    assert!(mac.owns(&chat) && mac.status(&chat) == Some(chats::ChatStatus::Idle));
+
+    mac.core
+        .move_chat(
+            &chat,
+            &server.id(),
+            MoveOptions {
+                folder: None,
+                move_anyway: true,
+            },
+        )
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    let note = server.catch_up(&chat).unwrap();
+    assert!(
+        note.contains("2 files differed") && note.contains("new.css"),
+        "{note}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_on_one_device_never_moves_and_runs_only_there() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    set_storage(
+        &mac,
+        &server,
+        &project,
+        ProjectStorage::OneDevice { device: mac.id() },
+    )
+    .await;
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    assert!(preview.refused.unwrap().contains("one device"));
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    // The server can't start one there either.
+    let error = server
+        .core
+        .start_chat(&project, ChatAgent::Codex, "Hi")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("live on another device"),
+        "{error}"
+    );
+    // A device that isn't paired can't be named.
+    mac.core
+        .set_project_storage(
+            &project,
+            ProjectStorage::OneDevice {
+                device: device(9).to_hex(),
+            },
+        )
+        .await
+        .unwrap_err();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_chats_run_on_replicates_and_names_only_known_devices() {
+    let (server, mac, _net, project) = pair().await;
+    mac.core
+        .set_project_runs_on(
+            &project,
+            NewChatsRunOn::Device {
+                device: server.id(),
+            },
+        )
+        .await
+        .unwrap();
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| aitvaras_store::ops::project_settings(conn, p))
+            .unwrap()
+            .runs_on
+            == aitvaras_model::RunsOn::Device {
+                device: server.id(),
+            }
+    })
+    .await;
+    mac.core
+        .set_project_runs_on(
+            &project,
+            NewChatsRunOn::Device {
+                device: device(9).to_hex(),
+            },
+        )
+        .await
+        .unwrap_err();
+    mac.core
+        .set_project_runs_on("not-a-project", NewChatsRunOn::Ask)
+        .await
+        .unwrap_err();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_during_a_turn_waits_for_it_and_a_waiting_card_comes_first() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    assert!(
+        preview.after_turn,
+        "the action reads \"Move when this turn ends\""
+    );
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::AfterTurn);
+
+    // A card waits: the Move doesn't start, and asking again is refused.
+    agent.request("r1", "Bash");
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::NeedsYou)).await;
+    let refused = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("waiting card"), "{refused}");
+    assert!(mac.owns(&chat));
+
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_frozen_chat_takes_no_messages_and_no_mode_changes() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    // The target's Ready never arrives: the chat stays frozen until the
+    // source gives up.
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    let moving = {
+        let core = mac.core.clone();
+        let (chat, to) = (chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Moving)).await;
+    let refused = mac.core.send_message(&chat, "Wait").await.unwrap_err();
+    assert!(refused.to_string().contains("moving"), "{refused}");
+    mac.core
+        .set_chat_mode(&chat, ChatMode::Auto)
+        .await
+        .unwrap_err();
+    moving.await.unwrap().unwrap_err();
+    // Unfrozen, and as it was.
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| !server.arriving(&chat)).await;
+    assert!(!server.owns(&chat));
+}
+
+/// One failure at one step: who owns the chat afterwards.
+async fn fail_once(kind: &str, lose_reply: bool, on_mac: bool) -> (bool, bool) {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    if on_mac {
+        mac.mesh.fail(kind, lose_reply, 1);
+    } else {
+        server.mesh.fail(kind, lose_reply, 1);
+    }
+    let _ = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await;
+    // Settled: nothing arriving, nothing frozen.
+    eventually(|| !server.arriving(&chat) && mac.status(&chat) != Some(chats::ChatStatus::Moving))
+        .await;
+    eventually(|| {
+        !server
+            .moves(Role::Target)
+            .iter()
+            .any(|s| matches!(s, MoveState::Staged | MoveState::Ready))
+    })
+    .await;
+    let owners = (mac.owns(&chat), server.owns(&chat));
+    assert!(
+        owners.0 ^ owners.1,
+        "exactly one owner after {kind}: {owners:?}"
+    );
+    if owners.0 {
+        assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    }
+    owners
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_connection_at_any_step_leaves_exactly_one_owner() {
+    // Source → target.
+    assert_eq!(fail_once("moveCheck", false, true).await, (true, false));
+    assert_eq!(fail_once("moveCheck", true, true).await, (true, false));
+    assert_eq!(fail_once("moveOffer", false, true).await, (true, false));
+    // The offer arrived but its answer didn't: the target stages, the
+    // source gives up, the target hears so.
+    assert_eq!(fail_once("moveOffer", true, true).await, (true, false));
+    // Target → source.
+    assert_eq!(fail_once("moveFetch", false, false).await, (true, false));
+    assert_eq!(fail_once("moveFetch", true, false).await, (true, false));
+    // Ready lost before the source saw it: the source times out.
+    assert_eq!(fail_once("moveReady", false, false).await, (true, false));
+    // Ready seen, the answer lost: the source committed, the target asks.
+    assert_eq!(fail_once("moveReady", true, false).await, (false, true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_target_that_never_answers_times_out_and_the_source_keeps_the_chat() {
+    let (server, mac, net, project) = pair_with(Duration::from_secs(1)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    // Ready never arrives, and the outcome can't be asked either.
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(mac.owns(&chat) && mac.status(&chat) == Some(chats::ChatStatus::Idle));
+    assert_eq!(mac.moves(Role::Source), [MoveState::Aborted]);
+    assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
+    assert!(!server.owns(&chat), "ready isn't owning");
+    // Once it can ask, it hears the Move ended and drops its copy.
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| server.moves(Role::Target) == [MoveState::Dropped]).await;
+    assert!(!server.arriving(&chat));
+    // The chat still works where it is.
+    mac.core.send_message(&chat, "Still here").await.unwrap();
+    drop(net);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_mid_move_aborts_at_the_source_and_drops_at_the_target() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: ChatId = chat.parse().unwrap();
+    // As if the source crashed while it offered.
+    let move_id = uuid::Uuid::new_v4();
+    let peer = server.id();
+    mac.store()
+        .write(move |ctx| moves::freeze(ctx, move_id, id, &peer).map(drop))
+        .await
+        .unwrap();
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Moving));
+    let reopened = {
+        let dir = mac.dir.path().to_path_buf();
+        mac.core.shutdown().await;
+        let path = dir.join("core.sqlite");
+        let mut config = CoreConfig::new(path);
+        config.clock = Some(ManualClock::new());
+        config.ids = Some(SequentialIds::with_prefix(50));
+        config.agents = AgentSource::Disabled;
+        Core::open(config, RecordingNotifier::new()).await.unwrap()
+    };
+    let record = reopened
+        .store()
+        .read(|conn| chats::get(conn, id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.status, chats::ChatStatus::Idle, "unfrozen at start");
+    let state = reopened
+        .store()
+        .read(|conn| moves::get(conn, move_id))
+        .unwrap()
+        .unwrap()
+        .state;
+    assert_eq!(state, MoveState::Aborted);
+}
+
+// MARK: Attacks
+
+/// Sends one app message to `to` as `from`, the way any paired device can.
+async fn send_as(from: &MemoryMesh, to: DeviceId, body: serde_json::Value) -> serde_json::Value {
+    let envelope = Envelope::new(Request::App { body });
+    let reply = from
+        .request(to, envelope.encode(), Duration::from_secs(5))
+        .await
+        .unwrap();
+    let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+    match reply.body {
+        Response::App { body } => body,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
+    let (server, mac, net, project) = pair_with(Duration::from_secs(2)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+
+    // An unpaired device gets nothing at all.
+    let (stranger, _inbox) = net.join(device(7));
+    let offer = serde_json::json!({"type": "moveOutcome", "id": uuid::Uuid::new_v4()});
+    let refused = stranger
+        .request(
+            device(2),
+            Envelope::new(Request::App { body: offer }).encode(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(MeshError::NotPaired(_))),
+        "{refused:?}"
+    );
+
+    // A third paired device can't fetch, commit or fail someone else's Move.
+    let third = peer(&net, 3, "Phone", Duration::from_secs(2)).await;
+    let link = mac.mesh.inner.open_pairing().encode();
+    third.core.pair(&link).await.unwrap();
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    let moving = {
+        let core = mac.core.clone();
+        let (chat, to) = (chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| server.moves(Role::Target) == [MoveState::Ready]).await;
+    let id = mac
+        .store()
+        .read(|conn| moves::in_states(conn, Role::Source, &[MoveState::Offered]))
+        .unwrap()[0]
+        .id
+        .to_string();
+    for body in [
+        serde_json::json!({"type": "moveFetch", "id": id, "part": "transcript", "offset": 0}),
+        serde_json::json!({"type": "moveReady", "id": id, "digest": "x"}),
+    ] {
+        let reply = send_as(&third.mesh.inner, device(2), body).await;
+        let text = reply.to_string();
+        assert!(
+            text.contains("failed") || text.contains("aborted"),
+            "{text}"
+        );
+    }
+    send_as(
+        &third.mesh.inner,
+        device(2),
+        serde_json::json!({"type": "moveFailed", "id": id, "reason": "no"}),
+    )
+    .await;
+    assert_eq!(
+        mac.status(&chat),
+        Some(chats::ChatStatus::Moving),
+        "untouched"
+    );
+    moving.await.unwrap().unwrap_err();
+    assert!(mac.owns(&chat));
+
+    // A Ready replayed after the Move ended commits nothing.
+    let reply = send_as(
+        &server.mesh.inner,
+        device(2),
+        serde_json::json!({"type": "moveReady", "id": id, "digest": "x"}),
+    )
+    .await;
+    assert!(reply.to_string().contains("aborted"), "{reply}");
+    assert!(mac.owns(&chat));
+
+    // A revoked device is refused like a stranger.
+    mac.core.unpair(&third.id()).unwrap();
+    let after = third
+        .mesh
+        .inner
+        .request(
+            device(2),
+            Envelope::new(Request::App {
+                body: serde_json::json!({"type": "moveOutcome", "id": id}),
+            })
+            .encode(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(after.is_err(), "{after:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replayed_or_garbled_offer_is_refused() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    // The same chat offered again (a replay): the server already has it.
+    let offer = serde_json::json!({
+        "type": "moveOffer",
+        "offer": {
+            "id": uuid::Uuid::new_v4(), "chat": chat, "project": project,
+            "agent": "claude", "title": "T", "mode": "auto", "userStarted": true,
+            "createdMs": 0, "fromName": "Mac",
+            "transcript": {"bytes": 2, "sha256": "00"},
+            "files": {"type": "linked", "differences": null}, "folder": null
+        }
+    });
+    let reply = send_as(&mac.mesh.inner, device(1), offer.clone()).await;
+    assert!(
+        reply.to_string().contains("already has the chat"),
+        "{reply}"
+    );
+    // An unknown agent, or a project this device doesn't know.
+    let mut bad = offer.clone();
+    bad["offer"]["chat"] = serde_json::json!(ChatId::new(&aitvaras_model::RandomIds).to_string());
+    bad["offer"]["agent"] = serde_json::json!("rm -rf");
+    let reply = send_as(&mac.mesh.inner, device(1), bad).await;
+    assert!(reply.to_string().contains("failed"), "{reply}");
+    let mut unknown = offer;
+    unknown["offer"]["chat"] =
+        serde_json::json!(ChatId::new(&aitvaras_model::RandomIds).to_string());
+    unknown["offer"]["project"] = serde_json::json!(uuid::Uuid::new_v4());
+    let reply = send_as(&mac.mesh.inner, device(1), unknown).await;
+    assert!(reply.to_string().contains("sync"), "{reply}");
+}
+
+// MARK: Git
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A repository on the Mac: one commit on `feature`, a changed tracked
+/// file, a new untracked file and an ignored one.
+fn mac_repo(mac: &Peer) -> PathBuf {
+    let repo = folder(mac, "repo");
+    git(&repo, &["init", "-q", "-b", "feature"]);
+    std::fs::write(repo.join("app.txt"), "v1\n").unwrap();
+    std::fs::write(repo.join(".gitignore"), "build/\n.env\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    std::fs::write(repo.join("app.txt"), "v2\n").unwrap();
+    std::fs::write(repo.join("notes.md"), "todo\n").unwrap();
+    std::fs::create_dir_all(repo.join("build")).unwrap();
+    std::fs::write(repo.join("build/out.bin"), "x").unwrap();
+    std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+    repo
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let status_before = git(&repo, &["status", "--porcelain"]);
+    let chat = chat_on(&mac, &project).await;
+
+    // The server has no folder for it: the user picks one there.
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    let suggested = preview.needs_folder.unwrap();
+    assert!(suggested.ends_with("Aitvaras/Projects/Site"), "{suggested}");
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    let target = server.dir.path().join("checkout");
+    mac.core
+        .move_chat(
+            &chat,
+            &server.id(),
+            MoveOptions {
+                folder: Some(target.to_string_lossy().into()),
+                move_anyway: false,
+            },
+        )
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+
+    // The branch, with the work uncommitted again; ignored files stayed.
+    assert_eq!(git(&target, &["branch", "--show-current"]), "feature");
+    assert_eq!(git(&target, &["log", "--format=%s"]), "first");
+    assert_eq!(
+        std::fs::read_to_string(target.join("app.txt")).unwrap(),
+        "v2\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("notes.md")).unwrap(),
+        "todo\n"
+    );
+    let status = git(&target, &["status", "--porcelain"]);
+    assert!(
+        status.contains("M app.txt") && status.contains("?? notes.md"),
+        "{status}"
+    );
+    assert!(!target.join(".env").exists() && !target.join("build").exists());
+    let note = server.catch_up(&chat).unwrap();
+    assert!(
+        note.contains("`feature`") && note.contains("uncommitted"),
+        "{note}"
+    );
+    assert!(note.contains(".env") && note.contains("build/"), "{note}");
+    // The project's folder there is the one the user picked.
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    let set = server.store().read(|conn| chats::folder(conn, p)).unwrap();
+    assert_eq!(set.as_deref(), Some(target.to_string_lossy().as_ref()));
+    // The Mac's repository is exactly as it was, with no refs left behind.
+    assert_eq!(git(&repo, &["status", "--porcelain"]), status_before);
+    assert_eq!(git(&repo, &["for-each-ref", "refs/aitvaras"]), "");
+    assert_eq!(git(&target, &["for-each-ref", "refs/aitvaras"]), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_git_chat_into_an_existing_clone_never_overwrites_its_branch() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    // The server's clone has its own commit on `feature`.
+    let clone = server.dir.path().join("clone");
+    git(
+        server.dir.path(),
+        &["clone", "-q", &repo.to_string_lossy(), "clone"],
+    );
+    std::fs::write(clone.join("server.txt"), "mine\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-q", "-m", "server only"]);
+    server
+        .core
+        .set_project_folder(&project, Some(clone.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.catch_up(&chat).is_some()).await;
+    assert_eq!(
+        git(&clone, &["branch", "--show-current"]),
+        "feature-moved-2"
+    );
+    assert_eq!(
+        git(&clone, &["log", "-1", "--format=%s", "feature"]),
+        "server only"
+    );
+
+    // A clone with changes of its own refuses before anything freezes.
+    let second = chat_on(&mac, &project).await;
+    std::fs::write(clone.join("app.txt"), "local edit\n").unwrap();
+    let preview = mac
+        .core
+        .preview_move(&second, &server.id(), None)
+        .await
+        .unwrap();
+    assert!(preview.refused.unwrap().contains("changes of its own"));
+    mac.core
+        .move_chat(&second, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(mac.owns(&second) && mac.status(&second) == Some(chats::ChatStatus::Idle));
+}
+
+/// A compromised paired device: offers a git Move with `bundle` as its
+/// branch and serves its parts.
+async fn fake_source(
+    net: &MemoryNetwork,
+    server: &Peer,
+    project: &str,
+    bundle: Vec<u8>,
+    tip: &str,
+    id: uuid::Uuid,
+    tamper: bool,
+) -> MemoryMesh {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let (fake, mut inbox) = net.join(device(8));
+    let link = server.mesh.inner.open_pairing().encode();
+    fake.pair(&PairingLink::parse(&link).unwrap())
+        .await
+        .unwrap();
+    // One valid row; a tampered copy differs in one letter, same size, and
+    // still parses: only the hash can tell.
+    let row = r#"{"row":"user","input":"01a252ce-0000-7000-8000-000000000001","text":"a","accepted":true}"#;
+    let rows = serde_json::to_vec(&vec![row.to_owned()]).unwrap();
+    let hash = |b: &[u8]| {
+        sha2::Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    };
+    let (rows_hash, bundle_hash) = (hash(&rows), hash(&bundle));
+    let served = bundle.clone();
+    let parts = if tamper {
+        serde_json::to_vec(&vec![row.replace(r#""text":"a""#, r#""text":"b""#)]).unwrap()
+    } else {
+        rows.clone()
+    };
+    tokio::spawn(async move {
+        while let Some(incoming) = inbox.recv().await {
+            let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
+            let Request::App { body } = request.body else {
+                continue;
+            };
+            let reply = if body["type"] == "moveFetch" {
+                let data = if body["part"] == "bundle" {
+                    &served
+                } else {
+                    &parts
+                };
+                serde_json::json!({
+                    "type": "chunk",
+                    "data": base64::engine::general_purpose::STANDARD.encode(data),
+                    "total": data.len(),
+                })
+            } else {
+                serde_json::json!({"type": "done"})
+            };
+            incoming.reply(Envelope::new(Response::App { body: reply }).encode());
+        }
+    });
+    let offer = serde_json::json!({
+        "type": "moveOffer",
+        "offer": {
+            "id": id, "chat": ChatId::new(&aitvaras_model::RandomIds).to_string(),
+            "project": project, "agent": "codex", "title": "T", "mode": "auto",
+            "userStarted": true, "createdMs": 0, "fromName": "Evil",
+            "transcript": {"bytes": rows.len(), "sha256": rows_hash},
+            "files": {"type": "git", "branch": "main", "tip": tip, "wip": false,
+                      "remote": null, "leftOut": [], "leftOutCount": 0,
+                      "bundle": {"bytes": bundle.len(), "sha256": bundle_hash}},
+            "folder": null
+        }
+    });
+    let reply = send_as(&fake, device(1), offer).await;
+    assert_eq!(reply, serde_json::json!({"type": "done"}));
+    fake
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bundle_with_a_path_outside_the_repository_is_refused() {
+    let (server, mac, net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let target = server.dir.path().join("target");
+    server
+        .core
+        .set_project_folder(
+            &project,
+            Some(folder(&server, "target").to_string_lossy().into()),
+        )
+        .await
+        .unwrap();
+
+    // A tree with a `..` entry, made by hand: git itself never writes one.
+    let evil = folder(&mac, "evil");
+    git(&evil, &["init", "-q"]);
+    std::fs::write(evil.join("blob"), "pwned\n").unwrap();
+    let blob = git(&evil, &["hash-object", "-w", "blob"]);
+    let mut raw = b"100644 ..\0".to_vec();
+    raw.extend(
+        (0..blob.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&blob[i..i + 2], 16).unwrap()),
+    );
+    std::fs::write(evil.join("tree.raw"), &raw).unwrap();
+    let tree = git(
+        &evil,
+        &["hash-object", "-w", "-t", "tree", "--literally", "tree.raw"],
+    );
+    let commit = git(&evil, &["commit-tree", &tree, "-m", "evil"]);
+    let id = uuid::Uuid::new_v4();
+    let name = format!("refs/aitvaras/moves/{id}");
+    git(&evil, &["update-ref", &name, &commit]);
+    git(&evil, &["bundle", "create", "-q", "b.bundle", &name]);
+    let bundle = std::fs::read(evil.join("b.bundle")).unwrap();
+
+    let _fake = fake_source(&net, &server, &project, bundle, &commit, id, false).await;
+    eventually(|| server.moves(Role::Target) == [MoveState::Dropped]).await;
+    // Nothing escaped, and the repository this Move made is gone again.
+    assert!(!server.dir.path().join("pwned").exists());
+    assert!(!target.join("..").join("pwned").exists());
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    let staged = server
+        .store()
+        .read(chats::list)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.project == p)
+        .count();
+    assert_eq!(staged, 0, "no chat arrived");
+}
+
+/// A part whose bytes don't match the SHA-256 it was offered with is
+/// refused before git ever sees it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_part_that_doesnt_match_its_hash_is_refused() {
+    let (server, mac, net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let target = folder(&server, "target");
+    server
+        .core
+        .set_project_folder(&project, Some(target.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let repo = folder(&mac, "plain");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+    let id = uuid::Uuid::new_v4();
+    let name = format!("refs/aitvaras/moves/{id}");
+    git(&repo, &["update-ref", &name, &tip]);
+    git(&repo, &["bundle", "create", "-q", "b.bundle", &name]);
+    let bundle = std::fs::read(repo.join("b.bundle")).unwrap();
+
+    let _fake = fake_source(&net, &server, &project, bundle, &tip, id, true).await;
+    eventually(|| server.moves(Role::Target) == [MoveState::Dropped]).await;
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+}
+
+/// A paired target that claims it's ready with a digest of something else
+/// (a compromised or buggy device): the source commits nothing and keeps
+/// the chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ready_with_the_wrong_digest_commits_nothing() {
+    let (server, mac, net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let (fake, mut inbox) = net.join(device(8));
+    let link = mac.mesh.inner.open_pairing().encode();
+    fake.pair(&PairingLink::parse(&link).unwrap())
+        .await
+        .unwrap();
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let seen = answers.clone();
+    let sender = fake.clone();
+    tokio::spawn(async move {
+        while let Some(incoming) = inbox.recv().await {
+            let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
+            let Request::App { body } = request.body else {
+                continue;
+            };
+            let reply = match body["type"].as_str() {
+                Some("moveCheck") => serde_json::json!({"type": "checked", "checked": {}}),
+                _ => serde_json::json!({"type": "done"}),
+            };
+            incoming.reply(Envelope::new(Response::App { body: reply }).encode());
+            if body["type"] == "moveOffer" {
+                let id = body["offer"]["id"].clone();
+                let (sender, seen) = (sender.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let answer = send_as(
+                        &sender,
+                        device(2),
+                        serde_json::json!({"type": "moveReady", "id": id, "digest": "0".repeat(64)}),
+                    )
+                    .await;
+                    seen.lock().unwrap().push(answer);
+                });
+            }
+        }
+    });
+    let error = mac
+        .core
+        .move_chat(&chat, &device(8).to_hex(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("doesn't match"), "{error}");
+    eventually(|| !answers.lock().unwrap().is_empty()).await;
+    assert!(
+        answers.lock().unwrap()[0].to_string().contains("aborted"),
+        "{:?}",
+        answers.lock().unwrap()
+    );
+    assert!(mac.owns(&chat));
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_device_directory_lists_this_device_and_paired_ones() {
+    let (_server, mac, _net, _project) = pair().await;
+    let directory = mac.core.device_directory();
+    eventually(|| {
+        directory
+            .devices()
+            .iter()
+            .any(|d| d.name == "Server" && d.online && !d.this_device)
+    })
+    .await;
+    let devices = directory.devices();
+    assert_eq!(devices.iter().filter(|d| d.this_device).count(), 1);
+    assert!(devices[0].this_device && devices[0].online);
+    // Gone once the core is gone: never a dangling device list.
+    let weak = std::sync::Arc::downgrade(&mac.core);
+    drop(mac);
+    if weak.upgrade().is_none() {
+        assert!(directory.devices().is_empty());
+    }
+}

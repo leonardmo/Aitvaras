@@ -137,6 +137,7 @@ impl PeerServer {
         let authors = blocking(move || store.read(clock_off_devices)).await?;
         let mut report = self.host.status();
         report.app_version = self.host.app_version();
+        report.os = Some(crate::protocol::os_name().to_owned());
         report.sync_device = Some(self.store.device_hex());
         report.clock_off_devices = authors
             .into_iter()

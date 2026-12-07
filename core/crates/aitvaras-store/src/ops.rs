@@ -14,7 +14,9 @@
 //! newest converges all the same. Their op count grows with the number of
 //! servers, tools and grants, never with how long the app is used.
 
-use aitvaras_model::{DefinitionHash, Grant, Project, ProjectId};
+use aitvaras_model::{
+    DefinitionHash, Grant, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
+};
 use aitvaras_sync::{ClockError, DeviceId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde_json::Value;
@@ -103,6 +105,8 @@ pub(crate) mod field {
     pub const SERVER: &str = "server";
     pub const ENABLED: &str = "enabled";
     pub const MARK: &str = "mark";
+    pub const STORAGE: &str = "storage";
+    pub const RUNS_ON: &str = "runsOn";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that
@@ -304,6 +308,38 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Sets the project's storage mode (D22). Refused for General, whose
+    /// folder Aitvaras keeps per device.
+    pub fn set_project_storage(
+        &mut self,
+        id: ProjectId,
+        storage: &StorageMode,
+    ) -> Result<(), StoreError> {
+        if id == ProjectId::GENERAL {
+            return Err(StoreError::Refused("General's storage can't change"));
+        }
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        let value = serde_json::to_value(storage)?;
+        self.local_op(EntityKind::Project, id.0, field::STORAGE, value)?;
+        Ok(())
+    }
+
+    /// Sets where the project's new chats run.
+    pub fn set_project_runs_on(
+        &mut self,
+        id: ProjectId,
+        runs_on: &RunsOn,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        let value = serde_json::to_value(runs_on)?;
+        self.local_op(EntityKind::Project, id.0, field::RUNS_ON, value)?;
+        Ok(())
+    }
+
     /// Creates the built-in General project (D2) unless this device already
     /// knows it. Its ID is the same everywhere, so every device's copy
     /// merges into one. Returns whether it wrote.
@@ -474,6 +510,34 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, StoreError> {
 
 pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, StoreError> {
     Ok(list_projects(conn)?.into_iter().find(|p| p.id == id))
+}
+
+/// A project's settings. A value this build can't read (written by a newer
+/// one) counts as the default, so it never hides the project.
+pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
+         AND field IN (?2, ?3)",
+    )?;
+    let mut rows = statement.query(params![
+        id.0.as_bytes().as_slice(),
+        field::STORAGE,
+        field::RUNS_ON
+    ])?;
+    let mut settings = ProjectSettings::default();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let value: String = row.get(1)?;
+        if name == field::STORAGE {
+            settings.storage = serde_json::from_str(&value).unwrap_or_default();
+        } else {
+            settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
+        }
+    }
+    if id == ProjectId::GENERAL {
+        settings.storage = StorageMode::LinkedFolder;
+    }
+    Ok(settings)
 }
 
 /// All stored ops in timestamp order (for sync and tests).

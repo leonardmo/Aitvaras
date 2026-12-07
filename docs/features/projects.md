@@ -29,14 +29,25 @@ Decisions: D2, D11, D22.
 |---|---|---|---|
 | Git repository | code | the device's own clone | the chat's branch moves with it (bundle over the mesh; uncommitted work travels as a WIP commit and is uncommitted again on the target) |
 | Linked folder | folders the user keeps in sync with their own tool; large files | a path per device, set once | the folder must exist on the target; differences ask before moving |
-| Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | the chat can only run on that device; other devices drive it remotely |
+| Lives on one device | files that should stay put (e.g. on the server) | browsed through the mesh | no Move: the chat can only run on that device; other devices drive it remotely |
 
-- **Moving a git chat.** Untracked files move; ignored files (build output,
-  dependencies, `.env`) never do and are listed in the catch-up note. A
-  target without a clone clones from the remote with its own login, at a
-  path the user picks (default under `~/Aitvaras/Projects`); without a
-  remote the whole repository goes as a bundle. The source keeps the
-  branch and removes the chat's worktree after the Move.
+- **The storage mode** is set in the project's menu ("Files") and
+  replicated; new projects use a linked folder, and General always does.
+- **Moving a git chat.** Uncommitted work, untracked files included, goes
+  as a WIP commit in a bundle that carries only the chat's branch; the
+  target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
+  Ignored files (build output, dependencies, `.env`) never move and are
+  listed in the catch-up note. Git hooks never run during a Move.
+  - A target without a clone clones from the remote with its own login,
+    at the project's folder there or one the user picks; without a remote
+    the whole branch goes as a bundle. Credentials in a remote URL are
+    never sent.
+  - A clone that has changes of its own refuses before anything freezes.
+    A branch of the same name that isn't an ancestor of the incoming one
+    is never overwritten: the chat continues on `<branch>-moved-2` (or the
+    next free number) and the note says so.
+  - The source keeps its branch. Chats don't have worktrees of their own
+    yet, so there's none to remove.
 - **Moving a linked-folder chat.** A fingerprint of paths, sizes and
   modification times is compared, with no built-in list of files to skip.
   Differences don't block: the card shows a summary ("14 files differ, 3

@@ -18,6 +18,8 @@ pub struct FakeAgent {
     rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
     pub answers: Mutex<Vec<(String, Answer)>>,
     pub sent: Mutex<Vec<String>>,
+    /// The catch-up that went with each message sent.
+    pub catch_ups: Mutex<Vec<Option<String>>>,
     ended: AtomicBool,
     pub interrupted: AtomicBool,
     /// `shutdown` was called (the process would have ended).
@@ -32,6 +34,7 @@ impl FakeAgent {
             rx: tokio::sync::Mutex::new(rx),
             answers: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
+            catch_ups: Mutex::new(Vec::new()),
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
@@ -62,6 +65,13 @@ impl FakeAgent {
 
     pub fn answers(&self) -> Vec<(String, Answer)> {
         self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn catch_ups(&self) -> Vec<Option<String>> {
+        self.catch_ups
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -103,8 +113,13 @@ impl Agent for FakeAgent {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(input.text);
+        let sent = input.catch_up.is_some();
+        self.catch_ups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(input.catch_up);
         let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
-        Ok(CatchUp::None)
+        Ok(if sent { CatchUp::Sent } else { CatchUp::None })
     }
 
     async fn next_event(&self) -> Option<AgentEvent> {
