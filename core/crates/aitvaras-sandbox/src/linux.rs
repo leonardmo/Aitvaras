@@ -230,6 +230,8 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
     let namespaced = if policy.container {
         // What every later launch loads must stay read-only all the same.
         crate::locked::check(&policy.locked).map_err(SandboxError::Unavailable)?;
+        crate::locked::check_folders(&policy.write_dirs, &policy.locked)
+            .map_err(SandboxError::Unavailable)?;
         false
     } else {
         protect(policy)?

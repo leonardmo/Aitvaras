@@ -78,8 +78,11 @@ The CLIs' own settings in the volume (`.claude/settings.json`,
 belong to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
-root (`docker exec -u root aitvarasd ...`). For a bind-mounted home,
-prepare the same as the Dockerfile does.
+root (`docker exec -u root aitvarasd ...`). For a bind-mounted home or an
+account profile's home, prepare the same as the Dockerfile does; probe
+checks only the default homes. A project can't be the home folder itself
+in the image, because an agent there could swap the whole `.claude`
+folder.
 
 ## Configuration
 

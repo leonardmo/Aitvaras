@@ -7,7 +7,7 @@
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Refuses unless every path exists and this user can neither write it
 /// nor replace, move or delete it: it isn't a symlink, it belongs to
@@ -22,6 +22,30 @@ pub fn check(paths: &[impl AsRef<Path>]) -> Result<(), String> {
                  root-owned folder with the sticky bit, as the server image prepares it \
                  (deploy/README.md)",
                 path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a writable folder that holds a locked path's folder: in it,
+/// an agent could move that whole folder aside and put its own in place
+/// (a project that is the home folder holding `~/.claude`). Without a
+/// mount namespace nothing pins the folders on the way.
+pub fn check_folders(write_dirs: &[PathBuf], locked: &[PathBuf]) -> Result<(), String> {
+    for path in locked {
+        let Some(folder) = path.parent() else {
+            continue;
+        };
+        if let Some(dir) = write_dirs
+            .iter()
+            .find(|dir| folder != dir.as_path() && folder.starts_with(dir))
+        {
+            return Err(format!(
+                "{} holds {}, which in container mode can't be kept in place; \
+                 use a project folder that doesn't hold the CLI's home",
+                dir.display(),
+                folder.display()
             ));
         }
     }
@@ -63,7 +87,14 @@ fn writable(path: &Path) -> bool {
             libc::AT_EACCESS | libc::AT_SYMLINK_NOFOLLOW,
         )
     };
+    // Only a clear "no" counts as not writable; any other error (a
+    // filter refusing the call) counts as writable, so the check fails
+    // closed.
     result == 0
+        || !matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EACCES | libc::EROFS)
+        )
 }
 
 #[cfg(test)]
@@ -83,14 +114,29 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_writable_folder_above_a_cli_home() {
+        let home = PathBuf::from("/home/user");
+        let locked = [home.join(".claude/settings.json")];
+        assert!(check_folders(std::slice::from_ref(&home), &locked).is_err());
+        assert!(check_folders(&[PathBuf::from("/home")], &locked).is_err());
+        // The CLI home itself (its own files are checked one by one) and
+        // a project elsewhere are fine.
+        assert!(check_folders(&[home.join(".claude")], &locked).is_ok());
+        assert!(check_folders(&[home.join("project")], &locked).is_ok());
+    }
+
+    #[test]
     fn accepts_a_root_file_in_a_root_folder() {
+        // Locked paths always have their folder resolved (`/etc` is a
+        // symlink on macOS).
+        let hosts = Path::new("/etc").canonicalize().unwrap().join("hosts");
         // Root may write anything, so as root nothing is locked.
         #[allow(unsafe_code)]
         // SAFETY: plain getter.
         if unsafe { libc::geteuid() } == 0 {
-            assert!(check(&[Path::new("/etc/hosts")]).is_err());
+            assert!(check(&[&hosts]).is_err());
             return;
         }
-        assert!(check(&[Path::new("/etc/hosts")]).is_ok());
+        assert!(check(&[&hosts]).is_ok());
     }
 }
