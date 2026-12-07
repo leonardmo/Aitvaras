@@ -76,7 +76,13 @@ Every agent process starts through one place (`ProcessSpec` in
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
   binary, applies Landlock (files, TCP to the proxy's port only) and
   seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
-  then runs the CLI. It refuses to start on a kernel without Landlock ABI 4.
+  then runs the CLI. Before that it enters its own user and mount namespace
+  and mounts the protected paths (git hooks and config, the CLIs' settings,
+  D31) over themselves read-only, and the folders on their way over
+  themselves, so they can't be moved. It refuses to start on a kernel
+  without Landlock ABI 4, and where user namespaces are restricted without
+  its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
+  later).
 - **Every process group ends with the agent**, so commands it left running
   don't outlive it.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)

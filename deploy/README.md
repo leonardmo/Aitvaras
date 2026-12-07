@@ -24,6 +24,14 @@ so it waits for you to approve its card. The binary then downloads the
 release from GitHub, checks its Ed25519 signature and checksum, replaces
 itself and restarts through systemd (D32). A failed check installs nothing.
 
+## Ubuntu: the sandbox's AppArmor profile
+
+Agents run in Aitvaras's sandbox, whose helper needs a user namespace to
+keep git hooks and settings read-only (D31). Ubuntu 23.10 and later allow
+that only to programs with an AppArmor profile, so install
+`apparmor/aitvaras-sandbox` (its header says how). Without it, every agent
+launch is refused with a message that points here.
+
 ## .deb
 
 ```sh

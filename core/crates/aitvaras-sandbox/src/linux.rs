@@ -6,6 +6,15 @@
 //! restrictions, and `no_new_privs` keeps setuid programs from gaining
 //! rights.
 //!
+//! - **Protected paths** (git hooks and config, a CLI's settings): Landlock
+//!   can only grant, never take a path back below a writable folder, so the
+//!   helper first enters its own user and mount namespace and mounts each
+//!   protected path over itself read-only. The folders on the way to one
+//!   are mounted over themselves too, which keeps them from being moved or
+//!   deleted (a mount point can't be). Only paths that exist at launch are
+//!   covered. Where user namespaces are restricted (Ubuntu's AppArmor
+//!   without `deploy/apparmor/aitvaras-sandbox`) the launch is refused.
+//!   Landlock then forbids any further mount, so nothing below can undo it.
 //! - **Files:** Landlock (ABI 4 or later, else the launch is refused).
 //!   Landlock only allows, so "read everywhere except" becomes rules for
 //!   every sibling along the way to a denied path. Listing a folder on that
@@ -84,8 +93,133 @@ fn helper_fail(message: &str) -> std::process::ExitCode {
 /// rather than running with less than the policy says.
 pub fn apply(policy: &Policy) -> Result<(), SandboxError> {
     policy.validate()?;
+    protect(policy)?;
     landlock(policy)?;
     seccomp()?;
+    Ok(())
+}
+
+/// Makes the policy's existing protected paths read-only and pins the
+/// folders on their way, in a private user and mount namespace. Nothing to
+/// do (and no namespace) when none of them exists.
+#[allow(unsafe_code)]
+fn protect(policy: &Policy) -> Result<(), SandboxError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut pins: Vec<PathBuf> = Vec::new();
+    let mut leaves: Vec<PathBuf> = Vec::new();
+    for path in &policy.protect {
+        if std::fs::symlink_metadata(path).is_err() {
+            continue;
+        }
+        for dir in policy.ancestors_to_pin(path) {
+            if dir.is_dir() && !pins.contains(&dir) {
+                pins.push(dir);
+            }
+        }
+        leaves.push(path.clone());
+    }
+    if leaves.is_empty() {
+        return Ok(());
+    }
+    let restricted = |what: &str, error: std::io::Error| {
+        SandboxError::Unavailable(format!(
+            "can't keep git hooks and settings read-only ({what}: {error}); \
+             if this system restricts user namespaces (Ubuntu), install \
+             deploy/apparmor/aitvaras-sandbox"
+        ))
+    };
+    // SAFETY: plain syscalls on this single-threaded helper before it runs
+    // anything else; every pointer is a NUL-terminated string that outlives
+    // the call.
+    unsafe {
+        let uid = libc::getuid();
+        let gid = libc::getgid();
+        if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
+            return Err(restricted("unshare", std::io::Error::last_os_error()));
+        }
+        for (file, text) in [
+            ("/proc/self/setgroups", "deny".to_owned()),
+            ("/proc/self/uid_map", format!("{uid} {uid} 1")),
+            ("/proc/self/gid_map", format!("{gid} {gid} 1")),
+        ] {
+            std::fs::write(file, text).map_err(|e| restricted(file, e))?;
+        }
+        let root = c"/";
+        if libc::mount(
+            std::ptr::null(),
+            root.as_ptr(),
+            std::ptr::null(),
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        ) != 0
+        {
+            return Err(restricted(
+                "private mounts",
+                std::io::Error::last_os_error(),
+            ));
+        }
+        let c_path = |path: &Path| {
+            CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| SandboxError::Policy(format!("{} has a NUL byte", path.display())))
+        };
+        let bind = |path: &Path| -> Result<(), SandboxError> {
+            let c = c_path(path)?;
+            if libc::mount(
+                c.as_ptr(),
+                c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(restricted("bind mount", std::io::Error::last_os_error()));
+            }
+            Ok(())
+        };
+        // Outer folders first, so a later mount below one isn't hidden.
+        pins.sort_by_key(|dir| dir.components().count());
+        for dir in &pins {
+            bind(dir)?;
+        }
+        for path in &leaves {
+            bind(path)?;
+            let c = c_path(path)?;
+            // A remount must keep the flags the mount already has (nosuid,
+            // nodev, …); the kernel locks them in a user namespace.
+            let mut stat: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
+                return Err(restricted("statvfs", std::io::Error::last_os_error()));
+            }
+            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+            for (st, ms) in [
+                (libc::ST_NOSUID, libc::MS_NOSUID),
+                (libc::ST_NODEV, libc::MS_NODEV),
+                (libc::ST_NOEXEC, libc::MS_NOEXEC),
+                (libc::ST_NOATIME, libc::MS_NOATIME),
+                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+                (libc::ST_RELATIME, libc::MS_RELATIME),
+            ] {
+                if stat.f_flag & st != 0 {
+                    flags |= ms;
+                }
+            }
+            if libc::mount(
+                std::ptr::null(),
+                c.as_ptr(),
+                std::ptr::null(),
+                flags,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(restricted(
+                    "read-only remount",
+                    std::io::Error::last_os_error(),
+                ));
+            }
+        }
+    }
     Ok(())
 }
 

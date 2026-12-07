@@ -401,7 +401,9 @@ command comes with something they can judge.
   built-in agent's tools and any later CLI, on local and cloud models
   alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
   install, kernel 6.7 or later; an older kernel refuses the launch instead
-  of running with less). Android follows its spike.
+  of running with less), with a private mount namespace for the protected
+  paths below (Ubuntu needs the shipped AppArmor profile for that, else the
+  launch is refused too). Android follows its spike.
 - **Presets** (the Swift app's Auto, plus a read deny list):
 
   | Launch | Writes | Network besides the provider |
@@ -438,9 +440,20 @@ command comes with something they can judge.
   through the launch's proxy, which tunnels a reserved name to its socket,
   so the gateway's tools work on every kernel. The launch token still
   guards it there; the gateway's check of the connecting user sees
-  Aitvaras's proxy instead. Files an agent writes may run later outside the
-  sandbox, as any code in the project may: git hooks, the CLI's own
-  settings.
+  Aitvaras's proxy instead.
+- **What runs later stays read-only**, on every platform, as Claude Code's
+  own sandbox does it: in each writable project folder git's hooks and
+  config (which can name other hooks, `core.fsmonitor` or `core.sshCommand`),
+  `.mcp.json`, the CLIs' project settings, commands and agents, editors'
+  task folders, and shell startup files; in the CLI's home its settings
+  (and commands). They can't be written, replaced, moved or deleted, nor
+  the folders on the way to them moved. A legitimate change, such as
+  `git push -u`, `git remote add` or `gh pr checkout` writing the config,
+  goes through `run_outside_sandbox`. Seatbelt does it by path; Linux mounts
+  each one read-only in the helper's own user and mount namespace, so there
+  only paths that exist at launch are covered (an agent can still create a
+  missing `.mcp.json`). Other code in the project that the user runs later
+  is, as always, the user's to review.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its

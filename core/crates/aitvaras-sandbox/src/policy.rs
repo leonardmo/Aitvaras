@@ -35,6 +35,13 @@ pub struct Policy {
     /// Aitvaras's state folder stays usable, the rest of that folder stays
     /// denied.
     pub deny_read: Vec<PathBuf>,
+    /// Paths that stay read-only below a writable folder: files that run
+    /// later, outside the sandbox (git hooks and config, shell startup
+    /// files, a CLI's settings). Nothing may write, replace, move or delete
+    /// them, nor move or delete the folders on the way to them from the
+    /// writable folder. macOS covers paths that don't exist yet; Linux only
+    /// those that exist when the process starts.
+    pub protect: Vec<PathBuf>,
     pub network: Network,
 }
 
@@ -51,6 +58,7 @@ impl Policy {
             write_dirs: Vec::new(),
             write_files: Vec::new(),
             deny_read: Vec::new(),
+            protect: Vec::new(),
             network: Network::Off,
         }
     }
@@ -90,6 +98,43 @@ impl Policy {
         self
     }
 
+    /// Keeps `path` read-only even below a writable folder (see
+    /// [`Policy::protect`]). A path that doesn't exist is kept as given.
+    pub fn protect(&mut self, path: &Path) -> &mut Self {
+        let real = resolve_leaf(path).unwrap_or_else(|| path.to_path_buf());
+        if !self.protect.contains(&real) {
+            self.protect.push(real);
+        }
+        self
+    }
+
+    /// The writable folder or file that holds `path`, if any.
+    pub fn writable_root(&self, path: &Path) -> Option<&Path> {
+        self.write_dirs
+            .iter()
+            .chain(&self.write_files)
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .map(PathBuf::as_path)
+    }
+
+    /// The folders strictly between `path`'s writable root and `path`:
+    /// they must stay where they are, or moving one would take `path` out
+    /// of the rule. Empty when `path` isn't below a writable folder.
+    pub fn ancestors_to_pin(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(root) = self.writable_root(path) else {
+            return Vec::new();
+        };
+        let mut pins: Vec<PathBuf> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| *dir != root && dir.starts_with(root))
+            .map(Path::to_path_buf)
+            .collect();
+        pins.reverse();
+        pins
+    }
+
     /// Whether `path` (resolved) is denied for reading.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         self.deny_read.iter().any(|denied| {
@@ -116,7 +161,8 @@ impl Policy {
             .write_dirs
             .iter()
             .chain(&self.write_files)
-            .chain(&self.deny_read);
+            .chain(&self.deny_read)
+            .chain(&self.protect);
         for path in all {
             if !path.is_absolute() {
                 return Err(crate::SandboxError::Policy(format!(
@@ -216,6 +262,37 @@ mod tests {
         policy.deny_read(&root.join(".ssh"));
         assert!(policy.is_read_denied(&root.join(".ssh/id_ed25519")));
         assert!(!policy.is_read_denied(&root.join("notes.md")));
+    }
+
+    #[test]
+    fn a_protected_path_pins_the_folders_on_its_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("project/.git/hooks")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&root.join("project"));
+        policy.protect(&root.join("project/.git/hooks"));
+        policy.protect(&root.join("project/.claude/commands"));
+        assert_eq!(
+            policy.ancestors_to_pin(&root.join("project/.git/hooks")),
+            vec![root.join("project/.git")]
+        );
+        // Kept as given although missing: macOS covers it once created.
+        assert!(
+            policy
+                .protect
+                .contains(&root.join("project/.claude/commands"))
+        );
+        assert!(
+            policy
+                .ancestors_to_pin(&root.join("elsewhere/x"))
+                .is_empty()
+        );
+        assert!(
+            policy
+                .ancestors_to_pin(&root.join("project/.mcp.json"))
+                .is_empty()
+        );
     }
 
     #[test]

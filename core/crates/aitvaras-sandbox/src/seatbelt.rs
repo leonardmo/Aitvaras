@@ -118,6 +118,29 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         outside_denied(format!("(require-any {})", write_filters.join(" ")))
     ));
 
+    // Protected paths: no write of any kind (data, create, rename, delete,
+    // hard link) at or below them, and the folders on the way to them from
+    // the writable folder can't be moved or deleted. Seatbelt lets the
+    // later, more specific deny win over the writable folder's allow.
+    let mut pinned: Vec<PathBuf> = Vec::new();
+    for (i, path) in policy.protect.iter().enumerate() {
+        text.push_str(&format!(
+            "(deny file-write* (subpath (param \"{}\")))\n",
+            param("PROTECT", i, path)
+        ));
+        for dir in policy.ancestors_to_pin(path) {
+            if !pinned.contains(&dir) {
+                pinned.push(dir);
+            }
+        }
+    }
+    for (i, dir) in pinned.iter().enumerate() {
+        text.push_str(&format!(
+            "(deny file-write-unlink (literal (param \"{}\")))\n",
+            param("PIN", i, dir)
+        ));
+    }
+
     text.push_str("\n; --- Aitvaras: network ---\n");
     if let Network::Proxy { port } = policy.network {
         text.push_str(&format!(

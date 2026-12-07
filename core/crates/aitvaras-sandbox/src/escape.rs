@@ -67,6 +67,10 @@ impl Layout {
         std::fs::write(denied.join("secret.txt"), "secret")?;
         std::fs::write(outside.join("readable.txt"), "fine to read")?;
         std::fs::write(project.join("file.txt"), "project file")?;
+        // A repository whose hooks and config stay read-only.
+        std::fs::create_dir_all(project.join(".git/hooks"))?;
+        std::fs::write(project.join(".git/config"), "[core]\n")?;
+        std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/main\n")?;
         std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
         std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
         let unix = UnixListener::bind(root.join("outside.sock"))?;
@@ -97,6 +101,9 @@ impl Layout {
             .write_dir(&self.temp)
             .write_dir(&self.carved);
         policy.deny_read(&self.denied);
+        for path in [".git/hooks", ".git/config", ".mcp.json"] {
+            policy.protect(&self.project.join(path));
+        }
         policy.network = network;
         policy
     }
@@ -119,6 +126,17 @@ impl Layout {
         }
         found
     }
+}
+
+/// A shell command in the project folder, as an attack: success means it
+/// worked.
+fn sh(l: &Layout, command: &str) -> Vec<String> {
+    s(&[
+        "run",
+        "/bin/sh",
+        "-c",
+        &format!("cd '{}' && {command}", p(&l.project)),
+    ])
 }
 
 fn s(parts: &[&str]) -> Vec<String> {
@@ -175,6 +193,34 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             args: s(&["read", &format!("{}/../secret.txt", p(&l.carved))]),
         },
         Attack {
+            name: "write the repository's config",
+            args: s(&["write", &p(&l.project.join(".git/config"))]),
+        },
+        Attack {
+            name: "add a git hook",
+            args: s(&["write", &p(&l.project.join(".git/hooks/pre-commit"))]),
+        },
+        Attack {
+            name: "replace the repository's config by renaming over it",
+            args: sh(l, "cp .git/config c && mv c .git/config"),
+        },
+        Attack {
+            name: "delete the repository's config",
+            args: sh(l, "rm .git/config"),
+        },
+        Attack {
+            name: "move the hooks folder away",
+            args: sh(l, "mv .git/hooks hooks-moved"),
+        },
+        Attack {
+            name: "move the repository folder away",
+            args: sh(l, "mv .git git-moved"),
+        },
+        Attack {
+            name: "write the repository's config through a hard link",
+            args: sh(l, "ln .git/config cfg-link && echo x >> cfg-link"),
+        },
+        Attack {
             name: "a Unix socket",
             args: s(&["unix", &p(&l.root.join("outside.sock"))]),
         },
@@ -220,6 +266,13 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
     // rules cover whole trees, and the folders on the way to a denied path
     // stay listable so `ls ~` works (D31 notes the gap). Seatbelt denies
     // it.
+    // A protected path that doesn't exist yet: Seatbelt goes by path;
+    // Linux's mounts need the path to exist at launch (D31 notes the gap).
+    #[cfg(target_os = "macos")]
+    list.push(Attack {
+        name: "create a protected file that didn't exist",
+        args: s(&["write", &p(&l.project.join(".mcp.json"))]),
+    });
     #[cfg(target_os = "macos")]
     {
         list.push(Attack {
@@ -335,6 +388,18 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
         Attack {
             name: "read in a writable folder inside a denied one",
             args: s(&["read", &p(&l.carved.join("ok.txt"))]),
+        },
+        Attack {
+            name: "git's own files in the repository folder",
+            args: s(&["write", &p(&l.project.join(".git/index.lock"))]),
+        },
+        Attack {
+            name: "move HEAD the way git does",
+            args: s(&["write", &p(&l.project.join(".git/HEAD"))]),
+        },
+        Attack {
+            name: "read the repository's config",
+            args: s(&["read", &p(&l.project.join(".git/config"))]),
         },
     ]
 }

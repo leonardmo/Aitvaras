@@ -53,6 +53,45 @@ pub const DENIED: &[&str] = &[
     "Library/Application Support/Arc",
 ];
 
+/// Paths in a writable project folder that stay read-only (D31): what
+/// runs later outside the sandbox, the way Claude Code's own sandbox
+/// protects them. Git hooks and the repository's config (which can name
+/// other hooks, `core.fsmonitor` or `core.sshCommand`), the CLIs' project
+/// settings and commands, editors' task files, and shell startup files for
+/// a project that is the home folder. A legitimate change goes through
+/// `run_outside_sandbox`.
+pub const PROTECTED: &[&str] = &[
+    ".git/hooks",
+    ".git/config",
+    ".mcp.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/commands",
+    ".claude/agents",
+    ".codex/config.toml",
+    ".vscode",
+    ".idea",
+    ".gitconfig",
+    ".config/git",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+];
+
+/// The same in the CLI's own home, which it writes otherwise: its
+/// settings (hooks, MCP servers, notify commands) and commands.
+fn protected_in_cli_home(kind: AgentKind) -> &'static [&'static str] {
+    match kind {
+        AgentKind::Claude => &["settings.json", "settings.local.json", "commands", "agents"],
+        AgentKind::Codex => &["config.toml"],
+    }
+}
+
 /// Hosts each agent's CLI needs to reach its provider (and sign in).
 pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
     match kind {
@@ -135,15 +174,22 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     let preset = Preset::for_launch(spec);
     let mut policy = Policy::new();
     if preset == Preset::Workspace {
-        policy.write_dir(&spec.cwd);
-        for dir in &spec.extra_dirs {
+        for dir in std::iter::once(&spec.cwd).chain(&spec.extra_dirs) {
             policy.write_dir(dir);
+            for path in PROTECTED {
+                policy.protect(&dir.join(path));
+            }
         }
     }
     for path in cli_home(kind, spec, host.home.as_deref()) {
         match path {
             HomePath::Dir(dir) => {
                 policy.write_dir(&dir);
+                if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
+                    for path in protected_in_cli_home(kind) {
+                        policy.protect(&dir.join(path));
+                    }
+                }
             }
             HomePath::File(file) => {
                 policy.write_file(&file);
@@ -221,6 +267,17 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Home
         }
     }
     paths
+}
+
+/// Whether `dir` is the CLI's own home (not a cache or the keychain).
+fn is_cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>, dir: &Path) -> bool {
+    match (&spec.profile.home, home) {
+        (Some(profile_home), _) => dir == profile_home,
+        (None, Some(home)) => default_home(kind, home)
+            .first()
+            .is_some_and(|first| matches!(first, HomePath::Dir(d) if d == dir)),
+        (None, None) => false,
+    }
 }
 
 fn default_home(kind: AgentKind, home: &Path) -> Vec<HomePath> {
@@ -422,6 +479,43 @@ mod tests {
                 .is_read_denied(&f.home.join("state/core.sqlite"))
         );
         assert!(!sandbox.policy.is_read_denied(&f.home.join("notes.md")));
+    }
+
+    #[test]
+    fn hooks_config_and_cli_settings_stay_read_only() {
+        let f = fixture();
+        for policy in [PermissionPolicy::Auto, PermissionPolicy::Lockdown] {
+            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f)).unwrap();
+            let protected = |path: &Path| sandbox.policy.protect.contains(&path.to_path_buf());
+            assert_eq!(
+                protected(&f.project.join(".git/hooks")),
+                policy == PermissionPolicy::Auto,
+                "{policy:?}"
+            );
+            assert!(
+                protected(&f.home.join(".claude/settings.json")),
+                "{policy:?}"
+            );
+            assert!(!protected(&f.home.join(".claude/projects")), "{policy:?}");
+        }
+        let sandbox = for_launch(
+            AgentKind::Codex,
+            &spec(&f, PermissionPolicy::Auto),
+            &host(&f),
+        )
+        .unwrap();
+        assert!(
+            sandbox
+                .policy
+                .protect
+                .contains(&f.home.join(".codex/config.toml"))
+        );
+        assert!(
+            sandbox
+                .policy
+                .protect
+                .contains(&f.project.join(".git/config"))
+        );
     }
 
     #[test]
