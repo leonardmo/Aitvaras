@@ -186,7 +186,8 @@ public struct PlacedCard: Identifiable, Hashable {
 /// Which sign-ins' browser callbacks this Mac relays, and which it couldn't
 /// (the port is taken), with why. An entry lives only while its sign-in is
 /// still under way on the device; once the device's page shows it ended or
-/// gone, it is dropped, so a later sign-in never inherits a stale relay.
+/// gone, it is dropped. (The core's listener itself still runs until it
+/// relays a callback or the login window ends.)
 public struct SignInRelays: Equatable, Sendable {
     /// Sign-ins whose callback this Mac listens for, or is about to.
     public private(set) var relaying: Set<String> = []
