@@ -87,7 +87,8 @@ jobs:
         run: |
           set -euo pipefail
           sysctl kernel.apparmor_restrict_unprivileged_userns
-          sandbox() { "$@" probe | tee /dev/stderr | grep -q '^✓ sandbox' ; }
+          # probe exits 1 for the missing CLIs; only the sandbox line counts.
+          sandbox() { local out; out=$("$@" probe || true); echo "$out"; grep -q '^✓ sandbox' <<<"$out"; }
           home=$(mktemp -d)
           mkdir "$home/a"
           tar xzf "dist/aitvarasd-$VERSION-linux-$ARCH.tar.gz" -C "$home/a"
