@@ -193,6 +193,12 @@ private struct CliLine: View {
                     Text("Not installed")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
+            case .apiKey:
+                Label("API key", systemImage: "key")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .help("Signed in with an API key. Aitvaras uses it only if you added it (D13); Sign In replaces it with your subscription login.")
+                Button("Sign In", action: signIn)
+                    .disabled(busy)
             case .signedOut, .unknown:
                 Button("Sign In", action: signIn)
                     .disabled(busy)

@@ -896,3 +896,40 @@ async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
     );
     assert_eq!(server.launcher.launched(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn projects_with_the_same_name_get_their_own_default_folder() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let first = mac.core.create_project("Thesis").await.unwrap().id;
+    let second = mac.core.create_project("thesis").await.unwrap().id;
+    let on_server = ProjectsMirror::new();
+    let _s = remote.subscribe_projects(on_server.clone());
+    let folder = |id: &str| {
+        on_server
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.folder.clone())
+    };
+    on_server
+        .deliveries
+        .until(|| folder(&first).is_none() && on_server.rows.lock().unwrap().len() == 3)
+        .await;
+    remote.create_project_folder(&first).await.unwrap();
+    remote.create_project_folder(&second).await.unwrap();
+    on_server
+        .deliveries
+        .until(|| folder(&first).is_some() && folder(&second).is_some())
+        .await;
+    let (a, b) = (folder(&first).unwrap(), folder(&second).unwrap());
+    assert_ne!(
+        a.to_lowercase(),
+        b.to_lowercase(),
+        "each project has its own folder"
+    );
+    assert!(std::path::Path::new(&b).is_dir());
+    drop(server);
+}

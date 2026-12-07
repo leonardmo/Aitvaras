@@ -223,6 +223,7 @@ dependencies = [
 name = "aitvarasd"
 version = "0.1.0"
 dependencies = [
+ "aitvaras-agents",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-peer",

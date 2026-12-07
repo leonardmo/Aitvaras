@@ -51,10 +51,56 @@ enum Command {
     Status,
     /// Unpair a device by its id.
     Unpair { device: String },
+    /// Sign an agent CLI in right here, in this terminal, with the same
+    /// environment the service gives it. Paired apps can do this without
+    /// typing on the server (Devices, Sign In).
+    Login {
+        #[arg(value_enum)]
+        cli: LoginTarget,
+    },
     /// Check for the agent CLIs (claude, codex, gh).
     Probe,
     /// Print the version.
     Version,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum LoginTarget {
+    Claude,
+    Codex,
+    Gh,
+}
+
+/// Runs the CLI's own login in this terminal: the same program search and
+/// environment as a login started from a paired app, but the CLI talks to
+/// the user directly (its link, its code prompt).
+fn login_here(target: LoginTarget) -> ExitCode {
+    use aitvaras_agents::login::{self, LoginCli};
+    let cli = match target {
+        LoginTarget::Claude => LoginCli::ClaudeCode,
+        LoginTarget::Codex => LoginCli::Codex,
+        LoginTarget::Gh => LoginCli::GitHub,
+    };
+    let parent: Vec<(String, String)> = std::env::vars().collect();
+    let path = std::env::var("PATH").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let Some(program) = login::locate(cli, path.as_deref(), home.as_deref()) else {
+        eprintln!("{} isn't installed (see `aitvarasd probe`).", cli.title());
+        return ExitCode::FAILURE;
+    };
+    let status = std::process::Command::new(program)
+        .args(cli.login_args())
+        .env_clear()
+        .envs(login::login_env(&parent))
+        .status();
+    match status {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("can't start {}: {e}", cli.title());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn default_state_dir() -> PathBuf {
@@ -173,6 +219,7 @@ fn main() -> ExitCode {
             }
             other => fail(other),
         },
+        Command::Login { cli } => login_here(cli),
         Command::Unpair { device } => match control(&state_dir, &Control::Unpair { device }) {
             Ok(ControlReply::Unpaired) => {
                 println!("Unpaired.");

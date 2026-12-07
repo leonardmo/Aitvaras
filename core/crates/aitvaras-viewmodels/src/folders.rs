@@ -129,6 +129,35 @@ fn list_blocking(
     })
 }
 
+/// The default folder for `project`, skipping ones that are already another
+/// project's folder here, or General's (`~/Aitvaras/Projects/general` on a
+/// server): `<name>`, then `<name> 2`, `<name> 3`, … Names are compared
+/// without case, as macOS and Windows file systems do. An existing folder
+/// nobody uses is adopted (the user may have put files there).
+pub fn free_default_folder(
+    home: &Path,
+    name: &str,
+    project: ProjectId,
+    used: &[(ProjectId, String)],
+) -> Option<PathBuf> {
+    let general = home.join("Aitvaras").join("Projects").join("general");
+    let taken = |path: &Path| {
+        let key = path.to_string_lossy().to_lowercase();
+        (project != ProjectId::GENERAL && key == general.to_string_lossy().to_lowercase())
+            || used
+                .iter()
+                .any(|(other, p)| *other != project && p.to_lowercase() == key)
+    };
+    (1..1000).find_map(|n| {
+        let candidate = if n == 1 {
+            default_folder(home, name)
+        } else {
+            default_folder(home, &format!("{name} {n}"))
+        };
+        (!taken(&candidate)).then_some(candidate)
+    })
+}
+
 /// `~/Aitvaras/Projects/<name>`, with the name made safe for a folder.
 pub fn default_folder(home: &Path, project_name: &str) -> PathBuf {
     let mut name: String = project_name
@@ -210,7 +239,13 @@ impl Tool for CreateFolderTool {
                 .map_err(|e| ToolError::Failed(e.to_string()))?
                 .map_err(|e| ToolError::Failed(e.to_string()))?
                 .ok_or_else(|| ToolError::Failed("There's no such project.".into()))?;
-        let folder = default_folder(&self.home, &found.name);
+        let reader = self.store.clone();
+        let used = tokio::task::spawn_blocking(move || reader.read(chats::folders))
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let folder = free_default_folder(&self.home, &found.name, project, &used)
+            .ok_or_else(|| ToolError::Failed("No free folder name is left.".into()))?;
         tokio::fs::create_dir_all(&folder)
             .await
             .map_err(|_| ToolError::Failed("The folder can't be created.".into()))?;
@@ -321,6 +356,33 @@ impl Tool for SetFolderTool {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_default_folder_never_takes_another_projects_or_generals() {
+        let home = Path::new("/home/user");
+        let projects = home.join("Aitvaras/Projects");
+        let (a, b) = (
+            ProjectId(uuid::Uuid::from_u128(1)),
+            ProjectId(uuid::Uuid::from_u128(2)),
+        );
+        let used = vec![(a, projects.join("Thesis").to_string_lossy().into_owned())];
+        assert_eq!(
+            free_default_folder(home, "Thesis", a, &used),
+            Some(projects.join("Thesis"))
+        );
+        assert_eq!(
+            free_default_folder(home, "thesis", b, &used),
+            Some(projects.join("thesis 2"))
+        );
+        assert_eq!(
+            free_default_folder(home, "general", b, &[]),
+            Some(projects.join("general 2"))
+        );
+        assert_eq!(
+            free_default_folder(home, "General", ProjectId::GENERAL, &[]),
+            Some(projects.join("General"))
+        );
+    }
 
     #[test]
     fn default_folders_are_one_safe_name_under_aitvaras_projects() {

@@ -84,10 +84,12 @@ impl LoginCli {
         }
     }
 
-    /// The command that says whether it's signed in (exit code 0).
+    /// The command that says whether it's signed in. Its output is
+    /// classified like the agent setup check (`probe`), so an API key
+    /// shows as one; `gh` answers by exit code.
     pub fn status_args(self) -> &'static [&'static str] {
         match self {
-            LoginCli::ClaudeCode => &["auth", "status"],
+            LoginCli::ClaudeCode => &["auth", "status", "--json"],
             LoginCli::Codex => &["login", "status"],
             LoginCli::GitHub => &["auth", "status", "--hostname", "github.com"],
         }

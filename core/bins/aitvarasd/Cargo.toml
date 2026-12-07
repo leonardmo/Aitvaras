@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aitvaras-agents.workspace = true
 aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true

@@ -63,7 +63,10 @@ The server (or any peer) signs its CLIs in without anyone typing on it
 - **Start.** The device page of the peer (Devices in the Mac app) has a
   Sign In button per CLI. Starting a login is `confirmable`: the peer
   makes an approval card, and its CLI runs only after a paired device
-  approves it. `aitvarasd login <cli>` on the server keeps working.
+  approves it. On the server itself, `aitvarasd login claude|codex|gh`
+  runs the CLI's own login in the terminal with the service's environment.
+- **Sign-in state** comes from the CLI's own status command, read like the
+  agent setup check: an API-key login shows as "API key", not as signed in.
 - **The card** shows the link's host in large type, so a wrong site stands
   out, and opens the link in the default browser only on a tap. Only
   `https` links with a host are shown. There is no host allowlist:
@@ -77,11 +80,18 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   | Codex | `codex login --device-auth` | Prints a link and a one-time code; the login finishes in the browser. |
   | GitHub CLI | `gh auth login --web` | The same, with its device code. |
 
-- **Relaying a callback.** The device listens only while the login's window
-  (10 minutes) is open, takes the first request that carries the `state`
-  the CLI put in its link, hands it over once and stops. Other requests
-  get a 404 and go nowhere. A callback from an unpaired device, a replayed
-  one, or one after the window closed never reaches the CLI.
+- **Relaying a callback.** The device listens on its loopback only while
+  the login's window (10 minutes) is open. A request without a `state`
+  gets a 404 and goes nowhere. One with a `state` goes to the peer, which
+  hands it to the CLI only if it is the `state` the CLI put in its link,
+  from the device that started the login, once, within the window; the
+  browser shows the peer's refusal otherwise. The listener stops after
+  the first callback that went through. A callback from an unpaired or
+  another paired device, a replayed one, or one after the window closed
+  never reaches the CLI.
+- **Only the device that asked** sees a login's link and code on the
+  device page, and only it can cancel it. Cancelling before the approval
+  also removes the waiting card.
 - **Secrets.** The one-time code, the callback and pasted codes are never
   stored or logged. The CLI keeps its tokens in its own store; Aitvaras
   never reads them.

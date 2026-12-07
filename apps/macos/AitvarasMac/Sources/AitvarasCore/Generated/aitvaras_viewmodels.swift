@@ -6154,6 +6154,11 @@ public enum SignInState: Equatable, Hashable {
     case signedOut
     case signedIn
     /**
+     * Signed in with an API key instead of a subscription login. Aitvaras
+     * uses API keys only when the user added one (D13).
+     */
+    case apiKey
+    /**
      * Not checked yet, or the check didn't answer.
      */
     case unknown
@@ -6184,7 +6189,9 @@ public struct FfiConverterTypeSignInState: FfiConverterRustBuffer {
         
         case 3: return .signedIn
         
-        case 4: return .unknown
+        case 4: return .apiKey
+        
+        case 5: return .unknown
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -6206,8 +6213,12 @@ public struct FfiConverterTypeSignInState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
         
         
-        case .unknown:
+        case .apiKey:
             writeInt(&buf, Int32(4))
+        
+        
+        case .unknown:
+            writeInt(&buf, Int32(5))
         
         }
     }

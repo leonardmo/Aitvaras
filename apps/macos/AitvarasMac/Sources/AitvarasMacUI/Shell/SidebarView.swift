@@ -137,7 +137,7 @@ private struct ProjectHeader: View {
                     Section(device.name) {
                         Button("Choose Folder…") { picking = device }
                         if device.folder(for: project.id) == nil {
-                            Button("Use ~/Aitvaras/Projects/\(project.name)") {
+                            Button("Use the Default Folder") {
                                 session.createDefaultFolder(for: project.id, on: device)
                             }
                         } else {

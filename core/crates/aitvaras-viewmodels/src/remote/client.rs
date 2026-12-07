@@ -31,6 +31,9 @@ use crate::subscription::Subscription;
 
 /// Deadline for a screen request or an action.
 const CALL_DEADLINE: Duration = Duration::from_secs(10);
+/// Deadline for relaying a sign-in callback: longer than the peer's own
+/// wait for the CLI (20 s).
+const CALLBACK_DEADLINE: Duration = Duration::from_secs(30);
 /// Deadline for a sync round with one device.
 const SYNC_DEADLINE: Duration = Duration::from_secs(20);
 /// How often a remote subscription checks it's still served.
@@ -224,13 +227,21 @@ impl RemoteClient {
     }
 
     async fn call(&self, device: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
+        // A relayed sign-in waits for the CLI's answer (up to 20 s there),
+        // and can't be retried once used: never give up before the peer.
+        let deadline = match message {
+            AppMessage::Action {
+                action: Action::LoginCallback { .. },
+            } => CALLBACK_DEADLINE,
+            _ => CALL_DEADLINE,
+        };
         if !self.paired().contains(&device) {
             return Err(CoreError::not_found("device"));
         }
         let body = serde_json::to_value(message).map_err(|e| CoreError::Invalid {
             message: e.to_string(),
         })?;
-        let reply = PeerClient::new(self.mesh.clone(), device, CALL_DEADLINE)
+        let reply = PeerClient::new(self.mesh.clone(), device, deadline)
             .app(body)
             .await
             .map_err(|e| self.unreachable(&device, &e))?;

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aitvaras_agents::login::{self, Callback, LoginCli, LoginCommand, LoginEvent, LoginPrompt};
+use aitvaras_agents::probe::{self, SetupState};
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,9 @@ pub enum SignInState {
     Missing,
     SignedOut,
     SignedIn,
+    /// Signed in with an API key instead of a subscription login. Aitvaras
+    /// uses API keys only when the user added one (D13).
+    ApiKey,
     /// Not checked yet, or the check didn't answer.
     Unknown,
 }
@@ -154,6 +158,11 @@ impl InstalledLogins {
         }
     }
 
+    /// The CLIs found with this environment (its `PATH`) and home.
+    pub fn with_env(parent_env: Vec<(String, String)>, home: Option<PathBuf>) -> Self {
+        InstalledLogins { parent_env, home }
+    }
+
     fn program(&self, cli: LoginCli) -> Option<PathBuf> {
         let path = self
             .parent_env
@@ -180,18 +189,38 @@ impl LoginRunner for InstalledLogins {
         let Some(program) = self.program(cli) else {
             return SignInState::Missing;
         };
-        let status = tokio::process::Command::new(program)
+        let output = tokio::process::Command::new(program)
             .args(cli.status_args())
             .env_clear()
             .envs(login::login_env(&self.parent_env))
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
-            .status();
-        match tokio::time::timeout(Duration::from_secs(15), status).await {
-            Ok(Ok(s)) if s.success() => SignInState::SignedIn,
-            Ok(Ok(_)) => SignInState::SignedOut,
+            .output();
+        let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), output).await else {
+            return SignInState::Unknown;
+        };
+        // The same classifiers as the agent setup check, so an API key is
+        // never shown as a subscription login (D13).
+        let out = String::from_utf8_lossy(&output.stdout);
+        let ok = output.status.success();
+        let setup = match cli {
+            LoginCli::ClaudeCode => probe::claude_login(&out, String::new()),
+            LoginCli::Codex => probe::codex_login(ok, &out, String::new()),
+            LoginCli::GitHub => {
+                return if ok {
+                    SignInState::SignedIn
+                } else {
+                    SignInState::SignedOut
+                };
+            }
+        };
+        match setup {
+            SetupState::Ready { .. } => SignInState::SignedIn,
+            SetupState::ApiKey { .. } => SignInState::ApiKey,
+            SetupState::SignedOut { .. } => SignInState::SignedOut,
+            SetupState::Missing => SignInState::Missing,
             _ => SignInState::Unknown,
         }
     }
@@ -693,7 +722,56 @@ impl Tool for LoginTool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Fake CLIs whose status command prints `out` and exits with `code`.
+    fn fake_clis(clis: &[(&str, &str, i32)]) -> (tempfile::TempDir, InstalledLogins) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, out, code) in clis {
+            let path = dir.path().join(name);
+            std::fs::write(
+                &path,
+                format!("#!/bin/sh\nprintf '%s' '{out}'\nexit {code}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
+        let logins = InstalledLogins::with_env(env, Some(dir.path().to_owned()));
+        (dir, logins)
+    }
+
+    #[tokio::test]
+    async fn an_api_key_login_is_never_shown_as_signed_in() {
+        let (_dir, logins) = fake_clis(&[
+            ("codex", "Logged in using an API key - sk-proj-***", 0),
+            ("claude", r#"{"loggedIn":true,"authMethod":"api_key"}"#, 0),
+            ("gh", "", 1),
+        ]);
+        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::ApiKey);
+        assert_eq!(
+            logins.check(LoginCli::ClaudeCode).await,
+            SignInState::ApiKey
+        );
+        assert_eq!(logins.check(LoginCli::GitHub).await, SignInState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_zero_exit_alone_isnt_a_login() {
+        let (_dir, logins) = fake_clis(&[
+            ("claude", r#"{"loggedIn":false}"#, 0),
+            ("codex", "Logged in using ChatGPT", 0),
+            ("gh", "", 0),
+        ]);
+        assert_eq!(
+            logins.check(LoginCli::ClaudeCode).await,
+            SignInState::SignedOut
+        );
+        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::SignedIn);
+        assert_eq!(logins.check(LoginCli::GitHub).await, SignInState::SignedIn);
+    }
 
     fn cb() -> Callback {
         Callback {

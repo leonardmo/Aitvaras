@@ -79,11 +79,11 @@ struct FolderPicker: View {
             }
 
             HStack(spacing: AitvarasTokens.Space.sm) {
-                Button("Use ~/Aitvaras/Projects/\(project.name)") {
+                Button("Use the Default Folder") {
                     session.createDefaultFolder(for: project.id, on: device)
                     done()
                 }
-                .help("Creates the folder on \(device.name) if it's missing")
+                .help("~/Aitvaras/Projects/\(project.name) on \(device.name), created if missing (numbered if another project uses it)")
                 Spacer()
                 Button("Cancel", role: .cancel) { done() }
                     .keyboardShortcut(.cancelAction)

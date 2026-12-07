@@ -25,13 +25,15 @@ use aitvaras_viewmodels::{
 const BIN: &str = env!("CARGO_BIN_EXE_aitvarasd");
 const WAIT: Duration = Duration::from_secs(20);
 
-/// Answers like Claude Code: `--version`, `auth status`, and an
+/// Answers like Claude Code: `--version`, `auth status --json`, and an
 /// `auth login` that hands a callback link to `BROWSER`, then waits until
 /// the test's stand-in for its callback port marks it signed in.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 case "$1 $2" in
   "--version ") echo "2.1.400 (Claude Code)"; exit 0 ;;
-  "auth status") [ -f "$HOME/signed-in" ] && exit 0; exit 1 ;;
+  "auth status")
+    [ -f "$HOME/signed-in" ] && { echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; }
+    echo '{"loggedIn":false}'; exit 1 ;;
   "auth login")
     echo "If the browser didn't open, visit:"
     echo "https://claude.invalid/oauth/authorize?paste"

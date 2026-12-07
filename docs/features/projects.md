@@ -45,8 +45,10 @@ Decisions: D2, D11, D22.
 - **Picking a folder on another device.** The project's menu has a folder
   picker per online device. It browses that device's folders over the mesh,
   only what its service user can read, and offers the default
-  `~/Aitvaras/Projects/<name>`, created there if missing. Setting a folder
-  is a change on that device, so it passes that device's policy.
+  `~/Aitvaras/Projects/<name>`, created there if missing; when another
+  project there (or General) already uses that folder, the next free
+  `<name> 2`, `<name> 3`, … is used. Setting a folder is a change on that
+  device, so it passes that device's policy and is logged.
 - **Remote file access** goes through the `files` capability, limited to
   project folders: list, info, chunked read, diff, change notifications.
   - Thumbnails come first for media.
