@@ -228,6 +228,8 @@ pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
     // A container's own confinement doesn't allow the namespaces; its
     // walls take their place (`Policy::container`).
     let namespaced = if policy.container {
+        // What every later launch loads must stay read-only all the same.
+        crate::locked::check(&policy.locked).map_err(SandboxError::Unavailable)?;
         false
     } else {
         protect(policy)?
@@ -273,7 +275,8 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         SandboxError::Unavailable(format!(
             "can't keep git hooks and settings read-only ({what}: {error}); \
              if this system restricts user namespaces (Ubuntu), install \
-             deploy/apparmor/aitvaras-sandbox"
+             the helper's AppArmor profile (the server's .deb does; see \
+             deploy/README.md for the others)"
         ))
     };
     // SAFETY: plain syscalls on this single-threaded helper before it runs

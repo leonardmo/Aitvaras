@@ -73,6 +73,14 @@ outer wall. Don't loosen Docker's confinement (`seccomp=unconfined`,
 `apparmor=unconfined`) for it. `docker exec aitvarasd aitvarasd probe`
 checks the CLIs and the sandbox.
 
+The CLIs' own settings in the volume (`.claude/settings.json`,
+`settings.local.json`, `commands/` and `agents/`, `.codex/config.toml`)
+belong to root, in root-owned folders with the sticky bit, so no agent
+can change them; a new volume gets them from the image. Agents won't run
+otherwise, and probe names the file. To change a setting, edit it as
+root (`docker exec -u root aitvarasd ...`). For a bind-mounted home,
+prepare the same as the Dockerfile does.
+
 ## Configuration
 
 Only three settings, as flags or environment variables. Everything else

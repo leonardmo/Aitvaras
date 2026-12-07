@@ -88,7 +88,8 @@ Every agent process starts through one place (`ProcessSpec` in
   its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
   later). The server ships the helper next to `aitvarasd` in the archive
   and the .deb, and updates it with the server. In the container image it
-  runs in container mode (D31): no namespaces, the rest as everywhere.
+  runs in container mode (D31): no namespaces, the rest as everywhere,
+  and the CLIs' own settings must already belong to root.
   `aitvarasd probe` runs a sandbox self-test.
 - **Every process group ends with the agent**, so commands it left running
   don't outlive it.

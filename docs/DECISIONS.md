@@ -482,18 +482,23 @@ command comes with something they can judge.
     sandbox too, so the agent could create it until the launch ends.
 - **Container mode.** In the server's container image
   (`AITVARAS_SANDBOX=container`, set by the image, not something an agent
-  can change) the sandbox skips the user, mount and PID namespace, which a
+  can change, and ignored outside a container) the sandbox skips the user, mount and PID namespace, which a
   container under Docker's default confinement can't create. Files,
   network and syscalls stay restricted as everywhere (Landlock, seccomp,
   the proxy), so agents still can't read the server's state or reach the
   network past the proxy. The container is the outer wall, and Docker's
   confinement stays on: weakening it so the namespace could run would
   loosen far more than it protects. What the namespace covers elsewhere
-  isn't covered here: protected paths stay writable (a hook an agent
-  writes runs in the same container when a `run_outside_sandbox` command
-  triggers it), and processes an agent leaves behind outside its process
-  group aren't ended with the launch. Claude Code and Codex make the same
-  trade inside containers.
+  isn't covered here: protected paths in projects stay writable (a hook an
+  agent writes runs in the same container when a `run_outside_sandbox`
+  command triggers it), and processes an agent leaves behind outside its
+  process group aren't ended with the launch. Claude Code and Codex make
+  the same trade inside containers. The CLIs' own settings are the
+  exception, because every later launch loads them, Lockdown included:
+  the image makes them root's, in root-owned folders with the sticky bit,
+  so the server's user can't change, replace or add them, and the sandbox
+  refuses any launch where they aren't like that (a bind-mounted home or
+  an account profile's home not prepared the same way).
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its

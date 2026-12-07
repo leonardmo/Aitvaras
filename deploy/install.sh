@@ -35,11 +35,14 @@ cp "$here/aitvarasd.service" "$units/aitvarasd.service"
 # two commands to install it.
 profile=
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-    case "$prefix" in
+    # AppArmor matches the resolved path, so no symlink (a home folder
+    # linked to another disk) on the way.
+    real=$(cd "$prefix/bin" && pwd -P)
+    case "$real" in
         *'"'*) echo "The install path contains a quote; AppArmor can't name it." >&2; exit 1 ;;
     esac
     user=$(id -un)
-    path=$(printf '%s' "$prefix/bin/aitvaras-sandbox" | sed 's/[&|\\]/\\&/g')
+    path=$(printf '%s' "$real/aitvaras-sandbox" | sed 's/[&|\\]/\\&/g')
     profile="$prefix/apparmor/aitvaras-sandbox-$user"
     mkdir -p "$prefix/apparmor"
     sed -e "s|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-$user \"$path\" |" \

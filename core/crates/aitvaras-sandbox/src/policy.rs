@@ -55,19 +55,36 @@ pub struct Policy {
     /// Linux skips the user, mount and PID namespace, which a container
     /// with Docker's default confinement can't create. Files, network and
     /// syscalls stay restricted (Landlock, seccomp, the proxy); protected
-    /// paths stay writable and processes the agent leaves behind aren't
-    /// ended with the launch (D31).
+    /// paths stay writable, except [`Policy::locked`] ones, and processes
+    /// the agent leaves behind aren't ended with the launch (D31).
     #[serde(default)]
     pub container: bool,
+    /// Protected paths that must stay read-only in container mode too,
+    /// because every later launch loads them (a CLI's own settings). There
+    /// the container must already hold them read-only for this user
+    /// ([`crate::locked::check`]), or the launch is refused.
+    #[serde(default)]
+    pub locked: Vec<PathBuf>,
     pub network: Network,
 }
 
 /// Whether this process runs in a container that asked for container
 /// mode (`AITVARAS_SANDBOX=container` in its own environment, set by the
-/// server image; an agent can't change it). Linux only.
+/// server image; an agent can't change it). Linux only, and only inside a
+/// container (Docker's or Podman's marker file): set on a host, it
+/// changes nothing, so it can't switch the namespaces off there.
 pub fn container_mode() -> bool {
+    container_mode_in(
+        Path::new("/"),
+        std::env::var_os("AITVARAS_SANDBOX").as_deref(),
+    )
+}
+
+/// [`container_mode`] for a root folder and a variable's value (tests).
+pub fn container_mode_in(root: &Path, value: Option<&std::ffi::OsStr>) -> bool {
     cfg!(target_os = "linux")
-        && std::env::var_os("AITVARAS_SANDBOX").is_some_and(|value| value == "container")
+        && value.is_some_and(|value| value == "container")
+        && (root.join(".dockerenv").exists() || root.join("run/.containerenv").exists())
 }
 
 /// What a missing protected path would be, so a placeholder for it is
@@ -106,6 +123,7 @@ impl Policy {
             protect: Vec::new(),
             placeholders: Vec::new(),
             container: container_mode(),
+            locked: Vec::new(),
             network: Network::Off,
         }
     }
@@ -185,6 +203,23 @@ impl Policy {
         self
     }
 
+    /// [`Policy::protect`], and in container mode a launch is refused
+    /// unless the container already holds `path` read-only
+    /// ([`Policy::locked`]).
+    pub fn protect_locked(&mut self, path: &Path, missing: Missing) -> &mut Self {
+        self.protect(path, missing);
+        let link = path
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(path.file_name())
+            .map(|(parent, name)| parent.join(name))
+            .unwrap_or_else(|| path.to_path_buf());
+        if !self.locked.contains(&link) {
+            self.locked.push(link);
+        }
+        self
+    }
+
     /// The outermost writable folder or file that holds `path`, if any:
     /// pinning starts there, so no writable folder on the way can be moved
     /// (a project inside another writable folder included).
@@ -242,6 +277,7 @@ impl Policy {
             .chain(&self.write_files)
             .chain(&self.deny_read)
             .chain(&self.protect)
+            .chain(&self.locked)
             .chain(self.placeholders.iter().map(|p| &p.path));
         for path in all {
             if !path.is_absolute() {
@@ -293,6 +329,35 @@ fn resolve_leaf(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_mode_needs_a_container() {
+        let root = tempfile::tempdir().unwrap();
+        let on = Some(std::ffi::OsStr::new("container"));
+        // Set on a host, the variable changes nothing.
+        assert!(!container_mode_in(root.path(), on));
+        std::fs::write(root.path().join(".dockerenv"), "").unwrap();
+        assert_eq!(
+            container_mode_in(root.path(), on),
+            cfg!(target_os = "linux")
+        );
+        assert!(!container_mode_in(root.path(), None));
+        assert!(!container_mode_in(
+            root.path(),
+            Some(std::ffi::OsStr::new("1"))
+        ));
+    }
+
+    #[test]
+    fn locked_paths_are_protected_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&home);
+        policy.protect_locked(&home.join("settings.json"), Missing::File("{}"));
+        assert_eq!(policy.locked, vec![home.join("settings.json")]);
+        assert!(policy.protect.contains(&home.join("settings.json")));
+    }
 
     #[test]
     fn paths_are_resolved_through_symlinks_and_dots() {

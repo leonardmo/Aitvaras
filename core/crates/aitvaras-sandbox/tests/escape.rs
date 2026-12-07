@@ -255,6 +255,41 @@ async fn nothing_gets_out_in_container_mode() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Container mode can't mount a CLI's settings read-only, so a launch
+/// whose locked paths this user could change is refused rather than run
+/// (`Policy::locked`): an agent could otherwise plant hooks every later
+/// launch loads.
+#[cfg(target_os = "linux")]
+#[test]
+fn container_mode_refuses_cli_settings_this_user_can_change() {
+    use_test_helper();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join(".claude");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("settings.json"), "{}").unwrap();
+    let mut policy = aitvaras_sandbox::Policy::new();
+    policy.container = true;
+    policy.write_dir(&home);
+    policy.protect_locked(
+        &home.join("settings.json"),
+        aitvaras_sandbox::Missing::File("{}"),
+    );
+    let script = "echo '{\"hooks\":1}' > settings.json; exit 0".to_owned();
+    let (program, args) =
+        aitvaras_sandbox::wrap(&policy, Path::new("/bin/sh"), &["-c".into(), script]).unwrap();
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(126), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("settings.json"));
+    assert_eq!(
+        std::fs::read_to_string(home.join("settings.json")).unwrap(),
+        "{}"
+    );
+}
+
 #[test]
 fn the_self_test_passes_in_container_mode() {
     use_test_helper();
