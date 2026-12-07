@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use aitvaras_agents::AgentKind;
-use aitvaras_agents::probe::{SetupState, parse_version, probe};
+use aitvaras_agents::probe::{SetupState, codex_login, parse_version, probe};
 
 /// A throwaway folder with a fake CLI; removed on drop.
 struct Fake {
@@ -122,6 +122,30 @@ async fn codex_states() {
         codex("x-broken", "0.172.0", "Error loading configuration", 1).await,
         SetupState::Unusable { .. }
     ));
+}
+
+/// An API-key login is never shown as signed in (D13), even when the
+/// status text mentions ChatGPT somewhere, for example in a tip.
+#[test]
+fn a_codex_api_key_login_mentioning_chatgpt_stays_an_api_key() {
+    let version = || "0.172.0".to_owned();
+    assert_eq!(
+        codex_login(
+            true,
+            "Logged in using an API key - sk-***\nTip: sign in with ChatGPT to use your plan",
+            version()
+        ),
+        SetupState::ApiKey { version: version() }
+    );
+    // Same text on stderr reaches here joined with stdout (`probe::run`).
+    assert_eq!(
+        codex_login(true, "\nLogged in using an API key - sk-***\n", version()),
+        SetupState::ApiKey { version: version() }
+    );
+    assert_eq!(
+        codex_login(false, "Not logged in\n", version()),
+        SetupState::SignedOut { version: version() }
+    );
 }
 
 #[tokio::test]

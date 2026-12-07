@@ -131,15 +131,16 @@ pub fn claude_login(out: &str, version: String) -> SetupState {
 }
 
 /// `codex login status`: "Logged in using ChatGPT", "Logged in using an API
-/// key …", or "Not logged in" with a non-zero exit.
+/// key …", or "Not logged in" with a non-zero exit. An API key wins over any
+/// mention of ChatGPT, so it is never shown as a subscription login (D13).
 pub fn codex_login(succeeded: bool, out: &str, version: String) -> SetupState {
     let lower = out.to_lowercase();
     if lower.contains("not logged in") {
         SetupState::SignedOut { version }
-    } else if succeeded && lower.contains("chatgpt") {
-        SetupState::Ready { version }
     } else if succeeded && lower.contains("api key") {
         SetupState::ApiKey { version }
+    } else if succeeded && lower.contains("chatgpt") {
+        SetupState::Ready { version }
     } else {
         SetupState::Unusable {
             reason: "the login status can't be read".into(),
