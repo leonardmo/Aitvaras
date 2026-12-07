@@ -195,7 +195,7 @@ impl LoginRunner for InstalledLogins {
             .envs(login::login_env(&self.parent_env))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .output();
         let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), output).await else {
@@ -203,11 +203,14 @@ impl LoginRunner for InstalledLogins {
         };
         // The same classifiers as the agent setup check, so an API key is
         // never shown as a subscription login (D13).
-        let out = String::from_utf8_lossy(&output.stdout);
+        // Claude's JSON is on stdout; `codex login status` answers on
+        // stderr, so Codex reads both streams.
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let both = format!("{stdout}{}", String::from_utf8_lossy(&output.stderr));
         let ok = output.status.success();
         let setup = match cli {
-            LoginCli::ClaudeCode => probe::claude_login(&out, String::new()),
-            LoginCli::Codex => probe::codex_login(ok, &out, String::new()),
+            LoginCli::ClaudeCode => probe::claude_login(&stdout, String::new()),
+            LoginCli::Codex => probe::codex_login(ok, &both, String::new()),
             LoginCli::GitHub => {
                 return if ok {
                     SignInState::SignedIn
@@ -756,6 +759,27 @@ mod tests {
             SignInState::ApiKey
         );
         assert_eq!(logins.check(LoginCli::GitHub).await, SignInState::SignedOut);
+    }
+
+    /// `codex login status` answers on stderr (seen live).
+    #[tokio::test]
+    async fn a_status_on_stderr_counts() {
+        let (_dir, logins) = fake_clis(&[("codex", "Logged in using ChatGPT' >&2; printf '", 0)]);
+        assert_eq!(logins.check(LoginCli::Codex).await, SignInState::SignedIn);
+    }
+
+    /// A warning on stderr doesn't spoil Claude's JSON.
+    #[tokio::test]
+    async fn claudes_json_survives_a_warning_on_stderr() {
+        let (_dir, logins) = fake_clis(&[(
+            "claude",
+            r#"{"loggedIn":true,"authMethod":"claude.ai"}' ; echo 'warning: update available' >&2; printf '"#,
+            0,
+        )]);
+        assert_eq!(
+            logins.check(LoginCli::ClaudeCode).await,
+            SignInState::SignedIn
+        );
     }
 
     #[tokio::test]
