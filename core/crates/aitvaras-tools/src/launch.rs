@@ -50,6 +50,10 @@ pub struct LaunchContext {
 impl LaunchContext {
     /// The context for the launch `spec` describes: its folder, and whether
     /// it may leave the sandbox (`aitvaras_agents::sandbox::may_leave_sandbox`).
+    /// Build it once the spec's policy, `one_shot` and `unsandboxed` are
+    /// final (only the gateway token is added afterwards), and register a
+    /// new one for every process the launch starts, so a process restarted
+    /// inside or outside the sandbox never keeps the old answer.
     pub fn new(
         spec: &LaunchSpec,
         agent: impl Into<String>,

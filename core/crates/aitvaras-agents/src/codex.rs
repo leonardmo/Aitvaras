@@ -727,7 +727,11 @@ impl Agent for CodexAdapter {
     }
 
     async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError> {
-        if policy == PermissionPolicy::Lockdown {
+        // Lockdown is launch-wide both ways: entering it needs the launch's
+        // settings, and leaving it would stop the adapter declining.
+        if policy == PermissionPolicy::Lockdown
+            || self.link.with(|p| p.policy == PermissionPolicy::Lockdown)
+        {
             return Err(AgentError::InvalidState("lockdown is set at launch"));
         }
         // Applied by the next turn/start.

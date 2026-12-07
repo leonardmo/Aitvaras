@@ -548,6 +548,11 @@ impl Agent for ClaudeAdapter {
     }
 
     async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError> {
+        // Lockdown is launch-wide both ways: leaving it would stop the
+        // adapter declining (and `bypassPermissions` stops the asking).
+        if self.link.with(|p| p.lockdown) {
+            return Err(AgentError::InvalidState("lockdown is set at launch"));
+        }
         let mode = match policy {
             PermissionPolicy::Auto => "acceptEdits",
             PermissionPolicy::FullAccess => "bypassPermissions",

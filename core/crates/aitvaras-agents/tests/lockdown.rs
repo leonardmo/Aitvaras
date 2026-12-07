@@ -207,3 +207,45 @@ async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox
     );
     agent.shutdown().await;
 }
+
+/// Lockdown is launch-wide both ways: a Lockdown launch can't be switched
+/// out of it, or its adapter would stop declining (Claude stops asking at
+/// all in `bypassPermissions`).
+#[tokio::test(start_paused = true)]
+async fn lockdown_cant_be_left_in_a_running_session() {
+    let sink = claude_cli();
+    let claude =
+        ClaudeAdapter::new(sink.clone(), PROJECT, None).with_policy(PermissionPolicy::Lockdown);
+    claude.start(SessionStart::New).await.unwrap();
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::Plan,
+        PermissionPolicy::FullAccess,
+    ] {
+        assert!(
+            claude.set_policy(policy).await.is_err(),
+            "claude {policy:?}"
+        );
+    }
+    assert!(
+        !sink
+            .sent()
+            .iter()
+            .any(|frame| frame["request"]["subtype"] == "set_permission_mode"),
+        "no mode change reached the CLI"
+    );
+    claude.shutdown().await;
+
+    let codex_sink = Arc::new(Sink::new(|_| vec![]));
+    let mut spec = LaunchSpec::new(PROJECT, Profile::default_home("default"));
+    spec.policy = PermissionPolicy::Lockdown;
+    let codex = CodexAdapter::new(codex_sink, spec);
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::Plan,
+        PermissionPolicy::FullAccess,
+    ] {
+        assert!(codex.set_policy(policy).await.is_err(), "codex {policy:?}");
+    }
+    codex.shutdown().await;
+}
