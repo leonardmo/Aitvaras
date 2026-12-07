@@ -25,7 +25,7 @@ use crate::event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
-use crate::launch::{GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach};
+use crate::launch::{GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL};
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
 
@@ -92,10 +92,16 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     // No sandbox in a sandbox (D31): Aitvaras's sandbox is the boundary,
     // and Claude Code's own (nested Seatbelt) would fail inside it. With
     // Full access in a user's chat there is no sandbox at all.
-    args.extend([
-        "--settings".into(),
-        r#"{"sandbox":{"enabled":false}}"#.into(),
-    ]);
+    let mut settings = json!({ "sandbox": { "enabled": false } });
+    if spec.policy == PermissionPolicy::Lockdown {
+        // Deny wins over any allow rule in the user's or project's
+        // settings, so the adapter's own check (`lockdown_allows`) isn't
+        // the only one that keeps it out of the Aitvaras chat (D31).
+        settings["permissions"] = json!({
+            "deny": [format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]
+        });
+    }
+    args.extend(["--settings".into(), settings.to_string()]);
     if let Some(model) = &spec.model {
         args.extend(["--model".into(), model.clone()]);
     }

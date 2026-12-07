@@ -40,17 +40,25 @@ COPY aitvarasd aitvaras-sandbox /usr/local/bin/
 RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologin aitvaras
 # The CLIs' own settings, which every launch loads, belong to root in
 # folders with the sticky bit: the CLIs write their logins and sessions
-# there, but no agent can change, replace or add settings, hooks or
-# commands (container mode has no read-only mounts, D31). The sandbox
-# refuses launches unless they are like this. A new volume gets them from
-# the image.
+# there, but no agent can change, replace or add settings, hooks,
+# instructions, skills, plugins, prompts or rules (container mode has no
+# read-only mounts, D31). Claude Code uses Aitvaras's own folder
+# (.aitvaras/claude), never ~/.claude. The sandbox refuses launches
+# unless they are like this. A new volume gets them from the image.
 RUN set -eu; h=/var/lib/aitvarasd; \
-    install -d -o root -g aitvaras -m 1770 "$h/.claude" "$h/.codex"; \
-    install -d -o root -g root -m 0755 "$h/.claude/commands" "$h/.claude/agents"; \
-    for f in .claude/settings.json .claude/settings.local.json; do \
-      printf '{}' > "$h/$f"; chmod 0644 "$h/$f"; \
+    install -d -o root -g root -m 0755 "$h/.aitvaras"; \
+    install -d -o root -g aitvaras -m 1770 "$h/.aitvaras/claude" "$h/.codex"; \
+    install -d -o root -g root -m 0755 \
+      "$h/.aitvaras/claude/commands" "$h/.aitvaras/claude/agents" \
+      "$h/.aitvaras/claude/skills" "$h/.aitvaras/claude/plugins" \
+      "$h/.codex/prompts" "$h/.codex/rules"; \
+    for f in settings.json settings.local.json; do \
+      printf '{}' > "$h/.aitvaras/claude/$f"; \
     done; \
-    : > "$h/.codex/config.toml"; chmod 0644 "$h/.codex/config.toml"
+    : > "$h/.aitvaras/claude/CLAUDE.md"; \
+    : > "$h/.codex/config.toml"; : > "$h/.codex/AGENTS.md"; \
+    chmod 0644 "$h/.aitvaras/claude/settings.json" "$h/.aitvaras/claude/settings.local.json" \
+      "$h/.aitvaras/claude/CLAUDE.md" "$h/.codex/config.toml" "$h/.codex/AGENTS.md"
 USER aitvaras
 # Agents run in Aitvaras's sandbox in container mode (D31): Landlock,
 # seccomp and the proxy as everywhere, but no user namespace, which

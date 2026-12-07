@@ -148,6 +148,15 @@ impl Launcher for CliLauncher {
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
             .ok_or(LaunchError::NotInstalled(kind))?;
+        // Claude Code's own folder for Aitvaras (`launch::CLAUDE_HOME`)
+        // exists before the sandbox makes it writable.
+        if kind == AgentKind::Claude
+            && let Some(home) = &self.home
+        {
+            launch::ensure_claude_home(home).map_err(|error| {
+                LaunchError::Failed(format!("can't create Claude Code's folder: {error}"))
+            })?;
+        }
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
         spec.unsandboxed = !mode.sandboxed();

@@ -339,3 +339,67 @@ fn locate_prefers_path_then_bundles() {
         Some(PathBuf::from("/home/user/.local/bin/claude"))
     );
 }
+
+/// In Lockdown a deny rule keeps `run_outside_sandbox` out even if the
+/// user's or the project's settings allow Aitvaras's tools (#180): deny
+/// wins over allow, so the adapter's own check isn't the only one.
+#[test]
+fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
+    let settings = |policy| {
+        let args = claude::arguments(&spec(policy), &SessionStart::New);
+        serde_json::from_str::<Value>(&value_after(&args, "--settings").unwrap()).unwrap()
+    };
+    let lockdown = settings(PermissionPolicy::Lockdown);
+    assert_eq!(lockdown["sandbox"]["enabled"], json!(false));
+    assert_eq!(
+        lockdown["permissions"]["deny"],
+        json!(["mcp__aitvaras__run_outside_sandbox"])
+    );
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::Plan,
+        PermissionPolicy::FullAccess,
+    ] {
+        assert_eq!(
+            settings(policy),
+            json!({ "sandbox": { "enabled": false } }),
+            "{policy:?}"
+        );
+    }
+}
+
+/// Claude Code runs and signs in with Aitvaras's own folder, never the
+/// user's `~/.claude` (#178); a profile with its own home keeps it.
+#[test]
+fn claude_gets_aitvaras_own_config_folder() {
+    let parent = vec![
+        ("HOME".to_owned(), "/home/user".to_owned()),
+        (
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            "/home/user/.claude".to_owned(),
+        ),
+    ];
+    let config = |env: &[(String, String)]| {
+        env.iter()
+            .filter(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    let spec = spec(PermissionPolicy::Auto);
+    assert_eq!(
+        config(&child_env(AgentKind::Claude, &parent, &spec)),
+        ["/home/user/.aitvaras/claude"]
+    );
+    assert!(config(&child_env(AgentKind::Codex, &parent, &spec)).is_empty());
+    let mut own = spec.clone();
+    own.profile.home = Some(PathBuf::from("/data/work-claude"));
+    assert_eq!(
+        config(&child_env(AgentKind::Claude, &parent, &own)),
+        ["/data/work-claude"]
+    );
+    // A sign-in goes to the same folder the launches use.
+    assert_eq!(
+        config(&aitvaras_agents::login::login_env(&parent)),
+        ["/home/user/.aitvaras/claude"]
+    );
+}

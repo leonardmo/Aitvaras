@@ -34,6 +34,42 @@ impl Profile {
     }
 }
 
+/// Claude Code's own folder for Aitvaras's launches, below the home folder
+/// (`CLAUDE_CONFIG_DIR`). Not the user's `~/.claude`: what a launch writes
+/// there (its `.claude.json` with MCP servers, memory, skills) never
+/// reaches the user's own Claude Code sessions, and theirs never reaches
+/// Aitvaras's. It has its own sign-in (D13).
+pub const CLAUDE_HOME: &str = ".aitvaras/claude";
+
+/// [`CLAUDE_HOME`] below `home`.
+pub fn claude_home(home: &Path) -> PathBuf {
+    home.join(CLAUDE_HOME)
+}
+
+/// Creates [`claude_home`] (only for this user) if it's missing, so the
+/// sandbox can make it writable before the CLI first runs.
+pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = claude_home(home);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    Ok(dir)
+}
+
+/// `CLAUDE_CONFIG_DIR` for the default profile: [`claude_home`] below the
+/// `HOME` in `parent`.
+pub fn claude_config_env(parent: &[(String, String)]) -> Option<(String, String)> {
+    let home = parent.iter().find(|(key, _)| key == "HOME")?;
+    Some((
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        claude_home(Path::new(&home.1))
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
 /// The name of Aitvaras's own MCP gateway server in every CLI.
 pub const GATEWAY_SERVER: &str = "aitvaras";
 
@@ -243,6 +279,9 @@ pub fn child_env(
             AgentKind::Codex => "CODEX_HOME",
         };
         env.push((key.to_owned(), home.to_string_lossy().into_owned()));
+    } else if kind == AgentKind::Claude {
+        // Never the user's own `~/.claude` ([`CLAUDE_HOME`]).
+        env.extend(claude_config_env(parent));
     }
     if kind == AgentKind::Claude {
         if !spec.mcp_reach().account_connectors {

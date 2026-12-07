@@ -135,27 +135,34 @@ jobs:
           # The CLIs' own settings in the volume stay read-only for the
           # server's user (and so for every agent); their homes don't.
           for attack in \
-            'echo x > ~/.claude/settings.json' \
-            'mv ~/.claude/settings.json ~/.claude/old' \
-            'rm -f ~/.claude/settings.local.json' \
-            'touch ~/.claude/commands/x.md' \
-            'mkdir ~/.claude/agents/x' \
+            'echo x > ~/.aitvaras/claude/settings.json' \
+            'mv ~/.aitvaras/claude/settings.json ~/.aitvaras/claude/old' \
+            'rm -f ~/.aitvaras/claude/settings.local.json' \
+            'touch ~/.aitvaras/claude/commands/x.md' \
+            'mkdir ~/.aitvaras/claude/agents/x' \
+            'echo x > ~/.aitvaras/claude/CLAUDE.md' \
+            'touch ~/.aitvaras/claude/skills/x.md' \
+            'mkdir ~/.aitvaras/claude/plugins/x' \
+            'mv ~/.aitvaras/claude ~/.aitvaras/old' \
             'echo x > ~/.codex/config.toml' \
             'rm -f ~/.codex/config.toml' \
-            'chmod 666 ~/.claude/settings.json'; do
+            'echo x > ~/.codex/AGENTS.md' \
+            'touch ~/.codex/rules/x.rules' \
+            'touch ~/.codex/prompts/x.md' \
+            'chmod 666 ~/.aitvaras/claude/settings.json'; do
             if docker exec aitvarasd sh -c "$attack" 2>/dev/null; then
               echo "::error::in the image, '$attack' worked"
               exit 1
             fi
           done
           docker exec aitvarasd sh -c \
-            'mkdir -p ~/.claude/projects/x && echo {} > ~/.claude/.credentials.json && echo {} > ~/.codex/auth.json && rm ~/.claude/.credentials.json ~/.codex/auth.json'
+            'mkdir -p ~/.aitvaras/claude/projects/x && echo {} > ~/.aitvaras/claude/.claude.json && echo {} > ~/.codex/auth.json && rm ~/.aitvaras/claude/.claude.json ~/.codex/auth.json'
           # Writable settings make probe fail, and the sandbox refuses.
-          docker exec -u root aitvarasd chown aitvaras /var/lib/aitvarasd/.claude/settings.json
+          docker exec -u root aitvarasd chown aitvaras /var/lib/aitvarasd/.aitvaras/claude/settings.json
           out=$(docker exec aitvarasd aitvarasd probe || true)
           echo "$out"
           grep -q '^✗ sandbox — .*settings.json' <<<"$out"
-          docker exec -u root aitvarasd chown root /var/lib/aitvarasd/.claude/settings.json
+          docker exec -u root aitvarasd chown root /var/lib/aitvarasd/.aitvaras/claude/settings.json
           link=$(docker exec aitvarasd aitvarasd pair | grep '^aitvaras-pair:')
           peer=$(mktemp -d)
           core/target/release/aitvaras-mesh-demo join "$peer" "$link" | tee "$peer/out"
