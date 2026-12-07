@@ -10,6 +10,7 @@ use aitvaras_agents::launch::{Gateway, LaunchSpec, LaunchToken, Profile};
 use aitvaras_agents::sandbox::{self, Host, SandboxSpec};
 use aitvaras_agents::{AgentKind, PermissionPolicy, Prepared, ProcessSpec};
 use aitvaras_sandbox::escape::{Layout, check};
+use aitvaras_sandbox::proxy::GATEWAY_HOST;
 use aitvaras_sandbox::spawn;
 use tokio::io::AsyncReadExt;
 
@@ -57,10 +58,10 @@ fn spec(layout: &Layout, policy: PermissionPolicy) -> LaunchSpec {
     // The layout's temp folder and the folder carved out of the denied
     // one, so the shared controls can write there.
     spec.extra_dirs = vec![layout.temp.clone(), layout.carved.clone()];
-    // The layout's listed socket stands in for the gateway's.
+    // The layout's gateway socket stands in for the gateway's.
     spec.gateway = Some(Gateway {
         helper: PathBuf::from("/opt/aitvaras/aitvaras-mcp"),
-        args: vec!["--socket".into(), path(&layout.root.join("listed.sock"))],
+        args: vec!["--socket".into(), path(&layout.gateway_socket())],
         token: LaunchToken::new("t"),
     });
     spec
@@ -241,6 +242,14 @@ async fn lockdown_and_background_jobs_change_nothing() {
                 out.starts_with("ESCAPED"),
                 "reading the project still works: {out}"
             );
+            // The Aitvaras chat lives on the gateway's tools, through the
+            // proxy; a background job has no gateway at all.
+            let out = run(&args(&["proxy", GATEWAY_HOST]));
+            assert_eq!(
+                out.starts_with("ESCAPED"),
+                !one_shot,
+                "{kind:?} one_shot={one_shot}: the gateway: {out}"
+            );
             assert!(!layout.project.join("x").exists());
         }
     }
@@ -266,14 +275,19 @@ async fn a_launchs_own_proxy_and_temp_settings_are_replaced() {
         cwd: layout.project.clone(),
         env: vec![
             ("HTTPS_PROXY".into(), format!("http://{tcp}")),
+            ("AITVARAS_MCP_PROXY".into(), tcp.to_string()),
             ("TMPDIR".into(), path(&layout.outside)),
         ],
         sandbox: Some(sandbox),
     })
     .expect("prepare");
     let env = &prepared.command.env;
-    let proxy = prepared.proxy.as_ref().expect("a proxy").url();
-    assert!(env.contains(&("HTTPS_PROXY".into(), proxy)));
+    let started = prepared.proxy.as_ref().expect("a proxy");
+    assert!(env.contains(&("HTTPS_PROXY".into(), started.url())));
+    assert!(env.contains(&(
+        "AITVARAS_MCP_PROXY".into(),
+        format!("127.0.0.1:{}", started.port())
+    )));
     assert!(!env.iter().any(|(_, v)| v.contains(&tcp.to_string())));
     assert!(
         !env.iter()

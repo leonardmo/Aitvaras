@@ -433,9 +433,12 @@ command comes with something they can judge.
   trees, and `ls ~` has to keep working), and a folder on the way to a
   denied path inside a project gets no new files directly in it. Linux
   allows only TCP among IP sockets (no MPTCP or SCTP, which would get
-  past Landlock), and Unix sockets only by path with Landlock ABI 9; an
-  older kernel allows no Unix socket, so the gateway's tools don't work in
-  a sandboxed chat there. Files an agent writes may run later outside the
+  past Landlock). No sandbox reaches a Unix socket, on any platform (one
+  on the D-Bus session bus would be a way out): the MCP gateway is reached
+  through the launch's proxy, which tunnels a reserved name to its socket,
+  so the gateway's tools work on every kernel. The launch token still
+  guards it there; the gateway's check of the connecting user sees
+  Aitvaras's proxy instead. Files an agent writes may run later outside the
   sandbox, as any code in the project may: git hooks, the CLI's own
   settings.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own

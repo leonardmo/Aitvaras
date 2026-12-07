@@ -714,6 +714,64 @@ async fn the_helper_connects_a_cli_through_the_socket() {
     }
 }
 
+/// Inside the sandbox no Unix socket is reachable (D31): the helper asks
+/// the launch's proxy for a tunnel to the gateway instead, and the gateway
+/// still wants the launch's token.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_connects_a_cli_through_the_sandboxs_proxy() {
+    use aitvaras_sandbox::proxy::{HostList, Proxy};
+
+    let s = setup().await;
+    let sockets = tempfile::tempdir().unwrap();
+    let server = s.gateway.serve(&sockets.path().join("gw")).unwrap();
+    let (registration, _mode) = s.launch(Some(s.project), Mode::FullAccess);
+    let proxy = Proxy::start(HostList::default(), Some(server.path().to_path_buf())).unwrap();
+    let without = Proxy::start(HostList::default(), None).unwrap();
+    // The socket argument leads nowhere: only the proxy can reach the
+    // gateway, as in the sandbox.
+    let helper = |proxy: &Proxy, token: Option<&str>| {
+        let mut command = tokio::process::Command::new(HELPER);
+        command
+            .arg("--socket")
+            .arg(sockets.path().join("unreachable.sock"))
+            .env("AITVARAS_MCP_PROXY", format!("127.0.0.1:{}", proxy.port()))
+            .env_remove("AITVARAS_MCP_TOKEN");
+        if let Some(token) = token {
+            command.env("AITVARAS_MCP_TOKEN", token);
+        }
+        command
+    };
+
+    let (tx, _changed) = mpsc::unbounded_channel();
+    let client = Agent { changed: tx }
+        .serve(TokioChildProcess::new(helper(&proxy, Some(registration.token().expose()))).unwrap())
+        .await
+        .unwrap();
+    let result = client
+        .peer()
+        .call_tool(
+            CallToolRequestParams::new("fake__echo")
+                .with_arguments(args(json!({"text": "via the proxy"}))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(text(&result), "via the proxy");
+
+    // A forged or missing token gets nothing through the tunnel either, and
+    // a proxy that wasn't given the gateway doesn't reach it.
+    for (proxy, token) in [
+        (&proxy, Some("forged-token")),
+        (&proxy, None),
+        (&without, Some(registration.token().expose())),
+    ] {
+        let (tx, _changed) = mpsc::unbounded_channel();
+        let connected = Agent { changed: tx }
+            .serve(TokioChildProcess::new(helper(proxy, token)).unwrap())
+            .await;
+        assert!(connected.is_err(), "{token:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_the_server_changed_loses_its_grant() {
     let s = setup().await;

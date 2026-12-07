@@ -204,7 +204,7 @@ fn codex_arguments() {
     for expected in [
         "mcp_servers.aitvaras.command=\"/opt/aitvaras/aitvaras-mcp\"",
         "mcp_servers.aitvaras.args=[\"--socket\",\"/tmp/gateway.sock\"]",
-        "mcp_servers.aitvaras.env_vars=[\"AITVARAS_MCP_TOKEN\"]",
+        "mcp_servers.aitvaras.env_vars=[\"AITVARAS_MCP_TOKEN\",\"AITVARAS_MCP_PROXY\"]",
         "mcp_servers.aitvaras.tool_timeout_sec=86400",
     ] {
         assert!(has_pair(&args, "-c", expected), "{expected}: {args:?}");
@@ -258,6 +258,7 @@ fn child_environment_drops_keys_and_overrides() {
     assert_eq!(
         keys,
         [
+            "AITVARAS_MCP_PROXY",
             "AITVARAS_MCP_TOKEN",
             "CLAUDE_CONFIG_DIR",
             "ENABLE_CLAUDEAI_MCP_SERVERS",

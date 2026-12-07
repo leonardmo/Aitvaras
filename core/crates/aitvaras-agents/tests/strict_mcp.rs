@@ -216,7 +216,7 @@ async fn codex_thread_keeps_the_gateway_and_drops_the_rest() {
                 "aitvaras": {
                     "command": "/opt/aitvaras/aitvaras-mcp",
                     "args": ["--socket", "/tmp/gateway.sock"],
-                    "env_vars": ["AITVARAS_MCP_TOKEN"],
+                    "env_vars": ["AITVARAS_MCP_TOKEN", "AITVARAS_MCP_PROXY"],
                     "tool_timeout_sec": 86400,
                 },
             },

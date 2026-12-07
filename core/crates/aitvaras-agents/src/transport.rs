@@ -21,6 +21,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::sync::Mutex;
 
+use crate::launch::PROXY_ENV;
 use crate::sandbox::SandboxSpec;
 
 /// The longest line accepted from or sent to a CLI.
@@ -78,6 +79,7 @@ const SANDBOX_ENV: &[&str] = &[
     "TMP",
     "TEMP",
     "CLAUDE_CODE_TMPDIR",
+    PROXY_ENV,
     "HTTPS_PROXY",
     "https_proxy",
     "HTTP_PROXY",
@@ -125,8 +127,9 @@ impl Prepared {
                 env.push((key.to_owned(), temp_dir.display().to_string()));
             }
             policy.network = Network::Off;
-            if !sandbox.hosts.entries().is_empty() {
-                let started = Proxy::start(sandbox.hosts.clone()).map_err(SandboxError::Proxy)?;
+            if !sandbox.hosts.entries().is_empty() || sandbox.gateway.is_some() {
+                let started = Proxy::start(sandbox.hosts.clone(), sandbox.gateway.clone())
+                    .map_err(SandboxError::Proxy)?;
                 policy.network = Network::Proxy {
                     port: started.port(),
                 };
@@ -140,6 +143,12 @@ impl Prepared {
                     "all_proxy",
                 ] {
                     env.push((key.to_owned(), url.clone()));
+                }
+                if sandbox.gateway.is_some() {
+                    env.push((
+                        PROXY_ENV.to_owned(),
+                        format!("127.0.0.1:{}", started.port()),
+                    ));
                 }
                 proxy = Some(started);
             }

@@ -124,12 +124,6 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             "(allow network-outbound (remote tcp \"localhost:{port}\"))\n"
         ));
     }
-    for (i, socket) in policy.sockets.iter().enumerate() {
-        text.push_str(&format!(
-            "(allow network-outbound (remote unix-socket (path-literal (param \"{}\"))))\n",
-            param("SOCKET", i, socket)
-        ));
-    }
     Ok((text, params))
 }
 
