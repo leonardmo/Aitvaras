@@ -58,6 +58,8 @@ Aitvaras chat ([features/voice-and-meetings.md](features/voice-and-meetings.md))
   notifications, Android capabilities for the mesh (location, notifications,
   files, system triggers).
 - **Meeting mode** on Android, as fully as the OS allows.
+- The [Android assistant experiments](IDEAS.md#android-assistant-experiments)
+  require a `grill-me` design session before implementation.
 
 ## M4: Web UI and desktop
 Shared web UI; a Tauri app for Windows and Linux as a full peer; browser
