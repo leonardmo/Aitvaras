@@ -190,8 +190,9 @@ title generation, routine review, drafting a proposal, and the like.
   line), binds the launch to its chat, project, agent and profile, and dies
   with the launch.
   - The socket is 0600 in a 0700 directory, and the gateway also checks the
-    connecting process's user (for a tunnel, that is the proxy inside
-    Aitvaras, so the token is what tells launches apart there). The helper's first line is
+    connecting process's user. A tunnel arrives from the proxy inside
+    Aitvaras, so there the token is the only guard: the proxy listens on
+    loopback, where another local account could reach it too. The helper's first line is
     `aitvaras-mcp/1 <token>`; a wrong, late or malformed line closes the
     connection without a byte sent back.
   - A stdio server gets a cleared environment: the basics (`PATH`, `HOME`,

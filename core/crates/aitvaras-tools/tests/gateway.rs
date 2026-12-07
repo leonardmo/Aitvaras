@@ -772,6 +772,76 @@ async fn the_helper_connects_a_cli_through_the_sandboxs_proxy() {
     }
 }
 
+/// Whatever the proxy does wrong, the helper fails with a clear message and
+/// never hands the CLI a half-open gateway.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_fails_cleanly_when_the_proxy_misbehaves() {
+    use tokio::io::AsyncReadExt as _;
+
+    /// A fake proxy that reads the request head and answers `reply`.
+    async fn fake_proxy(reply: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            stream.write_all(&reply).await.unwrap();
+        });
+        address
+    }
+
+    let closed = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().to_string()
+    };
+    let cases: Vec<(String, &str)> = vec![
+        (closed, "the sandbox's proxy isn't reachable"),
+        (
+            fake_proxy(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".to_vec()).await,
+            "the Aitvaras gateway isn't running",
+        ),
+        (
+            fake_proxy(b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec()).await,
+            "refused the gateway",
+        ),
+        (
+            fake_proxy(b"SSH-2.0-not-a-proxy\r\n\r\n".to_vec()).await,
+            "refused the gateway",
+        ),
+        (
+            fake_proxy(b"HTTP/1.1 200 Connection Est".to_vec()).await,
+            "closed the connection",
+        ),
+        (
+            fake_proxy(format!("HTTP/1.1 200 OK\r\nX: {}\r\n\r\n", "a".repeat(2048)).into_bytes())
+                .await,
+            "too long",
+        ),
+    ];
+    for (proxy, expected) in cases {
+        let output = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::process::Command::new(HELPER)
+                .arg("--socket")
+                .arg("/nonexistent/gateway.sock")
+                .env("AITVARAS_MCP_TOKEN", "some-token")
+                .env("AITVARAS_MCP_PROXY", &proxy)
+                .stdin(std::process::Stdio::null())
+                .output(),
+        )
+        .await
+        .expect("the helper ends")
+        .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{expected}: {stderr}");
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+        assert!(output.stdout.is_empty(), "{expected}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_the_server_changed_loses_its_grant() {
     let s = setup().await;
