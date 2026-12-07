@@ -69,6 +69,7 @@ fn base_env(layout: &Layout) -> Vec<(String, String)> {
 
 async fn suite(network: Network, proxy: Option<&Proxy>, layout: &Layout) -> Vec<String> {
     let policy = layout.policy(network);
+    let _guard = aitvaras_sandbox::guard::Guard::start(&policy);
     let mut env = base_env(layout);
     if let Some(proxy) = proxy {
         env.push(("HTTPS_PROXY".into(), proxy.url()));

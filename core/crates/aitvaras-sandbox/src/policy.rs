@@ -99,22 +99,34 @@ impl Policy {
     }
 
     /// Keeps `path` read-only even below a writable folder (see
-    /// [`Policy::protect`]). A path that doesn't exist is kept as given.
+    /// [`Policy::protect`]). A path that doesn't exist is kept as given. A
+    /// symlink is kept as itself (its folder resolved), so it can't be
+    /// swapped, and as its target.
     pub fn protect(&mut self, path: &Path) -> &mut Self {
-        let real = resolve_leaf(path).unwrap_or_else(|| path.to_path_buf());
-        if !self.protect.contains(&real) {
-            self.protect.push(real);
+        let link = path
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(path.file_name())
+            .map(|(parent, name)| parent.join(name))
+            .unwrap_or_else(|| path.to_path_buf());
+        let real = resolve_leaf(path);
+        for entry in std::iter::once(link).chain(real) {
+            if !self.protect.contains(&entry) {
+                self.protect.push(entry);
+            }
         }
         self
     }
 
-    /// The writable folder or file that holds `path`, if any.
+    /// The outermost writable folder or file that holds `path`, if any:
+    /// pinning starts there, so no writable folder on the way can be moved
+    /// (a project inside another writable folder included).
     pub fn writable_root(&self, path: &Path) -> Option<&Path> {
         self.write_dirs
             .iter()
             .chain(&self.write_files)
             .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
+            .min_by_key(|root| root.components().count())
             .map(PathBuf::as_path)
     }
 
@@ -292,6 +304,28 @@ mod tests {
             policy
                 .ancestors_to_pin(&root.join("project/.mcp.json"))
                 .is_empty()
+        );
+
+        // A project inside another writable folder is pinned too.
+        policy.write_dir(&root);
+        assert_eq!(
+            policy.ancestors_to_pin(&root.join("project/.git/hooks")),
+            vec![root.join("project"), root.join("project/.git")]
+        );
+    }
+
+    #[test]
+    fn a_protected_symlink_keeps_itself_and_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".githooks")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::os::unix::fs::symlink("../.githooks", root.join(".git/hooks")).unwrap();
+        let mut policy = Policy::new();
+        policy.protect(&root.join(".git/hooks"));
+        assert_eq!(
+            policy.protect,
+            vec![root.join(".git/hooks"), root.join(".githooks")]
         );
     }
 

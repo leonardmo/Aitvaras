@@ -55,14 +55,11 @@ pub const DENIED: &[&str] = &[
 
 /// Paths in a writable project folder that stay read-only (D31): what
 /// runs later outside the sandbox, the way Claude Code's own sandbox
-/// protects them. Git hooks and the repository's config (which can name
-/// other hooks, `core.fsmonitor` or `core.sshCommand`), the CLIs' project
-/// settings and commands, editors' task files, and shell startup files for
-/// a project that is the home folder. A legitimate change goes through
-/// `run_outside_sandbox`.
+/// protects them. The CLIs' project settings and commands, editors' task
+/// files, and shell startup files for a project that is the home folder;
+/// git's own files are in [`git_protected`]. A legitimate change goes
+/// through `run_outside_sandbox`.
 pub const PROTECTED: &[&str] = &[
-    ".git/hooks",
-    ".git/config",
     ".mcp.json",
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -82,6 +79,108 @@ pub const PROTECTED: &[&str] = &[
     ".zprofile",
     ".zlogin",
 ];
+
+/// The files in a repository's git folder that decide what git runs: its
+/// hooks, its config (which can name other hooks, `core.fsmonitor` or
+/// `core.sshCommand`), and the files that point git at another config
+/// (`commondir`, `config.worktree`).
+const GIT_CONTROL: &[&str] = &["hooks", "config", "commondir", "config.worktree"];
+
+/// How deep repositories inside a project folder are looked for, and how
+/// many folders at most, so a launch never waits on a huge tree.
+const NESTED_REPO_DEPTH: usize = 3;
+const NESTED_REPO_FOLDERS: usize = 20_000;
+
+/// Folders never searched for repositories: build output and packages.
+const NOT_SEARCHED: &[&str] = &[
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    ".build",
+    "vendor",
+    "Pods",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".git",
+];
+
+/// `dir` and the repositories inside it (a project folder that holds
+/// several), up to [`NESTED_REPO_DEPTH`] levels down, never through a
+/// symlink.
+pub fn repositories(dir: &Path) -> Vec<PathBuf> {
+    let mut found = vec![dir.to_path_buf()];
+    let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), 0)]);
+    let mut visited = 0;
+    while let Some((folder, depth)) = queue.pop_front() {
+        visited += 1;
+        if depth == NESTED_REPO_DEPTH || visited > NESTED_REPO_FOLDERS {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if NOT_SEARCHED.iter().any(|skip| name == *skip) {
+                continue;
+            }
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
+                found.push(path.clone());
+            }
+            queue.push_back((path, depth + 1));
+        }
+    }
+    found
+}
+
+/// How deep submodules inside submodules are followed.
+const MAX_MODULE_DEPTH: usize = 4;
+
+/// Git's control files for the repository in `dir`: a worktree's `.git`
+/// pointer file itself, or [`GIT_CONTROL`] in its `.git` folder and in the
+/// git folder of every submodule there now (`.git/modules/…`).
+pub fn git_protected(dir: &Path) -> Vec<PathBuf> {
+    let git = dir.join(".git");
+    if git.is_file() {
+        return vec![git];
+    }
+    let mut out = Vec::new();
+    let mut folders = vec![(git, 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        out.extend(GIT_CONTROL.iter().map(|name| folder.join(name)));
+        if depth == MAX_MODULE_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(folder.join("modules")) else {
+            continue;
+        };
+        let mut stack: Vec<(PathBuf, usize)> = entries
+            .flatten()
+            .map(|entry| (entry.path(), depth + 1))
+            .collect();
+        // A submodule's git folder is any folder below `modules/` with a
+        // `config`; names with slashes nest folders.
+        while let Some((path, d)) = stack.pop() {
+            if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
+                || d > MAX_MODULE_DEPTH * 2
+            {
+                continue;
+            }
+            if path.join("config").is_file() {
+                folders.push((path, depth + 1));
+            } else if let Ok(entries) = std::fs::read_dir(&path) {
+                stack.extend(entries.flatten().map(|entry| (entry.path(), d + 1)));
+            }
+        }
+    }
+    out
+}
 
 /// The same in the CLI's own home, which it writes otherwise: its
 /// settings (hooks, MCP servers, notify commands) and commands.
@@ -178,6 +277,11 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             policy.write_dir(dir);
             for path in PROTECTED {
                 policy.protect(&dir.join(path));
+            }
+            for repo in repositories(dir) {
+                for path in git_protected(&repo) {
+                    policy.protect(&path);
+                }
             }
         }
     }
@@ -515,6 +619,50 @@ mod tests {
                 .policy
                 .protect
                 .contains(&f.project.join(".git/config"))
+        );
+    }
+
+    #[test]
+    fn git_control_files_of_repositories_worktrees_and_submodules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".git/modules/lib/a/modules/inner")).unwrap();
+        std::fs::write(repo.join(".git/modules/lib/a/config"), "").unwrap();
+        std::fs::write(repo.join(".git/modules/lib/a/modules/inner/config"), "").unwrap();
+        let found = git_protected(&repo);
+        for path in [
+            ".git/hooks",
+            ".git/config",
+            ".git/commondir",
+            ".git/config.worktree",
+            ".git/modules/lib/a/hooks",
+            ".git/modules/lib/a/config",
+            ".git/modules/lib/a/modules/inner/commondir",
+        ] {
+            assert!(found.contains(&repo.join(path)), "{path}: {found:?}");
+        }
+        let worktree = root.join("worktree");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: ../repo/.git/worktrees/w\n").unwrap();
+        assert_eq!(git_protected(&worktree), vec![worktree.join(".git")]);
+    }
+
+    #[test]
+    fn repositories_inside_a_project_are_found_but_not_in_build_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for repo in ["a", "group/b", "node_modules/pkg", "deep/x/y/z"] {
+            std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
+        }
+        let found = repositories(&root);
+        assert!(found.contains(&root));
+        assert!(found.contains(&root.join("a")));
+        assert!(found.contains(&root.join("group/b")));
+        assert!(!found.contains(&root.join("node_modules/pkg")));
+        assert!(
+            !found.contains(&root.join("deep/x/y/z")),
+            "deeper than the limit"
         );
     }
 

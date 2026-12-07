@@ -110,7 +110,9 @@ fn protect(policy: &Policy) -> Result<(), SandboxError> {
     let mut pins: Vec<PathBuf> = Vec::new();
     let mut leaves: Vec<PathBuf> = Vec::new();
     for path in &policy.protect {
-        if std::fs::symlink_metadata(path).is_err() {
+        // Missing paths and symlinks can't be mounted over; the guard
+        // ([`crate::guard`]) watches those from outside.
+        if !std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink()) {
             continue;
         }
         for dir in policy.ancestors_to_pin(path) {
@@ -390,10 +392,23 @@ fn seccomp() -> Result<(), SandboxError> {
     }
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     rules.insert(libc::SYS_socket, socket_rules);
+    // `io_uring` could open sockets past the filter. The mount calls could
+    // undo the protected paths' read-only mounts from a nested user
+    // namespace (Landlock refuses most of them, not all of the new API).
     for always in [
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_move_mount,
+        libc::SYS_open_tree,
+        libc::SYS_fsopen,
+        libc::SYS_fsconfig,
+        libc::SYS_fsmount,
+        libc::SYS_fspick,
+        libc::SYS_mount_setattr,
     ] {
         rules.insert(always, Vec::new());
     }

@@ -442,18 +442,30 @@ command comes with something they can judge.
   guards it there; the gateway's check of the connecting user sees
   Aitvaras's proxy instead.
 - **What runs later stays read-only**, on every platform, as Claude Code's
-  own sandbox does it: in each writable project folder git's hooks and
-  config (which can name other hooks, `core.fsmonitor` or `core.sshCommand`),
+  own sandbox does it. In each writable project folder, and in every
+  repository up to three levels inside it: git's hooks and config (which
+  can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
+  that point git at another config (`commondir`, `config.worktree`, a
+  worktree's `.git` file), the same in each submodule's git folder;
   `.mcp.json`, the CLIs' project settings, commands and agents, editors'
-  task folders, and shell startup files; in the CLI's home its settings
-  (and commands). They can't be written, replaced, moved or deleted, nor
-  the folders on the way to them moved. A legitimate change, such as
+  task folders, and shell startup files. In the CLI's home: its settings
+  and commands. They can't be written, replaced, moved or deleted, nor the
+  folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
-  goes through `run_outside_sandbox`. Seatbelt does it by path; Linux mounts
-  each one read-only in the helper's own user and mount namespace, so there
-  only paths that exist at launch are covered (an agent can still create a
-  missing `.mcp.json`). Other code in the project that the user runs later
-  is, as always, the user's to review.
+  goes through `run_outside_sandbox`.
+  - **How:** Seatbelt refuses them by path; Linux mounts each existing one
+    read-only in the helper's own user and mount namespace (seccomp then
+    refuses every mount call). What the sandbox can't refuse (a missing
+    path created later, a folder built elsewhere and renamed into place, a
+    new symlink on the way, a protected symlink swapped) a guard outside
+    the sandbox renames to `<name>.aitvaras-blocked` within a tenth of a
+    second, and once more when the launch ends.
+  - **Not covered:** hooks the project itself names in its own files
+    (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
+    call) are project code, the user's to review like any other; a
+    repository or submodule the agent creates is the agent's own;
+    `~/.claude.json` (MCP servers per project) and Claude Code's plugin
+    folder stay writable, because the CLI writes them as it runs.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its

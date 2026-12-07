@@ -19,6 +19,7 @@
 
 #[cfg(feature = "testing")]
 pub mod escape;
+pub mod guard;
 #[cfg(target_os = "linux")]
 pub mod linux;
 mod policy;

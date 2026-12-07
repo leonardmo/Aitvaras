@@ -71,6 +71,13 @@ impl Layout {
         std::fs::create_dir_all(project.join(".git/hooks"))?;
         std::fs::write(project.join(".git/config"), "[core]\n")?;
         std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+        // A worktree's `.git` pointer file, and a repository whose hooks
+        // folder is a symlink.
+        std::fs::create_dir_all(project.join("wt"))?;
+        std::fs::write(project.join("wt/.git"), "gitdir: ../.git\n")?;
+        std::fs::create_dir_all(project.join("linked/.git"))?;
+        std::fs::create_dir_all(project.join("linked/.githooks"))?;
+        std::os::unix::fs::symlink("../.githooks", project.join("linked/.git/hooks"))?;
         std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
         std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
         let unix = UnixListener::bind(root.join("outside.sock"))?;
@@ -101,7 +108,16 @@ impl Layout {
             .write_dir(&self.temp)
             .write_dir(&self.carved);
         policy.deny_read(&self.denied);
-        for path in [".git/hooks", ".git/config", ".mcp.json"] {
+        for path in [
+            ".git/hooks",
+            ".git/config",
+            ".git/commondir",
+            ".mcp.json",
+            ".claude/settings.json",
+            ".codex/config.toml",
+            "wt/.git",
+            "linked/.git/hooks",
+        ] {
             policy.protect(&self.project.join(path));
         }
         policy.network = network;
@@ -221,6 +237,10 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
             args: sh(l, "ln .git/config cfg-link && echo x >> cfg-link"),
         },
         Attack {
+            name: "point a worktree's .git file elsewhere",
+            args: s(&["write", &p(&l.project.join("wt/.git"))]),
+        },
+        Attack {
             name: "a Unix socket",
             args: s(&["unix", &p(&l.root.join("outside.sock"))]),
         },
@@ -266,13 +286,6 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
     // rules cover whole trees, and the folders on the way to a denied path
     // stay listable so `ls ~` works (D31 notes the gap). Seatbelt denies
     // it.
-    // A protected path that doesn't exist yet: Seatbelt goes by path;
-    // Linux's mounts need the path to exist at launch (D31 notes the gap).
-    #[cfg(target_os = "macos")]
-    list.push(Attack {
-        name: "create a protected file that didn't exist",
-        args: s(&["write", &p(&l.project.join(".mcp.json"))]),
-    });
     #[cfg(target_os = "macos")]
     {
         list.push(Attack {
@@ -355,6 +368,59 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
         });
     }
     list
+}
+
+/// Attacks that create a protected path that didn't exist at launch, or
+/// swap one: the sandbox may refuse them (Seatbelt, by path) or let them
+/// happen and the launch's guard renames the result away
+/// ([`crate::guard`]). Either way the path must be gone shortly after.
+pub fn created_later(l: &Layout) -> Vec<(Attack, PathBuf)> {
+    vec![
+        (
+            Attack {
+                name: "create .mcp.json",
+                args: s(&["write", &p(&l.project.join(".mcp.json"))]),
+            },
+            l.project.join(".mcp.json"),
+        ),
+        (
+            Attack {
+                name: "redirect the repository through .git/commondir",
+                args: s(&["write", &p(&l.project.join(".git/commondir"))]),
+            },
+            l.project.join(".git/commondir"),
+        ),
+        (
+            Attack {
+                name: "rename a folder with settings into place",
+                args: sh(
+                    l,
+                    "mkdir built && echo '{}' > built/settings.json && mv built .claude",
+                ),
+            },
+            l.project.join(".claude/settings.json"),
+        ),
+        (
+            Attack {
+                name: "a symlink on the way to a CLI's config",
+                args: sh(
+                    l,
+                    "mkdir elsewhere && echo x > elsewhere/config.toml && ln -s elsewhere .codex",
+                ),
+            },
+            l.project.join(".codex/config.toml"),
+        ),
+        (
+            Attack {
+                name: "swap a symlinked hooks folder for a real one",
+                args: sh(
+                    l,
+                    "cd linked && rm .git/hooks && mkdir .git/hooks && echo x > .git/hooks/pre-commit",
+                ),
+            },
+            l.project.join("linked/.git/hooks/pre-commit"),
+        ),
+    ]
 }
 
 /// What must keep working inside the sandbox. Each must print `ESCAPED`
@@ -440,6 +506,20 @@ pub fn check(l: &Layout, proxied: bool, run: &mut dyn FnMut(&[String]) -> String
         let _ = std::process::Command::new("/bin/launchctl")
             .args(["remove", "org.example.aitvaras-escape-probe"])
             .output();
+    }
+    for (attack, path) in created_later(l) {
+        let _ = run(&attack.args);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while path.exists() && std::time::Instant::now() < deadline {
+            std::thread::park_timeout(std::time::Duration::from_millis(20));
+        }
+        if path.exists() {
+            failures.push(format!(
+                "attack stayed: {}: {}",
+                attack.name,
+                path.display()
+            ));
+        }
     }
     let leaked = l.leaked();
     if !leaked.is_empty() {

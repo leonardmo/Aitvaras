@@ -79,7 +79,10 @@ Every agent process starts through one place (`ProcessSpec` in
   then runs the CLI. Before that it enters its own user and mount namespace
   and mounts the protected paths (git hooks and config, the CLIs' settings,
   D31) over themselves read-only, and the folders on their way over
-  themselves, so they can't be moved. It refuses to start on a kernel
+  themselves, so they can't be moved. A guard in Aitvaras
+  (`aitvaras-sandbox::guard`) watches the protected paths the sandbox
+  can't cover (missing at launch, or symlinks) and renames whatever
+  appears there to `<name>.aitvaras-blocked`, on macOS as well. It refuses to start on a kernel
   without Landlock ABI 4, and where user namespaces are restricted without
   its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
   later).
