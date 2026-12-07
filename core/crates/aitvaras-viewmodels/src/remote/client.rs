@@ -411,8 +411,8 @@ impl RemoteClient {
     ) -> Result<(), CoreError> {
         let busy = || CoreError::Invalid {
             message: format!(
-                "Port {port} is in use on this Mac, so the sign-in can't come back here. Use the \
-                 code instead."
+                "Port {port} is taken on this Mac, so the browser can't hand the sign-in back \
+                 here. Use the code below instead."
             ),
         };
         let v4 = tokio::net::TcpListener::bind(("127.0.0.1", port))

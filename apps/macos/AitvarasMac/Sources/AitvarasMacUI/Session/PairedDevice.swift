@@ -31,6 +31,9 @@ public final class PairedDevice {
     public private(set) var loginCards: [String: String] = [:]
     /// Sign-ins whose browser callback this Mac listens for.
     public private(set) var relaying: Set<String> = []
+    /// Sign-ins whose callback this Mac couldn't listen for (the port is
+    /// taken), and why: their card offers the code instead.
+    public private(set) var relayProblems: [String: String] = [:]
 
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats or approval cards changed.
@@ -72,6 +75,10 @@ public final class PairedDevice {
 
     func remember(login: LoginRequest) {
         loginCards[login.login] = login.card
+    }
+
+    func markRelayProblem(_ login: String, _ message: String) {
+        relayProblems[login] = message
     }
 
     func markRelaying(_ login: String) {

@@ -262,8 +262,17 @@ private struct LoginCard: View {
                 .stroke(AitvarasTokens.Color.Line.border))
     }
 
+    private var layout: SignInCardLayout {
+        SignInCardLayout(login: login, relayProblem: device.relayProblems[login.id])
+    }
+
     @ViewBuilder
     private var waiting: some View {
+        if let problem = layout.problem {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(AitvarasTokens.Color.State.needsYou)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if let host = login.linkHost, login.link != nil {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 Text("Sign in at")
@@ -273,11 +282,13 @@ private struct LoginCard: View {
                     .font(.system(size: AitvarasTokens.Text.title2, weight: .semibold, design: .monospaced))
                     .textSelection(.enabled)
             }
-            Button("Open in Browser") { Task { await session.openSignIn(login, on: device) } }
-                .buttonStyle(.borderedProminent)
-                .help(login.relaysCallback
-                    ? "This Mac takes the browser's answer and passes it to \(device.name)"
-                    : "Opens the sign-in page in your browser")
+            if layout.offersBrowser {
+                Button("Open in Browser") { Task { await session.openSignIn(login, on: device) } }
+                    .buttonStyle(.borderedProminent)
+                    .help(login.relaysCallback
+                        ? "This Mac takes the browser's answer and passes it to \(device.name)"
+                        : "Opens the sign-in page in your browser")
+            }
         }
         if let deviceCode = login.deviceCode {
             HStack(spacing: AitvarasTokens.Space.sm) {
@@ -297,7 +308,10 @@ private struct LoginCard: View {
             }
         }
         if login.acceptsCode {
-            DisclosureGroup("Use a code instead", isExpanded: $showCode) {
+            DisclosureGroup(
+                "Use a code instead",
+                isExpanded: Binding(get: { showCode || layout.codeOpen }, set: { showCode = $0 })
+            ) {
                 VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                     if login.fallbackLink != nil {
                         Button("Open the page with the code") { session.openCodePage(login) }
@@ -335,6 +349,22 @@ private struct LoginCard: View {
         case .cancelled: "Cancelled."
         default: "The sign-in didn't work."
         }
+    }
+}
+
+/// What a waiting sign-in card offers. When this Mac can't listen for the
+/// browser's callback (the port is taken), the link would lead nowhere: the
+/// card says why and opens the code route instead.
+struct SignInCardLayout: Equatable {
+    let problem: String?
+    let offersBrowser: Bool
+    let codeOpen: Bool
+
+    init(login: LoginRow, relayProblem: String?) {
+        let blocked = login.relaysCallback && relayProblem != nil
+        problem = blocked ? relayProblem : nil
+        offersBrowser = !blocked
+        codeOpen = blocked && login.acceptsCode
     }
 }
 

@@ -404,7 +404,9 @@ public final class AppSession {
                 try await device.remote.relayLogin(login: login.id, port: port)
                 device.markRelaying(login.id)
             } catch {
-                lastError = Self.describe(error)
+                // Shown on the card, which switches to the code: opening the
+                // page now would lead nowhere.
+                device.markRelayProblem(login.id, Self.describe(error))
                 return
             }
         }

@@ -138,4 +138,33 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(session.places(for: session.projects.rows[1].id), [.mac])
         XCTAssertEqual(session.name(of: .mac), "This Mac")
     }
+
+    private func login(relays: Bool, acceptsCode: Bool) -> LoginRow {
+        LoginRow(
+            id: "l1", cli: .claudeCode, title: "Claude Code", stage: .waiting,
+            link: "https://claude.example.org/oauth", linkHost: "claude.example.org",
+            fallbackLink: acceptsCode ? "https://claude.example.org/code" : nil,
+            deviceCode: nil, relaysCallback: relays, acceptsCode: acceptsCode,
+            callbackPort: relays ? 49152 : nil, message: nil, expiresMs: 0)
+    }
+
+    /// A taken callback port: the card says why, offers no dead link and
+    /// opens the code route.
+    func testATakenPortSwitchesTheCardToTheCode() {
+        let problem = "Port 49152 is taken on this Mac."
+        let blocked = SignInCardLayout(login: login(relays: true, acceptsCode: true), relayProblem: problem)
+        XCTAssertEqual(blocked.problem, problem)
+        XCTAssertFalse(blocked.offersBrowser)
+        XCTAssertTrue(blocked.codeOpen)
+
+        let fine = SignInCardLayout(login: login(relays: true, acceptsCode: true), relayProblem: nil)
+        XCTAssertNil(fine.problem)
+        XCTAssertTrue(fine.offersBrowser)
+        XCTAssertFalse(fine.codeOpen)
+
+        // A device-code login doesn't relay: a stale problem changes nothing.
+        let device = SignInCardLayout(login: login(relays: false, acceptsCode: false), relayProblem: problem)
+        XCTAssertTrue(device.offersBrowser)
+        XCTAssertNil(device.problem)
+    }
 }
