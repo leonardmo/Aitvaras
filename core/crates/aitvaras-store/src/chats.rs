@@ -339,6 +339,24 @@ pub fn folder(conn: &Connection, project: ProjectId) -> Result<Option<String>, S
         .optional()?)
 }
 
+/// Every project's folder on this device.
+pub fn folders(conn: &Connection) -> Result<Vec<(ProjectId, String)>, StoreError> {
+    let mut stmt = conn.prepare("SELECT project, path FROM project_folders")?;
+    let rows = stmt.query_map([], |row| {
+        let id: Vec<u8> = row.get(0)?;
+        let path: String = row.get(1)?;
+        Ok((id, path))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, path) = row?;
+        if let Ok(bytes) = <[u8; 16]>::try_from(id.as_slice()) {
+            out.push((ProjectId(uuid::Uuid::from_bytes(bytes)), path));
+        }
+    }
+    Ok(out)
+}
+
 /// Sets (or with `None`, removes) the project's folder on this device.
 pub fn set_folder(
     ctx: &mut WriteCtx<'_>,

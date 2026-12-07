@@ -20,9 +20,16 @@ public final class AppSession {
     public private(set) var openChat: OpenChat?
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    /// The paired devices, in the Devices list's order.
+    public private(set) var devices: [PairedDevice] = []
+    /// This Mac's device id once it's connected to other devices.
+    public private(set) var deviceId: String?
+    /// Why this Mac can't reach other devices, when it can't.
+    public private(set) var devicesProblem: String?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
+    @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity])
     @ObservationIgnored private let notifier: MacNotifier
 
@@ -66,7 +73,7 @@ public final class AppSession {
             let now = Set(approvals.rows.map(\.id))
             // An answered card's notification is stale.
             notifier.withdraw(Array(before.subtracting(now)))
-            NSApp?.dockTile.badgeLabel = now.isEmpty ? nil : "\(now.count)"
+            refreshBadge()
             markLoaded(.approvals)
         }))
         subscriptions.append(core.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
@@ -94,6 +101,12 @@ public final class AppSession {
         await firstContentGate.wait(within: limit)
     }
 
+    /// The Dock shows how many cards wait, on this Mac and paired devices.
+    private func refreshBadge() {
+        let count = allApprovals.count
+        NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
+    }
+
     private func markLoaded(_ screen: Screen) {
         firstContentGate.markLoaded(screen)
     }
@@ -104,6 +117,10 @@ public final class AppSession {
         openChat = nil
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
+        for device in devices { await device.close() }
+        devices = []
+        await devicesSubscription?.close()
+        devicesSubscription = nil
         for subscription in subscriptions { await subscription.close() }
         await activitySubscription?.close()
         subscriptions = []
@@ -112,9 +129,39 @@ public final class AppSession {
 
     // MARK: Chats
 
-    /// The chats of one project, newest activity first.
-    public func chats(in project: String) -> [ChatSummary] {
-        chats.rows.filter { $0.projectId == project }
+    /// The chats of one project on this Mac and on paired devices, newest
+    /// activity first.
+    public func chats(in project: String) -> [PlacedChat] {
+        var all = chats.rows.filter { $0.projectId == project }.map { PlacedChat(place: .mac, chat: $0) }
+        for device in devices {
+            all += device.chats.rows.filter { $0.projectId == project }
+                .map { PlacedChat(place: .device(device.id), chat: $0) }
+        }
+        return all.sorted { $0.chat.updatedMs > $1.chat.updatedMs }
+    }
+
+    /// A chat's row, wherever it runs.
+    public func summary(of chat: String, on place: Place) -> ChatSummary? {
+        chatRows(on: place).first { $0.id == chat }
+    }
+
+    private func chatRows(on place: Place) -> [ChatSummary] {
+        switch place {
+        case .mac: chats.rows
+        case .device(let id): device(id)?.chats.rows ?? []
+        }
+    }
+
+    public func device(_ id: String) -> PairedDevice? {
+        devices.first { $0.id == id }
+    }
+
+    /// "This Mac" or the device's name.
+    public func name(of place: Place) -> String {
+        switch place {
+        case .mac: "This Mac"
+        case .device(let id): device(id)?.name ?? "Another device"
+        }
     }
 
     /// The General project's ID, once the projects have loaded.
@@ -122,36 +169,64 @@ public final class AppSession {
         projects.rows.first(where: \.isGeneral)?.id
     }
 
-    /// Shows a chat, a new-chat composer, or the activity log.
+    /// Where a new chat in `project` can run: on each device that has a
+    /// folder for it, and on this Mac when it has one, when it's General, or
+    /// when no device has one. This Mac comes first and is the default.
+    public func places(for project: String?) -> [Place] {
+        guard let project = project ?? generalProjectId else { return [.mac] }
+        let general = projects.rows.first { $0.id == project }?.isGeneral ?? false
+        let macFolder = projects.rows.first { $0.id == project }?.folder != nil
+        let others = devices.filter { $0.isOnline && $0.folder(for: project) != nil }
+            .map { Place.device($0.id) }
+        return Self.places(macHasFolder: macFolder, isGeneral: general, others: others)
+    }
+
+    static func places(macHasFolder: Bool, isGeneral: Bool, others: [Place]) -> [Place] {
+        if macHasFolder || isGeneral || others.isEmpty { return [.mac] + others }
+        return others
+    }
+
+    /// Shows a chat, a new-chat composer, the activity log or the devices.
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         self.selection = selection
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
-        guard case .chat(let id) = selection else { return }
+        guard case .chat(let id, let place) = selection else { return }
         do {
-            openChat = try OpenChat(id: id, core: core, actions: transcriptActions)
+            guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
+            openChat = try OpenChat(id: id, place: place, target: target, actions: transcriptActions(target))
         } catch {
             lastError = Self.describe(error)
         }
         markOpenChatSeen()
     }
 
-    /// The open chat counts as seen while it's on screen.
-    private func markOpenChatSeen() {
-        guard let id = openChat?.id,
-              chats.rows.first(where: { $0.id == id })?.unseen == true
-        else { return }
-        perform { try await $0.markChatSeen(chatId: id) }
+    func target(_ place: Place) -> ChatTarget? {
+        switch place {
+        case .mac: .mac(core)
+        case .device(let id): device(id).map { .device($0.remote) }
+        }
     }
 
-    /// Starts a chat with its first message and shows it.
-    public func startChat(in project: String?, agent: ChatAgent, text: String) async -> Bool {
-        guard let project = project ?? generalProjectId else { return false }
+    /// The open chat counts as seen while it's on screen.
+    private func markOpenChatSeen() {
+        guard let chat = openChat,
+              summary(of: chat.id, on: chat.place)?.unseen == true
+        else { return }
+        let id = chat.id
+        run(chat.target) { try await $0.markSeen(chat: id) }
+    }
+
+    /// Starts a chat with its first message on `place` and shows it.
+    public func startChat(
+        in project: String?, on place: Place = .mac, agent: ChatAgent, text: String
+    ) async -> Bool {
+        guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
-            let id = try await core.startChat(projectId: project, agent: agent, text: text)
-            select(.chat(id))
+            let id = try await target.startChat(project: project, agent: agent, text: text)
+            select(.chat(id, on: place))
             return true
         } catch {
             lastError = Self.describe(error)
@@ -162,9 +237,9 @@ public final class AppSession {
     /// Sends a message to the open chat. False when it was refused (the
     /// composer keeps the text).
     public func send(_ text: String) async -> Bool {
-        guard let id = openChat?.id else { return false }
+        guard let chat = openChat else { return false }
         do {
-            try await core.sendMessage(chatId: id, text: text)
+            try await chat.target.send(chat: chat.id, text: text)
             return true
         } catch {
             lastError = Self.describe(error)
@@ -173,8 +248,9 @@ public final class AppSession {
     }
 
     public func stopOpenChat() {
-        guard let id = openChat?.id else { return }
-        perform { try await $0.stopChat(chatId: id) }
+        guard let chat = openChat else { return }
+        let id = chat.id
+        run(chat.target) { try await $0.stop(chat: id) }
     }
 
     /// Sets the folder a project's agents work in on this Mac.
@@ -182,36 +258,212 @@ public final class AppSession {
         perform { try await $0.setProjectFolder(projectId: project, folder: folder?.path) }
     }
 
-    private var transcriptActions: TranscriptActions {
+    private func transcriptActions(_ target: ChatTarget) -> TranscriptActions {
         TranscriptActions(
             approve: { [weak self] card, forProject in
-                self?.perform { try await $0.approve(cardId: card, forProject: forProject) }
+                self?.run(target) { try await $0.approve(card: card, forProject: forProject) }
             },
             deny: { [weak self] card in
-                self?.perform { try await $0.deny(cardId: card, reason: nil) }
+                self?.run(target) { try await $0.deny(card: card) }
             },
             answerPlan: { [weak self] request, approve in
                 guard let self, let id = openChat?.id else { return }
-                perform {
-                    try await $0.answerPlan(chatId: id, request: request, approve: approve, feedback: nil)
-                }
+                run(target) { try await $0.answerPlan(chat: id, request: request, approve: approve) }
             },
             answerQuestions: { [weak self] request, answers in
                 guard let self, let id = openChat?.id else { return }
-                perform {
-                    try await $0.answerQuestions(chatId: id, request: request, answers: answers)
-                }
+                run(target) { try await $0.answerQuestions(chat: id, request: request, answers: answers) }
             })
+    }
+
+    // MARK: Other devices (#146)
+
+    /// Connects to paired devices with this Mac's key from `keys`, outgoing
+    /// only. A failure (a locked Keychain) shows on the Devices page; local
+    /// work never waits for it.
+    public func connectDevices(
+        keys: DeviceKeyStore, peersFile: URL, name: String, version: String
+    ) async {
+        guard deviceId == nil else { return }
+        do {
+            deviceId = try await core.connectDevices(
+                keys: keys, peersPath: peersFile.path, deviceName: name, appVersion: version)
+            devicesProblem = nil
+            devicesSubscription = core.subscribeDevices(listener: PatchFeed<DevicesPatch> { [weak self] in
+                guard let self else { return }
+                for case .reset(let rows) in $0 { showDevices(rows) }
+            })
+        } catch {
+            devicesProblem = Self.describe(error)
+        }
+    }
+
+    private func showDevices(_ rows: [DeviceRow]) {
+        var next: [PairedDevice] = []
+        for row in rows {
+            if let known = device(row.id) {
+                known.update(row)
+                next.append(known)
+            } else if let remote = try? core.device(device: row.id) {
+                let device = PairedDevice(row: row, remote: remote)
+                device.onChange = { [weak self] in
+                    self?.refreshBadge()
+                    self?.markOpenChatSeen()
+                }
+                next.append(device)
+            }
+        }
+        let gone = devices.filter { old in !next.contains { $0 === old } }
+        devices = next
+        refreshBadge()
+        for device in gone {
+            if openChat?.place == .device(device.id) { select(.devices) }
+            Task { await device.close() }
+        }
+    }
+
+    /// Pairs with the device that showed `link` (`aitvarasd pair` prints
+    /// one). True when it worked.
+    public func pair(link: String) async -> Bool {
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return false }
+        guard deviceId != nil else {
+            lastError = devicesProblem ?? "This Mac isn't connected to other devices yet."
+            return false
+        }
+        do {
+            _ = try await core.pair(link: link)
+            return true
+        } catch {
+            lastError = Self.describe(error)
+            return false
+        }
+    }
+
+    /// Stops trusting a paired device on this Mac.
+    public func unpair(_ device: PairedDevice) {
+        do {
+            try core.unpair(device: device.id)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Lists a folder on `place` for the folder picker; `nil` is its home.
+    public func listFolder(_ path: String?, on place: Place, hidden: Bool) async -> FolderListing? {
+        do {
+            switch place {
+            case .mac: return try await core.listFolder(path: path, hidden: hidden)
+            case .device(let id):
+                guard let device = device(id) else { return nil }
+                return try await device.remote.listFolder(path: path, hidden: hidden)
+            }
+        } catch {
+            lastError = Self.describe(error)
+            return nil
+        }
+    }
+
+    /// Sets (or with `nil` removes) the project's folder on `place`.
+    public func setFolder(_ path: String?, for project: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.setFolder(project: project, folder: path) }
+    }
+
+    /// Creates `~/Aitvaras/Projects/<name>` on the device and uses it.
+    public func createDefaultFolder(for project: String, on device: PairedDevice) {
+        let remote = device.remote
+        Task {
+            do { try await remote.createProjectFolder(projectId: project) } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
+    /// Asks `device` to sign `cli` in. Its approval card shows on the
+    /// Devices page; nothing runs there until it's approved.
+    public func signIn(_ cli: SignInCli, on device: PairedDevice) {
+        let remote = device.remote
+        Task {
+            do {
+                device.remember(login: try await remote.startLogin(cli: cli))
+            } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
+    /// Opens the sign-in link in the default browser. For a CLI that calls
+    /// back to `localhost`, this Mac listens on that port first and relays
+    /// the callback; when it can't (the port is taken), the card offers the
+    /// code instead. Only `https` links open.
+    public func openSignIn(_ login: LoginRow, on device: PairedDevice) async {
+        guard let link = login.link, let url = URL(string: link), url.scheme == "https" else { return }
+        if login.relaysCallback, let port = login.callbackPort, !device.relaying.contains(login.id) {
+            device.markRelaying(login.id)
+            do {
+                try await device.remote.relayLogin(login: login.id, port: port)
+                device.markRelayed(login.id)
+            } catch {
+                // Shown on the card, which switches to the code: opening the
+                // page now would lead nowhere.
+                device.markRelayProblem(login.id, Self.describe(error))
+                return
+            }
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Opens the page that shows a code to paste (the fallback).
+    public func openCodePage(_ login: LoginRow) {
+        guard let link = login.fallbackLink, let url = URL(string: link), url.scheme == "https" else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Hands a pasted code to the CLI on the device. Nothing keeps it.
+    public func pasteCode(_ code: String, for login: LoginRow, on device: PairedDevice) async -> Bool {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return false }
+        do {
+            try await device.remote.pasteLoginCode(login: login.id, code: code)
+            return true
+        } catch {
+            lastError = Self.describe(error)
+            return false
+        }
+    }
+
+    public func cancelSignIn(_ login: LoginRow, on device: PairedDevice) {
+        let remote = device.remote
+        Task {
+            do { try await remote.cancelLogin(login: login.id) } catch {
+                lastError = Self.describe(error)
+            }
+        }
     }
 
     // MARK: Actions
 
-    public func approve(_ card: ApprovalCardView, forProject: Bool) {
-        perform { try await $0.approve(cardId: card.id, forProject: forProject) }
+    /// Waiting cards on this Mac and on every paired device.
+    public var allApprovals: [PlacedCard] {
+        approvals.rows.map { PlacedCard(place: .mac, card: $0, deviceName: nil) }
+            + devices.flatMap { device in
+                device.approvals.rows.map {
+                    PlacedCard(place: .device(device.id), card: $0, deviceName: device.name)
+                }
+            }
     }
 
-    public func deny(_ card: ApprovalCardView) {
-        perform { try await $0.deny(cardId: card.id, reason: nil) }
+    public func approve(_ card: PlacedCard, forProject: Bool) {
+        guard let target = target(card.place) else { return }
+        let id = card.card.id
+        run(target) { try await $0.approve(card: id, forProject: forProject) }
+    }
+
+    public func deny(_ card: PlacedCard) {
+        guard let target = target(card.place) else { return }
+        let id = card.card.id
+        run(target) { try await $0.deny(card: id) }
     }
 
     public func createProject(named name: String) {
@@ -258,6 +510,16 @@ public final class AppSession {
         }
     }
 
+    private func run(_ target: ChatTarget, _ action: @escaping @Sendable (ChatTarget) async throws -> Void) {
+        Task {
+            do {
+                try await action(target)
+            } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
     static func describe(_ error: Error) -> String {
         switch error {
         case CoreError.NotFound(let message), CoreError.AlreadyDecided(let message),
@@ -271,9 +533,20 @@ public final class AppSession {
 
 /// What the main area shows.
 public enum SidebarSelection: Hashable, Sendable {
-    case chat(String)
+    /// A chat and the device that runs it.
+    case chat(String, on: Place = .mac)
     /// An empty transcript and a ready composer in a project (General when
     /// `nil`); the first Send creates the chat.
     case newChat(project: String?)
     case activity
+    /// Paired devices, pairing, and each device's page and sign-ins.
+    case devices
+}
+
+/// A chat row and the device that runs it.
+public struct PlacedChat: Identifiable, Hashable {
+    public let place: Place
+    public let chat: ChatSummary
+
+    public var id: String { "\(place.deviceId ?? "mac")/\(chat.id)" }
 }

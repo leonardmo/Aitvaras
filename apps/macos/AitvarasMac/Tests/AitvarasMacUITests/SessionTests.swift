@@ -53,7 +53,7 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.selection, .newChat(project: nil))
         let started = await session.startChat(in: nil, agent: .codex, text: "Please tidy the notes")
         XCTAssertTrue(started)
-        guard case .chat(let id) = session.selection, let chat = session.openChat else {
+        guard case .chat(let id, .mac) = session.selection, let chat = session.openChat else {
             return XCTFail("the new chat should be selected")
         }
         XCTAssertEqual(chat.id, id)
@@ -68,7 +68,7 @@ final class SessionTests: XCTestCase {
             session.chats.rows.first?.state == .failed
         }
         XCTAssertEqual(session.chats.rows.first?.title, "Tidy the notes")
-        XCTAssertEqual(session.chats(in: session.generalProjectId!).count, 1)
+        XCTAssertEqual(session.chats(in: session.generalProjectId!).map(\.place), [.mac])
 
         // Sending again works (the turn ended) and fails the same way.
         let sent = await session.send("Try again")
@@ -93,8 +93,9 @@ final class SessionTests: XCTestCase {
         // General comes first.
         session.runDemo(.writeNote, project: session.projects.rows[1])
         try await until("the card") { session.approvals.rows.count == 1 }
-        let card = session.approvals.rows[0]
-        XCTAssertEqual(card.projectName, "Garden")
+        let card = session.allApprovals[0]
+        XCTAssertEqual(card.card.projectName, "Garden")
+        XCTAssertEqual(card.place, .mac)
         XCTAssertEqual(session.activity.state.total, 0, "nothing runs before the answer")
 
         session.approve(card, forProject: false)
@@ -109,7 +110,7 @@ final class SessionTests: XCTestCase {
     func testAnsweringTwiceShowsAMessageNotACrash() async throws {
         session.runDemo(.writeNote)
         try await until("the card") { session.approvals.rows.count == 1 }
-        let card = session.approvals.rows[0]
+        let card = session.allApprovals[0]
         session.deny(card)
         try await until("the card to leave") { session.approvals.rows.isEmpty }
         session.approve(card, forProject: false)

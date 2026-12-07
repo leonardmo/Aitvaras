@@ -1,0 +1,935 @@
+//! Another device's screens and actions over the in-memory mesh (#146):
+//! a "Mac" core drives a "server" core's chats, approvals, folders and CLI
+//! sign-ins, and the attacks on that path fail.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_agents::login::{LoginCli, LoginCommand};
+use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
+use aitvaras_peer::protocol::{Envelope, Request};
+use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::logins::LoginRunner;
+use aitvaras_viewmodels::{
+    AgentSource, ChatAgent, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink, DeviceListener,
+    DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup, SignInCli,
+    SignInState, WindowRequest,
+};
+use async_trait::async_trait;
+use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
+use common::{ApprovalsMirror, ProjectsMirror};
+use tokio::sync::mpsc;
+
+const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
+
+fn device(n: u8) -> DeviceId {
+    DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
+}
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+/// A fake CLI login: prints a link, asks the "browser" to open a link that
+/// calls back to `FAKE_PORT`, then signs in once `DONE` exists.
+const FAKE_LOGIN: &str = r#"#!/bin/sh
+echo "https://claude.invalid/oauth/authorize?paste"
+"$BROWSER" "https://claude.invalid/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${FAKE_PORT}%2Fcallback&state=st4te"
+while [ ! -f "$DONE" ]; do sleep 0.05; done
+exit 0
+"#;
+
+#[derive(Debug)]
+struct FakeRunner {
+    script: PathBuf,
+    port: u16,
+    done: PathBuf,
+}
+
+#[async_trait]
+impl LoginRunner for FakeRunner {
+    fn command(&self, cli: LoginCli, scratch: PathBuf) -> Option<LoginCommand> {
+        Some(LoginCommand {
+            cli,
+            program: self.script.clone(),
+            args: vec![],
+            env: vec![
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("FAKE_PORT".into(), self.port.to_string()),
+                ("DONE".into(), self.done.to_string_lossy().into()),
+            ],
+            scratch,
+        })
+    }
+    async fn check(&self, _cli: LoginCli) -> SignInState {
+        if self.done.exists() {
+            SignInState::SignedIn
+        } else {
+            SignInState::SignedOut
+        }
+    }
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: MemoryMesh,
+    launcher: Arc<FakeLauncher>,
+    dir: tempfile::TempDir,
+}
+
+async fn peer(
+    net: &MemoryNetwork,
+    n: u8,
+    serve: bool,
+    runner: Option<Arc<dyn LoginRunner>>,
+    window: Duration,
+) -> Peer {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::with_prefix(100 + u64::from(n)),
+    };
+    config.logins = runner;
+    config.login_window = window;
+    config.home = Some(dir.path().join("home"));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let (mesh, inbox) = net.join(device(n));
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: dir.path().join("peers.json"),
+        info: Arc::new(Info(if serve { "server" } else { "mac" })),
+        serve_screens: serve,
+    })
+    .unwrap();
+    Peer {
+        core,
+        mesh,
+        launcher,
+        dir,
+    }
+}
+
+/// A server and a Mac paired through the server's pairing window.
+async fn pair(
+    runner: Option<Arc<dyn LoginRunner>>,
+    window: Duration,
+) -> (Peer, Peer, MemoryNetwork) {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, true, runner, window).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    let id = mac.core.pair(&link).await.unwrap();
+    assert_eq!(id, device(1).to_hex());
+    (server, mac, net)
+}
+
+fn general() -> String {
+    aitvaras_model::ProjectId::GENERAL.to_string()
+}
+
+struct DeviceFeed {
+    details: Arc<Mutex<Option<DeviceDetails>>>,
+    tx: mpsc::UnboundedSender<()>,
+}
+
+impl DeviceListener for DeviceFeed {
+    fn on_patches(&self, patches: Vec<DevicePatch>) {
+        for DevicePatch::Reset { details } in patches {
+            *self.details.lock().unwrap() = Some(details);
+        }
+        let _ = self.tx.send(());
+    }
+}
+
+struct DevicesFeed {
+    rows: Arc<Mutex<Vec<DeviceRow>>>,
+    tx: mpsc::UnboundedSender<()>,
+}
+
+impl DevicesListener for DevicesFeed {
+    fn on_patches(&self, patches: Vec<DevicesPatch>) {
+        for DevicesPatch::Reset { devices } in patches {
+            *self.rows.lock().unwrap() = devices;
+        }
+        let _ = self.tx.send(());
+    }
+}
+
+/// Waits until `done` holds, re-checking on every delivery; 10 s at most.
+async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("timed out")
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_chats_show_on_the_mac_like_local_ones() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    // Started from the Mac, it runs on the server.
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    chats.deliveries.until(|| chats.get(&chat).is_some()).await;
+    let agent = server.launcher.latest().await;
+    assert_eq!(server.launcher.launched(), 1);
+    assert_eq!(mac.launcher.launched(), 0, "nothing runs on the Mac");
+
+    for n in 1..=20 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
+    let over_mesh = TranscriptMirror::new();
+    let _remote = remote.subscribe_transcript(&chat, TAIL, over_mesh.clone());
+    let local = TranscriptMirror::new();
+    let _local = server
+        .core
+        .subscribe_transcript(&chat, TAIL, local.clone())
+        .unwrap();
+    over_mesh
+        .deliveries
+        .until(|| over_mesh.window().total >= 21)
+        .await;
+    local.deliveries.until(|| local.window().total >= 21).await;
+    // The mirror built from patches over the mesh equals a local load.
+    assert_eq!(over_mesh.window().rows, local.window().rows);
+
+    // A window move crosses too.
+    let moved = remote.subscribe_transcript(
+        &chat,
+        WindowRequest::Around {
+            seq: 5,
+            before: 1,
+            after: 1,
+        },
+        over_mesh.clone(),
+    );
+    over_mesh
+        .deliveries
+        .until(|| over_mesh.window().seqs() == vec![4, 5, 6])
+        .await;
+    moved.set_window(TAIL);
+    over_mesh
+        .deliveries
+        .until(|| over_mesh.window().seqs().last() == Some(&21))
+        .await;
+
+    remote.stop_chat(&chat).await.unwrap();
+    remote.send_message("not-a-chat", "x").await.unwrap_err();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn projects_sync_both_ways_and_folders_are_per_device() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let on_server = ProjectsMirror::new();
+    let _s = server.core.subscribe_projects(on_server.clone());
+    mac.core.create_project("Studium").await.unwrap();
+    on_server
+        .deliveries
+        .until(|| on_server.names().contains(&"Studium".to_owned()))
+        .await;
+    let project = on_server
+        .rows
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| r.name == "Studium")
+        .unwrap()
+        .id
+        .clone();
+
+    // The server's folder for it, chosen from the Mac through the picker.
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let folder = server.dir.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    let listing = remote
+        .list_folder(Some(server.dir.path().to_string_lossy().into()), false)
+        .await
+        .unwrap();
+    assert!(listing.folders.iter().any(|f| f.name == "work"));
+    remote
+        .set_project_folder(&project, Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let remote_projects = ProjectsMirror::new();
+    let _r = remote.subscribe_projects(remote_projects.clone());
+    remote_projects
+        .deliveries
+        .until(|| {
+            remote_projects
+                .rows
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.id == project && r.folder.is_some())
+        })
+        .await;
+    // On the Mac the project still has no folder.
+    let local = ProjectsMirror::new();
+    let _l = mac.core.subscribe_projects(local.clone());
+    local
+        .deliveries
+        .until(|| local.names().contains(&"Studium".to_owned()))
+        .await;
+    assert!(
+        local
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.folder.is_none())
+    );
+
+    // A chat in it, started from the Mac, runs in the server's folder.
+    remote
+        .start_chat(&project, ChatAgent::Codex, "Go")
+        .await
+        .unwrap();
+    server.launcher.latest().await;
+    assert_eq!(mac.launcher.launched(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn creating_the_default_folder_passes_the_servers_policy_and_is_logged() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let home = server.dir.path().join("home");
+    remote.create_project_folder(&general()).await.unwrap();
+    assert!(home.join("Aitvaras/Projects/General").is_dir());
+    let hits = server
+        .core
+        .search_activity("Aitvaras/Projects".into(), 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.hits.len(), 1, "the change is in the server's log");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approvals_on_the_server_are_answered_from_the_mac() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _sub = remote.subscribe_approvals(cards.clone());
+    server
+        .core
+        .run_demo(aitvaras_viewmodels::DemoAction::WriteNote, None)
+        .unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].id.clone();
+    remote.approve(&card, false).await.unwrap();
+    cards.deliveries.until(|| cards.cards().is_empty()).await;
+    assert!(matches!(
+        remote.approve(&card, false).await,
+        Err(CoreError::AlreadyDecided { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_devices_list_names_the_server_and_sees_it_go_offline() {
+    let (_server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _sub = mac.core.subscribe_devices(Arc::new(DevicesFeed {
+        rows: rows.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || {
+        rows.lock()
+            .unwrap()
+            .iter()
+            .any(|r: &DeviceRow| r.name == "server" && r.link == DeviceLink::Online)
+    })
+    .await;
+    net.set_online(device(1), false);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    assert!(matches!(
+        remote.list_folder(None, false).await,
+        Err(CoreError::Unreachable { .. })
+    ));
+    wait_on(&mut rx, || {
+        rows.lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.link == DeviceLink::Offline)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpaired_and_revoked_devices_get_nothing() {
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    // A device that never paired can't even reach the server.
+    let (stranger, _inbox) = net.join(device(9));
+    let subscribe = serde_json::json!({"type": "subscribe", "sub": 1, "screen": {"type": "chats"}});
+    let body = Envelope::new(Request::App { body: subscribe }).encode();
+    assert!(
+        stranger
+            .request(device(1), body.clone(), Duration::from_secs(1))
+            .await
+            .is_err()
+    );
+    // The Mac's subscriptions end when the server unpairs it.
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _sub = remote.subscribe_chats(chats.clone());
+    chats
+        .deliveries
+        .until(|| chats.deliveries.count() > 0)
+        .await;
+    server.core.unpair(&device(2).to_hex()).unwrap();
+    assert!(
+        mac.mesh
+            .request(device(1), body, Duration::from_secs(1))
+            .await
+            .is_err(),
+        "a revoked key is refused"
+    );
+    assert!(matches!(
+        remote.list_folder(None, false).await,
+        Err(CoreError::Unreachable { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_paired_device_cant_inject_patches_into_the_macs_screens() {
+    let (_server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    // A second paired device, gone rogue.
+    let rogue = peer(&net, 3, true, None, Duration::from_secs(60)).await;
+    mac.core
+        .pair(&rogue.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _sub = remote.subscribe_chats(chats.clone());
+    chats
+        .deliveries
+        .until(|| chats.deliveries.count() > 0)
+        .await;
+    let before = chats.deliveries.count();
+    for sub in 0..8u64 {
+        let batch = serde_json::json!({
+            "type": "batch", "sub": sub, "seq": 2,
+            "patches": [{"type": "reset", "chats": [{
+                "id": "x", "projectId": "y", "title": "Injected", "agentTitle": "z",
+                "state": "seen", "unseen": false, "updatedMs": 0
+            }]}]
+        });
+        let body = Envelope::new(Request::App { body: batch }).encode();
+        rogue
+            .mesh
+            .request(device(2), body, Duration::from_secs(1))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(chats.deliveries.count(), before);
+    assert!(chats.chats().iter().all(|c| c.title != "Injected"));
+}
+
+fn fake_login(dir: &Path, cli_port: u16) -> (Arc<dyn LoginRunner>, PathBuf) {
+    let script = dir.join("fake-login");
+    std::fs::write(&script, FAKE_LOGIN).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let done = dir.join("done");
+    (
+        Arc::new(FakeRunner {
+            script,
+            port: cli_port,
+            done: done.clone(),
+        }),
+        done,
+    )
+}
+
+/// Stands in for the CLI's callback port on the server: answers one GET
+/// and marks the login done.
+async fn cli_port(done: PathBuf) -> (u16, tokio::task::JoinHandle<String>) {
+    cli_port_marking(Some(done)).await
+}
+
+async fn cli_port_marking(done: Option<PathBuf>) -> (u16, tokio::task::JoinHandle<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = stream.read(&mut buf).await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 302 Found\r\nLocation: https://claude.invalid/ok\r\n\r\n")
+            .await
+            .unwrap();
+        if let Some(done) = done {
+            std::fs::write(&done, "").unwrap();
+        }
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    });
+    (port, task)
+}
+
+/// The browser on the Mac: one GET to `localhost:<port><target>`.
+async fn browser(port: u16, target: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    stream
+        .write_all(format!("GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut out = String::new();
+    stream.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code() {
+    let scratch = tempfile::tempdir().unwrap();
+    let done = scratch.path().join("done");
+    let (port, cli) = cli_port(done.clone()).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+
+    // Asking makes a card on the server; nothing runs yet.
+    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    assert_eq!(cards.cards()[0].id, request.card);
+    let stage = |d: &Option<DeviceDetails>| {
+        d.as_ref()
+            .and_then(|d| d.logins.iter().find(|l| l.id == request.login))
+            .map(|l| l.stage)
+    };
+    wait_on(&mut rx, || {
+        stage(&details.lock().unwrap()) == Some(LoginStage::Approval)
+    })
+    .await;
+
+    remote.approve(&request.card, false).await.unwrap();
+    wait_on(&mut rx, || {
+        details
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|d| d.logins.iter().find(|l| l.id == request.login))
+            .is_some_and(|l| l.relays_callback && l.link.is_some())
+    })
+    .await;
+    let row = details
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .logins
+        .iter()
+        .find(|l| l.id == request.login)
+        .unwrap()
+        .clone();
+    assert_eq!(row.link_host.as_deref(), Some("claude.invalid"));
+    assert_eq!(row.callback_port, Some(port));
+    assert!(row.accepts_code, "the paste fallback is offered");
+
+    // Another paired device can't answer this login.
+    let other = peer(&net, 4, false, None, Duration::from_secs(60)).await;
+    other
+        .core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let from_other = other
+        .core
+        .on(&device(1).to_hex())
+        .unwrap()
+        .paste_login_code(&request.login, "c0de")
+        .await;
+    assert!(
+        from_other
+            .unwrap_err()
+            .to_string()
+            .contains("another device")
+    );
+
+    // The Mac relays the browser's callback (its own port here, because
+    // both ends share one machine in this test).
+    let mac_port = free_port();
+    remote.relay_login(&request.login, mac_port).await.unwrap();
+    let wrong = browser(mac_port, "/callback?code=c0de&state=WRONG").await;
+    assert!(wrong.starts_with("HTTP/1.1 400"), "{wrong}");
+    let page = browser(mac_port, "/callback?code=c0de&state=st4te").await;
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    let seen = cli.await.unwrap();
+    assert!(seen.starts_with("GET /callback?code=c0de&state=st4te HTTP/1.1"));
+
+    wait_on(&mut rx, || {
+        stage(&details.lock().unwrap()) == Some(LoginStage::SignedIn)
+    })
+    .await;
+    wait_on(&mut rx, || {
+        details.lock().unwrap().as_ref().is_some_and(|d| {
+            d.clis
+                .iter()
+                .any(|c| c.cli == SignInCli::ClaudeCode && c.state == SignInState::SignedIn)
+        })
+    })
+    .await;
+
+    // A replayed callback is refused.
+    let replay = remote
+        .core_replay(&request.login, "/callback?code=c0de&state=st4te")
+        .await;
+    assert!(replay.is_err());
+
+    // Nothing kept the code, the state or the link: not the screen, not
+    // the activity log, not the database file.
+    let shown = format!("{:?}", details.lock().unwrap());
+    assert!(
+        !shown.contains("c0de") && !shown.contains("st4te"),
+        "{shown}"
+    );
+    for word in ["c0de", "st4te", "redirect_uri"] {
+        let hits = server.core.search_activity(word.into(), 10).await.unwrap();
+        assert!(hits.hits.is_empty(), "{word} in the log");
+    }
+    drop(server.core);
+    let db = std::fs::read(server.dir.path().join("core.sqlite")).unwrap();
+    let wal = std::fs::read(server.dir.path().join("core.sqlite-wal")).unwrap_or_default();
+    for word in [&b"c0de"[..], b"st4te"] {
+        assert!(!db.windows(word.len()).any(|w| w == word));
+        assert!(!wal.windows(word.len()).any(|w| w == word));
+    }
+}
+
+/// Test-only: a callback sent straight to the server, like a replay.
+trait Replay {
+    async fn core_replay(&self, login: &str, target: &str) -> Result<(), CoreError>;
+}
+
+impl Replay for aitvaras_viewmodels::RemoteDevice {
+    async fn core_replay(&self, login: &str, target: &str) -> Result<(), CoreError> {
+        // Through the same relay a browser would use, on a fresh port.
+        let port = free_port();
+        self.relay_login(login, port).await?;
+        let page = browser(port, target).await;
+        if page.starts_with("HTTP/1.1 200") {
+            Ok(())
+        } else {
+            Err(CoreError::Invalid { message: page })
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denied_or_expired_sign_in_never_reaches_the_cli() {
+    let scratch = tempfile::tempdir().unwrap();
+    let done = scratch.path().join("done");
+    let (port, _cli) = cli_port(done).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (_server, mac, _net) = pair(Some(runner), Duration::from_millis(400)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+
+    // Denied: the CLI never starts.
+    let denied = remote.start_login(SignInCli::Codex).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    remote.deny(&denied.card, None).await.unwrap();
+    assert!(
+        remote.paste_login_code(&denied.login, "x").await.is_err(),
+        "a denied login takes no code"
+    );
+
+    // Approved after the window closed: it doesn't start.
+    let late = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    remote.approve(&late.card, false).await.unwrap();
+    let mac_port = free_port();
+    remote.relay_login(&late.login, mac_port).await.unwrap();
+    let page = browser(mac_port, "/callback?code=c0de&state=st4te").await;
+    assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_callback_is_relayed_once_even_while_the_cli_still_waits() {
+    let scratch = tempfile::tempdir().unwrap();
+    // The CLI takes the callback but doesn't finish, so the login stays open.
+    let (port, cli) = cli_port_marking(None).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (_server, mac, _net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    remote.approve(&request.card, false).await.unwrap();
+
+    let target = "/callback?code=c0de&state=st4te";
+    let mac_port = free_port();
+    remote.relay_login(&request.login, mac_port).await.unwrap();
+    // The link may not be there yet: retry until the first relay lands.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let page = browser(mac_port, target).await;
+        if page.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{page}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        remote.relay_login(&request.login, mac_port).await.ok();
+    }
+    cli.await.unwrap();
+    let replay = remote
+        .core_replay(&request.login, target)
+        .await
+        .unwrap_err();
+    assert!(replay.to_string().contains("already answered"), "{replay}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
+    let scratch = tempfile::tempdir().unwrap();
+    // The CLI takes a callback but doesn't finish, so the login stays open.
+    let (port, cli) = cli_port_marking(None).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (server, mac, net) = pair(Some(runner), Duration::from_secs(60)).await;
+    // A second device, paired with the server too.
+    let other = peer(&net, 3, false, None, Duration::from_secs(60)).await;
+    other
+        .core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    let request = remote.start_login(SignInCli::ClaudeCode).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    remote.approve(&request.card, false).await.unwrap();
+    // The CLI is waiting for its callback (the link can come before it).
+    wait_on(&mut rx, || {
+        details.lock().unwrap().as_ref().is_some_and(|d| {
+            d.logins.iter().any(|l| {
+                l.id == request.login && l.stage == LoginStage::Waiting && l.relays_callback
+            })
+        })
+    })
+    .await;
+
+    // The other device's view of the server's page doesn't show the
+    // Mac's sign-in (its link and code), and it can't cancel it.
+    let other_remote = other.core.on(&device(1).to_hex()).unwrap();
+    let seen = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
+    let _other_device = other_remote.subscribe_device(Arc::new(DeviceFeed {
+        details: seen.clone(),
+        tx: seen_tx,
+    }));
+    wait_on(&mut seen_rx, || seen.lock().unwrap().is_some()).await;
+    assert!(seen.lock().unwrap().as_ref().unwrap().logins.is_empty());
+    let cancel = other_remote.cancel_login(&request.login).await.unwrap_err();
+    assert!(cancel.to_string().contains("another device"), "{cancel}");
+
+    // The other device relays a well-formed callback for the Mac's login.
+    let target = "/callback?code=c0de&state=st4te";
+    let stolen = other_remote
+        .core_replay(&request.login, target)
+        .await
+        .unwrap_err();
+    assert!(
+        stolen.to_string().contains("started on another device"),
+        "{stolen}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !cli.is_finished(),
+        "the CLI never saw the other device's callback"
+    );
+
+    // The attempt used nothing up: the Mac's own callback still goes through.
+    remote.core_replay(&request.login, target).await.unwrap();
+    let request_line = cli.await.unwrap();
+    assert!(request_line.starts_with("GET /callback?"), "{request_line}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setting_a_folder_from_the_mac_passes_the_servers_policy_and_is_logged() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let folder = server.dir.path().join("picked-folder");
+    std::fs::create_dir(&folder).unwrap();
+    remote
+        .set_project_folder(&general(), Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let hits = server
+        .core
+        .search_activity("picked-folder".into(), 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.hits.len(), 1, "the change is in the server's log");
+
+    // Not a folder, a relative path, or an unknown project: refused, not logged as done.
+    for (project, path) in [
+        (
+            general(),
+            folder.join("missing").to_string_lossy().into_owned(),
+        ),
+        (general(), "relative/path".to_owned()),
+        (
+            aitvaras_model::ProjectId::new(&aitvaras_model::RandomIds).to_string(),
+            folder.to_string_lossy().into_owned(),
+        ),
+    ] {
+        assert!(
+            remote
+                .set_project_folder(&project, Some(path.clone()))
+                .await
+                .is_err(),
+            "{path} for {project}"
+        );
+    }
+    // Removing it is a change too.
+    remote.set_project_folder(&general(), None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn screens_whose_unsubscribe_was_lost_dont_lock_the_mac_out() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    // What lost Unsubscribes leave behind (the Mac slept, or the app was
+    // relaunched): more screens than the server's per-device limit (64)
+    // that nobody on the Mac holds any more.
+    for sub in 0..70u64 {
+        let message = serde_json::json!({
+            "type": "subscribe", "sub": 1_000_000 + sub, "screen": {"type": "projects"}
+        });
+        let body = Envelope::new(Request::App { body: message }).encode();
+        mac.mesh
+            .request(device(1), body, Duration::from_secs(1))
+            .await
+            .unwrap();
+    }
+    // A screen the app opens now still works.
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _sub = remote.subscribe_chats(chats.clone());
+    chats
+        .deliveries
+        .until(|| chats.deliveries.count() > 0)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_a_sign_in_before_its_approval_removes_the_card() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (port, _cli) = cli_port_marking(None).await;
+    let (runner, _) = fake_login(scratch.path(), port);
+    let (server, mac, _net) = pair(Some(runner), Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    let request = remote.start_login(SignInCli::Codex).await.unwrap();
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+
+    remote.cancel_login(&request.login).await.unwrap();
+    // Cards never time out (D14), so a stale one would wait forever.
+    cards.deliveries.until(|| cards.cards().is_empty()).await;
+    assert!(
+        remote.approve(&request.card, false).await.is_err(),
+        "the card was answered"
+    );
+    assert_eq!(server.launcher.launched(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn projects_with_the_same_name_get_their_own_default_folder() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let first = mac.core.create_project("Thesis").await.unwrap().id;
+    let second = mac.core.create_project("thesis").await.unwrap().id;
+    let on_server = ProjectsMirror::new();
+    let _s = remote.subscribe_projects(on_server.clone());
+    let folder = |id: &str| {
+        on_server
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.folder.clone())
+    };
+    on_server
+        .deliveries
+        .until(|| folder(&first).is_none() && on_server.rows.lock().unwrap().len() == 3)
+        .await;
+    remote.create_project_folder(&first).await.unwrap();
+    remote.create_project_folder(&second).await.unwrap();
+    on_server
+        .deliveries
+        .until(|| folder(&first).is_some() && folder(&second).is_some())
+        .await;
+    let (a, b) = (folder(&first).unwrap(), folder(&second).unwrap());
+    assert_ne!(
+        a.to_lowercase(),
+        b.to_lowercase(),
+        "each project has its own folder"
+    );
+    assert!(std::path::Path::new(&b).is_dir());
+    drop(server);
+}

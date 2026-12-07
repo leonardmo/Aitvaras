@@ -289,7 +289,7 @@ impl QuicMesh {
             .collect())
     }
 
-    /// Opens the pairing window (one minute, one use) and returns the link
+    /// Opens the pairing window (ten minutes, one use) and returns the link
     /// for the QR code.
     pub fn open_pairing(&self, addrs: Vec<SocketAddr>) -> PairingLink {
         self.inner.pairing.open(self.inner.identity.id(), addrs)

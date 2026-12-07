@@ -1,0 +1,580 @@
+//! Serving this device's screens and actions to paired devices (D6, D29).
+//!
+//! A subscription from another device is an ordinary local subscription
+//! whose listener forwards each batch over the mesh, in order, one at a
+//! time. A device that falls behind gets `Ended` and subscribes again;
+//! one that can't be reached loses its subscriptions. Actions run exactly
+//! as they do for this device's own app: side effects pass this device's
+//! policy (D14), and the authenticated sender is the only identity used.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use aitvaras_mesh::{DeviceId, Mesh};
+use aitvaras_model::{InvocationId, Mode, Provenance, Trigger};
+use aitvaras_peer::{PeerClient, PeerHost};
+use aitvaras_policy::{CallResult, ToolCall};
+use aitvaras_store::{Change, approvals};
+use serde::Serialize;
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+use crate::approvals::{ApprovalsListener, ApprovalsPatch};
+use crate::chats::{ChatsListener, ChatsPatch};
+use crate::core::Core;
+use crate::error::CoreError;
+use crate::logins::{LOGIN_TOOL, Logins, SignInCli};
+use crate::projects::{ProjectsListener, ProjectsPatch};
+use crate::remote::devices::{DeviceDetails, DevicePatch};
+use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
+use crate::subscription::{Subscription, WindowSubscription};
+use crate::transcript::{TranscriptListener, TranscriptPatch};
+
+/// Subscriptions one device may hold here at once.
+pub const MAX_SUBSCRIPTIONS: usize = 64;
+/// Batches queued for one subscription before it is ended.
+const QUEUE: usize = 128;
+/// How long one batch may take to reach the subscriber.
+const SEND_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a login request waits for its card to exist.
+const CARD_WAIT: Duration = Duration::from_secs(5);
+/// How often the Device screen re-checks the CLIs while someone watches.
+const DEVICE_REFRESH: Duration = Duration::from_secs(60);
+
+enum Handle {
+    Plain(#[allow(dead_code)] Subscription),
+    Window(WindowSubscription),
+    Task(JoinHandle<()>),
+}
+
+struct Hosted {
+    generation: u64,
+    handle: Handle,
+    forward: JoinHandle<()>,
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        self.forward.abort();
+        if let Handle::Task(task) = &self.handle {
+            task.abort();
+        }
+    }
+}
+
+/// Answers other devices' screen subscriptions and actions.
+pub struct ScreenHost {
+    core: Weak<Core>,
+    mesh: Arc<dyn Mesh>,
+    info: Arc<dyn PeerHost>,
+    logins: Arc<Logins>,
+    subs: Mutex<HashMap<(DeviceId, u64), Hosted>>,
+    generation: AtomicU64,
+    notifier: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for ScreenHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenHost").finish_non_exhaustive()
+    }
+}
+
+/// Forwards a screen's batches to the forwarding task.
+struct Forward {
+    tx: mpsc::Sender<serde_json::Value>,
+    overflow: Arc<AtomicBool>,
+}
+
+impl Forward {
+    fn push<P: Serialize>(&self, patches: Vec<P>) {
+        let Ok(value) = serde_json::to_value(patches) else {
+            self.overflow.store(true, Ordering::Relaxed);
+            return;
+        };
+        if self.tx.try_send(value).is_err() {
+            self.overflow.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl ProjectsListener for Forward {
+    fn on_patches(&self, patches: Vec<ProjectsPatch>) {
+        self.push(patches);
+    }
+}
+impl ChatsListener for Forward {
+    fn on_patches(&self, patches: Vec<ChatsPatch>) {
+        self.push(patches);
+    }
+}
+impl ApprovalsListener for Forward {
+    fn on_patches(&self, patches: Vec<ApprovalsPatch>) {
+        self.push(patches);
+    }
+}
+impl TranscriptListener for Forward {
+    fn on_patches(&self, patches: Vec<TranscriptPatch>) {
+        self.push(patches);
+    }
+}
+
+fn unreachable_core() -> String {
+    "this device is shutting down".to_owned()
+}
+
+impl ScreenHost {
+    pub(crate) fn new(
+        core: &Arc<Core>,
+        mesh: Arc<dyn Mesh>,
+        info: Arc<dyn PeerHost>,
+        logins: Arc<Logins>,
+    ) -> Arc<Self> {
+        let host = Arc::new(ScreenHost {
+            core: Arc::downgrade(core),
+            mesh,
+            info,
+            logins,
+            subs: Mutex::new(HashMap::new()),
+            generation: AtomicU64::new(0),
+            notifier: Mutex::new(None),
+        });
+        let task = tokio::spawn(notify_ops(Arc::downgrade(&host), core.store().subscribe()));
+        if let Ok(mut slot) = host.notifier.lock() {
+            *slot = Some(task);
+        }
+        host
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(DeviceId, u64), Hosted>> {
+        self.subs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many subscriptions `device` holds here.
+    pub fn subscriptions(&self, device: &DeviceId) -> usize {
+        self.lock().keys().filter(|(d, _)| d == device).count()
+    }
+
+    /// Drops every subscription of `device` (unpaired, or gone).
+    pub fn forget(&self, device: &DeviceId) {
+        self.lock().retain(|(d, _), _| d != device);
+    }
+
+    fn remove(&self, key: (DeviceId, u64), generation: u64) {
+        let mut subs = self.lock();
+        if subs.get(&key).is_some_and(|h| h.generation == generation) {
+            subs.remove(&key);
+        }
+    }
+
+    pub(crate) async fn handle(
+        self: &Arc<Self>,
+        from: DeviceId,
+        message: AppMessage,
+    ) -> Result<Reply, String> {
+        match message {
+            AppMessage::Subscribe { sub, screen } => Ok(self.subscribe(from, sub, screen)),
+            AppMessage::SetWindow { sub, window } => {
+                let subs = self.lock();
+                match subs.get(&(from, sub)).map(|h| &h.handle) {
+                    Some(Handle::Window(w)) => {
+                        w.set_window(window);
+                        Ok(Reply::Done)
+                    }
+                    _ => Ok(failed(CoreError::not_found("subscription"))),
+                }
+            }
+            AppMessage::Unsubscribe { sub } => {
+                self.lock().remove(&(from, sub));
+                Ok(Reply::Done)
+            }
+            AppMessage::Keep { subs } => {
+                let held = self.lock();
+                let unknown = subs
+                    .into_iter()
+                    .filter(|s| !held.contains_key(&(from, *s)))
+                    .collect();
+                Ok(Reply::Kept { unknown })
+            }
+            AppMessage::Action { action } => Ok(match self.act(from, action).await {
+                Ok(reply) => reply,
+                Err(error) => failed(error),
+            }),
+            AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged => {
+                Err("not a host message".into())
+            }
+        }
+    }
+
+    fn subscribe(self: &Arc<Self>, from: DeviceId, sub: u64, screen: ScreenSpec) -> Reply {
+        let Some(core) = self.core.upgrade() else {
+            return failed(CoreError::Unreachable {
+                message: unreachable_core(),
+            });
+        };
+        {
+            // At the limit, the device's oldest screen makes room: an
+            // Unsubscribe lost while it slept or relaunched must never lock
+            // it out. A device that still holds it gets Ended and starts over.
+            let mut subs = self.lock();
+            let held = subs.keys().filter(|(d, _)| *d == from).count();
+            if held >= MAX_SUBSCRIPTIONS && !subs.contains_key(&(from, sub)) {
+                let oldest = subs
+                    .iter()
+                    .filter(|((d, _), _)| *d == from)
+                    .min_by_key(|(_, h)| h.generation)
+                    .map(|(key, _)| *key);
+                if let Some(key) = oldest {
+                    subs.remove(&key);
+                    let mesh = self.mesh.clone();
+                    tokio::spawn(async move {
+                        let _ = send(&mesh, from, &AppMessage::Ended { sub: key.1 }).await;
+                    });
+                }
+            }
+        }
+        let (tx, rx) = mpsc::channel(QUEUE);
+        let overflow = Arc::new(AtomicBool::new(false));
+        let forward = Arc::new(Forward {
+            tx,
+            overflow: overflow.clone(),
+        });
+        let handle = match screen {
+            ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
+            ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
+            ScreenSpec::Approvals => Handle::Plain(core.subscribe_approvals(forward)),
+            ScreenSpec::Transcript { chat, window } => {
+                match core.subscribe_transcript(&chat, window, forward) {
+                    Ok(w) => Handle::Window(w),
+                    Err(error) => return failed(error),
+                }
+            }
+            ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
+                self.info.clone(),
+                self.logins.clone(),
+                from.to_hex(),
+                forward,
+            ))),
+        };
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let task = tokio::spawn(forward_batches(
+            Arc::downgrade(self),
+            self.mesh.clone(),
+            from,
+            sub,
+            generation,
+            rx,
+            overflow,
+        ));
+        self.lock().insert(
+            (from, sub),
+            Hosted {
+                generation,
+                handle,
+                forward: task,
+            },
+        );
+        Reply::Done
+    }
+
+    async fn act(&self, from: DeviceId, action: Action) -> Result<Reply, CoreError> {
+        let core = self.core.upgrade().ok_or_else(|| CoreError::Unreachable {
+            message: unreachable_core(),
+        })?;
+        Ok(match action {
+            Action::StartChat {
+                project,
+                agent,
+                text,
+            } => Reply::Created {
+                id: core.start_chat(&project, agent, &text).await?,
+            },
+            Action::SendMessage { chat, text } => {
+                core.send_message(&chat, &text).await?;
+                Reply::Done
+            }
+            Action::StopChat { chat } => {
+                core.stop_chat(&chat).await?;
+                Reply::Done
+            }
+            Action::AnswerPlan {
+                chat,
+                request,
+                approve,
+                feedback,
+            } => {
+                core.answer_plan(&chat, &request, approve, feedback).await?;
+                Reply::Done
+            }
+            Action::AnswerQuestions {
+                chat,
+                request,
+                answers,
+            } => {
+                core.answer_questions(&chat, &request, answers).await?;
+                Reply::Done
+            }
+            Action::MarkChatSeen { chat } => {
+                core.mark_chat_seen(&chat).await?;
+                Reply::Done
+            }
+            Action::Approve { card, for_project } => {
+                core.approve(&card, for_project).await?;
+                Reply::Done
+            }
+            Action::Deny { card, reason } => {
+                let reason = reason.or_else(|| Some(format!("denied on device {}", short(&from))));
+                core.deny(&card, reason).await?;
+                Reply::Done
+            }
+            Action::SetProjectFolder { project, folder } => {
+                core.set_project_folder_for(&project, folder, &from).await?;
+                Reply::Done
+            }
+            Action::ListFolder { path, hidden } => Reply::Folder {
+                listing: core.list_folder(path, hidden).await?,
+            },
+            Action::CreateProjectFolder { project } => {
+                core.create_project_folder(&project, &from).await?;
+                Reply::Done
+            }
+            Action::StartLogin { cli } => self.start_login(&core, from, cli).await?,
+            Action::LoginCallback { login, target } => {
+                self.logins
+                    .callback(&login, &from.to_hex(), &target)
+                    .await?;
+                Reply::Done
+            }
+            Action::PasteLoginCode { login, code } => {
+                self.logins.paste(&login, &from.to_hex(), &code).await?;
+                Reply::Done
+            }
+            Action::CancelLogin { login } => {
+                self.logins.cancel(&login, &from.to_hex()).await?;
+                // Its card, if it still waits, goes too: cards never time
+                // out (D14), and approving it later would run nothing.
+                if let Ok(invocation) = login.parse::<InvocationId>() {
+                    let store = core.store().clone();
+                    let card = tokio::task::spawn_blocking(move || {
+                        store.read(|conn| approvals::by_invocation(conn, invocation))
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+                    if let Some(card) = card {
+                        let reason = Some("The sign-in was cancelled.".to_owned());
+                        // Already answered is fine: there's nothing to clean up.
+                        let _ = core.deny(&card.id.to_string(), reason).await;
+                    }
+                }
+                Reply::Done
+            }
+        })
+    }
+
+    /// Asks for a login: a `confirmable` call, so a card waits here; the
+    /// CLI starts once a paired device approves it.
+    async fn start_login(
+        &self,
+        core: &Arc<Core>,
+        from: DeviceId,
+        cli: SignInCli,
+    ) -> Result<Reply, CoreError> {
+        let store = core.store().clone();
+        let invocation = InvocationId::new(store.ids().as_ref());
+        let login = invocation.to_string();
+        self.logins.request(cli, from.to_hex(), login.clone())?;
+        let call = ToolCall {
+            tool: LOGIN_TOOL.to_owned(),
+            input: serde_json::json!({"cli": cli, "login": login}),
+            project: None,
+            provenance: Provenance {
+                input: Some(format!("request from device {}", short(&from))),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            // The executing peer picks the mode: a sign-in always asks.
+            mode: Mode::Ask,
+        };
+        let mut changes = store.subscribe();
+        let engine = core.engine().clone();
+        let logins = self.logins.clone();
+        let id = login.clone();
+        let task = tokio::spawn(async move {
+            let result = engine.invoke(invocation, call).await;
+            match &result {
+                Ok(CallResult::Succeeded(_)) => {}
+                Ok(other) => logins.declined(&id, other.message_for_agent()),
+                Err(e) => logins.declined(&id, e.to_string()),
+            }
+            result
+        });
+        let deadline = tokio::time::Instant::now() + CARD_WAIT;
+        loop {
+            let reader = store.clone();
+            let card = tokio::task::spawn_blocking(move || {
+                reader.read(|conn| approvals::by_invocation(conn, invocation))
+            })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??;
+            if let Some(card) = card {
+                return Ok(Reply::LoginRequested {
+                    login,
+                    card: card.id.to_string(),
+                });
+            }
+            if task.is_finished() {
+                return Err(CoreError::Invalid {
+                    message: "The sign-in couldn't be asked for.".into(),
+                });
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+                _ => {
+                    return Err(CoreError::Invalid {
+                        message: "The sign-in couldn't be asked for.".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn devices_with_subscriptions(&self) -> BTreeSet<DeviceId> {
+        self.lock().keys().map(|(d, _)| *d).collect()
+    }
+}
+
+impl Drop for ScreenHost {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.notifier.lock()
+            && let Some(task) = slot.take()
+        {
+            task.abort();
+        }
+    }
+}
+
+fn failed(error: CoreError) -> Reply {
+    Reply::Failed { error }
+}
+
+fn short(id: &DeviceId) -> String {
+    id.to_hex().chars().take(12).collect()
+}
+
+pub(crate) async fn send(
+    mesh: &Arc<dyn Mesh>,
+    to: DeviceId,
+    message: &AppMessage,
+) -> Result<(), ()> {
+    let body = serde_json::to_value(message).map_err(|_| ())?;
+    PeerClient::new(mesh.clone(), to, SEND_DEADLINE)
+        .app(body)
+        .await
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+async fn forward_batches(
+    host: Weak<ScreenHost>,
+    mesh: Arc<dyn Mesh>,
+    to: DeviceId,
+    sub: u64,
+    generation: u64,
+    mut rx: mpsc::Receiver<serde_json::Value>,
+    overflow: Arc<AtomicBool>,
+) {
+    let mut seq = 0u64;
+    while let Some(patches) = rx.recv().await {
+        if overflow.load(Ordering::Relaxed) {
+            let _ = send(&mesh, to, &AppMessage::Ended { sub }).await;
+            break;
+        }
+        seq += 1;
+        if send(&mesh, to, &AppMessage::Batch { sub, seq, patches })
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    if let Some(host) = host.upgrade() {
+        host.remove((to, sub), generation);
+    }
+}
+
+/// One device's view of this device's page: its own sign-ins only.
+async fn device_screen(
+    info: Arc<dyn PeerHost>,
+    logins: Arc<Logins>,
+    viewer: String,
+    forward: Arc<Forward>,
+) {
+    let mut changed = logins.watch();
+    // Stops with the screen: the screen's task is aborted when it closes,
+    // which drops this guard.
+    let _refresh = AbortOnDrop(tokio::spawn({
+        let logins = logins.clone();
+        async move {
+            loop {
+                logins.refresh(false).await;
+                tokio::time::sleep(DEVICE_REFRESH).await;
+            }
+        }
+    }));
+    let mut last: Option<DeviceDetails> = None;
+    loop {
+        let report = {
+            let info = info.clone();
+            tokio::task::spawn_blocking(move || info.status())
+                .await
+                .unwrap_or_default()
+        };
+        let details = DeviceDetails::new(&report, logins.clis(), logins.rows_for(&viewer));
+        if last.as_ref() != Some(&details) {
+            forward.push(vec![DevicePatch::Reset {
+                details: details.clone(),
+            }]);
+            last = Some(details);
+        }
+        tokio::select! {
+            r = changed.changed() => if r.is_err() { break },
+            () = tokio::time::sleep(DEVICE_REFRESH) => {}
+        }
+    }
+}
+
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Tells devices with screens open here when replicated data changed, so
+/// they sync without polling.
+async fn notify_ops(host: Weak<ScreenHost>, mut changes: broadcast::Receiver<Change>) {
+    loop {
+        match changes.recv().await {
+            Ok(Change::Projects | Change::Grants | Change::McpServers)
+            | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Ok(_) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+        // Coalesce a burst of writes into one hint.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while changes.try_recv().is_ok() {}
+        let Some(host) = host.upgrade() else { return };
+        let devices = host.devices_with_subscriptions();
+        let mesh = host.mesh.clone();
+        drop(host);
+        for device in devices {
+            let _ = send(&mesh, device, &AppMessage::OpsChanged).await;
+        }
+    }
+}

@@ -25,15 +25,19 @@ mod core;
 pub mod demo;
 mod diff;
 mod error;
+pub mod folders;
+pub mod logins;
 pub mod mcp_servers;
 pub mod metrics;
 pub mod projects;
+pub mod remote;
 mod subscription;
 pub mod transcript;
 mod window;
 
 pub use crate::core::{
-    AgentSource, Core, CoreConfig, MAX_PROJECT_NAME, MAX_SEARCH_HITS, QuestionAnswer,
+    AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
+    QuestionAnswer, RemoteDevice,
 };
 pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
@@ -43,12 +47,20 @@ pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use chats::{ChatAgent, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 pub use demo::DemoAction;
 pub use error::CoreError;
+pub use folders::{FolderEntry, FolderListing};
+pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
 };
 pub use metrics::MetricsSnapshot;
 pub use projects::{ProjectRow, ProjectsListener, ProjectsPatch};
+pub use remote::Network;
+pub use remote::devices::{
+    DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,
+    DevicesListener, DevicesPatch, ToolRow,
+};
+pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem, TranscriptListener,

@@ -1,0 +1,158 @@
+//! The Devices screens: the paired devices as this one sees them, and one
+//! device's own page (status, agent CLIs, sign-ins), served by that device.
+//!
+//! Both are small, so every change is a `Reset` with the whole state.
+
+use aitvaras_peer::{StatusReport, UpdateStatus};
+use serde::{Deserialize, Serialize};
+
+use crate::logins::{CliRow, LoginRow};
+
+/// How this device reaches a paired one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceLink {
+    /// Not tried yet.
+    Connecting,
+    Online,
+    Offline,
+    /// Its protocol's major version differs: it needs an update (D9).
+    UpdateNeeded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRow {
+    /// The device id (its key's fingerprint, hex).
+    pub id: String,
+    /// Its name, once it said; a short id before.
+    pub name: String,
+    pub link: DeviceLink,
+    pub app_version: Option<String>,
+    /// It runs a newer compatible version ("update available" here).
+    pub newer: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DevicesPatch {
+    Reset { devices: Vec<DeviceRow> },
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait DevicesListener: Send + Sync {
+    fn on_patches(&self, patches: Vec<DevicesPatch>);
+}
+
+/// An agent CLI the device checked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRow {
+    pub name: String,
+    pub found: bool,
+    /// The official install command, when missing.
+    pub install: Option<String>,
+    pub docs: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DeviceUpdate {
+    UpToDate,
+    /// The update button installs it.
+    Available {
+        version: String,
+    },
+    /// The package manager or the image is in charge: run this.
+    AvailableManual {
+        version: String,
+        command: String,
+    },
+    Unsupported {
+        reason: String,
+    },
+}
+
+impl From<&UpdateStatus> for DeviceUpdate {
+    fn from(status: &UpdateStatus) -> Self {
+        match status {
+            UpdateStatus::UpToDate => DeviceUpdate::UpToDate,
+            UpdateStatus::Available { version } => DeviceUpdate::Available {
+                version: version.clone(),
+            },
+            UpdateStatus::AvailableManual { version, command } => DeviceUpdate::AvailableManual {
+                version: version.clone(),
+                command: command.clone(),
+            },
+            UpdateStatus::Unsupported { reason } => DeviceUpdate::Unsupported {
+                reason: reason.clone(),
+            },
+        }
+    }
+}
+
+/// One device's own page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceDetails {
+    pub name: String,
+    pub app_version: String,
+    pub update: DeviceUpdate,
+    pub tools: Vec<ToolRow>,
+    /// Sign-in state per CLI.
+    pub clis: Vec<CliRow>,
+    /// Sign-ins in progress or just ended.
+    pub logins: Vec<LoginRow>,
+}
+
+impl DeviceDetails {
+    pub(crate) fn new(report: &StatusReport, clis: Vec<CliRow>, logins: Vec<LoginRow>) -> Self {
+        DeviceDetails {
+            name: report.name.clone(),
+            app_version: report.app_version.clone(),
+            update: (&report.update).into(),
+            tools: report
+                .tools
+                .iter()
+                .map(|t| ToolRow {
+                    name: t.name.clone(),
+                    found: t.found,
+                    install: t.install.clone(),
+                    docs: t.docs.clone(),
+                })
+                .collect(),
+            clis,
+            logins,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DevicePatch {
+    Reset { details: DeviceDetails },
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait DeviceListener: Send + Sync {
+    fn on_patches(&self, patches: Vec<DevicePatch>);
+}

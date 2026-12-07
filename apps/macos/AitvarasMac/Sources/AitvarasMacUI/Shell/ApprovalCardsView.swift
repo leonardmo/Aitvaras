@@ -10,7 +10,7 @@ struct ApprovalCardsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: AitvarasTokens.Space.lg) {
-                ForEach(session.approvals.rows, id: \.id) { card in
+                ForEach(session.allApprovals) { card in
                     ApprovalCardBox(card: card, session: session)
                 }
             }
@@ -24,8 +24,15 @@ struct ApprovalCardsView: View {
 }
 
 struct ApprovalCardBox: View {
-    let card: ApprovalCardView
+    let placed: PlacedCard
     let session: AppSession
+
+    init(card: PlacedCard, session: AppSession) {
+        placed = card
+        self.session = session
+    }
+
+    private var card: ApprovalCardView { placed.card }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -37,6 +44,10 @@ struct ApprovalCardBox: View {
                     .foregroundStyle(AitvarasTokens.Color.State.needsYou)
                 if let project = card.projectName {
                     Text("· \(project)")
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+                if let device = placed.deviceName {
+                    Text("· on \(device)")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
             }
@@ -62,15 +73,15 @@ struct ApprovalCardBox: View {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 if card.canAllowForProject {
                     Button("Always for this project") {
-                        session.approve(card, forProject: true)
+                        session.approve(placed, forProject: true)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(AitvarasTokens.Color.Text.link)
                 }
                 Spacer()
-                Button("Deny") { session.deny(card) }
+                Button("Deny") { session.deny(placed) }
                     .buttonStyle(.bordered)
-                Button("Approve") { session.approve(card, forProject: false) }
+                Button("Approve") { session.approve(placed, forProject: false) }
                     .buttonStyle(.borderedProminent)
             }
             .controlSize(.regular)

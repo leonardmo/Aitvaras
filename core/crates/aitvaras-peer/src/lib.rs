@@ -9,13 +9,15 @@
 //! The mesh authenticates every sender ([`aitvaras_mesh::Incoming::from`]);
 //! nothing in a message body is trusted as identity.
 
+pub mod book;
 pub mod client;
 pub mod protocol;
 pub mod server;
 
+pub use book::Peers;
 pub use client::{PeerClient, SyncSummary};
 pub use protocol::{
     Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolProbe, UpdateStatus,
     compatibility,
 };
-pub use server::{PeerHost, PeerServer, UPDATE_TOOL};
+pub use server::{AppHandler, PeerHost, PeerServer, UPDATE_TOOL};

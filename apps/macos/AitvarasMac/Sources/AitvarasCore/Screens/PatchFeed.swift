@@ -43,3 +43,11 @@ extension PatchFeed: ChatsListener where Patch == ChatsPatch {
 extension PatchFeed: TranscriptListener where Patch == TranscriptPatch {
     public func onPatches(patches: [TranscriptPatch]) { forward(patches) }
 }
+
+extension PatchFeed: DevicesListener where Patch == DevicesPatch {
+    public func onPatches(patches: [DevicesPatch]) { forward(patches) }
+}
+
+extension PatchFeed: DeviceListener where Patch == DevicePatch {
+    public func onPatches(patches: [DevicePatch]) { forward(patches) }
+}

@@ -25,17 +25,23 @@ struct ChatPane: View {
     }
 
     private var summary: ChatSummary? {
-        guard let id = session.openChat?.id else { return nil }
-        return session.chats.rows.first { $0.id == id }
+        guard let chat = session.openChat else { return nil }
+        return session.summary(of: chat.id, on: chat.place)
     }
 
     private var projectName: String {
         let id: String? = switch session.selection {
         case .newChat(let project): project ?? session.generalProjectId
         case .chat: summary?.projectId
-        case .activity: nil
+        case .activity, .devices: nil
         }
         return session.projects.rows.first { $0.id == id }?.name ?? "General"
+    }
+
+    /// " · on <device>" for a chat a paired device runs.
+    private var whereSuffix: String {
+        guard let place = session.openChat?.place, place != .mac else { return "" }
+        return " · on \(session.name(of: place))"
     }
 
     private var header: some View {
@@ -45,7 +51,7 @@ struct ChatPane: View {
                 Text(summary.title)
                     .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
                     .lineLimit(1)
-                Text("\(summary.agentTitle) · \(projectName)")
+                Text("\(summary.agentTitle) · \(projectName)\(whereSuffix)")
                     .font(.system(size: AitvarasTokens.Text.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .lineLimit(1)
@@ -105,13 +111,25 @@ struct Composer: View {
     let session: AppSession
     @State private var text = ""
     @State private var agent: ChatAgent = .claudeCode
+    @State private var place: Place = .mac
     @State private var sending = false
     @FocusState private var focused: Bool
 
     private var openState: ChatState? {
-        guard let id = session.openChat?.id else { return nil }
-        return session.chats.rows.first { $0.id == id }?.state
+        guard let chat = session.openChat else { return nil }
+        return session.summary(of: chat.id, on: chat.place)?.state
     }
+
+    private var newChatProject: String? {
+        if case .newChat(let project) = session.selection { project } else { nil }
+    }
+
+    /// Where a new chat can run (this Mac first); a choice only when the
+    /// project has a folder on more than one device.
+    private var places: [Place] { session.places(for: newChatProject) }
+
+    /// The chosen place if still offered, else the first.
+    private var runOn: Place { places.contains(place) ? place : places.first ?? .mac }
 
     /// A turn is in progress: Send is refused until it ends (queueing
     /// comes later), Stop is offered instead.
@@ -155,6 +173,21 @@ struct Composer: View {
                     .labelsHidden()
                     .fixedSize()
                     .help("Which agent runs this chat")
+                    if places.count > 1 {
+                        Picker("Runs on", selection: Binding(get: { runOn }, set: { place = $0 })) {
+                            ForEach(places, id: \.self) { place in
+                                Text(session.name(of: place)).tag(place)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .help("Which device runs this chat")
+                    } else if runOn != .mac {
+                        Label(session.name(of: runOn), systemImage: "server.rack")
+                            .font(.system(size: AitvarasTokens.Text.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
+                    }
                 }
                 Spacer()
                 if isWorking {
@@ -197,8 +230,7 @@ struct Composer: View {
         Task {
             let sent: Bool
             if session.openChat == nil {
-                let project: String? = if case .newChat(let project) = session.selection { project } else { nil }
-                sent = await session.startChat(in: project, agent: agent, text: message)
+                sent = await session.startChat(in: newChatProject, on: runOn, agent: agent, text: message)
             } else {
                 sent = await session.send(message)
             }

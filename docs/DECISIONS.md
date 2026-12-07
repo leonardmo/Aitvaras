@@ -197,7 +197,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   The user can restrict it to chosen addresses: the app lists the device's
   addresses with labels (local network, likely VPN, public), so no lookup is
   needed. The port is random on first start and can be changed in settings.
-- **Pairing** runs only in a window the user opens (one minute, one use).
+- **Pairing** runs only in a window the user opens (ten minutes, one use;
+  one minute proved too short to copy a link from a server's terminal).
   The listening device shows a QR code or a link to paste; the server prints
   both in its log. It carries the listener's fingerprint, its addresses and
   a fresh 256-bit secret. The joining device connects, pinning the

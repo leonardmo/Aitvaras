@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh ui live record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -60,6 +60,10 @@ record-agents: ## Re-record agent CLI fixtures (recording profile, cheapest mode
 
 e2e-mesh: ## The multi-process mesh suite: aitvarasd as a real process with headless peers
 	cd core && cargo test -p aitvarasd --test two_process --locked
+
+e2e-mac-server: bindings ## The Mac app's session paired with a real aitvarasd process
+	cd core && cargo build -p aitvarasd --locked
+	cd $(MAC_DIR)/AitvarasMac && AITVARASD_BIN=$(CURDIR)/core/target/debug/aitvarasd swift test --filter ServerPairingTests
 
 live: ## Live provider checks against the installed CLIs
 	swift build --build-tests -q

@@ -11,12 +11,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aitvaras-agents.workspace = true
 aitvaras-mesh.workspace = true
 aitvaras-model.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
+aitvaras-viewmodels.workspace = true
 async-trait.workspace = true
 aws-lc-rs = "1"
 base64.workspace = true

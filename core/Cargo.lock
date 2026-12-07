@@ -27,8 +27,10 @@ dependencies = [
  "insta",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
+ "url",
  "uuid",
 ]
 
@@ -55,6 +57,7 @@ name = "aitvaras-ffi"
 version = "0.1.0"
 dependencies = [
  "aitvaras-model",
+ "aitvaras-peer",
  "aitvaras-viewmodels",
  "tempfile",
  "tokio",
@@ -194,7 +197,9 @@ version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
  "aitvaras-chat",
+ "aitvaras-mesh",
  "aitvaras-model",
+ "aitvaras-peer",
  "aitvaras-policy",
  "aitvaras-store",
  "aitvaras-sync",
@@ -209,13 +214,16 @@ dependencies = [
  "thiserror",
  "tokio",
  "uniffi",
+ "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
 name = "aitvarasd"
 version = "0.1.0"
 dependencies = [
+ "aitvaras-agents",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-peer",
@@ -223,6 +231,7 @@ dependencies = [
  "aitvaras-store",
  "aitvaras-sync",
  "aitvaras-testkit",
+ "aitvaras-viewmodels",
  "async-trait",
  "aws-lc-rs",
  "base64",
