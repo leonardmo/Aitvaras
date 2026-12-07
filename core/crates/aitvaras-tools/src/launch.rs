@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
+use aitvaras_agents::launch::LaunchSpec;
+use aitvaras_agents::sandbox::may_leave_sandbox;
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -39,8 +41,37 @@ pub struct LaunchContext {
     pub state: watch::Receiver<CallState>,
     /// The launch may ask to run one command outside Aitvaras's sandbox
     /// (`run_outside_sandbox`, D31). Never for background jobs or the
-    /// Aitvaras chat.
-    pub may_leave_sandbox: bool,
+    /// Aitvaras chat. Private: it comes only from the launch's spec
+    /// ([`LaunchContext::new`]), so it can't disagree with the preset its
+    /// adapter runs in.
+    may_leave_sandbox: bool,
+}
+
+impl LaunchContext {
+    /// The context for the launch `spec` describes: its folder, and whether
+    /// it may leave the sandbox (`aitvaras_agents::sandbox::may_leave_sandbox`).
+    pub fn new(
+        spec: &LaunchSpec,
+        agent: impl Into<String>,
+        chat: Option<ChatId>,
+        project: Option<ProjectId>,
+        state: watch::Receiver<CallState>,
+    ) -> Self {
+        Self {
+            chat,
+            project,
+            cwd: spec.cwd.clone(),
+            agent: agent.into(),
+            profile: spec.profile.name.clone(),
+            state,
+            may_leave_sandbox: may_leave_sandbox(spec),
+        }
+    }
+
+    /// Whether the launch may ask to run a command outside the sandbox.
+    pub fn may_leave_sandbox(&self) -> bool {
+        self.may_leave_sandbox
+    }
 }
 
 /// A launch's token, for the CLI's environment only. Never in `Debug`
@@ -157,15 +188,52 @@ mod tests {
             mode: Mode::Ask,
             turn: None,
         });
-        LaunchContext {
-            chat: None,
-            project: None,
-            cwd: PathBuf::from("/tmp"),
-            agent: "claude".into(),
-            profile: "default".into(),
+        LaunchContext::new(
+            &LaunchSpec::new(
+                PathBuf::from("/tmp"),
+                aitvaras_agents::launch::Profile::default_home("default"),
+            ),
+            "claude",
+            None,
+            None,
             state,
-            may_leave_sandbox: false,
-        }
+        )
+    }
+
+    fn spec(policy: aitvaras_agents::PermissionPolicy) -> LaunchSpec {
+        let mut spec = LaunchSpec::new(
+            PathBuf::from("/tmp"),
+            aitvaras_agents::launch::Profile::default_home("default"),
+        );
+        spec.policy = policy;
+        spec
+    }
+
+    #[test]
+    fn only_a_workspace_launch_may_leave_the_sandbox() {
+        use aitvaras_agents::PermissionPolicy;
+        let (_, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: None,
+        });
+        let context = |spec: &LaunchSpec| {
+            LaunchContext::new(spec, "claude", None, None, state.clone()).may_leave_sandbox()
+        };
+        assert!(context(&spec(PermissionPolicy::Auto)));
+        // Lockdown (the Aitvaras chat) and one-shot runs (background jobs)
+        // never may, whatever else the spec says.
+        let mut lockdown = spec(PermissionPolicy::Lockdown);
+        assert!(!context(&lockdown));
+        lockdown.unsandboxed = true;
+        assert!(!context(&lockdown));
+        let mut one_shot = spec(PermissionPolicy::Auto);
+        one_shot.one_shot = true;
+        assert!(!context(&one_shot));
+        // Already outside: nothing to ask for.
+        let mut full = spec(PermissionPolicy::FullAccess);
+        assert!(context(&full));
+        full.unsandboxed = true;
+        assert!(!context(&full));
     }
 
     #[test]

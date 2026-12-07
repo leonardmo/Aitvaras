@@ -519,7 +519,8 @@ command comes with something they can judge.
   applies at the next turn. Back from Full access waits for a running
   turn and ends the idle process outside the sandbox at once, so the
   header never says "inside" while one lives. Background jobs and the
-  Aitvaras chat never leave it.
+  Aitvaras chat never leave it: the gateway decides from the launch's
+  preset, and in Lockdown the adapters decline the tool by name too.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅

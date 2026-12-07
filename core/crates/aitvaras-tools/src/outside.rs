@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// The tool's name as the agent sees it (`mcp__aitvaras__run_outside_sandbox`).
-pub const RUN_OUTSIDE: &str = "run_outside_sandbox";
+pub const RUN_OUTSIDE: &str = aitvaras_agents::launch::RUN_OUTSIDE_TOOL;
 /// Its name for the policy, the activity log and grants.
 pub const POLICY_NAME: &str = "sandbox.run_outside";
 

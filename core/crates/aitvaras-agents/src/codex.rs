@@ -926,6 +926,21 @@ impl CodexProtocol {
                 },
             ),
             "mcpServer/elicitation/request" => match mcp_tool(params) {
+                // Lockdown never runs a command outside the sandbox (D31),
+                // even if the gateway listed the tool: declined, no card.
+                Some((tool, _))
+                    if self.policy == PermissionPolicy::Lockdown && is_run_outside(&tool) =>
+                {
+                    if let Some(call) = &call {
+                        self.denied
+                            .insert(call.clone(), "Not available in the Aitvaras chat.".into());
+                    }
+                    out.frames.push(json!({
+                        "id": id,
+                        "result": { "action": "decline", "content": null }
+                    }));
+                    return;
+                }
                 Some((tool, input)) => (PendingKind::Mcp, RequestKind::Approval { tool, input }),
                 None => return refuse(out),
             },
@@ -1352,6 +1367,13 @@ fn tool_view(item: &Value) -> (String, Value) {
         "webSearch" => ("web_search".into(), json!({ "query": item["query"] })),
         other => (other.to_owned(), item.clone()),
     }
+}
+
+/// Whether `tool` (as `mcp__<server>__<tool>`) is the gateway's
+/// `run_outside_sandbox`.
+fn is_run_outside(tool: &str) -> bool {
+    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
+    tool.strip_prefix(&format!("mcp__{GATEWAY_SERVER}__")) == Some(RUN_OUTSIDE_TOOL)
 }
 
 /// An MCP tool approval (`mcp_tool_call` elicitation). Other elicitations

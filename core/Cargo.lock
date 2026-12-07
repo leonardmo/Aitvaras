@@ -188,6 +188,7 @@ dependencies = [
 name = "aitvaras-tools"
 version = "0.1.0"
 dependencies = [
+ "aitvaras-agents",
  "aitvaras-model",
  "aitvaras-policy",
  "aitvaras-sandbox",

@@ -1305,9 +1305,15 @@ impl Protocol for ClaudeProtocol {
 const LOCKDOWN_REASON: &str = "Not available in the Aitvaras chat.";
 
 /// Tools the lockdown lets through: Aitvaras's MCP tools (the gateway
-/// applies its own policy) and web search.
+/// applies its own policy) and web search. Never `run_outside_sandbox`,
+/// even if the gateway listed it (D31).
 fn lockdown_allows(tool: &str) -> bool {
-    tool.starts_with(&format!("mcp__{}__", crate::launch::GATEWAY_SERVER)) || tool == "WebSearch"
+    use crate::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
+    let gateway = format!("mcp__{GATEWAY_SERVER}__");
+    if tool.strip_prefix(&gateway) == Some(RUN_OUTSIDE_TOOL) {
+        return false;
+    }
+    tool.starts_with(&gateway) || tool == "WebSearch"
 }
 
 /// `TodoWrite` input: `[{content, status, activeForm}]`.

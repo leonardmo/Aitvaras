@@ -37,6 +37,9 @@ fn claude_cli() -> Arc<Sink> {
                 ask("r2", "t2", "mcp__aitvaras__memory_search"),
                 tool("t3", "mcp__aitvarasx__evil"),
                 ask("r3", "t3", "mcp__aitvarasx__evil"),
+                // Aitvaras's own server, but never in Lockdown (D31).
+                tool("t4", "mcp__aitvaras__run_outside_sandbox"),
+                ask("r4", "t4", "mcp__aitvaras__run_outside_sandbox"),
             ]
         }
         _ => vec![],
@@ -92,7 +95,8 @@ async fn claude_lockdown_declines_outside_tools() {
         responses(&sink.sent()),
         vec![
             ("r1".to_owned(), "deny".to_owned()),
-            ("r3".to_owned(), "deny".to_owned())
+            ("r3".to_owned(), "deny".to_owned()),
+            ("r4".to_owned(), "deny".to_owned())
         ]
     );
     agent.shutdown().await;
@@ -115,13 +119,13 @@ async fn claude_without_lockdown_asks() {
             _ => break,
         }
     }
-    assert_eq!(cards, 3);
+    assert_eq!(cards, 4);
     assert!(responses(&sink.sent()).is_empty());
     agent.shutdown().await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn codex_lockdown_declines_shell_edits_and_permissions() {
+async fn codex_lockdown_declines_shell_edits_permissions_and_leaving_the_sandbox() {
     let sink = Arc::new(Sink::new(|frame| {
         let (Some(id), Some(method)) = (frame.get("id"), frame["method"].as_str()) else {
             return vec![];
@@ -144,6 +148,15 @@ async fn codex_lockdown_declines_shell_edits_and_permissions() {
             out.push(request(100, "item/commandExecution/requestApproval", "i1"));
             out.push(request(101, "item/fileChange/requestApproval", "i2"));
             out.push(request(102, "item/permissions/requestApproval", "i3"));
+            // MCP tool approvals: the gateway's own tools still ask, but
+            // never `run_outside_sandbox` (D31).
+            let mcp = |id: u64, tool: &str| {
+                json!({ "id": id, "method": "mcpServer/elicitation/request",
+                "params": { "threadId": "t1", "turnId": "turn1", "serverName": "aitvaras",
+                    "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": {} } } })
+            };
+            out.push(mcp(103, "run_outside_sandbox"));
+            out.push(mcp(104, "memory_search"));
             out.push(json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "turn1",
                 "item": { "id": "i1", "type": "commandExecution", "status": "declined", "command": "ls" } } }));
         }
@@ -157,17 +170,20 @@ async fn codex_lockdown_declines_shell_edits_and_permissions() {
         .send(TurnInput::text(input_id(1), "go"))
         .await
         .unwrap();
-    let mut cards = 0;
+    let mut cards = Vec::new();
     let mut denied = None;
     for _ in 0..12 {
         match tokio::time::timeout(std::time::Duration::from_secs(1), agent.next_event()).await {
-            Ok(Some(AgentEvent::Request { .. })) => cards += 1,
+            Ok(Some(AgentEvent::Request {
+                kind: RequestKind::Approval { tool, .. },
+                ..
+            })) => cards.push(tool),
             Ok(Some(AgentEvent::ToolFinished { status, .. })) => denied = Some(status),
             Ok(Some(_)) => {}
             _ => break,
         }
     }
-    assert_eq!(cards, 0);
+    assert_eq!(cards, ["mcp__aitvaras__memory_search"]);
     assert_eq!(
         denied,
         Some(ToolStatus::Denied {
@@ -186,6 +202,7 @@ async fn codex_lockdown_declines_shell_edits_and_permissions() {
             json!({ "decision": "decline" }),
             json!({ "decision": "decline" }),
             json!({ "permissions": {}, "scope": "turn" }),
+            json!({ "action": "decline", "content": null }),
         ]
     );
     agent.shutdown().await;

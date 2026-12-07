@@ -74,7 +74,7 @@ impl Session {
         arguments: Option<&Map<String, Value>>,
         cancelled: tokio_util::sync::CancellationToken,
     ) -> CallToolResult {
-        if !self.launch.context.may_leave_sandbox {
+        if !self.launch.context.may_leave_sandbox() {
             return CallToolResult::error(vec![ContentBlock::text(
                 "This chat can't run commands outside Aitvaras's sandbox.",
             )]);
@@ -173,7 +173,7 @@ impl ServerHandler for Session {
             .map(|entry| entry.exposed)
             .collect();
         tools.extend(gateway_tools());
-        if self.launch.context.may_leave_sandbox {
+        if self.launch.context.may_leave_sandbox() {
             tools.push(outside::exposed());
         }
         Ok(ListToolsResult::with_all_items(tools))

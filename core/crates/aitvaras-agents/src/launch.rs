@@ -37,6 +37,11 @@ impl Profile {
 /// The name of Aitvaras's own MCP gateway server in every CLI.
 pub const GATEWAY_SERVER: &str = "aitvaras";
 
+/// The gateway's tool that runs one command outside Aitvaras's sandbox
+/// (D31). Lockdown launches never get it ([`crate::sandbox::may_leave_sandbox`]),
+/// and their adapters refuse it by name as well.
+pub const RUN_OUTSIDE_TOOL: &str = "run_outside_sandbox";
+
 /// The variable that carries a launch's token to `aitvaras-mcp`. It is set
 /// in the CLI's environment, never on its command line, and the CLI passes
 /// it on to the helper.
