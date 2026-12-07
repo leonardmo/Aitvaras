@@ -21,6 +21,7 @@
 pub mod escape;
 #[cfg(target_os = "linux")]
 pub mod linux;
+pub mod placeholder;
 mod policy;
 #[cfg(feature = "testing")]
 pub mod probe;
@@ -31,7 +32,7 @@ pub mod spawn;
 
 use std::path::{Path, PathBuf};
 
-pub use policy::{Network, Policy};
+pub use policy::{Missing, Network, Placeholder, Policy};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {

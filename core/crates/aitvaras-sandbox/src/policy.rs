@@ -35,7 +35,42 @@ pub struct Policy {
     /// Aitvaras's state folder stays usable, the rest of that folder stays
     /// denied.
     pub deny_read: Vec<PathBuf>,
+    /// Paths that stay read-only below a writable folder: files that run
+    /// later, outside the sandbox (git hooks and config, shell startup
+    /// files, a CLI's settings). Nothing may write, replace, move or delete
+    /// them, nor move or delete the folders on the way to them from the
+    /// writable folder. One that doesn't exist yet can't be created either:
+    /// its first missing part is protected too ([`Policy::placeholders`]).
+    pub protect: Vec<PathBuf>,
+    /// What stands in for a protected path that doesn't exist at launch:
+    /// its first missing part, as an empty folder or a harmless file. macOS
+    /// refuses to create it by name; Linux can only make an existing path
+    /// read-only, so there the launcher creates each placeholder before the
+    /// process starts and removes it afterwards
+    /// ([`crate::placeholder::Placeholders`]).
+    #[serde(default)]
+    pub placeholders: Vec<Placeholder>,
     pub network: Network,
+}
+
+/// What a missing protected path would be, so a placeholder for it is
+/// harmless to everything that reads it outside the sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// An empty folder.
+    Folder,
+    /// A file with these contents: empty, `{}` for JSON, `.` for git's
+    /// `commondir` (which git can't read empty).
+    File(&'static str),
+}
+
+/// A placeholder for a protected path that doesn't exist yet
+/// ([`Policy::placeholders`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placeholder {
+    pub path: PathBuf,
+    /// The file's contents, or `None` for an empty folder.
+    pub contents: Option<String>,
 }
 
 impl Default for Policy {
@@ -51,6 +86,8 @@ impl Policy {
             write_dirs: Vec::new(),
             write_files: Vec::new(),
             deny_read: Vec::new(),
+            protect: Vec::new(),
+            placeholders: Vec::new(),
             network: Network::Off,
         }
     }
@@ -90,6 +127,75 @@ impl Policy {
         self
     }
 
+    /// Keeps `path` read-only even below a writable folder (see
+    /// [`Policy::protect`]). A symlink is kept as itself (its folder
+    /// resolved), so it can't be swapped, and as its target. A path (or a
+    /// symlink's target) that doesn't exist gets its first missing part
+    /// protected as well, with a placeholder that is `missing` when that
+    /// part is the path itself and an empty folder otherwise.
+    pub fn protect(&mut self, path: &Path, missing: Missing) -> &mut Self {
+        let link = path
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .zip(path.file_name())
+            .map(|(parent, name)| parent.join(name))
+            .unwrap_or_else(|| path.to_path_buf());
+        let real = resolve_leaf(path);
+        let mut entries: Vec<PathBuf> = std::iter::once(link).chain(real).collect();
+        let target = match std::fs::read_link(path) {
+            Ok(to) => path.parent().map(|parent| parent.join(to)),
+            Err(_) => Some(path.to_path_buf()),
+        };
+        if let Some((first, is_target)) = target.as_deref().and_then(first_missing) {
+            let contents = match missing {
+                Missing::File(text) if is_target => Some(text.to_owned()),
+                _ => None,
+            };
+            if !self.placeholders.iter().any(|p| p.path == first) {
+                self.placeholders.push(Placeholder {
+                    path: first.clone(),
+                    contents,
+                });
+            }
+            entries.push(first);
+        }
+        for entry in entries {
+            if !self.protect.contains(&entry) {
+                self.protect.push(entry);
+            }
+        }
+        self
+    }
+
+    /// The outermost writable folder or file that holds `path`, if any:
+    /// pinning starts there, so no writable folder on the way can be moved
+    /// (a project inside another writable folder included).
+    pub fn writable_root(&self, path: &Path) -> Option<&Path> {
+        self.write_dirs
+            .iter()
+            .chain(&self.write_files)
+            .filter(|root| path.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .map(PathBuf::as_path)
+    }
+
+    /// The folders strictly between `path`'s writable root and `path`:
+    /// they must stay where they are, or moving one would take `path` out
+    /// of the rule. Empty when `path` isn't below a writable folder.
+    pub fn ancestors_to_pin(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(root) = self.writable_root(path) else {
+            return Vec::new();
+        };
+        let mut pins: Vec<PathBuf> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| *dir != root && dir.starts_with(root))
+            .map(Path::to_path_buf)
+            .collect();
+        pins.reverse();
+        pins
+    }
+
     /// Whether `path` (resolved) is denied for reading.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         self.deny_read.iter().any(|denied| {
@@ -116,7 +222,9 @@ impl Policy {
             .write_dirs
             .iter()
             .chain(&self.write_files)
-            .chain(&self.deny_read);
+            .chain(&self.deny_read)
+            .chain(&self.protect)
+            .chain(self.placeholders.iter().map(|p| &p.path));
         for path in all {
             if !path.is_absolute() {
                 return Err(crate::SandboxError::Policy(format!(
@@ -133,6 +241,24 @@ impl Policy {
         }
         Ok(())
     }
+}
+
+/// The first part of `path` that doesn't exist, with the folder before it
+/// resolved, and whether that part is `path` itself. `None` when `path`
+/// exists (or nothing on its way does).
+fn first_missing(path: &Path) -> Option<(PathBuf, bool)> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        return None;
+    }
+    let mut missing = path;
+    for dir in path.ancestors().skip(1) {
+        if std::fs::symlink_metadata(dir).is_ok() {
+            let real = dir.canonicalize().ok()?;
+            return Some((real.join(missing.file_name()?), missing == path));
+        }
+        missing = dir;
+    }
+    None
 }
 
 /// The real path of `path` whose last part may not exist yet: its folder
@@ -216,6 +342,109 @@ mod tests {
         policy.deny_read(&root.join(".ssh"));
         assert!(policy.is_read_denied(&root.join(".ssh/id_ed25519")));
         assert!(!policy.is_read_denied(&root.join("notes.md")));
+    }
+
+    #[test]
+    fn a_protected_path_pins_the_folders_on_its_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("project/.git/hooks")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&root.join("project"));
+        policy.protect(&root.join("project/.git/hooks"), Missing::Folder);
+        policy.protect(&root.join("project/.claude/commands"), Missing::Folder);
+        assert_eq!(
+            policy.ancestors_to_pin(&root.join("project/.git/hooks")),
+            vec![root.join("project/.git")]
+        );
+        // Kept as given although missing, and so is its first missing part.
+        assert!(
+            policy
+                .protect
+                .contains(&root.join("project/.claude/commands"))
+        );
+        assert!(policy.protect.contains(&root.join("project/.claude")));
+        assert!(
+            policy
+                .ancestors_to_pin(&root.join("elsewhere/x"))
+                .is_empty()
+        );
+        assert!(
+            policy
+                .ancestors_to_pin(&root.join("project/.mcp.json"))
+                .is_empty()
+        );
+
+        // A project inside another writable folder is pinned too.
+        policy.write_dir(&root);
+        assert_eq!(
+            policy.ancestors_to_pin(&root.join("project/.git/hooks")),
+            vec![root.join("project"), root.join("project/.git")]
+        );
+    }
+
+    #[test]
+    fn a_protected_symlink_keeps_itself_and_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".githooks")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::os::unix::fs::symlink("../.githooks", root.join(".git/hooks")).unwrap();
+        let mut policy = Policy::new();
+        policy.protect(&root.join(".git/hooks"), Missing::Folder);
+        assert_eq!(
+            policy.protect,
+            vec![root.join(".git/hooks"), root.join(".githooks")]
+        );
+        assert!(policy.placeholders.is_empty());
+    }
+
+    #[test]
+    fn a_missing_path_gets_a_placeholder_for_its_first_missing_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".claude/skills")).unwrap();
+        std::fs::create_dir_all(root.join("wt/.git")).unwrap();
+        std::os::unix::fs::symlink("../.githooks", root.join("wt/.git/hooks")).unwrap();
+        let mut policy = Policy::new();
+        policy.write_dir(&root);
+        policy.protect(&root.join(".mcp.json"), Missing::File("{}"));
+        policy.protect(&root.join(".git/commondir"), Missing::File("."));
+        policy.protect(&root.join(".claude/settings.json"), Missing::File("{}"));
+        policy.protect(&root.join(".codex/config.toml"), Missing::File(""));
+        policy.protect(&root.join(".vscode"), Missing::Folder);
+        // A symlink whose target is missing: the target's first missing
+        // part stands in.
+        policy.protect(&root.join("wt/.git/hooks"), Missing::Folder);
+        // An existing path needs none.
+        policy.protect(&root.join(".claude/skills"), Missing::Folder);
+
+        let placeholder = |path: &str, contents: Option<&str>| Placeholder {
+            path: root.join(path),
+            contents: contents.map(str::to_owned),
+        };
+        assert_eq!(
+            policy.placeholders,
+            vec![
+                placeholder(".mcp.json", Some("{}")),
+                placeholder(".git/commondir", Some(".")),
+                placeholder(".claude/settings.json", Some("{}")),
+                // Not the file: the folder it would be in.
+                placeholder(".codex", None),
+                placeholder(".vscode", None),
+                placeholder("wt/.githooks", None),
+            ]
+        );
+        for p in &policy.placeholders {
+            assert!(policy.protect.contains(&p.path), "{}", p.path.display());
+        }
+        // Their existing folders are pinned like any protected path's.
+        assert_eq!(
+            policy.ancestors_to_pin(&root.join(".claude/settings.json")),
+            vec![root.join(".claude")]
+        );
+        policy.validate().unwrap();
     }
 
     #[test]

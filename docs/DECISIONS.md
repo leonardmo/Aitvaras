@@ -401,7 +401,9 @@ command comes with something they can judge.
   built-in agent's tools and any later CLI, on local and cloud models
   alike. Seatbelt on macOS; Landlock plus seccomp on Linux (no extra
   install, kernel 6.7 or later; an older kernel refuses the launch instead
-  of running with less). Android follows its spike.
+  of running with less), with a private mount namespace for the protected
+  paths below (Ubuntu needs the shipped AppArmor profile for that, else the
+  launch is refused too). Android follows its spike.
 - **Presets** (the Swift app's Auto, plus a read deny list):
 
   | Launch | Writes | Network besides the provider |
@@ -438,9 +440,45 @@ command comes with something they can judge.
   through the launch's proxy, which tunnels a reserved name to its socket,
   so the gateway's tools work on every kernel. The launch token still
   guards it there; the gateway's check of the connecting user sees
-  Aitvaras's proxy instead. Files an agent writes may run later outside the
-  sandbox, as any code in the project may: git hooks, the CLI's own
-  settings.
+  Aitvaras's proxy instead.
+- **What runs later stays read-only**, on every platform, as Claude Code's
+  own sandbox does it. In each writable project folder, and in every
+  repository up to three levels inside it: git's hooks and config (which
+  can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
+  that point git at another config (`commondir`, `config.worktree`, a
+  worktree's `.git` file), the same in each submodule's and linked
+  worktree's git folder; `.mcp.json`, the CLIs' project settings, commands
+  and agents, and editors' task folders; in a project that is the home
+  folder, git's and the shells' startup files too. In the CLI's home: its
+  settings and commands. They can't be written, created, replaced, moved
+  or deleted, nor the folders on the way to them moved. A legitimate change, such as
+  `git push -u`, `git remote add` or `gh pr checkout` writing the config,
+  goes through `run_outside_sandbox`.
+  - **How:** Seatbelt refuses them by path, a missing one included (its
+    first missing part is refused too). Linux mounts each one read-only in
+    the helper's own user, mount and PID namespace (seccomp then refuses
+    every mount call), a symlink over itself; it can only mount what
+    exists, so the launcher first creates a placeholder for each missing
+    one, as Claude Code's own sandbox does: an empty folder or a file that
+    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
+    sandbox the user and their tools can still write it; when the last
+    launch holding it ends (launches at once share one) it is removed if
+    still untouched. The PID namespace ends every
+    process the agent left behind with the launch, so nothing creates a
+    protected path once the placeholders are gone. Nothing is watched or
+    renamed after the fact: that can't tell the agent's writes from the
+    user's, and an agent can outrun it.
+  - **Not covered:** hooks the project itself names in its own files
+    (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
+    call) are project code, the user's to review like any other; a
+    repository or submodule the agent creates is the agent's own;
+    `~/.claude.json` (MCP servers per project) and Claude Code's plugin
+    folder stay writable, because the CLI writes them as it runs.
+    Repositories are looked for in at most 20,000 folders, so one an
+    agent hides behind more folders than that stays unprotected (it would
+    have to create them in an earlier launch). On Linux, a protected file
+    the user or another program deletes during a launch is gone inside the
+    sandbox too, so the agent could create it until the launch ends.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its

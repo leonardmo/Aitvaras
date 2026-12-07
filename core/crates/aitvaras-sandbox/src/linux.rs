@@ -6,6 +6,25 @@
 //! restrictions, and `no_new_privs` keeps setuid programs from gaining
 //! rights.
 //!
+//! - **Protected paths** (git hooks and config, a CLI's settings): Landlock
+//!   can only grant, never take a path back below a writable folder, so the
+//!   helper first enters its own user, mount and PID namespace and mounts
+//!   each protected path over itself read-only. A symlink is mounted over
+//!   itself as it is (it still leads where it did) and its target is
+//!   protected too. The folders on the way to one are mounted over
+//!   themselves, which keeps them from being moved or deleted (a mount
+//!   point can't be). A protected path that doesn't exist yet has a
+//!   placeholder the launcher created for this launch
+//!   ([`crate::placeholder`]), so it is covered the same way. Where user
+//!   namespaces are restricted (Ubuntu's AppArmor without
+//!   `deploy/apparmor/aitvaras-sandbox`) the launch is refused. Landlock
+//!   and seccomp then forbid any further mount, so nothing below can undo
+//!   it.
+//! - **Nothing outlives the launch:** in the PID namespace the helper
+//!   stays as its init, runs the program as its child and ends with it.
+//!   The kernel then ends everything else in it, a job that left the
+//!   process group (`setsid`, `set -m`) included, so nothing can create a
+//!   protected path once the placeholders are gone.
 //! - **Files:** Landlock (ABI 4 or later, else the launch is refused).
 //!   Landlock only allows, so "read everywhere except" becomes rules for
 //!   every sibling along the way to a denied path. Listing a folder on that
@@ -66,12 +85,129 @@ pub fn helper_main() -> std::process::ExitCode {
         Ok(policy) => policy,
         Err(error) => return helper_fail(&format!("bad policy: {error}")),
     };
-    if let Err(error) = apply(&policy) {
-        return helper_fail(&error.to_string());
-    }
+    let namespaced = match apply(&policy) {
+        Ok(namespaced) => namespaced,
+        Err(error) => return helper_fail(&error.to_string()),
+    };
     let (program, rest) = command;
-    let error = std::process::Command::new(program).args(rest).exec();
+    let mut command = std::process::Command::new(program);
+    command.args(rest);
+    if namespaced {
+        return run_as_init(command, program);
+    }
+    let error = command.exec();
     helper_fail(&format!("can't run {program}: {error}"))
+}
+
+/// The program's process, for [`forward`].
+static CHILD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[allow(unsafe_code)]
+extern "C" fn forward(signal: libc::c_int) {
+    let pid = CHILD.load(std::sync::atomic::Ordering::Relaxed);
+    if pid > 0 {
+        // SAFETY: `kill` is async-signal-safe and takes plain integers.
+        unsafe {
+            libc::kill(pid, signal);
+        }
+    }
+}
+
+/// After [`protect`] entered a PID namespace: forks the namespace's init,
+/// which runs the program as its child, reaps whatever else ends, and
+/// exits with the program's status. Its exit ends every process left in
+/// the namespace. This process waits for the init and exits the same way;
+/// if it is killed, the init is too.
+#[allow(unsafe_code)]
+fn run_as_init(mut command: std::process::Command, program: &str) -> std::process::ExitCode {
+    const SIGNALS: [libc::c_int; 6] = [
+        libc::SIGTERM,
+        libc::SIGINT,
+        libc::SIGHUP,
+        libc::SIGQUIT,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+    ];
+    let status_code = |status: libc::c_int| -> u8 {
+        if libc::WIFEXITED(status) {
+            u8::try_from(libc::WEXITSTATUS(status)).unwrap_or(1)
+        } else {
+            u8::try_from(128 + libc::WTERMSIG(status)).unwrap_or(1)
+        }
+    };
+    // SAFETY: this helper is single-threaded, so `fork` is safe; the rest
+    // are plain syscalls on integers and a handler that only calls `kill`.
+    unsafe {
+        // Open while the helper lives: the init checks it after asking to
+        // die with the helper, in case the helper died first.
+        let mut alive = [0; 2];
+        if libc::pipe2(alive.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+            return helper_fail(&format!(
+                "can't start the sandbox's init: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let init = libc::fork();
+        if init < 0 {
+            return helper_fail(&format!(
+                "can't start the sandbox's init: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if init > 0 {
+            libc::close(alive[0]);
+            CHILD.store(init, std::sync::atomic::Ordering::Relaxed);
+            for signal in SIGNALS {
+                libc::signal(signal, forward as *const () as libc::sighandler_t);
+            }
+            let mut status = 0;
+            while libc::waitpid(init, &mut status, 0) < 0 {
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return helper_fail("lost the sandbox's init");
+                }
+            }
+            return std::process::ExitCode::from(status_code(status));
+        }
+
+        // The init (PID 1 here). It dies with the helper; if the helper is
+        // already gone, it stops before running anything.
+        libc::close(alive[1]);
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+        let mut check = libc::pollfd {
+            fd: alive[0],
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        if libc::poll(&mut check, 1, 0) != 0 {
+            libc::_exit(126);
+        }
+        libc::close(alive[0]);
+        // Signal handlers come after the spawn, so the program starts with
+        // the default ones.
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = helper_fail(&format!("can't run {program}: {error}"));
+                libc::_exit(126);
+            }
+        };
+        let child = i32::try_from(child.id()).unwrap_or(-1);
+        CHILD.store(child, std::sync::atomic::Ordering::Relaxed);
+        for signal in SIGNALS {
+            libc::signal(signal, forward as *const () as libc::sighandler_t);
+        }
+        loop {
+            let mut status = 0;
+            let pid = libc::waitpid(-1, &mut status, 0);
+            if pid == child {
+                libc::_exit(i32::from(status_code(status)));
+            }
+            if pid < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                libc::_exit(1);
+            }
+        }
+    }
 }
 
 #[allow(clippy::print_stderr)]
@@ -81,12 +217,178 @@ fn helper_fail(message: &str) -> std::process::ExitCode {
 }
 
 /// Restricts this process (and everything it starts) to `policy`. Refuses
-/// rather than running with less than the policy says.
-pub fn apply(policy: &Policy) -> Result<(), SandboxError> {
+/// rather than running with less than the policy says. True when it
+/// entered a PID namespace: then the program must run as a child of this
+/// process ([`run_as_init`]), not replace it.
+pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
     policy.validate()?;
+    let namespaced = protect(policy)?;
     landlock(policy)?;
     seccomp()?;
-    Ok(())
+    Ok(namespaced)
+}
+
+/// Makes the policy's existing protected paths read-only and pins the
+/// folders on their way, in a private user, mount and PID namespace.
+/// Nothing to do (and no namespace) when none of them exists. True when it
+/// entered the namespaces.
+#[allow(unsafe_code)]
+fn protect(policy: &Policy) -> Result<bool, SandboxError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut pins: Vec<PathBuf> = Vec::new();
+    let mut leaves: Vec<PathBuf> = Vec::new();
+    let mut links: Vec<PathBuf> = Vec::new();
+    for path in &policy.protect {
+        // Missing ones have a placeholder in their first missing part,
+        // which is protected too.
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            continue;
+        };
+        for dir in policy.ancestors_to_pin(path) {
+            if dir.is_dir() && !pins.contains(&dir) {
+                pins.push(dir);
+            }
+        }
+        if meta.file_type().is_symlink() {
+            links.push(path.clone());
+        } else {
+            leaves.push(path.clone());
+        }
+    }
+    if leaves.is_empty() && links.is_empty() {
+        return Ok(false);
+    }
+    let restricted = |what: &str, error: std::io::Error| {
+        SandboxError::Unavailable(format!(
+            "can't keep git hooks and settings read-only ({what}: {error}); \
+             if this system restricts user namespaces (Ubuntu), install \
+             deploy/apparmor/aitvaras-sandbox"
+        ))
+    };
+    // SAFETY: plain syscalls on this single-threaded helper before it runs
+    // anything else; every pointer is a NUL-terminated string that outlives
+    // the call.
+    unsafe {
+        let uid = libc::getuid();
+        let gid = libc::getgid();
+        if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWPID) != 0 {
+            return Err(restricted("unshare", std::io::Error::last_os_error()));
+        }
+        for (file, text) in [
+            ("/proc/self/setgroups", "deny".to_owned()),
+            ("/proc/self/uid_map", format!("{uid} {uid} 1")),
+            ("/proc/self/gid_map", format!("{gid} {gid} 1")),
+        ] {
+            std::fs::write(file, text).map_err(|e| restricted(file, e))?;
+        }
+        let root = c"/";
+        if libc::mount(
+            std::ptr::null(),
+            root.as_ptr(),
+            std::ptr::null(),
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        ) != 0
+        {
+            return Err(restricted(
+                "private mounts",
+                std::io::Error::last_os_error(),
+            ));
+        }
+        let c_path = |path: &Path| {
+            CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| SandboxError::Policy(format!("{} has a NUL byte", path.display())))
+        };
+        let bind = |path: &Path| -> Result<(), SandboxError> {
+            let c = c_path(path)?;
+            if libc::mount(
+                c.as_ptr(),
+                c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(restricted("bind mount", std::io::Error::last_os_error()));
+            }
+            Ok(())
+        };
+        // Outer folders first, so a later mount below one isn't hidden.
+        pins.sort_by_key(|dir| dir.components().count());
+        for dir in &pins {
+            bind(dir)?;
+        }
+        for path in &leaves {
+            bind(path)?;
+            let c = c_path(path)?;
+            // A remount must keep the flags the mount already has (nosuid,
+            // nodev, …); the kernel locks them in a user namespace.
+            let mut stat: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
+                return Err(restricted("statvfs", std::io::Error::last_os_error()));
+            }
+            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+            for (st, ms) in [
+                (libc::ST_NOSUID, libc::MS_NOSUID),
+                (libc::ST_NODEV, libc::MS_NODEV),
+                (libc::ST_NOEXEC, libc::MS_NOEXEC),
+                (libc::ST_NOATIME, libc::MS_NOATIME),
+                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+                (libc::ST_RELATIME, libc::MS_RELATIME),
+            ] {
+                if stat.f_flag & st != 0 {
+                    flags |= ms;
+                }
+            }
+            if libc::mount(
+                std::ptr::null(),
+                c.as_ptr(),
+                std::ptr::null(),
+                flags,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(restricted(
+                    "read-only remount",
+                    std::io::Error::last_os_error(),
+                ));
+            }
+        }
+        // A symlink can't be remounted read-only (it has nothing to write);
+        // mounted over itself it can no longer be removed or replaced.
+        // Only the newer mount calls can take a symlink itself.
+        for link in &links {
+            let c = c_path(link)?;
+            let tree = libc::syscall(
+                libc::SYS_open_tree,
+                libc::AT_FDCWD,
+                c.as_ptr(),
+                libc::OPEN_TREE_CLONE | libc::AT_SYMLINK_NOFOLLOW as libc::c_uint,
+            );
+            let Ok(tree) = libc::c_int::try_from(tree) else {
+                return Err(restricted("open_tree", std::io::Error::last_os_error()));
+            };
+            if tree < 0 {
+                return Err(restricted("open_tree", std::io::Error::last_os_error()));
+            }
+            let moved = libc::syscall(
+                libc::SYS_move_mount,
+                tree,
+                c"".as_ptr(),
+                libc::AT_FDCWD,
+                c.as_ptr(),
+                libc::MOVE_MOUNT_F_EMPTY_PATH,
+            );
+            let error = std::io::Error::last_os_error();
+            libc::close(tree);
+            if moved != 0 {
+                return Err(restricted("symlink mount", error));
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn landlock(policy: &Policy) -> Result<(), SandboxError> {
@@ -256,10 +558,23 @@ fn seccomp() -> Result<(), SandboxError> {
     }
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     rules.insert(libc::SYS_socket, socket_rules);
+    // `io_uring` could open sockets past the filter. The mount calls could
+    // undo the protected paths' read-only mounts from a nested user
+    // namespace (Landlock refuses most of them, not all of the new API).
     for always in [
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_move_mount,
+        libc::SYS_open_tree,
+        libc::SYS_fsopen,
+        libc::SYS_fsconfig,
+        libc::SYS_fsmount,
+        libc::SYS_fspick,
+        libc::SYS_mount_setattr,
     ] {
         rules.insert(always, Vec::new());
     }

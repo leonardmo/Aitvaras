@@ -218,8 +218,9 @@ Recordings run inside Aitvaras's sandbox, as every real launch does
 The sanitizer also handles a home path a stream split across two chunks.
 
 The sandbox's escape tests run against the real kernel: Seatbelt where
-the core tests run on a Mac, Landlock and seccomp in CI's Linux core job
-(GitHub's runners have Landlock ABI 4). CI's macOS jobs don't run the Rust
+the core tests run on a Mac, Landlock, seccomp and the mount namespace in
+CI's Linux core job (GitHub's runners have Landlock ABI 4; the job installs
+`deploy/apparmor/aitvaras-sandbox` for the test helpers first). CI's macOS jobs don't run the Rust
 tests, so run `cargo test -p aitvaras-sandbox -p aitvaras-agents` on a Mac
 before merging a sandbox change.
 

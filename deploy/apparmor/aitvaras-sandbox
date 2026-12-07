@@ -1,0 +1,22 @@
+# AppArmor profile for Aitvaras's sandbox helper (D31).
+#
+# The helper enters its own user and mount namespace to keep git hooks,
+# git config and the agents' settings read-only inside a writable project.
+# Ubuntu 23.10 and later restrict unprivileged user namespaces to programs
+# with a profile that allows them; without this one every sandboxed launch
+# is refused. It allows nothing else: the helper then restricts itself
+# with Landlock and seccomp.
+#
+# Install:  sudo install -m 0644 aitvaras-sandbox /etc/apparmor.d/
+#           sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox
+# For the release archive, change the path below to
+# /home/<user>/.local/lib/aitvarasd/bin/aitvaras-sandbox first.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile aitvaras-sandbox /usr/bin/aitvaras-sandbox flags=(unconfined) {
+  userns,
+
+  include if exists <local/aitvaras-sandbox>
+}

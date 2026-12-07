@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use aitvaras_sandbox::Missing;
 pub use aitvaras_sandbox::Policy;
 pub use aitvaras_sandbox::proxy::HostList;
 
@@ -52,6 +53,204 @@ pub const DENIED: &[&str] = &[
     "Library/Application Support/Microsoft Edge",
     "Library/Application Support/Arc",
 ];
+
+/// Paths in a writable project folder that stay read-only (D31): what
+/// runs later outside the sandbox, the way Claude Code's own sandbox
+/// protects them. The CLIs' project settings and commands and editors'
+/// task files; git's own files are in [`git_protected`], the home folder's
+/// in [`HOME_PROTECTED`]. Each with what stands in for it while it doesn't
+/// exist ([`Missing`]). A legitimate change goes through
+/// `run_outside_sandbox`.
+pub const PROTECTED: &[(&str, Missing)] = &[
+    (".mcp.json", Missing::File("{}")),
+    (".claude/settings.json", Missing::File("{}")),
+    (".claude/settings.local.json", Missing::File("{}")),
+    (".claude/commands", Missing::Folder),
+    (".claude/agents", Missing::Folder),
+    (".codex/config.toml", Missing::File("")),
+    (".vscode", Missing::Folder),
+    (".idea", Missing::Folder),
+];
+
+/// The same for a project that is the home folder: git's and the shells'
+/// startup files, which nothing reads in any other folder.
+pub const HOME_PROTECTED: &[(&str, Missing)] = &[
+    (".gitconfig", Missing::File("")),
+    (".config/git", Missing::Folder),
+    (".bashrc", Missing::File("")),
+    (".bash_profile", Missing::File("")),
+    (".bash_login", Missing::File("")),
+    (".profile", Missing::File("")),
+    (".zshrc", Missing::File("")),
+    (".zshenv", Missing::File("")),
+    (".zprofile", Missing::File("")),
+    (".zlogin", Missing::File("")),
+];
+
+/// The files in a repository's git folder that decide what git runs: its
+/// hooks, its config (which can name other hooks, `core.fsmonitor` or
+/// `core.sshCommand`), and the files that point git at another config
+/// (`commondir`, `config.worktree`). Git can't read an empty `commondir`;
+/// `.` points the folder at itself, as if there were none.
+const GIT_CONTROL: &[(&str, Missing)] = &[
+    ("hooks", Missing::Folder),
+    ("config", Missing::File("")),
+    ("commondir", Missing::File(".")),
+    ("config.worktree", Missing::File("")),
+];
+
+/// The same in each linked worktree's folder in the main git folder
+/// (`.git/worktrees/<name>`): `commondir` there decides which config and
+/// hooks the worktree uses.
+const WORKTREE_CONTROL: &[(&str, Missing)] = &[
+    ("commondir", Missing::File(".")),
+    ("config.worktree", Missing::File("")),
+];
+
+/// At most this many folders are looked at below one `.git/modules` or
+/// `.git/worktrees`, so a planted tree can't hold up a launch.
+const MAX_GIT_FOLDERS: usize = 2_000;
+
+/// How deep repositories inside a project folder are looked for, and how
+/// many folders at most, so a launch never waits on a huge tree.
+const NESTED_REPO_DEPTH: usize = 3;
+const NESTED_REPO_FOLDERS: usize = 20_000;
+
+/// Folders never searched for repositories: build output and packages.
+const NOT_SEARCHED: &[&str] = &[
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    ".build",
+    "vendor",
+    "Pods",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".git",
+];
+
+/// `dir` and the repositories inside it (a project folder that holds
+/// several), up to [`NESTED_REPO_DEPTH`] levels down, never through a
+/// symlink.
+pub fn repositories(dir: &Path) -> Vec<PathBuf> {
+    let mut found = vec![dir.to_path_buf()];
+    let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), 0)]);
+    let mut visited = 0;
+    while let Some((folder, depth)) = queue.pop_front() {
+        visited += 1;
+        if depth == NESTED_REPO_DEPTH || visited > NESTED_REPO_FOLDERS {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if NOT_SEARCHED.iter().any(|skip| name == *skip) {
+                continue;
+            }
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
+                found.push(path.clone());
+            }
+            queue.push_back((path, depth + 1));
+        }
+    }
+    found
+}
+
+/// How deep submodules inside submodules are followed.
+const MAX_MODULE_DEPTH: usize = 4;
+
+/// Git's control files for the repository in `dir`: a worktree's `.git`
+/// pointer file itself, or [`GIT_CONTROL`] in its `.git` folder and in the
+/// git folder of every submodule there now (`.git/modules/…`), plus
+/// [`WORKTREE_CONTROL`] for each of its linked worktrees. Never through a
+/// symlink.
+pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
+    let is_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    let git = dir.join(".git");
+    if std::fs::symlink_metadata(&git).is_ok_and(|m| m.is_file()) {
+        return vec![(git, Missing::File(""))];
+    }
+    let entries = |path: &Path| -> Vec<PathBuf> {
+        if !is_dir(path) {
+            return Vec::new();
+        }
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    };
+    let mut out = Vec::new();
+    let mut seen = 0;
+    let mut folders = vec![(git, 0)];
+    while let Some((folder, depth)) = folders.pop() {
+        out.extend(
+            GIT_CONTROL
+                .iter()
+                .map(|(name, missing)| (folder.join(name), *missing)),
+        );
+        for worktree in entries(&folder.join("worktrees")) {
+            seen += 1;
+            if seen > MAX_GIT_FOLDERS {
+                return out;
+            }
+            if is_dir(&worktree) {
+                out.extend(
+                    WORKTREE_CONTROL
+                        .iter()
+                        .map(|(name, missing)| (worktree.join(name), *missing)),
+                );
+            }
+        }
+        if depth == MAX_MODULE_DEPTH {
+            continue;
+        }
+        let mut stack: Vec<(PathBuf, usize)> = entries(&folder.join("modules"))
+            .into_iter()
+            .map(|path| (path, depth + 1))
+            .collect();
+        // A submodule's git folder is any folder below `modules/` with a
+        // `config`; names with slashes nest folders.
+        while let Some((path, d)) = stack.pop() {
+            seen += 1;
+            if seen > MAX_GIT_FOLDERS {
+                return out;
+            }
+            if !is_dir(&path) || d > MAX_MODULE_DEPTH * 2 {
+                continue;
+            }
+            if path.join("config").is_file() {
+                folders.push((path, depth + 1));
+            } else {
+                stack.extend(entries(&path).into_iter().map(|entry| (entry, d + 1)));
+            }
+        }
+    }
+    out
+}
+
+/// The same in the CLI's own home, which it writes otherwise: its
+/// settings (hooks, MCP servers, notify commands) and commands.
+fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
+    match kind {
+        AgentKind::Claude => &[
+            ("settings.json", Missing::File("{}")),
+            ("settings.local.json", Missing::File("{}")),
+            ("commands", Missing::Folder),
+            ("agents", Missing::Folder),
+        ],
+        AgentKind::Codex => &[("config.toml", Missing::File(""))],
+    }
+}
 
 /// Hosts each agent's CLI needs to reach its provider (and sign in).
 pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
@@ -135,15 +334,33 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     let preset = Preset::for_launch(spec);
     let mut policy = Policy::new();
     if preset == Preset::Workspace {
-        policy.write_dir(&spec.cwd);
-        for dir in &spec.extra_dirs {
+        for dir in std::iter::once(&spec.cwd).chain(&spec.extra_dirs) {
             policy.write_dir(dir);
+            let is_home = host
+                .home
+                .as_deref()
+                .and_then(|home| home.canonicalize().ok())
+                .is_some_and(|home| dir.canonicalize().is_ok_and(|dir| dir == home));
+            let home_paths = if is_home { HOME_PROTECTED } else { &[] };
+            for (path, missing) in PROTECTED.iter().chain(home_paths) {
+                policy.protect(&dir.join(path), *missing);
+            }
+            for repo in repositories(dir) {
+                for (path, missing) in git_protected(&repo) {
+                    policy.protect(&path, missing);
+                }
+            }
         }
     }
     for path in cli_home(kind, spec, host.home.as_deref()) {
         match path {
             HomePath::Dir(dir) => {
                 policy.write_dir(&dir);
+                if is_cli_home(kind, spec, host.home.as_deref(), &dir) {
+                    for (path, missing) in protected_in_cli_home(kind) {
+                        policy.protect(&dir.join(path), *missing);
+                    }
+                }
             }
             HomePath::File(file) => {
                 policy.write_file(&file);
@@ -221,6 +438,17 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Home
         }
     }
     paths
+}
+
+/// Whether `dir` is the CLI's own home (not a cache or the keychain).
+fn is_cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>, dir: &Path) -> bool {
+    match (&spec.profile.home, home) {
+        (Some(profile_home), _) => dir == profile_home,
+        (None, Some(home)) => default_home(kind, home)
+            .first()
+            .is_some_and(|first| matches!(first, HomePath::Dir(d) if d == dir)),
+        (None, None) => false,
+    }
 }
 
 fn default_home(kind: AgentKind, home: &Path) -> Vec<HomePath> {
@@ -422,6 +650,137 @@ mod tests {
                 .is_read_denied(&f.home.join("state/core.sqlite"))
         );
         assert!(!sandbox.policy.is_read_denied(&f.home.join("notes.md")));
+    }
+
+    #[test]
+    fn hooks_config_and_cli_settings_stay_read_only() {
+        let f = fixture();
+        for policy in [PermissionPolicy::Auto, PermissionPolicy::Lockdown] {
+            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f)).unwrap();
+            let protected = |path: &Path| sandbox.policy.protect.contains(&path.to_path_buf());
+            assert_eq!(
+                protected(&f.project.join(".git/hooks")),
+                policy == PermissionPolicy::Auto,
+                "{policy:?}"
+            );
+            assert!(
+                protected(&f.home.join(".claude/settings.json")),
+                "{policy:?}"
+            );
+            assert!(!protected(&f.home.join(".claude/projects")), "{policy:?}");
+        }
+        let sandbox = for_launch(
+            AgentKind::Codex,
+            &spec(&f, PermissionPolicy::Auto),
+            &host(&f),
+        )
+        .unwrap();
+        assert!(
+            sandbox
+                .policy
+                .protect
+                .contains(&f.home.join(".codex/config.toml"))
+        );
+        assert!(
+            sandbox
+                .policy
+                .protect
+                .contains(&f.project.join(".git/config"))
+        );
+    }
+
+    #[test]
+    fn git_control_files_of_repositories_worktrees_and_submodules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".git/modules/lib/a/modules/inner")).unwrap();
+        std::fs::write(repo.join(".git/modules/lib/a/config"), "").unwrap();
+        std::fs::write(repo.join(".git/modules/lib/a/modules/inner/config"), "").unwrap();
+        // A linked worktree's folder: its `commondir` picks the config
+        // and hooks it uses.
+        std::fs::create_dir_all(repo.join(".git/worktrees/w")).unwrap();
+        std::fs::write(repo.join(".git/worktrees/w/commondir"), "../..\n").unwrap();
+        let found: Vec<PathBuf> = git_protected(&repo).into_iter().map(|(p, _)| p).collect();
+        for path in [
+            ".git/hooks",
+            ".git/config",
+            ".git/commondir",
+            ".git/config.worktree",
+            ".git/modules/lib/a/hooks",
+            ".git/modules/lib/a/config",
+            ".git/modules/lib/a/modules/inner/commondir",
+            ".git/worktrees/w/commondir",
+            ".git/worktrees/w/config.worktree",
+        ] {
+            assert!(found.contains(&repo.join(path)), "{path}: {found:?}");
+        }
+        // What stands in for a missing `commondir` must be one git reads
+        // as "no other folder".
+        assert!(git_protected(&repo).contains(&(repo.join(".git/commondir"), Missing::File("."))));
+        let worktree = root.join("worktree");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: ../repo/.git/worktrees/w\n").unwrap();
+        assert_eq!(
+            git_protected(&worktree),
+            vec![(worktree.join(".git"), Missing::File(""))]
+        );
+    }
+
+    #[test]
+    fn a_planted_modules_symlink_isnt_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // Somewhere with a submodule-like folder that must not be walked.
+        std::fs::create_dir_all(root.join("elsewhere/sub")).unwrap();
+        std::fs::write(root.join("elsewhere/sub/config"), "").unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), repo.join(".git/modules")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), repo.join(".git/worktrees")).unwrap();
+        let found = git_protected(&repo);
+        assert_eq!(found.len(), GIT_CONTROL.len(), "{found:?}");
+    }
+
+    #[test]
+    fn shell_and_git_startup_files_only_in_the_home_folder() {
+        let f = fixture();
+        let sandbox = for_launch(
+            AgentKind::Claude,
+            &spec(&f, PermissionPolicy::Auto),
+            &host(&f),
+        )
+        .unwrap();
+        let protect = &sandbox.policy.protect;
+        assert!(protect.contains(&f.project.join(".mcp.json")));
+        assert!(!protect.contains(&f.project.join(".bashrc")));
+        let mut home_spec = spec(&f, PermissionPolicy::Auto);
+        home_spec.cwd = f.home.clone();
+        let sandbox = for_launch(AgentKind::Claude, &home_spec, &host(&f)).unwrap();
+        for path in [".bashrc", ".zshrc", ".gitconfig"] {
+            assert!(
+                sandbox.policy.protect.contains(&f.home.join(path)),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn repositories_inside_a_project_are_found_but_not_in_build_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for repo in ["a", "group/b", "node_modules/pkg", "deep/x/y/z"] {
+            std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
+        }
+        let found = repositories(&root);
+        assert!(found.contains(&root));
+        assert!(found.contains(&root.join("a")));
+        assert!(found.contains(&root.join("group/b")));
+        assert!(!found.contains(&root.join("node_modules/pkg")));
+        assert!(
+            !found.contains(&root.join("deep/x/y/z")),
+            "deeper than the limit"
+        );
     }
 
     #[test]
