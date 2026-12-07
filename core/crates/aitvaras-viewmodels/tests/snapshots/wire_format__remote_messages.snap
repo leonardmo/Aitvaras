@@ -59,6 +59,24 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "startChatInMode",
+      "project": "p",
+      "agent": "codex",
+      "text": "Hello",
+      "mode": "ask"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "setChatMode",
+      "chat": "c",
+      "mode": "auto"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "startLogin",
       "cli": "claudeCode"
     }

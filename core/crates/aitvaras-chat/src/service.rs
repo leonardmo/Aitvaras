@@ -9,16 +9,18 @@ use std::time::Duration;
 use aitvaras_agents::transcript::{Marker, Row, Transcript};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, FailureKind, InputId, RequestId, RequestKind,
-    SessionStart, TurnInput, TurnOutcome,
+    SessionStart, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
 use aitvaras_model::{ChatId, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger};
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
+use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::{Change, Store, StoreError, ops};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
-use crate::bridge::{AgentApproval, agent_name, agent_title, definition};
+use crate::bridge::{AgentApproval, ApprovalGate, agent_name, agent_title, definition};
+use crate::edit_audit::{self, EditAudit};
 use crate::launcher::{LaunchMode, Launcher};
 use crate::title::placeholder_title;
 
@@ -90,7 +92,7 @@ struct Session {
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
-    approvals: Mutex<HashMap<RequestId, InvocationId>>,
+    approvals: Mutex<PendingApprovals>,
     /// Counts turns started and stops. A turn whose number is no longer
     /// current was stopped (or replaced) and sends nothing.
     turn: AtomicU64,
@@ -101,6 +103,18 @@ struct Session {
     sending: tokio::sync::Mutex<()>,
 }
 
+#[derive(Debug, Default)]
+struct PendingApprovals {
+    accepting: bool,
+    calls: HashMap<RequestId, PendingApproval>,
+}
+
+#[derive(Clone, Debug)]
+struct PendingApproval {
+    invocation: InvocationId,
+    gate: Arc<ApprovalGate>,
+}
+
 struct SessionState {
     /// Rows written since this session started. Older rows stay as stored.
     transcript: Transcript,
@@ -108,6 +122,16 @@ struct SessionState {
     base: u64,
     /// Rows whose last write failed; written again with the next change.
     unsaved: BTreeSet<usize>,
+    /// First row, input and permission mode for the active turn.
+    edit_turn: Option<EditAudit>,
+    /// Finished rollups are retried with any pending transcript writes.
+    unsaved_activity: Option<PendingEditLog>,
+}
+
+#[derive(Clone)]
+struct PendingEditLog {
+    entry: Option<NewActivity>,
+    status: Option<ChatStatus>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -181,12 +205,28 @@ impl ChatService {
             "Stopped: Aitvaras quit during this turn.".into(),
         )))
         .map_err(StoreError::from)?;
+        let device = self.store.device_hex();
         self.store
             .write(move |ctx| {
                 ctx.ensure_general()?;
                 for chat in chats::stop_all_active(ctx)? {
-                    let rows = chats::get(ctx.conn(), chat)?.map_or(0, |c| c.rows);
-                    chats::write_rows(ctx, chat, &[(rows + 1, marker.clone())])?;
+                    let record =
+                        chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                    if let Some(json) = chats::edit_audit(ctx.conn(), chat)? {
+                        let audit: EditAudit = serde_json::from_str(&json)?;
+                        let rows = chats::range(ctx.conn(), chat, audit.first_seq, record.rows)?
+                            .into_iter()
+                            .map(|row| serde_json::from_str(&row.json))
+                            .collect::<Result<Vec<Row>, _>>()?;
+                        let kind = parse_agent(&record.agent)
+                            .map_err(|error| StoreError::Corrupt(error.to_string()))?;
+                        edit_audit::finish(
+                            ctx,
+                            chat,
+                            audit.entry(&rows, chat, record.project, kind, device.clone()),
+                        )?;
+                    }
+                    chats::write_rows(ctx, chat, &[(record.rows + 1, marker.clone())])?;
                 }
                 Ok(())
             })
@@ -202,6 +242,17 @@ impl ChatService {
         kind: AgentKind,
         text: &str,
     ) -> Result<ChatId, ChatError> {
+        self.start_chat_in_mode(project, kind, text, None).await
+    }
+
+    /// Starts the first turn in the selected mode and remembers the choice.
+    pub async fn start_chat_in_mode(
+        self: &Arc<Self>,
+        project: ProjectId,
+        kind: AgentKind,
+        text: &str,
+        mode: Option<Mode>,
+    ) -> Result<ChatId, ChatError> {
         let text = validate(text)?;
         let known = self
             .read(move |store| store.read(|conn| ops::get_project(conn, project)))
@@ -210,9 +261,16 @@ impl ChatService {
             return Err(ChatError::NotFound("project"));
         }
         let id = ChatId::new(self.store.ids().as_ref());
-        let chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
+        let mut chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
+        chat.mode = mode;
         self.store
-            .write(move |ctx| chats::create(ctx, &chat))
+            .write(move |ctx| {
+                chats::create(ctx, &chat)?;
+                if let Some(mode) = mode {
+                    chats::set_mode(ctx, id, mode)?;
+                }
+                Ok(())
+            })
             .await?;
         self.send(id, &text).await?;
         Ok(id)
@@ -232,12 +290,23 @@ impl ChatService {
             return Err(ChatError::Busy);
         }
         let input = InputId(self.input_ids.new_uuid());
+        // Numbered before the status says running: a Stop that sees the
+        // turn running always cancels this number.
+        let turn = session.turn.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut state = session.state.lock().await;
             state.transcript.user_sent(input, text.clone());
-            if let Err(error) = self.flush(&session, &mut state).await {
-                // Not stored, so not sent: the user sends it again, and it
-                // must not be stored twice then.
+            if let Err(error) = self
+                .begin_edits(
+                    &session,
+                    &mut state,
+                    record.mode,
+                    Some(input),
+                    Trigger::Agent,
+                )
+                .await
+            {
+                // Both the row and the running status are rolled back.
                 let index = state.transcript.rows().len().saturating_sub(1);
                 if state.transcript.withdraw(input) {
                     state.unsaved.remove(&index);
@@ -245,11 +314,6 @@ impl ChatService {
                 return Err(error);
             }
         }
-        // Numbered before the status says running: a Stop that sees the
-        // turn running always cancels this number.
-        let turn = session.turn.fetch_add(1, Ordering::SeqCst) + 1;
-        self.set_status(chat, ChatStatus::Running, Some(false))
-            .await?;
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
             service.run_turn(session, record, input, text, turn).await;
@@ -383,27 +447,23 @@ impl ChatService {
     /// agent outside the sandbox at once.
     pub async fn set_mode(&self, chat: ChatId, mode: Mode) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        // Serialize mode changes with Send and with each other, even when
+        // another device has this chat open.
+        let _sending = session.sending.lock().await;
+        let record = self.record(chat).await?;
         let wanted = LaunchMode {
             mode,
             user_started: record.user_started,
         };
-        // Back into the sandbox: the "outside the sandbox" badge goes with
-        // the process outside it (D31). Not while that process runs a
-        // turn; once it's idle, it ends now, not at the next message.
-        let entering = !record.sandboxed() && wanted.sandboxed();
-        let session = lock(&self.sessions).get(&chat).cloned();
-        if let (true, Some(session)) = (entering, session) {
-            // No turn starts meanwhile (`send` holds the same lock).
-            let _sending = session.sending.lock().await;
-            if self.record(chat).await?.status.is_active() {
+        if !record.sandboxed() && wanted.sandboxed() {
+            if record.status.is_active() {
                 return Err(ChatError::Busy);
             }
-            self.store
-                .write(move |ctx| chats::set_mode(ctx, chat, mode))
-                .await?;
+            // End the idle process before the stored mode removes the
+            // outside-sandbox badge.
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
-            return Ok(());
         }
         self.store
             .write(move |ctx| chats::set_mode(ctx, chat, mode))
@@ -430,10 +490,14 @@ impl ChatService {
                 events.abort();
                 let _ = events.await;
             }
+            self.stop_approvals(&session, None).await;
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;
             }
+            let mut state = session.state.lock().await;
+            self.finish_edits(&session, &mut state, None);
+            let _ = self.flush(&session, &mut state).await;
         }
     }
 
@@ -540,7 +604,9 @@ impl ChatService {
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
         let handle = self.runtime.spawn(async move {
-            service.events(events_session, events_agent).await;
+            service
+                .events(events_session, events_agent, mode.mode)
+                .await;
         });
         *lock(&session.events) = Some(handle);
         Ok(agent)
@@ -577,7 +643,7 @@ impl ChatService {
         Err("This project has no folder on this device yet. Choose one first.".into())
     }
 
-    async fn events(self: Arc<Self>, session: Arc<Session>, agent: Arc<dyn Agent>) {
+    async fn events(self: Arc<Self>, session: Arc<Session>, agent: Arc<dyn Agent>, mode: Mode) {
         let mut flush_at: Option<Instant> = None;
         let mut failure: Option<FailureKind> = None;
         loop {
@@ -597,7 +663,7 @@ impl ChatService {
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
-            if self.handle(&session, &agent, event).await {
+            if self.handle(&session, &agent, mode, event).await {
                 self.flush_now(&session).await;
                 self.update_live(&session).await;
                 flush_at = None;
@@ -635,6 +701,7 @@ impl ChatService {
         self: &Arc<Self>,
         session: &Arc<Session>,
         agent: &Arc<dyn Agent>,
+        mode: Mode,
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
@@ -661,6 +728,38 @@ impl ChatService {
                 session.state.lock().await.transcript.apply(&event);
                 return false;
             }
+            AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(reason),
+            } => {
+                let _sending = session.sending.lock().await;
+                let mut state = session.state.lock().await;
+                state.transcript.apply(&event);
+                let trigger = if *reason == WakeReason::Scheduled {
+                    Trigger::Schedule
+                } else {
+                    Trigger::Agent
+                };
+                if state.edit_turn.is_none()
+                    && self
+                        .begin_edits(session, &mut state, mode, None, trigger)
+                        .await
+                        .is_err()
+                {
+                    drop(state);
+                    if agent.interrupt().await.is_err() {
+                        agent.shutdown().await;
+                    }
+                    self.end_turn(
+                        session,
+                        Some(Marker::Notice(
+                            "Couldn't save the start of this turn.".into(),
+                        )),
+                        ChatStatus::Failed,
+                    )
+                    .await;
+                }
+                return true;
+            }
             AgentEvent::Request { id, kind, .. } => {
                 let seq = {
                     let mut state = session.state.lock().await;
@@ -673,29 +772,55 @@ impl ChatService {
                         .rposition(|row| matches!(row, Row::Card { request, .. } if request == id))
                         .map(|index| base + 1 + index as u64)
                 };
-                let invocation = matches!(kind, RequestKind::Approval { .. })
-                    .then(|| InvocationId::new(self.store.ids().as_ref()));
-                if let Some(invocation) = invocation {
-                    // Registered before the policy sees it, so a Stop right
-                    // now stops it too.
-                    lock(&session.approvals).insert(id.clone(), invocation);
-                }
+                let pending = {
+                    let mut approvals = lock(&session.approvals);
+                    if !approvals.accepting {
+                        return true;
+                    }
+                    matches!(kind, RequestKind::Approval { .. }).then(|| {
+                        let pending = PendingApproval {
+                            invocation: InvocationId::new(self.store.ids().as_ref()),
+                            gate: Arc::new(ApprovalGate::default()),
+                        };
+                        approvals.calls.insert(id.clone(), pending.clone());
+                        pending
+                    })
+                };
                 lock(&session.live).open_requests.push(OpenRequest {
                     id: id.0.clone(),
                     seq,
-                    invocation,
+                    invocation: pending.as_ref().map(|pending| pending.invocation),
                 });
                 let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
-                if let (Some(invocation), RequestKind::Approval { tool, input }) =
-                    (invocation, kind)
-                {
+                if let (Some(pending), RequestKind::Approval { tool, input }) = (pending, kind) {
                     let service = Arc::clone(self);
                     let session = Arc::clone(session);
                     let agent = Arc::clone(agent);
-                    let (request, tool, input) = (id.clone(), tool.clone(), input.clone());
+                    let request = id.clone();
+                    let call = ToolCall {
+                        tool: definition(session.kind, tool).name,
+                        input: input.clone(),
+                        project: Some(session.project),
+                        provenance: Provenance {
+                            chat: Some(chat),
+                            agent: Some(agent_name(session.kind).to_owned()),
+                            input: Some(request.0.clone()),
+                            device: None,
+                            trigger: Trigger::Agent,
+                        },
+                        mode,
+                    };
+                    let approval = Arc::new(AgentApproval::new(
+                        session.kind,
+                        tool,
+                        input,
+                        agent.clone(),
+                        request.clone(),
+                        Arc::clone(&pending.gate),
+                    ));
                     self.runtime.spawn(async move {
                         service
-                            .approval(session, agent, request, invocation, tool, input)
+                            .approval(session, agent, request, pending, approval, call)
                             .await;
                     });
                 }
@@ -729,9 +854,12 @@ impl ChatService {
                     }
                     TurnOutcome::Failed(_) => ChatStatus::Failed,
                 };
-                session.state.lock().await.transcript.apply(&event);
-                self.flush_now(session).await;
-                let _ = self.set_status(chat, status, Some(true)).await;
+                {
+                    let mut state = session.state.lock().await;
+                    state.transcript.apply(&event);
+                    self.finish_edits(session, &mut state, Some(status));
+                    let _ = self.flush(session, &mut state).await;
+                }
                 return true;
             }
             _ => {}
@@ -746,39 +874,23 @@ impl ChatService {
         session: Arc<Session>,
         agent: Arc<dyn Agent>,
         request: RequestId,
-        invocation: InvocationId,
-        tool: String,
-        input: serde_json::Value,
+        pending: PendingApproval,
+        approval: Arc<AgentApproval>,
+        call: ToolCall,
     ) {
-        let call = ToolCall {
-            tool: definition(session.kind, &tool).name,
-            input: input.clone(),
-            project: Some(session.project),
-            provenance: Provenance {
-                chat: Some(session.chat),
-                agent: Some(agent_name(session.kind).to_owned()),
-                input: Some(request.0.clone()),
-                device: None,
-                trigger: Trigger::Agent,
-            },
-            // The CLI asked, so its own mode already judged this call; the
-            // definition is `confirmable` and asks unless a grant covers it.
-            // #127 passes the chat's mode once chats have Ask / Auto / Full
-            // access.
-            mode: Mode::Auto,
+        let result = tokio::select! {
+            biased;
+            () = pending.gate.cancelled() => return,
+            result = self.engine.invoke_tool(pending.invocation, approval, call) => result,
         };
-        let approval = Arc::new(AgentApproval::new(
-            session.kind,
-            &tool,
-            &input,
-            agent.clone(),
-            request.clone(),
-        ));
-        let result = self.engine.invoke_tool(invocation, approval, call).await;
         {
             let mut approvals = lock(&session.approvals);
-            if approvals.get(&request) == Some(&invocation) {
-                approvals.remove(&request);
+            if approvals
+                .calls
+                .get(&request)
+                .is_some_and(|call| call.invocation == pending.invocation)
+            {
+                approvals.calls.remove(&request);
             }
         }
         if let Some(reason) = denial(result) {
@@ -791,13 +903,19 @@ impl ChatService {
     async fn stop_approvals(&self, session: &Session, request: Option<&RequestId>) {
         let invocations: Vec<InvocationId> = {
             let mut approvals = lock(&session.approvals);
-            match request {
-                Some(request) => approvals.remove(request).into_iter().collect(),
-                None => approvals
-                    .drain()
-                    .map(|(_, invocation)| invocation)
-                    .collect(),
-            }
+            let calls = match request {
+                Some(request) => approvals.calls.remove(request).into_iter().collect(),
+                None => {
+                    approvals.accepting = false;
+                    std::mem::take(&mut approvals.calls)
+                        .into_values()
+                        .collect::<Vec<_>>()
+                }
+            };
+            calls
+                .into_iter()
+                .filter_map(|pending| pending.gate.cancel().then_some(pending.invocation))
+                .collect()
         };
         for invocation in invocations {
             let _ = self.engine.stop(invocation).await;
@@ -807,17 +925,67 @@ impl ChatService {
     /// Ends a turn the agent can't end itself (it never started, crashed,
     /// or didn't take the message).
     async fn end_turn(&self, session: &Arc<Session>, marker: Option<Marker>, status: ChatStatus) {
+        self.stop_approvals(session, None).await;
         lock(&session.live).open_requests.clear();
-        if let Some(marker) = marker {
+        {
             let mut state = session.state.lock().await;
-            state.transcript.add_marker(marker);
+            if let Some(marker) = marker {
+                state.transcript.add_marker(marker);
+            }
+            self.finish_edits(session, &mut state, Some(status));
             let _ = self.flush(session, &mut state).await;
         }
         self.update_live(session).await;
-        let _ = self.set_status(session.chat, status, Some(true)).await;
     }
 
     // MARK: Storage
+
+    fn finish_edits(
+        &self,
+        session: &Session,
+        state: &mut SessionState,
+        status: Option<ChatStatus>,
+    ) {
+        if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
+            return;
+        }
+        let entry = state.edit_turn.take().and_then(|audit| {
+            let first = (audit.first_seq - state.base - 1) as usize;
+            audit.entry(
+                &state.transcript.rows()[first..],
+                session.chat,
+                session.project,
+                session.kind,
+                self.store.device_hex(),
+            )
+        });
+        state.unsaved_activity = Some(PendingEditLog { entry, status });
+    }
+
+    async fn begin_edits(
+        &self,
+        session: &Session,
+        state: &mut SessionState,
+        mode: Mode,
+        input: Option<InputId>,
+        trigger: Trigger,
+    ) -> Result<(), ChatError> {
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        let audit = EditAudit {
+            first_seq: state.base + state.transcript.rows().len() as u64,
+            invocation,
+            mode,
+            input: input.map_or_else(|| invocation.to_string(), |input| input.0.to_string()),
+            trigger,
+        };
+        lock(&session.approvals).accepting = true;
+        if let Err(error) = self.flush_with_start(session, state, Some(&audit)).await {
+            lock(&session.approvals).accepting = false;
+            return Err(error);
+        }
+        state.edit_turn = Some(audit);
+        Ok(())
+    }
 
     async fn flush_now(&self, session: &Arc<Session>) {
         let mut state = session.state.lock().await;
@@ -827,9 +995,22 @@ impl ChatService {
     /// Stores the rows added or changed since the last flush. Rows whose
     /// write fails are kept and written with the next one.
     async fn flush(&self, session: &Session, state: &mut SessionState) -> Result<(), ChatError> {
+        self.flush_with_start(session, state, None).await
+    }
+
+    async fn flush_with_start(
+        &self,
+        session: &Session,
+        state: &mut SessionState,
+        start: Option<&EditAudit>,
+    ) -> Result<(), ChatError> {
+        let start = start
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(StoreError::from)?;
         let mut changed = std::mem::take(&mut state.unsaved);
         changed.extend(state.transcript.take_changed());
-        if changed.is_empty() {
+        if changed.is_empty() && state.unsaved_activity.is_none() && start.is_none() {
             return Ok(());
         }
         let mut rows = Vec::with_capacity(changed.len());
@@ -839,12 +1020,31 @@ impl ChatService {
             rows.push((state.base + 1 + *index as u64, json));
         }
         let chat = session.chat;
+        let activity = state.unsaved_activity.clone();
         match self
             .store
-            .write(move |ctx| chats::write_rows(ctx, chat, &rows))
+            .write(move |ctx| {
+                if !rows.is_empty() {
+                    chats::write_rows(ctx, chat, &rows)?;
+                }
+                if let Some(log) = activity {
+                    edit_audit::finish(ctx, chat, log.entry)?;
+                    if let Some(status) = log.status {
+                        chats::set_status(ctx, chat, status, Some(true))?;
+                    }
+                }
+                if let Some(json) = start {
+                    chats::set_edit_audit(ctx, chat, Some(&json))?;
+                    chats::set_status(ctx, chat, ChatStatus::Running, Some(false))?;
+                }
+                Ok(())
+            })
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(()) => {
+                state.unsaved_activity = None;
+                Ok(())
+            }
             Err(error) => {
                 state.unsaved = changed;
                 Err(error.into())
@@ -898,6 +1098,8 @@ impl ChatService {
                         transcript: Transcript::default(),
                         base: record.rows,
                         unsaved: BTreeSet::new(),
+                        edit_turn: None,
+                        unsaved_activity: None,
                     }),
                     live: Mutex::new(Live {
                         streaming_after: record.rows,
@@ -906,7 +1108,7 @@ impl ChatService {
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
                     events: Mutex::new(None),
-                    approvals: Mutex::new(HashMap::new()),
+                    approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),
                     launching: tokio::sync::Mutex::new(()),
                     sending: tokio::sync::Mutex::new(()),

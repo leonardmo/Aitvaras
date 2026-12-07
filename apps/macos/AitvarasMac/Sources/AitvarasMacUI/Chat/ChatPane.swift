@@ -116,11 +116,13 @@ struct Composer: View {
     @State private var agent: ChatAgent = .claudeCode
     @State private var place: Place = .mac
     @State private var sending = false
+    @State private var draftMode: ChatMode?
+    @State private var settingMode = false
     @FocusState private var focused: Bool
 
-    private var openState: ChatState? {
+    private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
-        return session.summary(of: chat.id, on: chat.place)?.state
+        return session.summary(of: chat.id, on: chat.place)
     }
 
     private var newChatProject: String? {
@@ -136,10 +138,46 @@ struct Composer: View {
 
     /// A turn is in progress: Send is refused until it ends (queueing
     /// comes later), Stop is offered instead.
-    private var isWorking: Bool { openState == .running || openState == .needsYou }
+    private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
+
+    private var selectedMode: ChatMode? {
+        if session.openChat != nil { return openSummary?.mode }
+        return draftMode ?? session.projectMode(in: newChatProject, on: runOn)
+    }
+
+    private var canChooseMode: Bool {
+        if let chat = session.openChat, let summary = openSummary {
+            return session.projectMode(in: summary.projectId, on: chat.place) != nil
+        }
+        return selectedMode != nil
+    }
+
+    private var modePicker: some View {
+        Picker("Mode", selection: Binding(get: { selectedMode ?? .auto }, set: changeMode)) {
+            Text("Ask").tag(ChatMode.ask)
+            Text("Auto").tag(ChatMode.auto)
+            Text("Full access").tag(ChatMode.fullAccess)
+        }
+        .labelsHidden()
+        .fixedSize()
+        .help("Ask confirms edits and commands. Auto lets the agent edit. Full access skips routine approvals.")
+        .disabled(selectedMode == nil || sending || settingMode || (isWorking && openSummary?.sandboxed == false))
+    }
+
+    private func changeMode(_ mode: ChatMode) {
+        guard let chat = session.openChat else {
+            draftMode = mode
+            return
+        }
+        settingMode = true
+        Task {
+            await session.setMode(mode, for: chat)
+            settingMode = false
+        }
+    }
 
     private var canSend: Bool {
-        !sending && !isWorking && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !settingMode && !isWorking && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -192,6 +230,7 @@ struct Composer: View {
                             .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
                     }
                 }
+                if canChooseMode { modePicker }
                 Spacer()
                 if isWorking {
                     Button {
@@ -223,17 +262,22 @@ struct Composer: View {
         .padding(AitvarasTokens.Space.lg)
         .frame(maxWidth: .infinity)
         .onAppear { focused = true }
-        .onChange(of: session.selection) { focused = true }
+        .onChange(of: session.selection) {
+            draftMode = nil
+            focused = true
+        }
+        .onChange(of: runOn) { draftMode = nil }
     }
 
     private func send() {
         guard canSend else { return }
+        let mode = selectedMode
         let message = text
         sending = true
         Task {
             let sent: Bool
             if session.openChat == nil {
-                sent = await session.startChat(in: newChatProject, on: runOn, agent: agent, text: message)
+                sent = await session.startChat(in: newChatProject, on: runOn, agent: agent, text: message, mode: mode)
             } else {
                 sent = await session.send(message)
             }

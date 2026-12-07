@@ -17,9 +17,9 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::LoginRunner;
 use aitvaras_viewmodels::{
-    AgentSource, ChatAgent, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink, DeviceListener,
-    DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup, SignInCli,
-    SignInState, WindowRequest,
+    AgentSource, ChatAgent, ChatMode, Core, CoreConfig, CoreError, DeviceDetails, DeviceLink,
+    DeviceListener, DevicePatch, DeviceRow, DevicesListener, DevicesPatch, LoginStage, MeshSetup,
+    SignInCli, SignInState, WindowRequest,
 };
 use async_trait::async_trait;
 use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
@@ -246,6 +246,67 @@ async fn the_servers_chats_show_on_the_mac_like_local_ones() {
 
     remote.stop_chat(&chat).await.unwrap();
     remote.send_message("not-a-chat", "x").await.unwrap_err();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chat_mode_is_set_and_remembered_on_the_device_running_the_chat() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let projects = ProjectsMirror::new();
+    let chats = ChatsMirror::new();
+    let _projects = remote.subscribe_projects(projects.clone());
+    let _chats = remote.subscribe_chats(chats.clone());
+
+    let chat = remote
+        .start_chat_in_mode(&general(), ChatAgent::ClaudeCode, "Hello", ChatMode::Ask)
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| row.mode == ChatMode::Ask)
+        })
+        .await;
+    let agent = server.launcher.latest().await;
+    agent.request("edit", "Write");
+    let cards = ApprovalsMirror::new();
+    let _cards = remote.subscribe_approvals(cards.clone());
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+
+    projects
+        .deliveries
+        .until(|| {
+            projects
+                .rows
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|row| row.is_general && row.mode == Some(ChatMode::Ask))
+        })
+        .await;
+    remote.set_chat_mode(&chat, ChatMode::Auto).await.unwrap();
+    projects
+        .deliveries
+        .until(|| {
+            projects
+                .rows
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|row| row.is_general && row.mode == Some(ChatMode::Auto))
+        })
+        .await;
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| row.mode == ChatMode::Auto)
+        })
+        .await;
+    assert_eq!(mac.launcher.launched(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

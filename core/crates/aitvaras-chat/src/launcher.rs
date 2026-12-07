@@ -32,12 +32,11 @@ pub struct LaunchMode {
 }
 
 impl LaunchMode {
-    /// The adapters' policy for the mode. Ask runs as Auto until the
-    /// adapters have it (#127); the policy still asks for every change
-    /// that reaches it.
+    /// The adapters' policy for the mode.
     pub fn policy(self) -> PermissionPolicy {
         match self.mode {
-            Mode::Ask | Mode::Auto => PermissionPolicy::Auto,
+            Mode::Ask => PermissionPolicy::Ask,
+            Mode::Auto => PermissionPolicy::Auto,
             Mode::FullAccess => PermissionPolicy::FullAccess,
         }
     }
@@ -240,6 +239,6 @@ mod mode_tests {
             other(Mode::FullAccess).policy(),
             PermissionPolicy::FullAccess
         );
-        assert_eq!(user(Mode::Ask).policy(), PermissionPolicy::Auto);
+        assert_eq!(user(Mode::Ask).policy(), PermissionPolicy::Ask);
     }
 }

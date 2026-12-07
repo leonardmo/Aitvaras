@@ -27,39 +27,39 @@ expression: snapshot(&run)
       "input": "a17a0000-0000-4000-8000-000000000001",
       "item": "a17a0000-0000-4000-8000-000000000001",
       "role": "user",
-      "text": "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done."
+      "text": "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
     },
     {
       "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
-        "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-        "description": "Check HTTP status code of github.com"
+        "content": "hi",
+        "file_path": "/tmp/project/hello.txt"
       },
-      "name": "Bash"
+      "name": "Write"
     },
     {
       "call": "toolu_000000000000000000000009",
       "event": "request",
-      "id": "00000000-0000-4000-8000-000000000024",
+      "id": "00000000-0000-4000-8000-000000000021",
       "kind": {
         "approval": {
           "input": {
-            "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-            "description": "Check HTTP status code of github.com"
+            "content": "hi",
+            "file_path": "/tmp/project/hello.txt"
           },
-          "tool": "Bash"
+          "tool": "Write"
         }
       }
     },
     {
       "event": "request_resolved",
-      "id": "00000000-0000-4000-8000-000000000024"
+      "id": "00000000-0000-4000-8000-000000000021"
     },
     {
       "event": "rate_limit",
       "rejected": false,
-      "resets_at": 1796619600,
+      "resets_at": 1796696400,
       "window": "five_hour"
     },
     {
@@ -78,29 +78,29 @@ expression: snapshot(&run)
     },
     {
       "event": "text_delta",
-      "text": "The `curl` command didn't run. The permission prompt came back with \"Not now, the user wants to review first,\" so I haven't checked github.com and I'm not retrying it. If you want the status code, approve the command when you're ready and I'll run it."
+      "text": "I did not create `hello.txt`. The Write call was declined with the message \"Not now, the user wants to review first.\" I haven't retried it or used Bash.\n\nIf you want the file created, tell me and I'll write it with the Write tool."
     },
     {
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000064",
+      "item": "00000000-0000-4000-8000-000000000057",
       "role": "assistant",
-      "text": "The `curl` command didn't run. The permission prompt came back with \"Not now, the user wants to review first,\" so I haven't checked github.com and I'm not retrying it. If you want the status code, approve the command when you're ready and I'll run it."
+      "text": "I did not create `hello.txt`. The Write call was declined with the message \"Not now, the user wants to review first.\" I haven't retried it or used Bash.\n\nIf you want the file created, tell me and I'll write it with the Write tool."
     },
     {
-      "cache_read_tokens": 33066,
-      "cache_write_tokens": 11003,
-      "context_tokens": 22112,
+      "cache_read_tokens": 33051,
+      "cache_write_tokens": 10980,
+      "context_tokens": 22089,
       "context_window": 1000000,
-      "cost_usd": 0.0026666600000000004,
+      "cost_usd": 0.00266241,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 270
+      "output_tokens": 271
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000064",
+      "fork_point": "00000000-0000-4000-8000-000000000057",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -113,15 +113,15 @@ expression: snapshot(&run)
       "accepted": true,
       "input": "a17a0000-0000-4000-8000-000000000001",
       "row": "user",
-      "text": "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done."
+      "text": "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
     },
     {
       "call": "toolu_000000000000000000000009",
       "input": {
-        "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-        "description": "Check HTTP status code of github.com"
+        "content": "hi",
+        "file_path": "/tmp/project/hello.txt"
       },
-      "name": "Bash",
+      "name": "Write",
       "output": "Not now, the user wants to review first.",
       "row": "tool",
       "state": {
@@ -136,20 +136,20 @@ expression: snapshot(&run)
       "kind": {
         "approval": {
           "input": {
-            "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-            "description": "Check HTTP status code of github.com"
+            "content": "hi",
+            "file_path": "/tmp/project/hello.txt"
           },
-          "tool": "Bash"
+          "tool": "Write"
         }
       },
-      "request": "00000000-0000-4000-8000-000000000024",
+      "request": "00000000-0000-4000-8000-000000000021",
       "row": "card"
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000064",
+      "item": "00000000-0000-4000-8000-000000000057",
       "row": "assistant",
-      "text": "The `curl` command didn't run. The permission prompt came back with \"Not now, the user wants to review first,\" so I haven't checked github.com and I'm not retrying it. If you want the status code, approve the command when you're ready and I'll run it."
+      "text": "I did not create `hello.txt`. The Write call was declined with the message \"Not now, the user wants to review first.\" I haven't retried it or used Bash.\n\nIf you want the file created, tell me and I'll write it with the Write tool."
     }
   ]
 }

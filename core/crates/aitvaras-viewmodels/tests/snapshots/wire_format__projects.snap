@@ -11,13 +11,15 @@ expression: "*projects.batches.lock().unwrap()"
           "id": "00000000-0000-7000-8000-67656e657261",
           "name": "General",
           "isGeneral": true,
-          "folder": null
+          "folder": null,
+          "mode": "auto"
         },
         {
           "id": "00000000-0000-0000-0000-000000000004",
           "name": "Garden",
           "isGeneral": false,
-          "folder": null
+          "folder": null,
+          "mode": "auto"
         }
       ]
     }

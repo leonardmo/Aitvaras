@@ -180,15 +180,12 @@ fn plugin_name(id: &str) -> &str {
     id.rsplit_once('@').map_or(id, |(name, _)| name)
 }
 
-/// When Codex asks. A Plan turn inside Aitvaras's sandbox runs
-/// `untrusted`, as Codex's own read-only sandbox would nest and fail
-/// there. With Codex's sandbox off, Codex 0.172 doesn't ask under it
-/// either (a recording ran `touch` unasked), so Plan keeps Codex from
-/// changing the project only by its instructions. No chat mode uses Plan
-/// yet; Ask (#127) has to settle how Codex asks inside the sandbox.
+/// Ask uses Codex's explicit approval policy for edits and untrusted
+/// commands. Aitvaras's outer sandbox still enforces the project boundary.
 fn approval_policy(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
     match policy {
         PermissionPolicy::FullAccess => "never",
+        PermissionPolicy::Ask => "untrusted",
         PermissionPolicy::Plan if sandboxed => "untrusted",
         PermissionPolicy::Auto | PermissionPolicy::Plan | PermissionPolicy::Lockdown => {
             "on-request"
@@ -207,7 +204,9 @@ fn sandbox_policy(policy: PermissionPolicy, sandboxed: bool) -> Value {
     match policy {
         PermissionPolicy::Auto => json!({ "type": "workspaceWrite" }),
         PermissionPolicy::FullAccess => json!({ "type": "dangerFullAccess" }),
-        PermissionPolicy::Plan | PermissionPolicy::Lockdown => json!({ "type": "readOnly" }),
+        PermissionPolicy::Ask | PermissionPolicy::Plan | PermissionPolicy::Lockdown => {
+            json!({ "type": "readOnly" })
+        }
     }
 }
 
@@ -218,7 +217,7 @@ fn sandbox_mode(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
     match policy {
         PermissionPolicy::Auto => "workspace-write",
         PermissionPolicy::FullAccess => "danger-full-access",
-        PermissionPolicy::Plan | PermissionPolicy::Lockdown => "read-only",
+        PermissionPolicy::Ask | PermissionPolicy::Plan | PermissionPolicy::Lockdown => "read-only",
     }
 }
 

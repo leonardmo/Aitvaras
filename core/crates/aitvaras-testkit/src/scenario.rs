@@ -286,7 +286,7 @@ const CATCH_UP: &str = "Caught up on 1 message from another agent:\nUser: My nam
 /// recorder; their tests drive them directly.
 pub fn all() -> Vec<Scenario> {
     use AgentKind::{Claude, Codex};
-    use PermissionPolicy::{Auto, Lockdown, Plan};
+    use PermissionPolicy::{Ask, Auto, Lockdown, Plan};
     let files = vec![("a.txt", "apple\n"), ("b.txt", "banana\n")];
     let mut scenarios = Vec::new();
     for agent in [Claude, Codex] {
@@ -326,42 +326,38 @@ pub fn all() -> Vec<Scenario> {
             ],
             files: files.clone(),
         });
-        // Claude Code asks before a shell command in Auto; GitHub is
-        // reachable then (through the sandbox's proxy), so the approved
-        // command succeeds. Codex doesn't ask: inside Aitvaras's sandbox
-        // its own is off (D31), so it runs commands without asking. Its
-        // approvals come back with Ask (#127), which records them.
-        let needs_approval = "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done.";
-        if agent == Claude {
+        for (name, reply) in [
+            ("approval", Reply::Allow),
+            (
+                "denied",
+                Reply::Deny("Not now, the user wants to review first."),
+            ),
+        ] {
+            let text = match agent {
+                Claude => {
+                    "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
+                }
+                Codex => {
+                    "Use apply_patch to add hello.txt containing hi, then say done. Do not use shell commands."
+                }
+            };
+            let remaining = match reply {
+                Reply::Deny(_) => Reply::Deny("Not now."),
+                _ => Reply::Allow,
+            };
             scenarios.push(Scenario {
-                name: "approval",
+                name,
                 agent,
-                policy: Auto,
+                policy: Ask,
                 steps: vec![
                     Step::Send {
                         input: 1,
-                        text: needs_approval,
+                        text,
                         catch_up: None,
                     },
                     Step::Until(Wait::Request),
-                    Step::Answer(Reply::Allow),
-                    Step::AnswerAllUntilEnd(Reply::Allow),
-                ],
-                files: vec![],
-            });
-            scenarios.push(Scenario {
-                name: "denied",
-                agent,
-                policy: Auto,
-                steps: vec![
-                    Step::Send {
-                        input: 1,
-                        text: needs_approval,
-                        catch_up: None,
-                    },
-                    Step::Until(Wait::Request),
-                    Step::Answer(Reply::Deny("Not now, the user wants to review first.")),
-                    Step::AnswerAllUntilEnd(Reply::Deny("Not now.")),
+                    Step::Answer(reply),
+                    Step::AnswerAllUntilEnd(remaining),
                 ],
                 files: vec![],
             });

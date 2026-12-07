@@ -12,6 +12,9 @@ final class ActivityRowView: NSTableCellView {
     private let dot = NSView()
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
+    private let detailsButton = NSButton()
+    private var details: String?
+    private var detailsPopover: NSPopover?
     private var isHighlighted = false
 
     init() {
@@ -29,6 +32,12 @@ final class ActivityRowView: NSTableCellView {
         title.font = .systemFont(ofSize: AitvarasTokens.Text.body)
         subtitle.font = .systemFont(ofSize: AitvarasTokens.Text.caption)
         addSubview(dot)
+        detailsButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Show details")
+        detailsButton.setAccessibilityLabel("Show activity details")
+        detailsButton.isBordered = false
+        detailsButton.target = self
+        detailsButton.action = #selector(showDetails)
+        addSubview(detailsButton)
         applyColors()
     }
 
@@ -38,6 +47,10 @@ final class ActivityRowView: NSTableCellView {
     private var outcome: ActivityOutcome = .succeeded
 
     func show(_ row: ActivityRow, highlighted: Bool) {
+        if details != row.detail { detailsPopover?.close() }
+        details = row.detail
+        detailsButton.isHidden = details == nil
+        needsLayout = true
         title.stringValue = row.summary
         var parts = [row.outcomeText]
         if let project = row.projectName { parts.append(project) }
@@ -54,7 +67,13 @@ final class ActivityRowView: NSTableCellView {
         let inset = AitvarasTokens.Space.lg
         let dotSize = AitvarasTokens.Icon.badge
         let textX = inset + dotSize + AitvarasTokens.Space.md
-        let width = max(0, bounds.width - textX - inset)
+        let buttonSize = AitvarasTokens.Control.heightLg
+        let reserved = detailsButton.isHidden ? 0 : buttonSize
+        let width = max(0, bounds.width - textX - inset - reserved)
+        detailsButton.frame = NSRect(
+            x: bounds.width - inset - reserved, y: (bounds.height - buttonSize) / 2,
+            width: buttonSize, height: buttonSize)
+
         let titleHeight: CGFloat = 17
         let subtitleHeight: CGFloat = 14
         let top = (bounds.height - titleHeight - subtitleHeight - 2) / 2
@@ -63,6 +82,28 @@ final class ActivityRowView: NSTableCellView {
         subtitle.frame = NSRect(x: textX, y: top, width: width, height: subtitleHeight)
         dot.frame = NSRect(
             x: inset, y: title.frame.midY - dotSize / 2, width: dotSize, height: dotSize)
+    }
+
+    @objc private func showDetails() {
+        guard let details else { return }
+        if let detailsPopover, detailsPopover.isShown {
+            detailsPopover.close()
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView:
+            ScrollView {
+                Text(details)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AitvarasTokens.Space.md)
+            }
+            .frame(width: 350)
+            .frame(maxHeight: 240)
+        )
+        detailsPopover = popover
+        popover.show(relativeTo: detailsButton.bounds, of: detailsButton, preferredEdge: .maxY)
     }
 
     override func viewDidChangeEffectiveAppearance() {

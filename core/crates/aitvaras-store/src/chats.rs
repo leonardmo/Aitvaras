@@ -204,6 +204,7 @@ pub fn set_mode(ctx: &mut WriteCtx<'_>, id: ChatId, mode: Mode) -> Result<(), St
         params![chat.project.as_bytes().as_slice(), mode.as_str()],
     )?;
     ctx.changed(Change::Chats);
+    ctx.changed(Change::Projects);
     Ok(())
 }
 
@@ -373,6 +374,27 @@ fn collect(mut rows: rusqlite::Rows<'_>) -> Result<Vec<StoredRow>, StoreError> {
         });
     }
     Ok(out)
+}
+
+/// The chat service's audit reference for a turn that may still have edits.
+pub fn edit_audit(conn: &Connection, id: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(conn.query_row(
+        "SELECT edit_audit FROM chats WHERE id = ?1",
+        params![id.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn set_edit_audit(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    audit: Option<&str>,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET edit_audit = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), audit],
+    )?;
+    Ok(())
 }
 
 /// At startup: no turn survives a restart, so running and waiting chats

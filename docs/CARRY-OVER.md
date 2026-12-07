@@ -34,6 +34,10 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 ## Chat ([features/chat.md](features/chat.md))
 
+- ✅ #127 **Ask, Auto, and Full access in the composer.** Ask routes native
+  edit requests through policy, and Activity lists the files changed without
+  a card in one entry per turn.
+
 - ✅ #115 **Transcript is the only record** (#95): never read native session
   files for display or correction. Capture everything from the live stream.
   Native files only for resume and fork.

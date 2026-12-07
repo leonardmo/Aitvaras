@@ -88,11 +88,10 @@ async fn multi_tool_turns_survive() {
 }
 
 /// #57: a call that needed approval keeps its row after approval, and a
-/// denied call shows as denied with the reason. Claude only: Codex asks
-/// nothing in Auto inside Aitvaras's sandbox (D31) until Ask (#127).
+/// denied call shows as denied with the reason.
 #[tokio::test(start_paused = true)]
 async fn approved_calls_stay_visible() {
-    for kind in [Claude] {
+    for kind in [Claude, Codex] {
         let run = replay_scenario(kind, "approval").await;
         let rows = run.transcript.rows();
         let tools = tool_rows(rows);
