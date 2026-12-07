@@ -502,9 +502,9 @@ command comes with something they can judge.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its
-  sandbox off. Codex then asks nothing in Auto, and not in Plan either
-  (its `untrusted` doesn't ask with its sandbox off); Ask settles how
-  Codex asks inside the sandbox (#127).
+  sandbox off. Codex uses `on-request` in Auto. Ask uses `untrusted`,
+  which asks before native edits and commands that Codex doesn't trust.
+  Plan still relies on the CLI and its planning instructions.
 - **No inherited OS permissions.** Agents start "disclaimed" in every mode,
   Full access included: they never act under Aitvaras's macOS privacy
   grants (mail automation, calendar, reminders, microphone), and the

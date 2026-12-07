@@ -7,6 +7,7 @@ use aitvaras_model::{Project, ProjectId};
 use aitvaras_store::{Change, Store, StoreError, chats, ops};
 use serde::{Deserialize, Serialize};
 
+use crate::chats::ChatMode;
 use crate::diff::{Edit, keyed_diff};
 use crate::subscription::Screen;
 
@@ -20,6 +21,9 @@ pub struct ProjectRow {
     pub is_general: bool,
     /// The folder its agents work in on this device, if one was chosen.
     pub folder: Option<String>,
+    /// Mode inherited by new chats. Absent on older peers.
+    #[serde(default)]
+    pub mode: Option<ChatMode>,
 }
 
 impl From<&Project> for ProjectRow {
@@ -29,6 +33,7 @@ impl From<&Project> for ProjectRow {
             name: project.name.clone(),
             is_general: project.id == ProjectId::GENERAL,
             folder: None,
+            mode: Some(ChatMode::Auto),
         }
     }
 }
@@ -80,6 +85,7 @@ impl Screen for ProjectsScreen {
                 .map(|project| {
                     Ok(ProjectRow {
                         folder: chats::folder(conn, project.id)?,
+                        mode: Some(chats::project_mode(conn, project.id)?.into()),
                         ..ProjectRow::from(project)
                     })
                 })

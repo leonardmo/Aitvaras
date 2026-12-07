@@ -27,72 +27,72 @@ expression: snapshot(&run)
       "input": "a17a0000-0000-4000-8000-000000000001",
       "item": "a17a0000-0000-4000-8000-000000000001",
       "role": "user",
-      "text": "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done."
+      "text": "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
     },
     {
       "call": "toolu_000000000000000000000009",
       "event": "tool_started",
       "input": {
-        "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-        "description": "Fetch HTTP status code from github.com"
+        "content": "hi",
+        "file_path": "/tmp/project/hello.txt"
       },
-      "name": "Bash"
+      "name": "Write"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796696400,
+      "window": "five_hour"
     },
     {
       "call": "toolu_000000000000000000000009",
       "event": "request",
-      "id": "00000000-0000-4000-8000-000000000025",
+      "id": "00000000-0000-4000-8000-000000000024",
       "kind": {
         "approval": {
           "input": {
-            "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-            "description": "Fetch HTTP status code from github.com"
+            "content": "hi",
+            "file_path": "/tmp/project/hello.txt"
           },
-          "tool": "Bash"
+          "tool": "Write"
         }
       }
     },
     {
       "event": "request_resolved",
-      "id": "00000000-0000-4000-8000-000000000025"
-    },
-    {
-      "event": "rate_limit",
-      "rejected": false,
-      "resets_at": 1796619600,
-      "window": "five_hour"
+      "id": "00000000-0000-4000-8000-000000000024"
     },
     {
       "call": "toolu_000000000000000000000009",
       "event": "tool_finished",
-      "output": "200",
+      "output": "File created successfully at: /tmp/project/hello.txt (file state is current in your context — no need to Read it back)",
       "status": "succeeded"
     },
     {
       "event": "text_delta",
-      "text": "The command returned HTTP status 200 from https://github.com. Done."
+      "text": "done"
     },
     {
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "00000000-0000-4000-8000-000000000041",
+      "item": "00000000-0000-4000-8000-000000000032",
       "role": "assistant",
-      "text": "The command returned HTTP status 200 from https://github.com. Done."
+      "text": "done"
     },
     {
-      "cache_read_tokens": 33066,
-      "cache_write_tokens": 10988,
-      "context_tokens": 22097,
+      "cache_read_tokens": 33051,
+      "cache_write_tokens": 11013,
+      "context_tokens": 22122,
       "context_window": 1000000,
-      "cost_usd": 0.0025936600000000007,
+      "cost_usd": 0.0025830099999999997,
       "event": "usage",
       "input_tokens": 4,
-      "output_tokens": 130
+      "output_tokens": 99
     },
     {
       "event": "turn_ended",
-      "fork_point": "00000000-0000-4000-8000-000000000041",
+      "fork_point": "00000000-0000-4000-8000-000000000032",
       "inputs": [
         "a17a0000-0000-4000-8000-000000000001"
       ],
@@ -105,16 +105,16 @@ expression: snapshot(&run)
       "accepted": true,
       "input": "a17a0000-0000-4000-8000-000000000001",
       "row": "user",
-      "text": "Run the shell command `curl -s -o /dev/null -w '%{http_code}' https://github.com` with the Bash tool, then say done."
+      "text": "Use the Write tool to create hello.txt containing hi, then say done. Do not use Bash."
     },
     {
       "call": "toolu_000000000000000000000009",
       "input": {
-        "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-        "description": "Fetch HTTP status code from github.com"
+        "content": "hi",
+        "file_path": "/tmp/project/hello.txt"
       },
-      "name": "Bash",
-      "output": "200",
+      "name": "Write",
+      "output": "File created successfully at: /tmp/project/hello.txt (file state is current in your context — no need to Read it back)",
       "row": "tool",
       "state": "succeeded"
     },
@@ -124,20 +124,20 @@ expression: snapshot(&run)
       "kind": {
         "approval": {
           "input": {
-            "command": "curl -s -o /dev/null -w '%{http_code}' https://github.com",
-            "description": "Fetch HTTP status code from github.com"
+            "content": "hi",
+            "file_path": "/tmp/project/hello.txt"
           },
-          "tool": "Bash"
+          "tool": "Write"
         }
       },
-      "request": "00000000-0000-4000-8000-000000000025",
+      "request": "00000000-0000-4000-8000-000000000024",
       "row": "card"
     },
     {
       "commentary": false,
-      "item": "00000000-0000-4000-8000-000000000041",
+      "item": "00000000-0000-4000-8000-000000000032",
       "row": "assistant",
-      "text": "The command returned HTTP status 200 from https://github.com. Done."
+      "text": "done"
     }
   ]
 }

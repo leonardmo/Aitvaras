@@ -76,7 +76,12 @@ async fn approval_allowed(kind: AgentKind) {
     let s = setup(launcher.clone()).await;
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "approval", 0))
+        .start_chat_in_mode(
+            ProjectId::GENERAL,
+            kind,
+            sent_text(kind, "approval", 0),
+            Some(aitvaras_model::Mode::Ask),
+        )
         .await
         .unwrap();
 
@@ -130,12 +135,10 @@ async fn approval_allowed(kind: AgentKind) {
     assert_eq!(launcher.problems(), Vec::<String>::new());
 }
 
-// Claude only: Codex asks nothing inside Aitvaras's sandbox outside
-// Lockdown (D31); `regressions::codex_approvals_are_answered` keeps its
-// answer path tested until Ask records approvals again (#127).
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_approval_goes_through_the_policy() {
+async fn ask_mode_approvals_go_through_the_policy() {
     approval_allowed(CLAUDE).await;
+    approval_allowed(CODEX).await;
 }
 
 async fn approval_denied(kind: AgentKind) {
@@ -143,7 +146,12 @@ async fn approval_denied(kind: AgentKind) {
     let s = setup(launcher.clone()).await;
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "denied", 0))
+        .start_chat_in_mode(
+            ProjectId::GENERAL,
+            kind,
+            sent_text(kind, "denied", 0),
+            Some(aitvaras_model::Mode::Ask),
+        )
         .await
         .unwrap();
     let card = s.pending_card().await;
@@ -162,8 +170,9 @@ async fn approval_denied(kind: AgentKind) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_denial_reaches_the_agent_and_the_turn_goes_on() {
+async fn ask_mode_denials_reach_the_agent_and_the_turn_goes_on() {
     approval_denied(CLAUDE).await;
+    approval_denied(CODEX).await;
 }
 
 /// The open request of a kind, from the stored transcript.
@@ -786,25 +795,27 @@ async fn a_message_that_could_not_be_stored_is_not_kept() {
     agent.end_turn();
     s.finish_turn(chat, None).await;
 
-    // The disk is full, as far as the transcript is concerned.
-    s.store
-        .write(|ctx| {
-            ctx.conn().execute_batch(
-                "CREATE TEMP TRIGGER full BEFORE INSERT ON transcript \
-                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert!(s.service.send(chat, "retry me").await.is_err());
-    s.store
-        .write(|ctx| {
-            ctx.conn().execute_batch("DROP TRIGGER temp.full;")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
+    for target in ["INSERT ON transcript", "UPDATE OF edit_audit ON chats"] {
+        s.store
+            .write(move |ctx| {
+                ctx.conn().execute_batch(&format!(
+                    "CREATE TEMP TRIGGER full BEFORE {target} \
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+                ))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(s.service.send(chat, "retry me").await.is_err());
+        assert_eq!(s.chat(chat).status, ChatStatus::Idle);
+        s.store
+            .write(|ctx| {
+                ctx.conn().execute_batch("DROP TRIGGER temp.full;")?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
 
     s.service.send(chat, "retry me").await.unwrap();
     s.wait_until("the message", |_| (agent.sent().len() == 2).then_some(()))
@@ -819,6 +830,287 @@ async fn a_message_that_could_not_be_stored_is_not_kept() {
         .collect();
     assert_eq!(users, ["first", "retry me"]);
     assert_eq!(agent.sent(), ["first", "retry me"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approvals_use_the_running_mode_and_outside_sandbox_always_asks() {
+    use aitvaras_model::Mode;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the first launch", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    assert_eq!(fake.modes.lock().unwrap()[0].mode, Mode::Ask);
+
+    // The change is saved for the next turn. This request is still in Ask.
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    let first = fake.latest();
+    first.request("same", "Bash");
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "claude.Bash");
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    first.end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "again").await.unwrap();
+    s.wait_until("the relaunch", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let second = fake.latest();
+    second.request("same", "Bash");
+    s.wait_until("the Full access decision", |s| {
+        s.entries().into_iter().find(|entry| {
+            matches!(
+                entry.outcome,
+                Outcome::Succeeded {
+                    decided_by: DecidedBy::FullAccess
+                }
+            )
+        })
+    })
+    .await;
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(matches!(
+        second.answers().as_slice(),
+        [(_, Answer::Allow { .. })]
+    ));
+
+    second.request("outside", "mcp__aitvaras__run_outside_sandbox");
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "claude.mcp__aitvaras__run_outside_sandbox");
+    assert_eq!(second.answers().len(), 1);
+    s.engine
+        .deny(card.id, Some("Stay in the sandbox".into()))
+        .await
+        .unwrap();
+    s.wait_until("the outside denial", |s| {
+        (s.chat(chat).status == ChatStatus::Running && s.entries().len() == 3).then_some(())
+    })
+    .await;
+    assert!(matches!(
+        second.answers().last(),
+        Some((_, Answer::Deny { .. }))
+    ));
+    second.end_turn();
+    s.finish_turn(chat, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn successful_native_edits_are_logged_once_per_turn() {
+    use aitvaras_agents::ToolStatus;
+    use aitvaras_model::Mode;
+    use serde_json::json;
+
+    for (kind, tool) in [(CLAUDE, "Write"), (CODEX, "edit")] {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat_in_mode(ProjectId::GENERAL, kind, "edit", Some(Mode::Auto))
+            .await
+            .unwrap();
+        s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+            .await;
+        let agent = fake.latest();
+        for (i, path) in ["a.txt", "a.txt", "b.txt", "failed.txt"]
+            .into_iter()
+            .enumerate()
+        {
+            let call = i.to_string();
+            let input = match kind {
+                CLAUDE => json!({ "file_path": path }),
+                CODEX => json!({ "changes": [{ "path": path }] }),
+            };
+            agent.emit(AgentEvent::ToolStarted {
+                call: call.clone(),
+                name: tool.into(),
+                input,
+            });
+            agent.emit(AgentEvent::ToolFinished {
+                call,
+                status: if path == "failed.txt" {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Succeeded
+                },
+                output: json!("output"),
+            });
+        }
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+        let entries = s.entries();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].summary.starts_with("Edited 2 files"));
+        assert_eq!(entries[0].detail.as_deref(), Some("a.txt\nb.txt"));
+        assert_eq!(entries[0].provenance.chat, Some(chat));
+        assert_eq!(
+            entries[0].provenance.device.as_deref(),
+            Some(s.store.device_hex().as_str())
+        );
+        assert!(entries[0].provenance.input.is_some());
+
+        s.service.send(chat, "continue").await.unwrap();
+        s.wait_until("the next message", |_| {
+            (agent.sent().len() == 2).then_some(())
+        })
+        .await;
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+        assert_eq!(s.entries(), entries);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_autonomous_turns_edits_are_logged_after_recovery() {
+    use aitvaras_agents::{ToolStatus, TurnOrigin, WakeReason};
+    use serde_json::json;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "autonomous-edit".into(),
+        name: "Write".into(),
+        input: json!({"file_path": "note.txt"}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "autonomous-edit".into(),
+        status: ToolStatus::Succeeded,
+        output: json!("saved"),
+    });
+    s.wait_until("the completed edit row", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|row| {
+                matches!(
+                    row,
+                    Row::Tool {
+                        state: ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    assert!(s.entries().is_empty());
+
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON activity \
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    agent.end_turn();
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "checkpoint".into(),
+    });
+    s.wait_until("the end event was handled", |s| {
+        (s.service.live(chat).streaming == "checkpoint").then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.chat(chat).status,
+        ChatStatus::Running,
+        "the failed log write must leave the turn recoverable"
+    );
+    assert!(s.entries().is_empty());
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch("DROP TRIGGER temp.full;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // A restart can roll up the persisted rows. A late retry by the
+    // original service must be idempotent.
+    let recovery = aitvaras_chat::ChatService::new(
+        s.store.clone(),
+        s.engine.clone(),
+        fake,
+        s.dir.path().join("workspace"),
+        s.inputs.clone(),
+    );
+    recovery.recover().await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    let entries = s.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].detail.as_deref(), Some("note.txt"));
+    assert_eq!(entries[0].provenance.trigger, Trigger::Schedule);
+    s.service.shutdown().await;
+    assert_eq!(s.entries(), entries);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_autonomous_turn_is_interrupted_if_its_start_cannot_be_saved() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+    use std::sync::atomic::Ordering;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    s.store
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE UPDATE OF edit_audit ON chats \
+             WHEN new.edit_audit IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    s.wait_until("the failed-start notice", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|row| {
+                matches!(row, Row::Marker(Marker::Notice(message))
+            if message == "Couldn't save the start of this turn.")
+            })
+            .then_some(())
+    })
+    .await;
+    assert!(agent.interrupted.load(Ordering::SeqCst));
+    assert!(!s.chat(chat).status.is_active());
 }
 
 /// D14, D31: a new mode applies at the next turn. The running agent keeps

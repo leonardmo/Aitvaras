@@ -1,0 +1,216 @@
+---
+source: crates/aitvaras-agents/tests/replay.rs
+expression: snapshot(&run)
+---
+{
+  "events": [
+    {
+      "event": "session_started",
+      "session": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "event": "setup",
+      "mcp_servers": [],
+      "model": "gpt-6-luna"
+    },
+    {
+      "event": "turn_started",
+      "origin": "user"
+    },
+    {
+      "event": "input_accepted",
+      "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "item": "00000000-0000-4000-8000-000000000004",
+      "role": "user",
+      "text": "Use apply_patch to add hello.txt containing hi, then say done. Do not use shell commands."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_started",
+      "input": {
+        "changes": [
+          {
+            "diff": "hi\n",
+            "kind": {
+              "type": "add"
+            },
+            "path": "/tmp/project/hello.txt"
+          }
+        ]
+      },
+      "name": "edit"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "request",
+      "id": "0",
+      "kind": {
+        "approval": {
+          "input": {
+            "changes": [
+              {
+                "diff": "hi\n",
+                "kind": {
+                  "type": "add"
+                },
+                "path": "/tmp/project/hello.txt"
+              }
+            ],
+            "reason": null
+          },
+          "tool": "edit"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "0"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "tool_finished",
+      "output": {
+        "changes": [
+          {
+            "diff": "hi\n",
+            "kind": {
+              "type": "add"
+            },
+            "path": "/tmp/project/hello.txt"
+          }
+        ],
+        "completedAtMs": 1796678474905,
+        "id": "exec-00000000-0000-4000-8000-000000000005",
+        "startedAtMs": 1796678474904,
+        "status": "completed",
+        "type": "fileChange"
+      },
+      "status": "succeeded"
+    },
+    {
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "context_tokens": 14008,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 13970,
+      "output_tokens": 38
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796693514,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796894021,
+      "window": "secondary"
+    },
+    {
+      "event": "text_delta",
+      "text": "Done."
+    },
+    {
+      "commentary": false,
+      "event": "message",
+      "input": null,
+      "item": "msg_000000000000000000000006",
+      "role": "assistant",
+      "text": "Done."
+    },
+    {
+      "cache_read_tokens": 13824,
+      "cache_write_tokens": null,
+      "context_tokens": 14038,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 14032,
+      "output_tokens": 6
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796693514,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "rejected": false,
+      "resets_at": 1796894021,
+      "window": "secondary"
+    },
+    {
+      "event": "turn_ended",
+      "fork_point": "00000000-0000-4000-8000-000000000003",
+      "inputs": [
+        "a17a0000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed",
+      "without_answer": false
+    }
+  ],
+  "rows": [
+    {
+      "accepted": true,
+      "input": "a17a0000-0000-4000-8000-000000000001",
+      "row": "user",
+      "text": "Use apply_patch to add hello.txt containing hi, then say done. Do not use shell commands."
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "input": {
+        "changes": [
+          {
+            "diff": "hi\n",
+            "kind": {
+              "type": "add"
+            },
+            "path": "/tmp/project/hello.txt"
+          }
+        ]
+      },
+      "name": "edit",
+      "output": "",
+      "row": "tool",
+      "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "kind": {
+        "approval": {
+          "input": {
+            "changes": [
+              {
+                "diff": "hi\n",
+                "kind": {
+                  "type": "add"
+                },
+                "path": "/tmp/project/hello.txt"
+              }
+            ],
+            "reason": null
+          },
+          "tool": "edit"
+        }
+      },
+      "request": "0",
+      "row": "card"
+    },
+    {
+      "commentary": false,
+      "item": "msg_000000000000000000000006",
+      "row": "assistant",
+      "text": "Done."
+    }
+  ]
+}

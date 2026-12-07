@@ -7,11 +7,14 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use aitvaras_agents::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
 use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use async_trait::async_trait;
 use serde_json::Value;
+use tokio::sync::Notify;
 
 /// The agent's name in tool names and provenance (`claude.Bash`).
 pub fn agent_name(kind: AgentKind) -> &'static str {
@@ -40,7 +43,30 @@ pub(crate) fn definition(kind: AgentKind, tool: &str) -> ToolDefinition {
         risk: Risk::Confirmable,
         input_schema: Value::Object(Default::default()),
         annotations: None,
-        always_asks: false,
+        always_asks: tool
+            .strip_prefix("mcp__")
+            .and_then(|tool| tool.split_once("__"))
+            == Some((GATEWAY_SERVER, RUN_OUTSIDE_TOOL)),
+    }
+}
+
+/// Paths reported by native edit tools. Command output and MCP rows
+/// don't describe native edits.
+pub(crate) fn edited_paths<'a>(kind: AgentKind, tool: &str, input: &'a Value) -> Vec<&'a str> {
+    match (kind, tool) {
+        (AgentKind::Claude, "Write" | "Edit" | "MultiEdit") => {
+            input["file_path"].as_str().into_iter().collect()
+        }
+        (AgentKind::Claude, "NotebookEdit") => {
+            input["notebook_path"].as_str().into_iter().collect()
+        }
+        (AgentKind::Codex, "edit") => input["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|change| change["path"].as_str())
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -79,6 +105,33 @@ pub fn summarize(tool: &str, input: &Value) -> String {
     }
 }
 
+/// Stop and sending Allow compete for one claim. Cancel still wins if
+/// the policy hasn't registered the invocation or created its card yet.
+#[derive(Debug, Default)]
+pub(crate) struct ApprovalGate {
+    claimed: AtomicBool,
+    cancelled: Notify,
+}
+
+impl ApprovalGate {
+    fn claim(&self) -> bool {
+        !self.claimed.swap(true, Ordering::AcqRel)
+    }
+
+    pub(crate) fn cancel(&self) -> bool {
+        if self.claim() {
+            self.cancelled.notify_one();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        self.cancelled.notified().await;
+    }
+}
+
 /// The call the policy runs for one request: running it answers Allow.
 pub(crate) struct AgentApproval {
     definition: ToolDefinition,
@@ -86,6 +139,7 @@ pub(crate) struct AgentApproval {
     agent: Arc<dyn Agent>,
     request: RequestId,
     summary: String,
+    gate: Arc<ApprovalGate>,
 }
 
 impl AgentApproval {
@@ -95,6 +149,7 @@ impl AgentApproval {
         input: &Value,
         agent: Arc<dyn Agent>,
         request: RequestId,
+        gate: Arc<ApprovalGate>,
     ) -> Self {
         AgentApproval {
             definition: definition(kind, tool),
@@ -102,6 +157,7 @@ impl AgentApproval {
             agent,
             request,
             summary: summarize(tool, input),
+            gate,
         }
     }
 }
@@ -126,6 +182,9 @@ impl Tool for AgentApproval {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        if !self.gate.claim() {
+            return Err(ToolError::Failed("Approval was stopped.".into()));
+        }
         self.agent
             .answer(
                 &self.request,
@@ -179,5 +238,27 @@ mod tests {
             definition(AgentKind::Claude, "Bash").hash(),
             definition(AgentKind::Codex, "Bash").hash()
         );
+    }
+
+    #[tokio::test]
+    async fn a_stop_before_policy_registration_disarms_allow() {
+        let agent = aitvaras_testkit::FakeAgent::new();
+        let gate = Arc::new(ApprovalGate::default());
+        let tool = AgentApproval::new(
+            AgentKind::Codex,
+            "edit",
+            &Value::Null,
+            agent.clone(),
+            RequestId("edit".into()),
+            gate.clone(),
+        );
+        assert!(gate.cancel());
+        tokio::select! {
+            biased;
+            () = gate.cancelled() => {}
+            _ = std::future::ready(()) => panic!("a prior stop must wake the approval task"),
+        }
+        assert!(tool.run(Value::Null).await.is_err());
+        assert!(agent.answers().is_empty());
     }
 }

@@ -221,16 +221,32 @@ public final class AppSession {
 
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
-        in project: String?, on place: Place = .mac, agent: ChatAgent, text: String
+        in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
-            let id = try await target.startChat(project: project, agent: agent, text: text)
+            let id = try await target.startChat(project: project, agent: agent, text: text, mode: mode)
             select(.chat(id, on: place))
             return true
         } catch {
             lastError = Self.describe(error)
             return false
+        }
+    }
+
+    func projectMode(in project: String?, on place: Place) -> ChatMode? {
+        guard let id = project ?? generalProjectId else { return nil }
+        switch place {
+        case .mac: return projects.rows.first { $0.id == id }?.mode
+        case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
+        }
+    }
+
+    func setMode(_ mode: ChatMode, for chat: OpenChat) async {
+        do {
+            try await chat.target.setMode(chat: chat.id, mode: mode)
+        } catch {
+            lastError = Self.describe(error)
         }
     }
 

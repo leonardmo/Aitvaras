@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::activity::WindowRequest;
-use crate::chats::ChatAgent;
+use crate::chats::{ChatAgent, ChatMode};
 use crate::core::QuestionAnswer;
 use crate::error::CoreError;
 use crate::folders::FolderListing;
@@ -80,6 +80,16 @@ pub enum Action {
         project: String,
         agent: ChatAgent,
         text: String,
+    },
+    StartChatInMode {
+        project: String,
+        agent: ChatAgent,
+        text: String,
+        mode: ChatMode,
+    },
+    SetChatMode {
+        chat: String,
+        mode: ChatMode,
     },
     SendMessage {
         chat: String,

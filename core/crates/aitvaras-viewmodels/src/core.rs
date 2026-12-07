@@ -689,6 +689,20 @@ impl Core {
         Ok(chat.to_string())
     }
 
+    pub async fn start_chat_in_mode(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+        mode: ChatMode,
+    ) -> Result<String, CoreError> {
+        Ok(self
+            .chats
+            .start_chat_in_mode(project_id(project)?, agent.kind(), text, Some(mode.into()))
+            .await?
+            .to_string())
+    }
+
     /// Sends a message. Refused while a turn runs.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         Ok(self.chats.send(chat_id(chat)?, text).await?)
@@ -1055,6 +1069,35 @@ impl RemoteDevice {
             Reply::Created { id } => Ok(id),
             _ => Err(unexpected()),
         }
+    }
+
+    pub async fn start_chat_in_mode(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+        mode: ChatMode,
+    ) -> Result<String, CoreError> {
+        match self
+            .act(Action::StartChatInMode {
+                project: project.to_owned(),
+                agent,
+                text: text.to_owned(),
+                mode,
+            })
+            .await?
+        {
+            Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
+        self.done(Action::SetChatMode {
+            chat: chat.to_owned(),
+            mode,
+        })
+        .await
     }
 
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {

@@ -36,6 +36,8 @@ pub enum SessionStart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionPolicy {
+    /// Reads run; changes and commands require approval.
+    Ask,
     /// Edits run, commands and non-read-only tools ask.
     #[default]
     Auto,

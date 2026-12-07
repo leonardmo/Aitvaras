@@ -330,9 +330,10 @@ impl Preset {
             return Preset::Locked;
         }
         match spec.policy {
-            PermissionPolicy::Auto | PermissionPolicy::Plan | PermissionPolicy::FullAccess => {
-                Preset::Workspace
-            }
+            PermissionPolicy::Ask
+            | PermissionPolicy::Auto
+            | PermissionPolicy::Plan
+            | PermissionPolicy::FullAccess => Preset::Workspace,
             PermissionPolicy::Lockdown => Preset::Locked,
         }
     }

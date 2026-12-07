@@ -100,7 +100,13 @@ issues from that app that are still wanted.
   covers the agent's own tools and MCP tools alike. A change applies at the
   next turn boundary. The last manual choice in a project preselects new
   chats there; a project without one starts in Auto.
-  - Full access skips confirmations. It never drops project instructions,
+  - Ask uses Claude Code's default permission mode and Codex's untrusted
+    approval policy. Edit requests go through the ordinary approval card
+    with Allow once, Always allow in this project, and Deny. The CLIs also
+    honor their own existing allow rules.
+  - Successful native file edits without a card appear as a single Activity
+    entry per turn. Its details list the distinct paths reported by the CLI.
+  - Full access skips routine confirmations. It never drops project instructions,
     skills or MCP servers.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".

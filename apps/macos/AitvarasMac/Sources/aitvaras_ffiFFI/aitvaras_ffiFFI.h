@@ -425,6 +425,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_shutdown(uint64_t ptr
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_CHAT_IN_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_START_CHAT_IN_MODE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_in_mode(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_STOP_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(uint64_t ptr, RustBuffer chat_id
@@ -560,6 +565,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_relay_login(uint64_t ptr, Rust
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message(uint64_t ptr, RustBuffer chat_id, RustBuffer text
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_MODE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_mode(uint64_t ptr, RustBuffer chat_id, RustBuffer mode
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(uint64_t ptr, RustBuffer project_id, RustBuffer folder
@@ -568,6 +578,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(uint64_t pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_IN_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_IN_MODE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_LOGIN
@@ -1044,6 +1059,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_CHAT_IN_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_START_CHAT_IN_MODE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_in_mode(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_STOP_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat(void
@@ -1176,6 +1197,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_MODE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_mode(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(void
@@ -1185,6 +1212,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_IN_MODE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_IN_MODE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_in_mode(void
     
 );
 #endif

@@ -46,6 +46,7 @@ dependencies = [
  "aitvaras-store",
  "aitvaras-testkit",
  "async-trait",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

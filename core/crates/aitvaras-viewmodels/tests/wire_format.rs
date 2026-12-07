@@ -189,9 +189,9 @@ async fn chat_patches_as_json() {
 fn remote_messages_as_json() {
     use aitvaras_viewmodels::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
     use aitvaras_viewmodels::{
-        CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow, DeviceUpdate,
-        DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli, SignInState,
-        ToolRow,
+        ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
+        DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli,
+        SignInState, ToolRow,
     };
 
     let messages = vec![
@@ -223,6 +223,20 @@ fn remote_messages_as_json() {
         },
         AppMessage::Ended { sub: 2 },
         AppMessage::OpsChanged,
+        AppMessage::Action {
+            action: Action::StartChatInMode {
+                project: "p".into(),
+                agent: ChatAgent::Codex,
+                text: "Hello".into(),
+                mode: ChatMode::Ask,
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetChatMode {
+                chat: "c".into(),
+                mode: ChatMode::Auto,
+            },
+        },
         AppMessage::Action {
             action: Action::StartLogin {
                 cli: SignInCli::ClaudeCode,
@@ -314,4 +328,16 @@ fn remote_messages_as_json() {
     insta::assert_json_snapshot!("remote_replies", replies);
     insta::assert_json_snapshot!("devices", devices);
     insta::assert_json_snapshot!("device", device);
+}
+
+#[test]
+fn older_project_rows_leave_mode_unspecified() {
+    let old = serde_json::json!({
+        "id": "p",
+        "name": "Project",
+        "isGeneral": false,
+        "folder": null
+    });
+    let row: aitvaras_viewmodels::ProjectRow = serde_json::from_value(old).unwrap();
+    assert_eq!(row.mode, None);
 }

@@ -238,6 +238,22 @@ impl AitvarasCore {
     }
 
     /// Sends a message. Refused while a turn runs.
+    pub async fn start_chat_in_mode(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: ChatMode,
+    ) -> Result<String, CoreError> {
+        let client = self.core.clone();
+        self.run(async move {
+            client
+                .start_chat_in_mode(&project_id, agent, &text, mode)
+                .await
+        })
+        .await
+    }
+
     pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.send_message(&chat_id, &text).await })
@@ -552,6 +568,28 @@ impl RemoteCore {
     ) -> Result<String, CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.start_chat(&project_id, agent, &text).await })
+            .await
+    }
+
+    pub async fn start_chat_in_mode(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: ChatMode,
+    ) -> Result<String, CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .start_chat_in_mode(&project_id, agent, &text, mode)
+                .await
+        })
+        .await
+    }
+
+    pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_mode(&chat_id, mode).await })
             .await
     }
 

@@ -17,6 +17,7 @@
 //! ([`CliLauncher`]), recorded sessions in tests.
 
 mod bridge;
+mod edit_audit;
 mod launcher;
 mod service;
 mod title;

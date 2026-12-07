@@ -85,13 +85,10 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     ]
     .map(String::from)
     .into();
-    let mode = match spec.policy {
-        PermissionPolicy::Auto => "acceptEdits",
-        PermissionPolicy::FullAccess => "bypassPermissions",
-        PermissionPolicy::Plan => "plan",
-        PermissionPolicy::Lockdown => "default",
-    };
-    args.extend(["--permission-mode".into(), mode.into()]);
+    args.extend([
+        "--permission-mode".into(),
+        permission_mode(spec.policy).into(),
+    ]);
     // No sandbox in a sandbox (D31): Aitvaras's sandbox is the boundary,
     // and Claude Code's own (nested Seatbelt) would fail inside it. With
     // Full access in a user's chat there is no sandbox at all.
@@ -139,6 +136,15 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         args.push("--strict-mcp-config".into());
     }
     args
+}
+
+fn permission_mode(policy: PermissionPolicy) -> &'static str {
+    match policy {
+        PermissionPolicy::Auto => "acceptEdits",
+        PermissionPolicy::FullAccess => "bypassPermissions",
+        PermissionPolicy::Plan => "plan",
+        PermissionPolicy::Ask | PermissionPolicy::Lockdown => "default",
+    }
 }
 
 /// The one MCP entry of every launch. The token isn't in it: Claude Code
@@ -553,18 +559,11 @@ impl Agent for ClaudeAdapter {
         if self.link.with(|p| p.lockdown) {
             return Err(AgentError::InvalidState("lockdown is set at launch"));
         }
-        let mode = match policy {
-            PermissionPolicy::Auto => "acceptEdits",
-            PermissionPolicy::FullAccess => "bypassPermissions",
-            PermissionPolicy::Plan => "plan",
-            // Lockdown is launch-wide (tools and settings); it can't be
-            // switched on in a running session.
-            PermissionPolicy::Lockdown => {
-                return Err(AgentError::InvalidState("lockdown is set at launch"));
-            }
-        };
+        if policy == PermissionPolicy::Lockdown {
+            return Err(AgentError::InvalidState("lockdown is set at launch"));
+        }
         self.control(
-            json!({ "subtype": "set_permission_mode", "mode": mode }),
+            json!({ "subtype": "set_permission_mode", "mode": permission_mode(policy) }),
             Duration::from_secs(5),
         )
         .await
@@ -1488,6 +1487,20 @@ fn local_output(frame: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ask_launch_uses_default_permissions() {
+        let mut spec = LaunchSpec::new(
+            "/tmp/project",
+            crate::launch::Profile::default_home("default"),
+        );
+        spec.policy = PermissionPolicy::Ask;
+        let args = arguments(&spec, &SessionStart::New);
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--permission-mode", "default"])
+        );
+    }
 
     #[test]
     fn command_envelope_needs_the_complete_envelope() {

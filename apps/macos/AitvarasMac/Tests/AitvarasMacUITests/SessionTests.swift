@@ -80,6 +80,31 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(session.openChat)
     }
 
+    func testChatModeCrossesTheBridgeAndIsRememberedForTheProject() async throws {
+        XCTAssertEqual(session.projectMode(in: nil, on: .mac), .auto)
+        let started = await session.startChat(in: nil, agent: .codex, text: "Tidy the notes", mode: .ask)
+        XCTAssertTrue(started)
+        let chat = try XCTUnwrap(session.openChat)
+        try await until("the Ask chat and project mode") {
+            session.summary(of: chat.id, on: .mac)?.state == .failed
+                && session.summary(of: chat.id, on: .mac)?.mode == .ask
+                && session.projectMode(in: nil, on: .mac) == .ask
+        }
+
+        await session.setMode(.fullAccess, for: chat)
+        try await until("Full access and its sandbox state") {
+            session.summary(of: chat.id, on: .mac)?.sandboxed == false
+                && session.projectMode(in: nil, on: .mac) == .fullAccess
+        }
+
+        await session.setMode(.auto, for: chat)
+        try await until("Auto and its sandbox state") {
+            session.summary(of: chat.id, on: .mac)?.sandboxed == true
+                && session.projectMode(in: nil, on: .mac) == .auto
+        }
+        XCTAssertNil(session.lastError)
+    }
+
     func testTheWindowOpensWithContent() {
         XCTAssertTrue(session.projects.hasLoaded)
         XCTAssertTrue(session.approvals.hasLoaded)

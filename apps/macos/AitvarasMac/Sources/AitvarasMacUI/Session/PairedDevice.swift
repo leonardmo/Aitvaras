@@ -99,10 +99,23 @@ enum ChatTarget: @unchecked Sendable {
     case mac(AitvarasCore)
     case device(RemoteCore)
 
-    func startChat(project: String, agent: ChatAgent, text: String) async throws -> String {
+    func startChat(project: String, agent: ChatAgent, text: String, mode: ChatMode?) async throws -> String {
+        switch (self, mode) {
+        case (.mac(let c), .some(let mode)):
+            try await c.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
+        case (.device(let r), .some(let mode)):
+            try await r.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
+        case (.mac(let c), nil):
+            try await c.startChat(projectId: project, agent: agent, text: text)
+        case (.device(let r), nil):
+            try await r.startChat(projectId: project, agent: agent, text: text)
+        }
+    }
+
+    func setMode(chat: String, mode: ChatMode) async throws {
         switch self {
-        case .mac(let c): try await c.startChat(projectId: project, agent: agent, text: text)
-        case .device(let r): try await r.startChat(projectId: project, agent: agent, text: text)
+        case .mac(let c): try await c.setChatMode(chatId: chat, mode: mode)
+        case .device(let r): try await r.setChatMode(chatId: chat, mode: mode)
         }
     }
 

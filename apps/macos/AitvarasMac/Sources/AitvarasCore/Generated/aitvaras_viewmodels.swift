@@ -3925,6 +3925,10 @@ public struct ProjectRow: Equatable, Hashable {
      * The folder its agents work in on this device, if one was chosen.
      */
     public var folder: String?
+    /**
+     * Mode inherited by new chats. Absent on older peers.
+     */
+    public var mode: ChatMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3934,11 +3938,15 @@ public struct ProjectRow: Equatable, Hashable {
          */isGeneral: Bool, 
         /**
          * The folder its agents work in on this device, if one was chosen.
-         */folder: String?) {
+         */folder: String?, 
+        /**
+         * Mode inherited by new chats. Absent on older peers.
+         */mode: ChatMode?) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
         self.folder = folder
+        self.mode = mode
     }
 
     
@@ -3960,7 +3968,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 isGeneral: FfiConverterBool.read(from: &buf), 
-                folder: FfiConverterOptionString.read(from: &buf)
+                folder: FfiConverterOptionString.read(from: &buf), 
+                mode: FfiConverterOptionTypeChatMode.read(from: &buf)
         )
     }
 
@@ -3969,6 +3978,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterBool.write(value.isGeneral, into: &buf)
         FfiConverterOptionString.write(value.folder, into: &buf)
+        FfiConverterOptionTypeChatMode.write(value.mode, into: &buf)
     }
 }
 
@@ -7018,6 +7028,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
+    typealias SwiftType = ChatMode?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeChatMode.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeChatMode.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

@@ -86,6 +86,26 @@ impl Sanitizer {
             Value::Object(map) => {
                 let mut out = Map::new();
                 for (key, item) in map {
+                    if key == "signature"
+                        && matches!(
+                            map.get("type").and_then(Value::as_str),
+                            Some("thinking" | "signature_delta")
+                        )
+                        && let Some(signature) =
+                            item.as_str().filter(|signature| !signature.is_empty())
+                    {
+                        out.insert(
+                            key.clone(),
+                            Value::String(self.synthetic(signature, Some("signature_"))),
+                        );
+                        continue;
+                    }
+                    let clean_key =
+                        if native_id_at(key, None).is_some_and(|(_, len)| len == key.len()) {
+                            self.replace_ids(key)
+                        } else {
+                            key.clone()
+                        };
                     let opaque = OPAQUE_ID_KEYS
                         .iter()
                         .find(|(id_key, _)| id_key == key)
@@ -99,7 +119,7 @@ impl Sanitizer {
                         .find(|(identity, _)| identity == key)
                         .filter(|_| !item.is_null())
                         .map(|(_, placeholder)| Value::String((*placeholder).to_owned()));
-                    out.insert(key.clone(), replaced.unwrap_or_else(|| self.value(item)));
+                    out.insert(clean_key, replaced.unwrap_or_else(|| self.value(item)));
                 }
                 Value::Object(out)
             }
@@ -406,6 +426,28 @@ fn replace_emails(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn native_id_keys_and_thinking_signatures_are_sanitized() {
+        let id = "toolu_exampletoolidentifier";
+        let signature = "opaque-example-signature";
+        let sanitized = Sanitizer::default().value(&json!({
+            "tool_use_id": id,
+            "wire_tool_inputs": { (id): {} },
+            "blocks": [
+                {"type": "thinking", "signature": signature},
+                {"type": "signature_delta", "signature": signature}
+            ]
+        }));
+        let mapped = sanitized["tool_use_id"].as_str().unwrap();
+        assert_ne!(mapped, id);
+        assert!(sanitized["wire_tool_inputs"].get(mapped).is_some());
+        assert_ne!(sanitized["blocks"][0]["signature"], signature);
+        assert_eq!(
+            sanitized["blocks"][0]["signature"],
+            sanitized["blocks"][1]["signature"]
+        );
+    }
 
     #[test]
     fn opaque_run_ids_become_synthetic_and_stay_linked() {
