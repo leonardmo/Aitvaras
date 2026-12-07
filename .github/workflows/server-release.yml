@@ -141,6 +141,11 @@ jobs:
         run: |
           set -u
           img="aitvarasd:$VERSION-$ARCH"
+          try0() {
+            echo "=== (no host profile) $*"
+            docker run --rm "$@" --entrypoint /usr/local/bin/aitvarasd "$img" probe 2>&1 | grep -i sandbox || echo "(no sandbox line)"
+          }
+          try0 --security-opt seccomp=unconfined --security-opt apparmor=unconfined
           sed -e 's|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-image /usr/local/bin/aitvaras-sandbox |' \
               -e 's|<local/aitvaras-sandbox>|<local/aitvaras-sandbox-image>|' \
               deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-image >/dev/null
