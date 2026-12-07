@@ -39,11 +39,14 @@ fn command(dir: &Path, program: std::path::PathBuf, env: Vec<(String, String)>) 
     }
 }
 
-async fn prompt_with_callback(session: &mut login::LoginSession) -> LoginPrompt {
+async fn prompt_until(
+    session: &mut login::LoginSession,
+    ready: impl Fn(&LoginPrompt) -> bool,
+) -> LoginPrompt {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             match session.next().await {
-                Some(LoginEvent::Prompt(p)) if p.callback.is_some() => return p,
+                Some(LoginEvent::Prompt(p)) if ready(&p) => return p,
                 Some(LoginEvent::Prompt(_)) => {}
                 other => panic!("ended early: {other:?}"),
             }
@@ -75,7 +78,11 @@ async fn browser_link_and_fallback_reach_the_prompt_and_a_pasted_code_signs_in()
         vec![("FAKE_PORT".into(), "41234".into())],
     );
     let mut session = login::start(&cmd).unwrap();
-    let prompt = prompt_with_callback(&mut session).await;
+    // CLI output and the browser hand-off can arrive in either order.
+    let prompt = prompt_until(&mut session, |p| {
+        p.callback.is_some() && p.fallback_link.is_some()
+    })
+    .await;
     assert_eq!(
         prompt.fallback_link.as_deref(),
         Some("https://claude.invalid/oauth/authorize?paste")
@@ -101,7 +108,7 @@ async fn a_wrong_code_fails_and_bad_pastes_are_refused() {
         vec![("FAKE_PORT".into(), "41235".into())],
     );
     let mut session = login::start(&cmd).unwrap();
-    prompt_with_callback(&mut session).await;
+    prompt_until(&mut session, |p| p.callback.is_some()).await;
     assert!(session.paste("").await.is_err());
     assert!(session.paste("a\u{7}b").await.is_err());
     session.paste("bad").await.unwrap();

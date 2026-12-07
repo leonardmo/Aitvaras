@@ -669,7 +669,7 @@ async fn an_ended_launch_stops_its_waiting_call_and_its_token() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_helper_connects_a_cli_through_the_socket() {
     let s = setup().await;
-    let sockets = tempfile::tempdir().unwrap();
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
     let server = s.gateway.serve(&sockets.path().join("gw")).unwrap();
     let (registration, _mode) = s.launch(Some(s.project), Mode::FullAccess);
 
@@ -721,7 +721,7 @@ async fn the_helper_connects_a_cli_through_the_sandboxs_proxy() {
     use aitvaras_sandbox::proxy::{HostList, Proxy};
 
     let s = setup().await;
-    let sockets = tempfile::tempdir().unwrap();
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
     let server = s.gateway.serve(&sockets.path().join("gw")).unwrap();
     let (registration, _mode) = s.launch(Some(s.project), Mode::FullAccess);
     let proxy = Proxy::start(HostList::default(), Some(server.path().to_path_buf())).unwrap();

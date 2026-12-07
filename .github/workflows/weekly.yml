@@ -35,10 +35,29 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest,cargo-deny
+      # Match CI's AppArmor setup for the sandbox helper on Ubuntu.
+      - name: Let the sandbox helpers use user namespaces
+        working-directory: .
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          if command -v apparmor_parser >/dev/null; then
+            helpers="$PWD/core/target/*/{aitvaras-sandbox,aitvaras-agents-sandbox-helper}"
+            sed "s|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-ci $helpers |" \
+              deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-ci
+            sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox-ci
+          fi
       - name: Property tests with a large case budget
+        id: core-properties
         env:
           PROPTEST_CASES: "20000"
-        run: cargo nextest run --workspace --locked --profile weekly
+        run: cargo nextest run --workspace --locked --profile weekly -E 'not package(aitvaras-viewmodels)'
+      # Window properties exercise SQLite, agent events and frame delivery in
+      # every case. Filter tests without changing workspace feature resolution.
+      - name: View-model integration tests and properties
+        if: ${{ success() || steps.core-properties.outcome == 'failure' }}
+        env:
+          PROPTEST_CASES: "2000"
+        run: cargo nextest run --workspace --locked --profile weekly -E 'package(aitvaras-viewmodels)'
       - name: Advisories against today's database
         run: cargo deny --locked check advisories
 

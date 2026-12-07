@@ -9,6 +9,7 @@
 use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -51,6 +52,13 @@ pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
 /// is replaced, but not one a running gateway still answers on; any other
 /// file there is left alone and binding fails.
 pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
+    let path = dir.join(SOCKET_NAME);
+    let address = SocketAddr::from_pathname(&path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("invalid gateway socket path: {error}"),
+        )
+    })?;
     match fs::DirBuilder::new()
         .mode(0o700)
         .recursive(false)
@@ -74,10 +82,9 @@ pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
     // A directory another user owns with 0700 can't be written into, so
     // binding below fails there; the owner is this process's user.
     let uid = meta.uid();
-    let path = dir.join(SOCKET_NAME);
     match fs::symlink_metadata(&path) {
         Ok(existing) if existing.file_type().is_socket() => {
-            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            if UnixStream::connect_addr(&address).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     "another gateway is serving this directory",
@@ -93,7 +100,7 @@ pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let listener = UnixListener::bind(&path)?;
+    let listener = UnixListener::bind_addr(&address.into())?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let inode = file_id(&path)?;
     Ok(BoundSocket {
@@ -193,7 +200,8 @@ mod tests {
 
     #[tokio::test]
     async fn binds_privately_and_replaces_a_stale_socket() {
-        let base = tempfile::tempdir().unwrap();
+        // sockaddr_un is much shorter than the filesystem's path limit.
+        let base = tempfile::tempdir_in("/tmp").unwrap();
         let dir = base.path().join("gw");
         let first = bind(&dir).unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
@@ -208,8 +216,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_an_overlong_socket_path_before_creating_the_directory() {
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = base.path().join("x".repeat(120));
+        let error = bind(&dir).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("invalid gateway socket path"));
+        assert!(!dir.exists());
+    }
+
+    #[tokio::test]
     async fn refuses_an_open_directory_or_a_foreign_file() {
-        let base = tempfile::tempdir().unwrap();
+        let base = tempfile::tempdir_in("/tmp").unwrap();
         let open = base.path().join("open");
         fs::create_dir(&open).unwrap();
         fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
