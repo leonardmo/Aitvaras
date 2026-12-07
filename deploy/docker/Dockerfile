@@ -8,7 +8,9 @@
 #
 # The agent CLIs are pinned here; the image updates by pulling a new tag
 # (aitvarasd shows the command, D32). Sign-ins stay in the volume's home.
-FROM node:22-bookworm-slim
+# Debian 13: the release binaries are built on Ubuntu 24.04 and need its
+# glibc (2.39) or newer.
+FROM node:22-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.337
 ARG CODEX_VERSION=0.174.0
