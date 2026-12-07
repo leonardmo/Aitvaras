@@ -7,7 +7,7 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **First device.** It creates the user's device group.
 - **Adding a device.**
   - On a paired device (or the server), open the pairing window. It shows a
-    QR code and a link to copy, valid for one minute and one use.
+    QR code and a link to copy, valid for ten minutes and one use.
   - On the new device, scan the code or paste the link. The two devices
     prove the one-time secret to each other and pin each other's keys.
   - The new device gets the group's replicated data, and its key is pinned

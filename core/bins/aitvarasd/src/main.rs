@@ -45,7 +45,7 @@ struct Cli {
 enum Command {
     /// Run the service (the default).
     Run,
-    /// Open a one-minute pairing window and print its link and QR code.
+    /// Open a ten-minute, one-use pairing window and print its link and QR code.
     Pair,
     /// Show this peer's device id, port, paired devices and setup.
     Status,
@@ -203,7 +203,10 @@ fn main() -> ExitCode {
         Command::Pair => match control(&state_dir, &Control::Pair) {
             Ok(ControlReply::Pairing { link, seconds }) => {
                 println!("{}", qr::render(&link));
-                println!("Scan the code, or paste this link in the app ({seconds} s, one device):");
+                let minutes = seconds.div_ceil(60);
+                println!(
+                    "Scan the code, or paste this link in the app ({minutes} min, one device):"
+                );
                 println!("{link}");
                 ExitCode::SUCCESS
             }

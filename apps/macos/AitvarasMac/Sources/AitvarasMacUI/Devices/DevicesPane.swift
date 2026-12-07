@@ -46,7 +46,7 @@ struct DevicesPane: View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             Text("Pair a device")
                 .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
-            Text("On the server, run `aitvarasd pair` and paste the link it prints. A link works once, for one minute.")
+            Text("On the server, run `aitvarasd pair` and paste the link it prints. A link works once, for ten minutes.")
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             HStack(spacing: AitvarasTokens.Space.sm) {

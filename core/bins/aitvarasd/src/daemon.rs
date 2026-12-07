@@ -391,11 +391,11 @@ fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> Contr
     }
 }
 
-/// Opens the pairing window (one minute, one use) and, as D9 says, prints
+/// Opens the pairing window (ten minutes, one use) and, as D9 says, prints
 /// its link and QR code in the log.
 fn open_pairing(mesh: &QuicMesh) -> Result<String, MeshError> {
     let link = mesh.open_pairing(mesh.reachable_addrs()?).encode();
-    tracing::info!(link = %link, "pairing window open for one minute");
+    tracing::info!(link = %link, "pairing window open for ten minutes, one use");
     tracing::info!("\n{}", crate::qr::render(&link));
     Ok(link)
 }

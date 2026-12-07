@@ -22,8 +22,10 @@ use zeroize::Zeroizing;
 
 use crate::{DeviceId, PairingError};
 
-/// How long a pairing window stays open.
-pub const PAIRING_WINDOW: Duration = Duration::from_secs(60);
+/// How long a pairing window stays open: long enough to copy a link from a
+/// server's terminal into the app without hurrying. The link still works
+/// only once, and its 256-bit secret can't be guessed in that time.
+pub const PAIRING_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 const LINK_PREFIX: &str = "aitvaras-pair:1:";
 const MAX_LINK_ADDRS: usize = 16;
