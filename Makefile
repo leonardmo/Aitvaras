@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -140,5 +140,11 @@ smoke: check app ## check + app build (before PRs touching App/ or project.yml)
 install: ## Release build installed to /Applications
 	scripts/build-release.sh
 
-clean: ## Remove build products
-	rm -rf .build .build-xcode
+clean: ## Remove this worktree's build products (all of them are rebuilt on demand)
+	scripts/clean-worktrees.sh builds
+
+disk: ## Build size and state of every worktree of this repo
+	scripts/clean-worktrees.sh report
+
+disk-clean: ## Remove merged worktrees, delete idle worktrees' builds (safe to run anytime)
+	scripts/clean-worktrees.sh sweep

@@ -51,6 +51,7 @@ Use `make` targets so every agent runs the same thing:
 | `make test-mac` | The new Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
 | `make app-mac` | Builds the new Mac app ("Aitvaras Next") into `apps/macos/.build-xcode`. |
 | `make check` | privacy + rules + core + bindings-check + test. Run it before every commit. |
+| `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
 | `make smoke` | check + app. Run it before every PR that touches `App/` or `project.yml`; run `make test-mac app-mac` for `apps/macos/` or `core/`. |
 
 Run a single suite with `swift test --filter <Suite>`. The app needs full
@@ -215,7 +216,18 @@ record.
 5. **Ship.** `make check` (plus `make app` for UI work), then
    `gh pr create --fill` and `gh pr merge --auto --squash`. The PR merges
    itself when CI passes. Fix red CI yourself; don't disable checks.
-6. **Clean up.** Remove the worktree after merge (`git worktree remove`).
+6. **Clean up.** Every worktree builds its own copy of everything (the
+   Rust `core/target` alone passes 10 GB and only grows), so leftovers fill
+   the disk within days. When your PR has merged, or you stop working in a
+   worktree, run `scripts/clean-worktrees.sh done <worktree>` from another
+   checkout: it deletes the build output, then removes the worktree, and
+   refuses if anything is uncommitted. Plain `git worktree remove` or
+   `rm -rf` can stop halfway on read-only SwiftPM files and leave an orphan
+   folder full of builds. A worktree you keep but leave idle gets
+   `make clean`. `make disk` shows every worktree's size and state;
+   `make disk-clean` removes merged worktrees and deletes idle ones'
+   builds, and is the one exception to "worktrees you didn't create" below.
+   Put a `.keep-builds` file in a worktree to exempt it.
 
 Small doc-only fixes may go straight to a PR without an issue.
 
@@ -350,4 +362,6 @@ with `scripts/codex-swift.sh`, because plain `swift` fails there.
   unless the maintainer asks for that specific action.
 - Don't create tags or releases; releases are cut by the maintainer
   (`CONTRIBUTING.md`).
-- Don't delete user data, worktrees or branches you didn't create.
+- Don't delete user data, worktrees or branches you didn't create, except
+  what `scripts/clean-worktrees.sh sweep` removes (merged, clean, idle
+  worktrees and build output).

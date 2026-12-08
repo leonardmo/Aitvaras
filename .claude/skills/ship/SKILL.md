@@ -31,3 +31,6 @@ Follow `AGENTS.md` → "How work flows". Steps:
    verified, what wasn't verified), then `gh pr merge --auto --squash`.
 8. **Report** the PR link and CI state. If CI goes red, read the failing
    job log (`gh run view --log-failed`) and fix it on the same branch.
+9. **Clean up** once the PR has merged: from another checkout, run
+   `scripts/clean-worktrees.sh done <this worktree>` (`AGENTS.md`, step 6).
+   If you stop before it merges, run `make clean` in the worktree.
