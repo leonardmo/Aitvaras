@@ -525,9 +525,10 @@ command comes with something they can judge.
   process group aren't ended with the launch. Claude Code and Codex make
   the same trade inside containers. The CLIs' own settings are the
   exception, because every later launch loads them, Lockdown included:
-  the image makes them root's, in root-owned folders with the sticky bit,
-  so the server's user can't change, replace or add them, and the sandbox
-  refuses any launch where they aren't like that (a bind-mounted home or
+  the image makes them root's (a folder with everything in it), in
+  root-owned folders with the sticky bit, so the server's user can't
+  change, replace or add them, and the sandbox refuses any launch where
+  they aren't like that (a bind-mounted home or
   an account profile's home not prepared the same way).
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):

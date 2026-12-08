@@ -70,6 +70,42 @@ fn check_one(path: &Path) -> Result<(), &'static str> {
     if writable(parent) && !(sticky && folder.uid() != me) {
         return Err("can be replaced: its folder is writable for this user");
     }
+    if meta.is_dir() {
+        check_inside(path, me)?;
+    }
+    Ok(())
+}
+
+/// At most this many entries are looked at below one locked folder.
+const MAX_INSIDE: usize = 10_000;
+
+/// Everything below a locked folder must be locked too: a subfolder this
+/// user owns (one a CLI created before the folder was made root's) would
+/// take what it loads. No symlinks, nothing this user owns or may write,
+/// and no more than [`MAX_INSIDE`] entries.
+fn check_inside(dir: &Path, me: libc::uid_t) -> Result<(), &'static str> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0;
+    while let Some(folder) = stack.pop() {
+        let entries = std::fs::read_dir(&folder).map_err(|_| "can't be read")?;
+        for entry in entries {
+            let path = entry.map_err(|_| "can't be read")?.path();
+            seen += 1;
+            if seen > MAX_INSIDE {
+                return Err("holds too many entries to check");
+            }
+            let meta = std::fs::symlink_metadata(&path).map_err(|_| "can't be read")?;
+            if meta.file_type().is_symlink() {
+                return Err("holds a symlink");
+            }
+            if meta.uid() == me || writable(&path) {
+                return Err("holds something writable for this user; change it with chown -R");
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -112,6 +148,25 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink("/etc/hosts", &link).unwrap();
         assert!(check(&[&link]).unwrap_err().contains("symlink"));
+    }
+
+    #[test]
+    fn refuses_what_this_user_owns_inside_a_locked_folder() {
+        // Only as another user than root could a folder here be locked;
+        // what matters is that its contents are looked at.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("skills/.system")).unwrap();
+        #[allow(unsafe_code)]
+        // SAFETY: plain getter.
+        let me = unsafe { libc::geteuid() };
+        let err = check_inside(&dir.path().join("skills"), me).unwrap_err();
+        assert!(err.contains("writable"), "{err}");
+        let link = dir.path().join("linked");
+        std::fs::create_dir(&link).unwrap();
+        std::os::unix::fs::symlink("/etc", link.join("out")).unwrap();
+        assert!(check_inside(&link, me).unwrap_err().contains("symlink"));
+        // An empty folder holds nothing to refuse.
+        assert!(check_inside(&dir.path().join("skills/.system"), me).is_ok());
     }
 
     #[test]
