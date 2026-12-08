@@ -404,7 +404,12 @@ impl ChatService {
             {
                 // Both the row and the running status are rolled back.
                 let index = state.transcript.rows().len().saturating_sub(1);
-                if state.transcript.withdraw(input) {
+                let withdrawn = if note {
+                    state.transcript.withdraw_notice(&text)
+                } else {
+                    state.transcript.withdraw(input)
+                };
+                if withdrawn {
                     state.unsaved.remove(&index);
                 }
                 return Err(error);

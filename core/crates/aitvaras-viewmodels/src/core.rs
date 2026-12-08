@@ -844,7 +844,11 @@ impl Core {
 
     /// Stops the running turn. Does nothing when none runs.
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
-        Ok(self.chats.stop(chat_id(chat)?).await?)
+        let chat = chat_id(chat)?;
+        if let Some(link) = self.link.get() {
+            link.mover.stopping(chat);
+        }
+        Ok(self.chats.stop(chat).await?)
     }
 
     pub async fn answer_plan(

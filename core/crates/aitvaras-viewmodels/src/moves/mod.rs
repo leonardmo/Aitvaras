@@ -79,6 +79,8 @@ const CALL_DEADLINE: Duration = Duration::from_secs(30);
 const CHECK_KEEP: Duration = Duration::from_secs(120);
 /// The catch-up's share of the transcript, in bytes.
 const CATCH_UP_BYTES: usize = 6 * 1024;
+/// How long a prepared Move waits for a linked folder to sync, at most.
+const SYNC_WAIT: Duration = Duration::from_secs(120);
 
 /// What the user chose for a Move.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +145,10 @@ pub(crate) struct Mover {
     /// Chats whose Move waits for a turn (the running one or the agent's
     /// preparation).
     waiting: Mutex<std::collections::HashSet<ChatId>>,
+    /// Chats whose agent prepares a Move, and whether the user stopped it.
+    preparing: Mutex<HashMap<ChatId, bool>>,
+    /// How often a prepared Move checks again whether the folder synced.
+    retry: Mutex<Duration>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -323,6 +329,8 @@ impl Mover {
             outgoing: Mutex::new(HashMap::new()),
             incoming: Mutex::new(HashMap::new()),
             waiting: Mutex::new(std::collections::HashSet::new()),
+            preparing: Mutex::new(HashMap::new()),
+            retry: Mutex::new(Duration::from_secs(2)),
             tasks: Mutex::new(Vec::new()),
         })
     }
@@ -379,6 +387,7 @@ impl Mover {
     /// Recovers Moves a restart interrupted and keeps asking about Moves
     /// whose outcome this device (as target) hasn't heard yet.
     pub(crate) fn start_background(self: &Arc<Self>, every: Duration) {
+        *lock(&self.retry) = every;
         let mover = Arc::downgrade(self);
         let task = tokio::spawn(async move {
             // Arrivals that never told their source they were ready can't
@@ -512,6 +521,14 @@ impl Mover {
             ChatStatus::NeedsYou => Some("Answer the waiting card first.".into()),
             ChatStatus::Moving => Some("The chat is already moving.".into()),
             _ => None,
+        }
+    }
+
+    /// The user stopped `chat`'s turn. A preparation it stops calls the
+    /// Move off, even if the agent finished just as the Stop arrived.
+    pub(crate) fn stopping(&self, chat: ChatId) {
+        if let Some(stopped) = lock(&self.preparing).get_mut(&chat) {
+            *stopped = true;
         }
     }
 
@@ -704,15 +721,19 @@ impl Mover {
             &settings.storage,
             project == ProjectId::GENERAL,
         );
-        core.chats()
-            .send_note(chat, &note)
-            .await
-            .map_err(|e| invalid(e.to_string()))?;
-        match self.turn_end(chat).await {
+        lock(&self.preparing).insert(chat, false);
+        let sent = core.chats().send_note(chat, &note).await;
+        let ended = match sent {
+            Ok(()) => self.turn_end(chat).await,
+            Err(_) => None,
+        };
+        let stopped = lock(&self.preparing).remove(&chat).unwrap_or(false);
+        sent.map_err(|e| invalid(e.to_string()))?;
+        match ended {
             None => Ok(false),
-            Some(ChatStatus::Idle) => Ok(true),
+            Some(ChatStatus::Idle) if !stopped => Ok(true),
             Some(status) => {
-                let why = if status == ChatStatus::Stopped {
+                let why = if stopped || status == ChatStatus::Stopped {
                     "the agent's preparation was stopped"
                 } else {
                     "the agent's preparation didn't finish"
@@ -742,7 +763,7 @@ impl Mover {
         to: DeviceId,
         options: MoveOptions,
         requested_by: Option<DeviceId>,
-        approved: bool,
+        prepared: bool,
     ) -> Result<(), CoreError> {
         let core = self.core()?;
         let record = self
@@ -756,14 +777,39 @@ impl Mover {
         if let Some(reason) = self.refusal(&record, &settings.storage) {
             return Err(invalid(reason));
         }
-        if !approved {
+        if !prepared {
             self.approve(&record, to, requested_by).await?;
         }
         // Checked again: the files may have changed while a turn ran.
-        let checked = self
+        let to_name = core.device_name(&to);
+        let mut checked = self
             .check(project, &settings.storage, to, options.folder.clone())
             .await?;
-        let differences = self.accept(&checked, &options, &core.device_name(&to))?;
+        if prepared && settings.storage == StorageMode::LinkedFolder && !options.move_anyway {
+            // What the agent just saved reaches the other device through
+            // the folder's sync: wait for it, for a while.
+            let deadline = tokio::time::Instant::now() + self.timeout.min(SYNC_WAIT);
+            let mut told = false;
+            while checked.refused.is_none()
+                && checked.differences.as_ref().is_some_and(|d| !d.is_empty())
+                && tokio::time::Instant::now() < deadline
+            {
+                if !told {
+                    self.notice(
+                        chat,
+                        &format!("Waiting for the project's folder to sync to {to_name}."),
+                    )
+                    .await;
+                    told = true;
+                }
+                let every = *lock(&self.retry);
+                tokio::time::sleep(every).await;
+                checked = self
+                    .check(project, &settings.storage, to, options.folder.clone())
+                    .await?;
+            }
+        }
+        let differences = self.accept(&checked, &options, &to_name)?;
 
         let id = Uuid::new_v4();
         let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;

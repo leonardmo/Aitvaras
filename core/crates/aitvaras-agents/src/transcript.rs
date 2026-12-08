@@ -122,6 +122,20 @@ impl Transcript {
         }
     }
 
+    /// Takes back a notice that couldn't be stored with the turn it
+    /// starts. Only the last row can be taken back.
+    pub fn withdraw_notice(&mut self, text: &str) -> bool {
+        let last = self.rows.len().checked_sub(1);
+        match (last, self.rows.last()) {
+            (Some(index), Some(Row::Marker(Marker::Notice(notice)))) if notice == text => {
+                self.rows.pop();
+                self.changed.remove(&index);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Adds a marker the event stream doesn't produce (a setup problem, a
     /// crash, the app quitting mid-turn). Streaming text before it is kept.
     pub fn add_marker(&mut self, marker: Marker) {

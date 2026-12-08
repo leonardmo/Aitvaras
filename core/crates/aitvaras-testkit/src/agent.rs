@@ -24,6 +24,9 @@ pub struct FakeAgent {
     pub interrupted: AtomicBool,
     /// `shutdown` was called (the process would have ended).
     pub shut_down: AtomicBool,
+    /// An interrupt arrives too late: the turn completes anyway, so
+    /// `interrupt` ends nothing (the test ends the turn).
+    pub late_interrupt: AtomicBool,
 }
 
 impl FakeAgent {
@@ -38,6 +41,7 @@ impl FakeAgent {
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
+            late_interrupt: AtomicBool::new(false),
         })
     }
 
@@ -155,7 +159,9 @@ impl Agent for FakeAgent {
 
     async fn interrupt(&self) -> Result<(), AgentError> {
         self.interrupted.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(turn_ended(TurnOutcome::Interrupted));
+        if !self.late_interrupt.load(Ordering::SeqCst) {
+            let _ = self.tx.send(turn_ended(TurnOutcome::Interrupted));
+        }
         Ok(())
     }
 

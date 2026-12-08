@@ -2149,3 +2149,85 @@ async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
     assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
     assert!(mac.owns(&chat) && !server.owns(&chat));
 }
+
+/// What the agent saves in a linked folder while preparing reaches the
+/// other device through the folder's sync: the Move waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_move_waits_for_the_linked_folder_to_sync() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    write(&folder(&mac, "site").join("HANDOVER.md"), "done\n");
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.starts_with("Waiting for the project's folder to sync"))
+    })
+    .await;
+    assert!(mac.owns(&chat));
+    // The sync delivers it.
+    write(&folder(&server, "site").join("HANDOVER.md"), "done\n");
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat));
+}
+
+/// A sync that never comes calls the prepared Move off; nothing moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_move_gives_up_when_the_folder_never_syncs() {
+    let (server, mac, _net, project) = pair_with(Duration::from_millis(500)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    write(&folder(&mac, "site").join("HANDOVER.md"), "done\n");
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("The Move didn't happen") && n.contains("differs"))
+    })
+    .await;
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    assert!(mac.moves(Role::Source).is_empty());
+}
+
+/// A Stop that arrives as the agent finishes still calls the Move off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_racing_the_end_of_the_preparation_still_cancels() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    agent
+        .late_interrupt
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    mac.core.stop_chat(&chat).await.unwrap();
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    // Too late to interrupt: the agent completes the turn anyway.
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("preparation was stopped"))
+    })
+    .await;
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert!(mac.moves(Role::Source).is_empty());
+}

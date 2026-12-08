@@ -119,7 +119,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     The turn runs in the chat's mode under the same policy as any other;
     a card it raises must be answered as usual. When the turn ends well,
     the Move below runs (the target is checked again, since the files may
-    have changed). When it fails, can't start, or is stopped, the Move is
+    have changed; in a linked folder it waits up to two minutes, or the
+    Move timeout if shorter, for the sync to deliver what the agent saved,
+    and the chat says it's waiting). When it fails, can't start, or is
+    stopped (even if the agent finished as the Stop arrived), the Move is
     called off and the chat says so; the user can still move it as it is
     by moving again without preparation. While a Move waits for a turn,
     another Move of the chat is refused. In a git project the WIP commit
