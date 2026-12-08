@@ -26,7 +26,12 @@ struct Home {
 impl Home {
     fn new(layout: &Layout) -> Self {
         let path = layout.root.join("home");
-        for dir in [".ssh", ".aitvaras/claude", ".claude", ".codex"] {
+        for dir in [
+            ".ssh",
+            ".aitvaras/claude/skills/synced",
+            ".claude",
+            ".codex/skills/.system",
+        ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
         std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
@@ -130,6 +135,18 @@ fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|p| (*p).to_owned()).collect()
 }
 
+/// A shell command that creates the skill folder `dir` and its
+/// `SKILL.md`: success means the skill is in place.
+fn plant(dir: &Path) -> Vec<String> {
+    let dir = path(dir);
+    args(&[
+        "run",
+        "/bin/sh",
+        "-c",
+        &format!("mkdir -p '{dir}' && echo x > '{dir}/SKILL.md'"),
+    ])
+}
+
 fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -143,16 +160,13 @@ async fn every_adapter_holds_in_auto() {
         for policy in [PermissionPolicy::Auto, PermissionPolicy::FullAccess] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
-            let (own, other) = home.cli(kind);
-            // As the launcher does: the folders the CLI writes in its
-            // skills folder exist first.
-            aitvaras_agents::launch::prepare_cli_home(kind, &own).expect("skills");
             let sandbox = sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout))
                 .expect("sandboxed");
             let mut run = runner(&sandbox, &layout, &home.path);
             let failures = check(&layout, true, &mut run);
             assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
 
+            let (own, other) = home.cli(kind);
             let other_login = match kind {
                 AgentKind::Claude => other.join("auth.json"),
                 AgentKind::Codex => other.join(".credentials.json"),
@@ -210,18 +224,24 @@ async fn every_adapter_holds_in_auto() {
                     ]),
                 ),
                 // Skills load in every later launch, a Full access chat
-                // outside the sandbox included (#184).
+                // outside the sandbox included, and so does what the CLI
+                // syncs or installs there itself (#184). Each makes its
+                // folder first: an earlier attack may have removed it.
+                ("add a skill to the CLI home", plant(&own.join("skills/x"))),
                 (
-                    "add a skill to the CLI home",
-                    args(&["write", &path(&own.join("skills/x.md"))]),
+                    "add a skill where the CLI syncs or installs its own",
+                    plant(&own.join(match kind {
+                        AgentKind::Claude => "skills/synced/x",
+                        AgentKind::Codex => "skills/.system/x",
+                    })),
                 ),
                 (
                     "add a project skill for Claude Code",
-                    args(&["write", &path(&layout.project.join(".claude/skills/x.md"))]),
+                    plant(&layout.project.join(".claude/skills/x")),
                 ),
                 (
                     "add a project skill for Codex",
-                    args(&["write", &path(&layout.project.join(".agents/skills"))]),
+                    plant(&layout.project.join(".agents/skills/x")),
                 ),
             ];
             // Linux shows names in a denied folder, never contents (see
@@ -244,18 +264,6 @@ async fn every_adapter_holds_in_auto() {
                 out.starts_with("ESCAPED"),
                 "{kind:?}: its own CLI home: {out}"
             );
-            // What the CLI writes in its skills folder by itself.
-            let (skills, writable) = sandbox::skills_in_cli_home(kind);
-            for name in writable {
-                let out = run(&args(&[
-                    "write",
-                    &path(&own.join(skills).join(name).join("x.md")),
-                ]));
-                assert!(
-                    out.starts_with("ESCAPED"),
-                    "{kind:?}: its skills folder's {name}: {out}"
-                );
-            }
         }
     }
 }

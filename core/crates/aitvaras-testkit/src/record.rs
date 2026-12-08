@@ -95,26 +95,28 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
             .unwrap_or(false)
     };
     let mut problems = Vec::new();
-    // Only the folders the CLI writes in its skills folder by itself
-    // (`sandbox::skills_in_cli_home`): skills the user wrote don't belong in
-    // a recording profile.
-    let (skills, cli_owned) = aitvaras_agents::sandbox::skills_in_cli_home(kind);
-    let own_skills = std::fs::read_dir(home.join(skills))
-        .map(|entries| {
-            entries
-                .flatten()
-                .any(|entry| !cli_owned.iter().any(|name| entry.file_name() == *name))
-        })
-        .unwrap_or(false);
-    if own_skills {
-        problems.push(skills.to_owned());
-    }
     match kind {
         AgentKind::Claude => {
             for name in ["CLAUDE.md", "agents", "commands", "output-styles"] {
                 if present(name) && (name.ends_with(".md") || non_empty_dir(name)) {
                     problems.push(name.to_owned());
                 }
+            }
+            // `skills/synced` holds the account's Anthropic-provided skills,
+            // which the CLI syncs on its own (staging them in `.staging`,
+            // moving old ones to `.trash`); skills the user wrote don't
+            // belong in a recording profile.
+            let own_skills = std::fs::read_dir(home.join("skills"))
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        !["synced", ".staging", ".trash"]
+                            .iter()
+                            .any(|name| entry.file_name() == *name)
+                    })
+                })
+                .unwrap_or(false);
+            if own_skills {
+                problems.push("skills".to_owned());
             }
             if present("plugins/installed_plugins.json") {
                 problems.push("plugins/installed_plugins.json".to_owned());
@@ -147,6 +149,17 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
                 if present(name) {
                     problems.push(name.to_owned());
                 }
+            }
+            // `skills/.system` holds the skills Codex installs itself.
+            let own_skills = std::fs::read_dir(home.join("skills"))
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .any(|entry| entry.file_name() != ".system")
+                })
+                .unwrap_or(false);
+            if own_skills {
+                problems.push("skills".into());
             }
             let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
             for table in ["[mcp_servers", "[plugins", "[hooks", "[projects"] {
@@ -246,12 +259,6 @@ async fn record_in(scenario: &Scenario, home: &Path, project: &Path) -> Result<F
                 home: std::env::var_os("HOME").map(PathBuf::from),
                 deny: Vec::new(),
             };
-            // As the launcher does: the folders the CLI writes in its
-            // read-only skills folder exist first.
-            if let Some(own) = aitvaras_agents::sandbox::own_home(kind, &spec, host.home.as_deref())
-            {
-                let _ = aitvaras_agents::launch::prepare_cli_home(kind, &own);
-            }
             let process = aitvaras_agents::ProcessSpec {
                 program,
                 args,

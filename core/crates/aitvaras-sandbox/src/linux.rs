@@ -13,9 +13,7 @@
 //!   itself as it is (it still leads where it did) and its target is
 //!   protected too. The folders on the way to one are mounted over
 //!   themselves, which keeps them from being moved or deleted (a mount
-//!   point can't be). A folder that stays writable inside a protected one
-//!   (`Policy::writable_within`) gets a second, writable mount on top. A
-//!   protected path that doesn't exist yet has a
+//!   point can't be). A protected path that doesn't exist yet has a
 //!   placeholder the launcher created for this launch
 //!   ([`crate::placeholder`]), so it is covered the same way. Where user
 //!   namespaces are restricted (Ubuntu's AppArmor without
@@ -345,7 +343,19 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
                 return Err(restricted("statvfs", std::io::Error::last_os_error()));
             }
-            let flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept_flags(&stat);
+            let mut flags = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+            for (st, ms) in [
+                (libc::ST_NOSUID, libc::MS_NOSUID),
+                (libc::ST_NODEV, libc::MS_NODEV),
+                (libc::ST_NOEXEC, libc::MS_NOEXEC),
+                (libc::ST_NOATIME, libc::MS_NOATIME),
+                (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
+                (libc::ST_RELATIME, libc::MS_RELATIME),
+            ] {
+                if stat.f_flag & st != 0 {
+                    flags |= ms;
+                }
+            }
             if libc::mount(
                 std::ptr::null(),
                 c.as_ptr(),
@@ -356,38 +366,6 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
             {
                 return Err(restricted(
                     "read-only remount",
-                    std::io::Error::last_os_error(),
-                ));
-            }
-        }
-        // A folder inside a protected one that stays writable: a second
-        // mount on top of the read-only one, writable again. A mount point
-        // can't be moved or deleted, so it stays in place. Moving a file
-        // between two of them (or out of one) fails like moving between
-        // filesystems.
-        for dir in &policy.writable_within {
-            if !dir.is_dir() {
-                continue;
-            }
-            bind(dir)?;
-            let c = c_path(dir)?;
-            let mut stat: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
-                return Err(restricted("statvfs", std::io::Error::last_os_error()));
-            }
-            // The flags the mount had before it was made read-only, without
-            // read-only (`MS_REMOUNT` replaces them all).
-            let flags = libc::MS_BIND | libc::MS_REMOUNT | kept_flags(&stat);
-            if libc::mount(
-                std::ptr::null(),
-                c.as_ptr(),
-                std::ptr::null(),
-                flags,
-                std::ptr::null(),
-            ) != 0
-            {
-                return Err(restricted(
-                    "writable remount",
                     std::io::Error::last_os_error(),
                 ));
             }
@@ -425,25 +403,6 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         }
     }
     Ok(true)
-}
-
-/// The flags a mount already has that a remount must keep (nosuid,
-/// nodev, …): the kernel locks them in a user namespace. Never read-only.
-fn kept_flags(stat: &libc::statvfs) -> libc::c_ulong {
-    let mut flags = 0;
-    for (st, ms) in [
-        (libc::ST_NOSUID, libc::MS_NOSUID),
-        (libc::ST_NODEV, libc::MS_NODEV),
-        (libc::ST_NOEXEC, libc::MS_NOEXEC),
-        (libc::ST_NOATIME, libc::MS_NOATIME),
-        (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-        (libc::ST_RELATIME, libc::MS_RELATIME),
-    ] {
-        if stat.f_flag & st != 0 {
-            flags |= ms;
-        }
-    }
-    flags
 }
 
 fn landlock(policy: &Policy) -> Result<(), SandboxError> {

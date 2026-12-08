@@ -84,12 +84,8 @@ Every agent process starts through one place (`ProcessSpec` in
   seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
   then runs the CLI. Before that it enters its own user, mount and PID
   namespace and mounts the protected paths (git hooks and config, the
-  CLIs' settings and skills, D31) over themselves read-only, and the
-  folders on their way over themselves, so they can't be moved. The
-  folders the CLI writes inside its read-only skills folder (Claude Code's
-  `synced`, `.staging`, `.trash`; Codex's `.system`) get a writable mount
-  on top; the launcher creates them before the launch
-  (`launch::prepare_cli_home`). Protected paths that don't
+  CLIs' settings, D31) over themselves read-only, and the folders on their
+  way over themselves, so they can't be moved. Protected paths that don't
   exist get a placeholder from the launcher first
   (`aitvaras-sandbox::placeholder`), removed after the launch if
   untouched. The helper stays as the namespace's init, so every process

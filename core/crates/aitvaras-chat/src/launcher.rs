@@ -171,13 +171,6 @@ impl Launcher for CliLauncher {
             home: self.home.clone(),
             deny: self.denied.clone(),
         };
-        // The folders the CLI writes in its read-only skills folder exist
-        // before the sandbox keeps them writable. Where one can't be made
-        // (a link in the way, a home that doesn't exist yet) the CLI still
-        // runs, only without writing there.
-        if let Some(own) = sandbox::own_home(kind, &spec, self.home.as_deref()) {
-            let _ = launch::prepare_cli_home(kind, &own);
-        }
         let args = match kind {
             AgentKind::Claude => claude::arguments(&spec, &start),
             AgentKind::Codex => codex::arguments(&spec),

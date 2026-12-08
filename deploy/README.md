@@ -79,11 +79,14 @@ app), not with `claude` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
-`agents/`; in `.codex`: `config.toml`,
-`AGENTS.md`, `prompts/`, `rules/`) belongs to root, in root-owned folders with the sticky bit, so no agent
+`agents/`, `skills/`; in `.codex`: `config.toml`,
+`AGENTS.md`, `prompts/`, `rules/`, `skills/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
-root (`docker exec -u root aitvarasd ...`). For a bind-mounted home or an
+root (`docker exec -u root aitvarasd ...`). A volume from an older image
+lacks the root-owned `skills/` folders; create them as root the way the
+Dockerfile does (an existing one: `chown -R root:root` it), or the probe
+refuses launches. The CLIs then don't sync or install skills there. For a bind-mounted home or an
 account profile's home, prepare the same as the Dockerfile does; probe
 checks only the default homes. A project can't be the home folder itself
 in the image, because an agent there could swap a CLI's whole folder.

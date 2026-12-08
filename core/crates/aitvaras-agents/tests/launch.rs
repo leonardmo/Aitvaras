@@ -552,37 +552,3 @@ fn two_launches_adopting_one_session_both_get_all_of_it() {
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }
-
-/// The folders the CLI writes in its read-only skills folder are created
-/// before a launch (#184), only in a home that exists, and never through
-/// a link an agent planted.
-#[test]
-fn the_cli_skills_folders_are_prepared_without_following_links() {
-    use aitvaras_agents::launch::prepare_cli_home;
-    use aitvaras_agents::sandbox::skills_in_cli_home;
-
-    let dir = tempfile::tempdir().expect("dir");
-    let root = dir.path();
-    for kind in [AgentKind::Claude, AgentKind::Codex] {
-        let home = root.join(format!("{kind:?}"));
-        // No home yet: nothing is created.
-        assert!(prepare_cli_home(kind, &home).is_err());
-        assert!(!home.exists());
-        std::fs::create_dir(&home).expect("home");
-        prepare_cli_home(kind, &home).expect("prepared");
-        // Twice is fine.
-        prepare_cli_home(kind, &home).expect("again");
-        let (skills, writable) = skills_in_cli_home(kind);
-        for name in writable {
-            assert!(home.join(skills).join(name).is_dir(), "{kind:?} {name}");
-        }
-    }
-    // A skills folder that is a link elsewhere: nothing is created there.
-    let elsewhere = root.join("elsewhere");
-    std::fs::create_dir(&elsewhere).expect("elsewhere");
-    let home = root.join("linked");
-    std::fs::create_dir(&home).expect("home");
-    std::os::unix::fs::symlink(&elsewhere, home.join("skills")).expect("link");
-    assert!(prepare_cli_home(AgentKind::Claude, &home).is_err());
-    assert_eq!(std::fs::read_dir(&elsewhere).expect("read").count(), 0);
-}

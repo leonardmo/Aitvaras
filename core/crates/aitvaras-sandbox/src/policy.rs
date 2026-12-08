@@ -50,14 +50,6 @@ pub struct Policy {
     /// ([`crate::placeholder::Placeholders`]).
     #[serde(default)]
     pub placeholders: Vec<Placeholder>,
-    /// Folders inside a protected folder that stay writable, because the
-    /// CLI writes them by itself (Claude Code's `skills/synced`): every
-    /// write below one is allowed, but the folder itself can't be moved,
-    /// deleted or swapped. Each exists, isn't a symlink and holds no
-    /// protected path ([`Policy::protect_except`]). Container mode can't
-    /// express it and leaves the whole protected folder writable.
-    #[serde(default)]
-    pub writable_within: Vec<PathBuf>,
     /// Inside a container whose own confinement is the outer wall (the
     /// server image sets `AITVARAS_SANDBOX=container`, [`container_mode`]):
     /// Linux skips the user, mount and PID namespace, which a container
@@ -130,7 +122,6 @@ impl Policy {
             deny_read: Vec::new(),
             protect: Vec::new(),
             placeholders: Vec::new(),
-            writable_within: Vec::new(),
             container: container_mode(),
             locked: Vec::new(),
             network: Network::Off,
@@ -212,44 +203,6 @@ impl Policy {
         self
     }
 
-    /// [`Policy::protect`] for the folder `path`, except its subfolders
-    /// named in `writable`, which stay writable ([`Policy::writable_within`]).
-    /// A subfolder is skipped (and stays protected) unless it exists as a
-    /// real folder, not a symlink, below a writable folder, with no
-    /// protected path inside it: one that doesn't exist yet can't be
-    /// created, so the caller creates it first.
-    pub fn protect_except(
-        &mut self,
-        path: &Path,
-        missing: Missing,
-        writable: &[&str],
-    ) -> &mut Self {
-        self.protect(path, missing);
-        let Ok(real) = path.canonicalize() else {
-            return self;
-        };
-        for name in writable {
-            let sub = real.join(name);
-            let is_folder =
-                std::fs::symlink_metadata(&sub).is_ok_and(|meta| meta.file_type().is_dir());
-            if !is_folder
-                || name.contains('/')
-                || *name == ".."
-                || *name == "."
-                || self.writable_root(&sub).is_none()
-                || self
-                    .protect
-                    .iter()
-                    .any(|protected| protected.starts_with(&sub))
-                || self.writable_within.contains(&sub)
-            {
-                continue;
-            }
-            self.writable_within.push(sub);
-        }
-        self
-    }
-
     /// [`Policy::protect`], and in container mode a launch is refused
     /// unless the container already holds `path` read-only
     /// ([`Policy::locked`]).
@@ -325,7 +278,6 @@ impl Policy {
             .chain(&self.deny_read)
             .chain(&self.protect)
             .chain(&self.locked)
-            .chain(&self.writable_within)
             .chain(self.placeholders.iter().map(|p| &p.path));
         for path in all {
             if !path.is_absolute() {
@@ -337,22 +289,6 @@ impl Policy {
             if path.to_str().is_none() {
                 return Err(crate::SandboxError::Policy(format!(
                     "{} isn't valid UTF-8",
-                    path.display()
-                )));
-            }
-        }
-        for path in &self.writable_within {
-            let inside_protected = self
-                .protect
-                .iter()
-                .any(|protected| path.starts_with(protected) && path != protected);
-            let holds_protected = self
-                .protect
-                .iter()
-                .any(|protected| protected.starts_with(path));
-            if !inside_protected || holds_protected {
-                return Err(crate::SandboxError::Policy(format!(
-                    "{} isn't a folder inside a protected one",
                     path.display()
                 )));
             }
@@ -592,50 +528,6 @@ mod tests {
             vec![root.join(".claude")]
         );
         policy.validate().unwrap();
-    }
-
-    #[test]
-    fn only_real_folders_inside_stay_writable() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let skills = root.join("home/skills");
-        std::fs::create_dir_all(skills.join("synced")).unwrap();
-        std::fs::create_dir_all(skills.join("own/.git")).unwrap();
-        std::fs::write(skills.join("a-file"), "").unwrap();
-        std::os::unix::fs::symlink(&root, skills.join("link")).unwrap();
-        let mut policy = Policy::new();
-        policy.write_dir(&root.join("home"));
-        policy.protect(&skills.join("own/.git"), Missing::Folder);
-        policy.protect_except(
-            &skills,
-            Missing::Folder,
-            &[
-                "synced", "missing", "a-file", "link", "own", "..", "synced/x",
-            ],
-        );
-        assert!(policy.protect.contains(&skills));
-        // Not one that doesn't exist, a file, a symlink, one that holds a
-        // protected path, or a name that leads anywhere else.
-        assert_eq!(policy.writable_within, vec![skills.join("synced")]);
-        policy.validate().unwrap();
-
-        // Outside a writable folder, nothing is.
-        let mut outside = Policy::new();
-        outside.protect_except(&skills, Missing::Folder, &["synced"]);
-        assert!(outside.writable_within.is_empty());
-    }
-
-    #[test]
-    fn an_exception_outside_a_protected_folder_is_refused() {
-        let mut policy = Policy::new();
-        policy
-            .writable_within
-            .push(PathBuf::from("/nowhere/synced"));
-        assert!(policy.validate().is_err());
-        policy.protect.push(PathBuf::from("/nowhere"));
-        policy.validate().unwrap();
-        policy.protect.push(PathBuf::from("/nowhere/synced/hooks"));
-        assert!(policy.validate().is_err());
     }
 
     #[test]
