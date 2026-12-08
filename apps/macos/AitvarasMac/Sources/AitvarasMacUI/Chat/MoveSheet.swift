@@ -11,7 +11,8 @@ struct MoveRequest: Identifiable {
 
 /// Moving a chat to another device (devices-and-sync.md, "Moving a
 /// chat"): what the Move will do, a folder when the target has none, the
-/// differences of a linked folder, and Move or Cancel.
+/// differences of a linked folder, whether the agent prepares the
+/// handover first, and Move or Cancel.
 struct MoveSheet: View {
     let session: AppSession
     let chat: OpenChat
@@ -21,6 +22,8 @@ struct MoveSheet: View {
     @State private var preview: MovePreview?
     @State private var loading = true
     @State private var moving = false
+    /// The agent gets one turn to prepare the handover first.
+    @State private var prepare = true
     /// The paired device whose folder picker is open.
     @State private var picking: PairedDevice?
 
@@ -42,7 +45,7 @@ struct MoveSheet: View {
                     .keyboardShortcut(.cancelAction)
                 if let preview, preview.refused == nil, preview.needsFolder == nil {
                     let differs = !(preview.differences.map(isEmpty) ?? true)
-                    Button(differs ? "Move Anyway" : preview.afterTurn ? "Move When This Turn Ends" : "Move") {
+                    Button(differs ? "Move Anyway" : preview.afterTurn ? "Move When This Turn Ends" : prepare ? "Prepare and Move" : "Move") {
                         move(anyway: differs)
                     }
                     .buttonStyle(.borderedProminent)
@@ -82,8 +85,17 @@ struct MoveSheet: View {
                 if let differences = preview.differences, !isEmpty(differences) {
                     differencesView(differences)
                 }
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+                    Toggle("Let the agent prepare the handover", isOn: $prepare)
+                    Text("The agent first gets one turn to commit, push or note what \(target) needs. If that turn fails or you stop it, the chat stays here.")
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if preview.afterTurn {
-                    Text("A turn is running. The chat moves when it ends.")
+                    Text(prepare
+                         ? "A turn is running. When it ends, the agent prepares, then the chat moves."
+                         : "A turn is running. The chat moves when it ends.")
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
@@ -154,7 +166,7 @@ struct MoveSheet: View {
     private func move(anyway: Bool) {
         moving = true
         Task {
-            _ = await session.moveChat(chat, to: to, moveAnyway: anyway)
+            _ = await session.moveChat(chat, to: to, moveAnyway: anyway, prepare: prepare)
             moving = false
             done()
         }
