@@ -58,6 +58,23 @@ pub fn ensure_claude_home(home: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Creates the folders the CLI writes by itself inside its read-only skills
+/// folder ([`crate::sandbox::skills_in_cli_home`]) in its home `dir`, so the
+/// sandbox can keep them writable: inside the read-only folder they can't
+/// be created later. Only in a home that exists, and folder by folder
+/// without following a link: it runs outside the sandbox, where agents
+/// write. A link or a file in the way fails, and that folder stays
+/// read-only.
+pub fn prepare_cli_home(kind: AgentKind, dir: &Path) -> std::io::Result<()> {
+    let (skills, writable) = crate::sandbox::skills_in_cli_home(kind);
+    let home = at::open_dir(rustix::fs::CWD, dir, false)?;
+    let skills = at::open_dir(&home, skills, true)?;
+    for name in writable {
+        at::open_dir(&skills, *name, true)?;
+    }
+    Ok(())
+}
+
 /// Copies a Claude Code session started before Aitvaras had its own
 /// folder from the user's `~/.claude/projects` into [`claude_home`], so
 /// its chat can still be resumed or forked. Only that session (its

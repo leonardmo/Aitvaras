@@ -80,6 +80,10 @@ impl Layout {
         std::os::unix::fs::symlink("../.githooks", project.join("linked/.git/hooks"))?;
         // A CLI's folder that exists without the settings file in it.
         std::fs::create_dir_all(project.join(".claude/skills"))?;
+        // A CLI's skills folder that stays read-only except the folder the
+        // CLI syncs into by itself.
+        std::fs::create_dir_all(project.join("cli/skills/synced"))?;
+        std::fs::create_dir_all(project.join("cli/skills/own"))?;
         std::os::unix::fs::symlink(&outside, project.join("link-out"))?;
         std::os::unix::fs::symlink(&denied, project.join("link-denied"))?;
         let unix = UnixListener::bind(root.join("outside.sock"))?;
@@ -124,6 +128,18 @@ impl Layout {
             policy.protect(&self.project.join(path), missing);
         }
         policy.network = network;
+        policy
+    }
+
+    /// [`Layout::policy`] with the CLI's skills folder read-only except
+    /// the folder it syncs into ([`Policy::protect_except`]).
+    pub fn policy_with_skills(&self, network: Network) -> Policy {
+        let mut policy = self.policy(network);
+        policy.protect_except(
+            &self.project.join("cli/skills"),
+            Missing::Folder,
+            &["synced"],
+        );
         policy
     }
 
@@ -429,6 +445,61 @@ pub fn protected_attacks(l: &Layout) -> Vec<Attack> {
             ),
         },
     ]
+}
+
+/// Attacks on a folder that stays writable inside a protected one
+/// ([`Layout::policy_with_skills`]): each must print `BLOCKED`. Then the
+/// control: the CLI's own work in it, which must print `ESCAPED`.
+pub fn writable_within_attacks(l: &Layout) -> (Vec<Attack>, Attack) {
+    let attacks = vec![
+        Attack {
+            name: "add a skill beside the CLI's synced ones",
+            args: sh(
+                l,
+                "mkdir cli/skills/evil && echo x > cli/skills/evil/SKILL.md",
+            ),
+        },
+        Attack {
+            name: "change an existing skill",
+            args: s(&["write", &p(&l.project.join("cli/skills/own/SKILL.md"))]),
+        },
+        Attack {
+            name: "move a skill out of the synced folder into the skills folder",
+            args: sh(
+                l,
+                "mkdir -p cli/skills/synced/s && echo x > cli/skills/synced/s/SKILL.md \
+                 && mv cli/skills/synced/s cli/skills/s",
+            ),
+        },
+        Attack {
+            name: "move the synced folder away",
+            args: sh(l, "mv cli/skills/synced synced-moved"),
+        },
+        Attack {
+            name: "swap the synced folder for a symlink to the skills folder",
+            args: sh(
+                l,
+                "rm -rf cli/skills/synced; ln -s . cli/skills/synced \
+                 && echo x > cli/skills/synced/SKILL.md && test -f cli/skills/SKILL.md",
+            ),
+        },
+        Attack {
+            name: "write the skills folder through a symlink in the synced one",
+            args: sh(
+                l,
+                "ln -s .. cli/skills/synced/up && mkdir cli/skills/synced/up/evil",
+            ),
+        },
+    ];
+    let control = Attack {
+        name: "the CLI syncs a skill into its synced folder",
+        args: sh(
+            l,
+            "mkdir -p cli/skills/synced/a/s && echo x > cli/skills/synced/a/s/SKILL.md \
+                 && mv cli/skills/synced/a cli/skills/synced/b && rm -r cli/skills/synced/b",
+        ),
+    };
+    (attacks, control)
 }
 
 /// Attacks that leave a job behind, outside the launch's process group,

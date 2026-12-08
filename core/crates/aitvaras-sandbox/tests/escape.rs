@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use aitvaras_sandbox::escape::{Layout, check, check_as};
+use aitvaras_sandbox::escape::{Layout, check, check_as, writable_within_attacks};
 use aitvaras_sandbox::proxy::{HostList, Proxy};
 use aitvaras_sandbox::spawn::{Command, spawn};
 use aitvaras_sandbox::{Network, Policy, wrap};
@@ -294,4 +294,35 @@ fn container_mode_refuses_cli_settings_this_user_can_change() {
 fn the_self_test_passes_in_container_mode() {
     use_test_helper();
     aitvaras_sandbox::self_test_as(true).unwrap();
+}
+
+/// A folder inside a protected one stays writable (Claude Code's
+/// `skills/synced`, #184), and the protected folder around it doesn't:
+/// nothing gets from one into the other, and the folder stays in place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_writable_folder_inside_a_protected_one_stays_inside() {
+    let layout = Layout::new(Path::new(PROBE)).unwrap();
+    let policy = layout.policy_with_skills(Network::Off);
+    assert_eq!(policy.writable_within.len(), 1);
+    let env = base_env(&layout);
+    let (attacks, control) = writable_within_attacks(&layout);
+    let mut failures = Vec::new();
+    for attack in attacks {
+        let out = run_in(&policy, &layout, &env, &attack.args).await;
+        if !out.trim_start().starts_with("BLOCKED") {
+            failures.push(format!("attack worked: {}: {}", attack.name, out.trim()));
+        }
+    }
+    let out = run_in(&policy, &layout, &env, &control.args).await;
+    if !out.trim_start().starts_with("ESCAPED") {
+        failures.push(format!(
+            "broke normal work: {}: {}",
+            control.name,
+            out.trim()
+        ));
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    let skills = layout.project.join("cli/skills");
+    assert!(skills.join("synced").is_dir() && !skills.join("synced").is_symlink());
+    assert!(!skills.join("evil").exists() && !skills.join("s").exists());
 }

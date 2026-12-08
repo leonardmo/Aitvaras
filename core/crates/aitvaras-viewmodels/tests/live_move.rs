@@ -80,6 +80,9 @@ impl Launcher for Live {
             home: user_home,
             deny: Vec::new(),
         };
+        if let Some(own) = aitvaras_agents::sandbox::own_home(kind, &spec, host.home.as_deref()) {
+            let _ = launch::prepare_cli_home(kind, &own);
+        }
         let transport = ProcessTransport::spawn(&ProcessSpec {
             program,
             args,

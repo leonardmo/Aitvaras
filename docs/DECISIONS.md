@@ -461,23 +461,31 @@ command comes with something they can judge.
   can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
   that point git at another config (`commondir`, `config.worktree`, a
   worktree's `.git` file), the same in each submodule's and linked
-  worktree's git folder; `.mcp.json`, the CLIs' project settings, commands
-  and agents, and editors' task folders; in a project that is the home
-  folder, git's and the shells' startup files too. In the CLI's home:
-  what a later launch loads and the CLI never writes by itself, its
-  settings (which also enable plugins), commands, subagents and memory
-  file (Claude Code), and its config, `AGENTS.md`, prompts and command
-  rules (Codex). Claude Code's `skills` and `plugins` folders stay
-  writable, because the CLI syncs the account's skills and its plugin
-  marketplaces there as it runs; a plugin only loads once the read-only
-  settings enable it. They can't be written, created, replaced, moved
-  or deleted, nor the folders on the way to them moved. A legitimate change, such as
+  worktree's git folder; `.mcp.json`, the CLIs' project settings,
+  commands, agents and skills (`.claude/skills`, `.agents/skills`), and
+  editors' task folders; in a project that is the home folder, git's and
+  the shells' startup files too. In the CLI's home: what a later launch
+  loads and the CLI never writes by itself, its settings (which also
+  enable plugins), commands, subagents, skills and memory file (Claude
+  Code), and its config, `AGENTS.md`, prompts, command rules and skills
+  (Codex). Inside the skills folder, the folders the CLI writes by itself
+  stay writable (#184): Claude Code's `synced`, `.staging` and `.trash`
+  (the account's skills), Codex's `.system` (its own); a skill planted
+  there loads until the CLI replaces it. They are created before the
+  launch, because none can be created inside the read-only folder, and
+  can't be moved or deleted. Claude Code's `plugins` folder stays
+  writable, because the CLI syncs its plugin marketplaces there as it
+  runs; a plugin only loads once the read-only settings enable it. They
+  can't be written, created, replaced, moved or deleted, nor the folders
+  on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
   - **How:** Seatbelt refuses them by path, a missing one included (its
     first missing part is refused too). Linux mounts each one read-only in
     the helper's own user, mount and PID namespace (seccomp then refuses
-    every mount call), a symlink over itself; it can only mount what
+    every mount call), a symlink over itself, and a folder that stays
+    writable inside one as a second, writable mount on top (moving a file
+    between two of those fails as between filesystems); it can only mount what
     exists, so the launcher first creates a placeholder for each missing
     one, as Claude Code's own sandbox does: an empty folder or a file that
     reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
@@ -519,7 +527,9 @@ command comes with something they can judge.
   the image makes them root's, in root-owned folders with the sticky bit,
   so the server's user can't change, replace or add them, and the sandbox
   refuses any launch where they aren't like that (a bind-mounted home or
-  an account profile's home not prepared the same way).
+  an account profile's home not prepared the same way). The CLIs' skills
+  folders aren't among them and stay writable there: ownership can't
+  make a folder read-only except the subfolders the CLI syncs into.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its

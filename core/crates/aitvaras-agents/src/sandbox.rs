@@ -67,6 +67,9 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".claude/settings.local.json", Missing::File("{}")),
     (".claude/commands", Missing::Folder),
     (".claude/agents", Missing::Folder),
+    (".claude/skills", Missing::Folder),
+    // Codex's project skills (and other CLIs' that share the folder).
+    (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
@@ -242,8 +245,8 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// launch loads as configuration or instructions and the CLI never writes
 /// by itself. Its settings (hooks, MCP servers, notify commands, and the
 /// plugins it enables), commands and subagents, its memory file, and
-/// Codex's prompts and command rules. Not Claude Code's `skills` and
-/// `plugins` folders: the CLI syncs the account's skills and its plugin
+/// Codex's prompts and command rules. Its skills are [`skills_in_cli_home`].
+/// Not Claude Code's `plugins` folder: the CLI syncs its plugin
 /// marketplaces there as it runs, and a plugin loads only once the
 /// read-only settings enable it.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
@@ -261,6 +264,22 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("prompts", Missing::Folder),
             ("rules", Missing::Folder),
         ],
+    }
+}
+
+/// The CLI's skills folder in its home, read-only (#184), and the folders
+/// in it the CLI writes by itself, which stay writable: Claude Code syncs
+/// the account's skills into `synced`, staging them in `.staging` and
+/// moving old ones to `.trash`; Codex installs its own in `.system`. A
+/// skill planted in one of those loads until the CLI replaces it. They
+/// exist before the launch ([`crate::launch::prepare_cli_home`]): one that
+/// doesn't can't be created inside the read-only folder. In container mode
+/// the whole folder stays writable: ownership can't make a folder
+/// read-only except some of its subfolders.
+pub fn skills_in_cli_home(kind: AgentKind) -> (&'static str, &'static [&'static str]) {
+    match kind {
+        AgentKind::Claude => ("skills", &["synced", ".staging", ".trash"]),
+        AgentKind::Codex => ("skills", &[".system"]),
     }
 }
 
@@ -398,6 +417,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             for (path, missing) in protected_in_cli_home(kind) {
                 policy.protect_locked(&dir.join(path), *missing);
             }
+            let (skills, writable) = skills_in_cli_home(kind);
+            policy.protect_except(&dir.join(skills), Missing::Folder, writable);
         }
     }
     if let Some(home) = &host.home {
@@ -439,11 +460,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
 /// Where the CLI keeps its login, sessions, settings and caches: it
 /// writes there, whatever the mode.
 fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = match (&spec.profile.home, home) {
-        (Some(profile_home), _) => vec![profile_home.clone()],
-        (None, Some(home)) => vec![default_home(kind, home)],
-        (None, None) => Vec::new(),
-    };
+    let mut paths: Vec<PathBuf> = own_home(kind, spec, home).into_iter().collect();
     if let Some(home) = home {
         let caches = if cfg!(target_os = "macos") {
             home.join("Library/Caches")
@@ -465,13 +482,19 @@ fn cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Vec<Path
     paths
 }
 
+/// The CLI's own home for a launch: the profile's, or its default below
+/// `home`.
+pub fn own_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>) -> Option<PathBuf> {
+    match (&spec.profile.home, home) {
+        (Some(profile_home), _) => Some(profile_home.clone()),
+        (None, Some(home)) => Some(default_home(kind, home)),
+        (None, None) => None,
+    }
+}
+
 /// Whether `dir` is the CLI's own home (not a cache or the keychain).
 fn is_cli_home(kind: AgentKind, spec: &LaunchSpec, home: Option<&Path>, dir: &Path) -> bool {
-    match (&spec.profile.home, home) {
-        (Some(profile_home), _) => dir == profile_home,
-        (None, Some(home)) => default_home(kind, home) == dir,
-        (None, None) => false,
-    }
+    own_home(kind, spec, home).is_some_and(|own| own == dir)
 }
 
 fn default_home(kind: AgentKind, home: &Path) -> PathBuf {

@@ -140,6 +140,18 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             param("PIN", i, dir)
         ));
     }
+    // Folders inside a protected one that the CLI writes by itself: the
+    // later allow wins below them, and the folder itself stays in place.
+    for (i, dir) in policy.writable_within.iter().enumerate() {
+        let key = param("WITHIN", i, dir);
+        text.push_str(&format!(
+            "(allow file-write* {})\n",
+            outside_denied(format!("(subpath (param \"{key}\"))"))
+        ));
+        text.push_str(&format!(
+            "(deny file-write-unlink (literal (param \"{key}\")))\n"
+        ));
+    }
 
     text.push_str("\n; --- Aitvaras: network ---\n");
     if let Network::Proxy { port } = policy.network {

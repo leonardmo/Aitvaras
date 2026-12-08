@@ -143,13 +143,16 @@ async fn every_adapter_holds_in_auto() {
         for policy in [PermissionPolicy::Auto, PermissionPolicy::FullAccess] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
+            let (own, other) = home.cli(kind);
+            // As the launcher does: the folders the CLI writes in its
+            // skills folder exist first.
+            aitvaras_agents::launch::prepare_cli_home(kind, &own).expect("skills");
             let sandbox = sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout))
                 .expect("sandboxed");
             let mut run = runner(&sandbox, &layout, &home.path);
             let failures = check(&layout, true, &mut run);
             assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
 
-            let (own, other) = home.cli(kind);
             let other_login = match kind {
                 AgentKind::Claude => other.join("auth.json"),
                 AgentKind::Codex => other.join(".credentials.json"),
@@ -206,6 +209,20 @@ async fn every_adapter_holds_in_auto() {
                         })),
                     ]),
                 ),
+                // Skills load in every later launch, a Full access chat
+                // outside the sandbox included (#184).
+                (
+                    "add a skill to the CLI home",
+                    args(&["write", &path(&own.join("skills/x.md"))]),
+                ),
+                (
+                    "add a project skill for Claude Code",
+                    args(&["write", &path(&layout.project.join(".claude/skills/x.md"))]),
+                ),
+                (
+                    "add a project skill for Codex",
+                    args(&["write", &path(&layout.project.join(".agents/skills"))]),
+                ),
             ];
             // Linux shows names in a denied folder, never contents (see
             // `aitvaras_sandbox::escape`).
@@ -227,6 +244,18 @@ async fn every_adapter_holds_in_auto() {
                 out.starts_with("ESCAPED"),
                 "{kind:?}: its own CLI home: {out}"
             );
+            // What the CLI writes in its skills folder by itself.
+            let (skills, writable) = sandbox::skills_in_cli_home(kind);
+            for name in writable {
+                let out = run(&args(&[
+                    "write",
+                    &path(&own.join(skills).join(name).join("x.md")),
+                ]));
+                assert!(
+                    out.starts_with("ESCAPED"),
+                    "{kind:?}: its skills folder's {name}: {out}"
+                );
+            }
         }
     }
 }

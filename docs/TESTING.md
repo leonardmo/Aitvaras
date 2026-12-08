@@ -215,8 +215,8 @@ installed CLIs. The weekly CLI drift check will reuse it.
    CODEX_HOME="$HOME/.aitvaras-record/codex" codex login
    ```
    Don't add MCP servers, plugins, skills, hooks or instruction files there.
-   The recorder refuses a home that has any (the skills a CLI installs itself
-   are allowed).
+   The recorder refuses a home that has any (the folders a CLI writes in its
+   skills folder by itself are allowed, `sandbox::skills_in_cli_home`).
 2. **Record.** `make record-agents` records everything; `AGENT=claude` or
    `AGENT=codex` and `SCENARIO=<name>` narrow it. Runs use the cheapest
    models (Haiku, the smallest Codex model) and a throwaway project folder.
@@ -237,7 +237,11 @@ the core tests run on a Mac, Landlock, seccomp and the mount namespace in
 CI's Linux core job (GitHub's runners have Landlock ABI 4; the job installs
 `deploy/apparmor/aitvaras-sandbox` for the test helpers first). CI's macOS jobs don't run the Rust
 tests, so run `cargo test -p aitvaras-sandbox -p aitvaras-agents` on a Mac
-before merging a sandbox change. Container mode (D31) is meant for Docker's
+before merging a sandbox change. A folder that stays writable inside a
+protected one (Claude Code's `skills/synced`, #184) is tried in
+`a_writable_folder_inside_a_protected_one_stays_inside`; on Linux it is a
+second mount, so moving a file between two of them fails, which only CI's
+Linux job and a recording there show. Container mode (D31) is meant for Docker's
 default confinement, so check `nothing_gets_out_in_container_mode` inside a
 plain `docker run` (no `--security-opt`) after changing it. The server
 release workflow checks the shipped installs on Ubuntu 24.04: the archive's
