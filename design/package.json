@@ -11,7 +11,7 @@
     "dragons": "node scripts/dragon-variants.mjs"
   },
   "devDependencies": {
-    "lucide-static": "1.87.0",
+    "lucide-static": "1.88.0",
     "style-dictionary": "5.8.0"
   },
   "engines": {
