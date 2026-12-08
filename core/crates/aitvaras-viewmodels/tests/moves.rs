@@ -53,11 +53,20 @@ struct Rule {
     times: usize,
 }
 
+#[derive(Debug)]
+struct BundlePrefix {
+    offset: u64,
+    bytes_on_disk: Option<u64>,
+}
+
 /// The in-memory mesh with failures on demand.
 #[derive(Clone, Debug)]
 struct Faulty {
     inner: MemoryMesh,
     rules: Arc<Mutex<Vec<Rule>>>,
+    bundle_offers: Arc<Mutex<Vec<u64>>>,
+    bundle_prefixes: Arc<Mutex<Vec<BundlePrefix>>>,
+    moves_dir: PathBuf,
 }
 
 impl Faulty {
@@ -93,6 +102,28 @@ impl Mesh for Faulty {
         body: Vec<u8>,
         deadline: Duration,
     ) -> Result<Vec<u8>, MeshError> {
+        if let Ok(Envelope {
+            body: Request::App { body: app },
+            ..
+        }) = serde_json::from_slice::<Envelope<Request>>(&body)
+        {
+            if let Some(bytes) = app
+                .pointer("/offer/files/bundle/bytes")
+                .and_then(|v| v.as_u64())
+            {
+                self.bundle_offers.lock().unwrap().push(bytes);
+            }
+            if app["type"] == "moveFetch" && app["part"] == "bundle" {
+                let id = uuid::Uuid::parse_str(app["id"].as_str().unwrap()).unwrap();
+                let offset = app["offset"].as_u64().unwrap();
+                let path = self.moves_dir.join(id.to_string()).join("chat.bundle");
+                let bytes_on_disk = std::fs::metadata(path).ok().map(|file| file.len());
+                self.bundle_prefixes.lock().unwrap().push(BundlePrefix {
+                    offset,
+                    bytes_on_disk,
+                });
+            }
+        }
         match self.hit(&body) {
             None => self.inner.request(to, body, deadline).await,
             Some(false) => Err(MeshError::Protocol("dropped before delivery".into())),
@@ -221,6 +252,9 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
     let mesh = Faulty {
         inner,
         rules: Arc::default(),
+        bundle_offers: Arc::default(),
+        bundle_prefixes: Arc::default(),
+        moves_dir: dir.path().join("moves"),
     };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
@@ -743,6 +777,30 @@ async fn a_target_that_never_answers_times_out_and_the_source_keeps_the_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_the_move_call_leaves_a_recorded_abort_for_the_ready_target() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, usize::MAX);
+    let moving = {
+        let core = mac.core.clone();
+        let chat = chat.clone();
+        let target = server.id();
+        tokio::spawn(async move { core.move_chat(&chat, &target, MoveOptions::default()).await })
+    };
+    eventually(|| server.moves(Role::Target) == [MoveState::Ready]).await;
+    moving.abort();
+    assert!(moving.await.unwrap_err().is_cancelled());
+    server.mesh.rules.lock().unwrap().clear();
+
+    eventually(|| server.moves(Role::Target) == [MoveState::Dropped]).await;
+    assert_eq!(mac.moves(Role::Source), [MoveState::Aborted]);
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    assert!(!server.arriving(&chat));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restart_mid_move_aborts_at_the_source_and_drops_at_the_target() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(2)).await;
     linked(&mac, &server, &project).await;
@@ -782,6 +840,50 @@ async fn a_restart_mid_move_aborts_at_the_source_and_drops_at_the_target() {
 }
 
 // MARK: Attacks
+
+async fn recovered_chat(target: &Peer) -> String {
+    eventually(|| target.moves(Role::Target) == [MoveState::Owned]).await;
+    let chats = target.store().read(chats::list).unwrap();
+    assert_eq!(chats.len(), 1);
+    chats[0].id.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, usize::MAX);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(mac.moves(Role::Source), [MoveState::Aborted]);
+    assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
+
+    // Losing the pairing index alone must leave the arrival hidden.
+    server.mesh.inner.trust().revoke(&device(2));
+    server.mesh.rules.lock().unwrap().clear();
+    server.mesh.fail("moveOutcome", false, 1);
+    eventually(|| server.mesh.rules.lock().unwrap()[0].times == 0).await;
+    assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
+    assert!(server.arriving(&chat));
+
+    server.core.unpair(&mac.id()).await.unwrap();
+    let copy = recovered_chat(&server).await;
+    assert_ne!(copy, chat);
+    assert!(!server.owns(&chat) && !server.arriving(&chat));
+    mac.core
+        .send_message(&chat, "Continue original")
+        .await
+        .unwrap();
+    server
+        .core
+        .send_message(&copy, "Continue recovery")
+        .await
+        .unwrap();
+}
 
 /// Sends one app message to `to` as `from`, the way any paired device can.
 async fn send_as(from: &MemoryMesh, to: DeviceId, body: serde_json::Value) -> serde_json::Value {
@@ -872,7 +974,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
     assert!(mac.owns(&chat));
 
     // A revoked device is refused like a stranger.
-    mac.core.unpair(&third.id()).unwrap();
+    mac.core.unpair(&third.id()).await.unwrap();
     let after = third
         .mesh
         .inner
@@ -1088,6 +1190,290 @@ async fn a_git_chat_into_an_existing_clone_never_overwrites_its_branch() {
         .await
         .unwrap_err();
     assert!(mac.owns(&second) && mac.status(&second) == Some(chats::ChatStatus::Idle));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_project() {
+    let (server, mac, net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = folder(&mac, "repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("hello.txt"), "hello\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let other = peer(&net, 3, "Other", Duration::from_secs(10)).await;
+    other
+        .core
+        .pair(&server.mesh.inner.open_pairing().encode())
+        .await
+        .unwrap();
+    let p = project.parse::<aitvaras_model::ProjectId>().unwrap();
+    eventually(|| {
+        other
+            .store()
+            .read(|conn| aitvaras_store::ops::project_settings(conn, p))
+            .unwrap()
+            .storage
+            == aitvaras_model::StorageMode::Git
+    })
+    .await;
+    let other_repo = other.dir.path().join("repo");
+    git(
+        other.dir.path(),
+        &["clone", "-q", &repo.to_string_lossy(), "repo"],
+    );
+    other
+        .core
+        .set_project_folder(&project, Some(other_repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    let second = chat_on(&other, &project).await;
+    server.mesh.fail("moveReady", true, 1);
+    server.mesh.fail("moveOutcome", false, usize::MAX);
+    let target = server.dir.path().join("checkout");
+    mac.core
+        .move_chat(
+            &chat,
+            &server.id(),
+            MoveOptions {
+                folder: Some(target.to_string_lossy().into()),
+                move_anyway: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(mac.moves(Role::Source), [MoveState::Committed]);
+    assert!(!mac.owns(&chat));
+    let gone = mac.id();
+    drop(mac);
+
+    // A wiped database may come back with its old device key. Missing
+    // outcome data from that device cannot stand in for a recorded abort.
+    let wiped = peer(&net, 2, "Mac", Duration::from_secs(10)).await;
+    wiped.mesh.inner.trust().pin(server.mesh.local_id());
+    let pending = server
+        .store()
+        .read(|conn| moves::in_states(conn, Role::Target, &[MoveState::Ready]))
+        .unwrap();
+    let reply = send_as(
+        &server.mesh.inner,
+        wiped.mesh.local_id(),
+        serde_json::json!({"type": "moveOutcome", "id": pending[0].id}),
+    )
+    .await;
+    assert_eq!(reply["type"], "failed");
+    net.set_online(wiped.mesh.local_id(), false);
+    drop(wiped);
+
+    // Loss of contact alone leaves the arrival ready and keeps the project reserved.
+    let refusal = other
+        .core
+        .move_chat(&second, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(refusal.to_string().contains("is arriving"));
+    assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
+    assert!(!server.owns(&chat));
+
+    server.core.unpair(&gone).await.unwrap();
+    let recovered = recovered_chat(&server).await;
+    assert_ne!(recovered, chat);
+    assert!(!server.arriving(&chat) && !server.owns(&chat));
+    assert!(
+        server
+            .catch_up(&recovered)
+            .unwrap()
+            .contains("was unpaired")
+    );
+    assert!(
+        server
+            .rows(&recovered)
+            .iter()
+            .any(|row| row.contains("Done: fixed"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+
+    other
+        .core
+        .move_chat(&second, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&second)).await;
+    assert!(!other.owns(&second));
+    assert_eq!(
+        other.mesh.bundle_offers.lock().unwrap().as_slice(),
+        [0],
+        "the target already has the whole branch"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_git_history_streams_to_disk_and_is_skipped_when_shared() {
+    // A one-chunk transfer budget. The incompressible historical blob is
+    // several times larger and has already been deleted at the branch tip.
+    const BUDGET: u64 = 512 * 1024;
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = folder(&mac, "repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let old = repo.join("old.bin");
+    let mut random = 1u64;
+    let bytes: Vec<_> = (0..BUDGET * 3)
+        .map(|_| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random as u8
+        })
+        .collect();
+    std::fs::write(&old, bytes).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "large history"]);
+    std::fs::remove_file(old).unwrap();
+    git(&repo, &["commit", "-qam", "remove old file"]);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+
+    let target = server.dir.path().join("checkout");
+    let first = chat_on(&mac, &project).await;
+    mac.core
+        .move_chat(
+            &first,
+            &server.id(),
+            MoveOptions {
+                folder: Some(target.to_string_lossy().into()),
+                move_anyway: false,
+            },
+        )
+        .await
+        .unwrap();
+    eventually(|| server.owns(&first)).await;
+    let full = mac.mesh.bundle_offers.lock().unwrap()[0];
+    assert!(
+        full > BUDGET * 2,
+        "history must span multiple chunks: {full}"
+    );
+    assert_eq!(git(&target, &["rev-list", "--count", "HEAD"]), "2");
+    {
+        let prefixes = server.mesh.bundle_prefixes.lock().unwrap();
+        assert!(prefixes.len() > 2);
+        for (index, prefix) in prefixes.iter().enumerate() {
+            assert_eq!(prefix.offset, index as u64 * BUDGET);
+            assert_eq!(
+                prefix.bytes_on_disk,
+                Some(prefix.offset),
+                "each chunk is on disk before asking for the next"
+            );
+        }
+    }
+
+    std::fs::write(repo.join("change.txt"), "new work\n").unwrap();
+    let second = chat_on(&mac, &project).await;
+    mac.core
+        .move_chat(&second, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&second)).await;
+    let delta = mac.mesh.bundle_offers.lock().unwrap()[1];
+    assert!(
+        delta < BUDGET,
+        "shared history was transferred again: {delta}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("change.txt")).unwrap(),
+        "new work\n"
+    );
+    assert_eq!(
+        git(&target, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn git_have_is_only_advertised_for_a_complete_configured_checkout() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = folder(&server, "repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let query = serde_json::json!({
+        "type": "moveCheck",
+        "check": {
+            "id": uuid::Uuid::new_v4(),
+            "project": project,
+            "storage": ProjectStorage::Git,
+            "folder": repo,
+        },
+    });
+    let checked = send_as(&mac.mesh.inner, server.mesh.local_id(), query.clone()).await;
+    assert_eq!(checked["type"], "checked");
+    assert!(checked["checked"]["gitHave"].is_null());
+    server
+        .core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let checked = send_as(&mac.mesh.inner, server.mesh.local_id(), query.clone()).await;
+    assert_eq!(
+        checked["checked"]["gitHave"],
+        serde_json::json!([git(&repo, &["rev-parse", "HEAD"])])
+    );
+
+    git(&repo, &["checkout", "-qb", "topic"]);
+    std::fs::write(repo.join("topic.txt"), "file on topic only\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "topic"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    git(&repo, &["config", "uploadpack.allowFilter", "true"]);
+    let remote = url::Url::from_file_path(&repo).unwrap();
+    git(
+        server.dir.path(),
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            remote.as_str(),
+            "partial",
+        ],
+    );
+    let partial = server.dir.path().join("partial");
+    assert!(
+        git(
+            &partial,
+            &["rev-list", "--objects", "--all", "--missing=print"]
+        )
+        .lines()
+        .any(|line| line.starts_with('?'))
+    );
+    server
+        .core
+        .set_project_folder(&project, Some(partial.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let checked = send_as(&mac.mesh.inner, server.mesh.local_id(), query.clone()).await;
+    assert_eq!(checked["type"], "checked");
+    assert!(checked["checked"]["gitHave"].is_null());
+
+    let nested = repo.join("empty");
+    std::fs::create_dir(&nested).unwrap();
+    server
+        .core
+        .set_project_folder(&project, Some(nested.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let checked = send_as(&mac.mesh.inner, server.mesh.local_id(), query).await;
+    assert_eq!(checked["type"], "checked");
+    assert!(checked["checked"]["gitHave"].is_null());
 }
 
 /// A compromised paired device: offers a git Move with `bundle` as its

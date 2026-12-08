@@ -106,8 +106,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
   (`chat.move`, `reversibleWrite`), the target's policy checks taking it
   (`chat.receive`), and both sides log it. Only paired devices can ask, and
   only a paired device can be the target.
-  - **Handover.** Exactly one device owns the chat at every point, also
-    when the connection drops or a device restarts mid-Move:
+  - **Handover.** The source decides ownership while the devices are paired,
+    including after a dropped connection or a restart:
     1. The source checks the target (folder, differences, a clone with
        changes of its own) before anything freezes.
     2. The source freezes the chat (it takes no messages and shows
@@ -117,7 +117,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
        source with a digest of what it received.
     4. The source checks the digest, deletes its copy and commits; the
        target then shows the chat. A target that heard nothing asks the
-       source for the outcome until it gets one.
+       source for the outcome. If the source is permanently gone, unpair
+       it on the target. The target recovers each fully received arrival
+       as a new chat, preserving the transcript and finishing the checkout.
+       This releases the project for later Moves. If the source still has
+       the original, it retains its own chat ID.
     A failure, a refusal or the timeout (10 minutes) unfreezes the source,
     which stays the owner, and the target drops what it received. A restart
     of the source aborts its open offers; a restart of the target drops

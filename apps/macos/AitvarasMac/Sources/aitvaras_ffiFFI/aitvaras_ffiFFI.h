@@ -492,7 +492,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(uint64_
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UNPAIR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UNPAIR
-void uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuffer device, RustCallStatus *_Nonnull out_status
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuffer device
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_NOTIFICATIONSINK

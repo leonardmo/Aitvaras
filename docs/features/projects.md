@@ -39,13 +39,19 @@ Decisions: D2, D11, D22.
 - **Moving a git chat.** Uncommitted work, untracked files included, goes
   as a WIP commit in a bundle that carries only the chat's branch; the
   target checks the bundle (`git fsck` on fetch) and uncommits the WIP.
+  Both devices hash the bundle in chunks, and the target writes chunks
+  straight to disk.
   Ignored files (build output, dependencies, `.env`) never move and are
   listed in the catch-up note. Git hooks never run during a Move.
   - A target without a clone clones from the remote with its own login,
     at the project's folder there or one the user picks; without a remote
     the whole branch goes as a bundle. Credentials in a remote URL are
     never sent.
-  - A clone that has changes of its own refuses before anything freezes.
+  - An existing clean checkout advertises its tip and recent refs. The
+    source excludes shared history from the bundle and skips the bundle
+    when the checkout already has the incoming tip. If the advertised
+    history disappears before the Move, it fails and can be retried.
+    A clone with changes of its own refuses before anything freezes.
     Only one git Move arrives in a project at a time; a second waits.
     A branch of the same name that isn't an ancestor of the incoming one
     is never overwritten: the chat continues on `<branch>-moved-2` (or the

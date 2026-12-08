@@ -467,7 +467,7 @@ async fn unpaired_and_revoked_devices_get_nothing() {
         .deliveries
         .until(|| chats.deliveries.count() > 0)
         .await;
-    server.core.unpair(&device(2).to_hex()).unwrap();
+    server.core.unpair(&device(2).to_hex()).await.unwrap();
     assert!(
         mac.mesh
             .request(device(1), body, Duration::from_secs(1))

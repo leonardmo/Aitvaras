@@ -494,8 +494,9 @@ impl AitvarasCore {
     }
 
     /// Stops trusting a paired device on this one.
-    pub fn unpair(&self, device: String) -> Result<(), CoreError> {
-        self.core.unpair(&device)
+    pub async fn unpair(&self, device: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.unpair(&device).await }).await
     }
 
     /// The paired devices and how they're reached.

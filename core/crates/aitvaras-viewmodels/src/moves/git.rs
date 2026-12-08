@@ -10,6 +10,7 @@
 //!
 //! Every command runs without the repository's hooks and never prompts.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
@@ -48,6 +49,8 @@ pub(crate) struct Packed {
     /// The bundle's one commit: the WIP commit, or HEAD without one.
     pub tip: String,
     pub wip: bool,
+    /// Whether the target needs a Git bundle to obtain `tip`.
+    pub has_bundle: bool,
     /// `origin`, without any user name or password in it.
     pub remote: Option<String>,
     /// Ignored files and folders that stay behind, at most
@@ -162,6 +165,74 @@ pub(crate) fn clean_remote(remote: &str) -> Option<String> {
     }
 }
 
+/// Bound the wire reply and the number of ancestry checks a peer can request.
+const MAX_HAVE: usize = 32;
+
+fn object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+async fn has_full_history(folder: &Path) -> bool {
+    let mut command = git(folder);
+    command.args(["rev-parse", "--is-shallow-repository"]);
+    if !run(command, "rev-parse").await.is_ok_and(|s| s == "false") {
+        return false;
+    }
+    let mut command = git(folder);
+    command.args([
+        "config",
+        "--name-only",
+        "--get-regexp",
+        r"^(extensions\.partialclone|remote\..*\.promisor)$",
+    ]);
+    !ok(command).await
+}
+
+/// Advertise the current checkout and recent refs. Shallow and partial
+/// clones cannot promise to have every object reachable from a ref.
+pub(crate) async fn have(folder: &Path) -> Vec<String> {
+    if !has_full_history(folder).await {
+        return Vec::new();
+    }
+    let mut command = git(folder);
+    command.args(["rev-parse", "--verify", "HEAD"]);
+    let head = run(command, "rev-parse").await.unwrap_or_default();
+    let mut command = git(folder);
+    command
+        .args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(objectname)",
+        ])
+        .arg(format!("--count={MAX_HAVE}"))
+        .args(["refs/heads", "refs/remotes"]);
+    let refs = run(command, "for-each-ref").await.unwrap_or_default();
+    let mut seen = BTreeSet::new();
+    std::iter::once(head.as_str())
+        .chain(refs.lines())
+        .filter(|tip| object_id(tip) && seen.insert(*tip))
+        .take(MAX_HAVE)
+        .map(str::to_owned)
+        .collect()
+}
+
+async fn shared_bases(folder: &Path, tip: &str, have: &[String]) -> BTreeSet<String> {
+    let mut bases = BTreeSet::new();
+    for candidate in have.iter().take(MAX_HAVE).filter(|oid| object_id(oid)) {
+        let mut command = git(folder);
+        command.args(["merge-base", "--all", tip, candidate]);
+        let Ok(common) = run(command, "merge-base").await else {
+            // The target may have refs that the source has never seen.
+            continue;
+        };
+        bases.extend(common.lines().map(str::to_owned));
+        if bases.contains(tip) {
+            break;
+        }
+    }
+    bases
+}
+
 /// Packs the source's branch into `bundle`. The project's folder must be
 /// its repository's top folder and have at least one commit.
 pub(crate) async fn pack(
@@ -169,6 +240,7 @@ pub(crate) async fn pack(
     id: &uuid::Uuid,
     bundle: &Path,
     scratch: &Path,
+    have: &[String],
 ) -> Result<Packed, GitError> {
     match top(folder).await {
         Some(top) if same(&top, folder) => {}
@@ -227,20 +299,25 @@ pub(crate) async fn pack(
         head.clone()
     };
 
-    let name = bundle_ref(id);
-    let mut command = git(folder);
-    command.args(["update-ref", &name, &tip]);
-    run(command, "update-ref").await?;
-    let mut command = git(folder);
-    command
-        .args(["bundle", "create", "-q"])
-        .arg(bundle)
-        .arg(&name);
-    let created = run(command, "bundle create").await;
-    let mut command = git(folder);
-    command.args(["update-ref", "-d", &name]);
-    let _ = run(command, "update-ref").await;
-    created?;
+    let bases = shared_bases(folder, &tip, have).await;
+    let has_bundle = !bases.contains(&tip);
+    if has_bundle {
+        let name = bundle_ref(id);
+        let mut command = git(folder);
+        command.args(["update-ref", &name, &tip]);
+        run(command, "update-ref").await?;
+        let mut command = git(folder);
+        command
+            .args(["bundle", "create", "-q"])
+            .arg(bundle)
+            .arg(&name)
+            .args(bases.iter().map(|base| format!("^{base}")));
+        let created = run(command, "bundle create").await;
+        let mut command = git(folder);
+        command.args(["update-ref", "-d", &name]);
+        let _ = run(command, "update-ref").await;
+        created?;
+    }
 
     let mut command = git(folder);
     command.args(["remote", "get-url", "origin"]);
@@ -264,6 +341,7 @@ pub(crate) async fn pack(
         branch,
         tip,
         wip,
+        has_bundle,
         remote,
         left_out: all
             .iter()
@@ -293,6 +371,42 @@ pub(crate) async fn inspect(folder: &Path) -> Folder {
         }
         _ => Folder::Other,
     }
+}
+
+/// Stages a tip already present in the checkout, without any bundle.
+pub(crate) async fn receive_existing(
+    folder: &Path,
+    id: &uuid::Uuid,
+    tip: &str,
+) -> Result<(), GitError> {
+    if !object_id(tip)
+        || inspect(folder).await != (Folder::Repo { clean: true })
+        || !has_full_history(folder).await
+    {
+        return Err(GitError::Refused(
+            "The advertised checkout changed during the Move.".into(),
+        ));
+    }
+    let mut command = git(folder);
+    command.args(["rev-parse", "--verify", &format!("{tip}^{{commit}}")]);
+    if !run(command, "rev-parse").await.is_ok_and(|oid| oid == tip) {
+        return Err(GitError::Refused(
+            "The advertised commit is missing from this checkout.".into(),
+        ));
+    }
+    let mut command = git(folder);
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["rev-list", "--objects", "--missing=error", tip]);
+    if !ok(command).await {
+        return Err(GitError::Refused(
+            "The advertised branch has missing objects.".into(),
+        ));
+    }
+    let mut command = git(folder);
+    command.args(["update-ref", &incoming_ref(id), tip]);
+    run(command, "update-ref").await?;
+    Ok(())
 }
 
 /// The target's half before the Move commits: makes sure there is a

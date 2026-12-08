@@ -342,7 +342,7 @@ async fn start_control(
                     return;
                 }
                 let reply = match serde_json::from_str::<Control>(&line) {
-                    Ok(command) => control(command, &mesh, &host, &core),
+                    Ok(command) => control(command, &mesh, &host, &core).await,
                     Err(_) => ControlReply::Error {
                         message: "unknown command".into(),
                     },
@@ -355,7 +355,7 @@ async fn start_control(
     }))
 }
 
-fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> ControlReply {
+async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> ControlReply {
     match command {
         Control::Pair => match open_pairing(mesh) {
             Ok(link) => ControlReply::Pairing {
@@ -380,7 +380,11 @@ fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> Contr
         Control::Unpair { device } => match DeviceId::from_hex(&device) {
             Some(id) if mesh.trust().is_pinned(&id) => {
                 mesh.revoke(&id);
-                core.forget_device(&id);
+                if let Err(error) = core.forget_device(&id).await {
+                    return ControlReply::Error {
+                        message: error.to_string(),
+                    };
+                }
                 tracing::info!(device = %id, "device unpaired");
                 ControlReply::Unpaired
             }

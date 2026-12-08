@@ -980,7 +980,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     /**
      * Stops trusting a paired device on this one.
      */
-    func unpair(device: String) throws 
+    func unpair(device: String) async throws 
     
 }
 /**
@@ -1655,13 +1655,20 @@ open func subscribeTranscript(chatId: String, window: WindowRequest, listener: T
     /**
      * Stops trusting a paired device on this one.
      */
-open func unpair(device: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
-        uniffiCallStatus in
-    uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(device),uniffiCallStatus
-    )
-}
+open func unpair(device: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 
@@ -3228,7 +3235,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 55835) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 25489) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {

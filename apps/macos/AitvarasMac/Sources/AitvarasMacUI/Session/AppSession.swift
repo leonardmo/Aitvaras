@@ -447,10 +447,12 @@ public final class AppSession {
 
     /// Stops trusting a paired device on this Mac.
     public func unpair(_ device: PairedDevice) {
-        do {
-            try core.unpair(device: device.id)
-        } catch {
-            lastError = Self.describe(error)
+        Task {
+            do {
+                try await core.unpair(device: device.id)
+            } catch {
+                lastError = Self.describe(error)
+            }
         }
     }
 
