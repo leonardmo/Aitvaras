@@ -382,6 +382,7 @@ cmd_remove() {
     local branch="${1:?branch required}" worktree
     worktree="$(worktree_of "$branch")"
     [[ -z "$(git -C "$worktree" status --porcelain)" ]] || die "$worktree has uncommitted changes"
+    "$self_dir/scripts/clean-worktrees.sh" builds "$worktree"
     git -C "$self_dir" worktree remove --force "$worktree"
     echo "Removed $worktree; branch $branch kept."
 }

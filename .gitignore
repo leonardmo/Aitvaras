@@ -28,3 +28,6 @@ dist/
 
 # Design tooling (Style Dictionary)
 /design/node_modules/
+
+# A worktree whose builds scripts/clean-worktrees.sh must keep
+.keep-builds
