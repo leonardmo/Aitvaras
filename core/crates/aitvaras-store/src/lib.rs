@@ -28,6 +28,7 @@ pub mod chats;
 mod error;
 pub mod mcp;
 mod migrate;
+pub mod mirrors;
 pub mod moves;
 pub mod ops;
 pub mod replication;

@@ -493,22 +493,6 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
-    typealias FfiType = UInt8
-    typealias SwiftType = UInt8
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
-        return try lift(readInt(&buf))
-    }
-
-    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
     typealias FfiType = UInt16
     typealias SwiftType = UInt16
@@ -2101,6 +2085,206 @@ public func FfiConverterTypeMcpServersListener_lift(_ handle: UInt64) throws -> 
 
 
 
+public protocol MirrorsListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [MirrorsPatch]) 
+    
+}
+open class MirrorsListenerImpl: MirrorsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_mirrorslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_mirrorslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [MirrorsPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_mirrorslistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeMirrorsPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMirrorsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceMirrorsListener = UniffiVTableCallbackInterfaceMirrorsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeMirrorsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface MirrorsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeMirrorsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface MirrorsListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMirrorsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeMirrorsPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceMirrorsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceMirrorsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitMirrorsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mirrorslistener(UniffiCallbackInterfaceMirrorsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMirrorsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<MirrorsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = MirrorsListener
+
+    public static func lift(_ handle: UInt64) throws -> MirrorsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return MirrorsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: MirrorsListener) -> UInt64 {
+         if let rustImpl = value as? MirrorsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MirrorsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: MirrorsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMirrorsListener_lift(_ handle: UInt64) throws -> MirrorsListener {
+    return try FfiConverterTypeMirrorsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMirrorsListener_lower(_ value: MirrorsListener) -> UInt64 {
+    return FfiConverterTypeMirrorsListener.lower(value)
+}
+
+
+
+
+
+
 public protocol ProjectsListener: AnyObject, Sendable {
     
     func onPatches(patches: [ProjectsPatch]) 
@@ -2852,6 +3036,69 @@ public func FfiConverterTypeApprovalCardView_lift(_ buf: RustBuffer) throws -> A
 }
 
 
+/**
+ * A link to another chat and the device that owns it.
+ */
+public struct ChatLink: Equatable, Hashable {
+    public var chat: String
+    /**
+     * The owner's device ID (hex); `None` for this device.
+     */
+    public var device: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chat: String, 
+        /**
+         * The owner's device ID (hex); `None` for this device.
+         */device: String?) {
+        self.chat = chat
+        self.device = device
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatLink: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatLink: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatLink {
+        return
+            try ChatLink(
+                chat: FfiConverterString.read(from: &buf), 
+                device: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatLink, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.chat, into: &buf)
+        FfiConverterOptionString.write(value.device, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatLink_lift(_ buf: RustBuffer) throws -> ChatLink {
+    return try FfiConverterTypeChatLink.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatLink_lower(_ value: ChatLink) -> RustBuffer {
+    return FfiConverterTypeChatLink.lower(value)
+}
+
+
 public struct ChatSummary: Equatable, Hashable {
     public var id: String
     public var projectId: String
@@ -2872,6 +3119,14 @@ public struct ChatSummary: Equatable, Hashable {
      * in a chat the user started; the chat header says so (D31).
      */
     public var sandboxed: Bool
+    /**
+     * The chat this one continues (Continue from mirror, D11).
+     */
+    public var continuedFrom: ChatLink?
+    /**
+     * Chats that continue this one, here or on other devices.
+     */
+    public var continuedAs: [ChatLink]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2885,7 +3140,13 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * The agent runs inside Aitvaras's sandbox. False only in Full access
          * in a chat the user started; the chat header says so (D31).
-         */sandboxed: Bool) {
+         */sandboxed: Bool, 
+        /**
+         * The chat this one continues (Continue from mirror, D11).
+         */continuedFrom: ChatLink?, 
+        /**
+         * Chats that continue this one, here or on other devices.
+         */continuedAs: [ChatLink]) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -2895,6 +3156,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.updatedMs = updatedMs
         self.mode = mode
         self.sandboxed = sandboxed
+        self.continuedFrom = continuedFrom
+        self.continuedAs = continuedAs
     }
 
     
@@ -2921,7 +3184,9 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 unseen: FfiConverterBool.read(from: &buf), 
                 updatedMs: FfiConverterUInt64.read(from: &buf), 
                 mode: FfiConverterTypeChatMode.read(from: &buf), 
-                sandboxed: FfiConverterBool.read(from: &buf)
+                sandboxed: FfiConverterBool.read(from: &buf), 
+                continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
+                continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf)
         )
     }
 
@@ -2935,6 +3200,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
         FfiConverterTypeChatMode.write(value.mode, into: &buf)
         FfiConverterBool.write(value.sandboxed, into: &buf)
+        FfiConverterOptionTypeChatLink.write(value.continuedFrom, into: &buf)
+        FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
     }
 }
 
@@ -3009,76 +3276,6 @@ public func FfiConverterTypeCliRow_lift(_ buf: RustBuffer) throws -> CliRow {
 #endif
 @Sendable public func FfiConverterTypeCliRow_lower(_ value: CliRow) -> RustBuffer {
     return FfiConverterTypeCliRow.lower(value)
-}
-
-
-/**
- * The context reported by the running CLI and the exact size of text
- * Aitvaras added. Both counts travel with the transcript's live state.
- */
-public struct ContextGauge: Equatable, Hashable {
-    public var usedTokens: UInt64?
-    public var windowTokens: UInt64?
-    public var addedBytes: UInt64
-    public var canCompact: Bool
-    public var compactQueued: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(usedTokens: UInt64?, windowTokens: UInt64?, addedBytes: UInt64, canCompact: Bool, compactQueued: Bool) {
-        self.usedTokens = usedTokens
-        self.windowTokens = windowTokens
-        self.addedBytes = addedBytes
-        self.canCompact = canCompact
-        self.compactQueued = compactQueued
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ContextGauge: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeContextGauge: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContextGauge {
-        return
-            try ContextGauge(
-                usedTokens: FfiConverterOptionUInt64.read(from: &buf), 
-                windowTokens: FfiConverterOptionUInt64.read(from: &buf), 
-                addedBytes: FfiConverterUInt64.read(from: &buf), 
-                canCompact: FfiConverterBool.read(from: &buf), 
-                compactQueued: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: ContextGauge, into buf: inout [UInt8]) {
-        FfiConverterOptionUInt64.write(value.usedTokens, into: &buf)
-        FfiConverterOptionUInt64.write(value.windowTokens, into: &buf)
-        FfiConverterUInt64.write(value.addedBytes, into: &buf)
-        FfiConverterBool.write(value.canCompact, into: &buf)
-        FfiConverterBool.write(value.compactQueued, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeContextGauge_lift(_ buf: RustBuffer) throws -> ContextGauge {
-    return try FfiConverterTypeContextGauge.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeContextGauge_lower(_ value: ContextGauge) -> RustBuffer {
-    return FfiConverterTypeContextGauge.lower(value)
 }
 
 
@@ -3492,72 +3689,6 @@ public func FfiConverterTypeFolderListing_lift(_ buf: RustBuffer) throws -> Fold
 }
 
 
-public struct ListMarker: Equatable, Hashable {
-    /**
-     * "•" or the item's number with its delimiter ("3.").
-     */
-    public var label: String
-    /**
-     * A task item's box.
-     */
-    public var checked: Bool?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * "•" or the item's number with its delimiter ("3.").
-         */label: String, 
-        /**
-         * A task item's box.
-         */checked: Bool?) {
-        self.label = label
-        self.checked = checked
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ListMarker: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeListMarker: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListMarker {
-        return
-            try ListMarker(
-                label: FfiConverterString.read(from: &buf), 
-                checked: FfiConverterOptionBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: ListMarker, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.label, into: &buf)
-        FfiConverterOptionBool.write(value.checked, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeListMarker_lift(_ buf: RustBuffer) throws -> ListMarker {
-    return try FfiConverterTypeListMarker.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeListMarker_lower(_ value: ListMarker) -> RustBuffer {
-    return FfiConverterTypeListMarker.lower(value)
-}
-
-
 /**
  * What a login request answered: the login and its approval card.
  */
@@ -3767,63 +3898,6 @@ public func FfiConverterTypeLoginRow_lift(_ buf: RustBuffer) throws -> LoginRow 
 #endif
 @Sendable public func FfiConverterTypeLoginRow_lower(_ value: LoginRow) -> RustBuffer {
     return FfiConverterTypeLoginRow.lower(value)
-}
-
-
-/**
- * A text and the blocks to draw for it. `text` is the source, for copying.
- */
-public struct Markdown: Equatable, Hashable {
-    public var text: String
-    public var blocks: [MdBlock]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(text: String, blocks: [MdBlock]) {
-        self.text = text
-        self.blocks = blocks
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension Markdown: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMarkdown: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Markdown {
-        return
-            try Markdown(
-                text: FfiConverterString.read(from: &buf), 
-                blocks: FfiConverterSequenceTypeMdBlock.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: Markdown, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.text, into: &buf)
-        FfiConverterSequenceTypeMdBlock.write(value.blocks, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMarkdown_lift(_ buf: RustBuffer) throws -> Markdown {
-    return try FfiConverterTypeMarkdown.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeMarkdown_lower(_ value: Markdown) -> RustBuffer {
-    return FfiConverterTypeMarkdown.lower(value)
 }
 
 
@@ -4163,162 +4237,6 @@ public func FfiConverterTypeMcpSettingInput_lift(_ buf: RustBuffer) throws -> Mc
 }
 
 
-public struct MdBlock: Equatable, Hashable {
-    /**
-     * Block quotes around it.
-     */
-    public var quote: UInt32
-    /**
-     * Lists around it: 0 outside a list, 1 in a top-level item.
-     */
-    public var depth: UInt32
-    /**
-     * Set on the first block of a list item.
-     */
-    public var marker: ListMarker?
-    public var kind: MdBlockKind
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Block quotes around it.
-         */quote: UInt32, 
-        /**
-         * Lists around it: 0 outside a list, 1 in a top-level item.
-         */depth: UInt32, 
-        /**
-         * Set on the first block of a list item.
-         */marker: ListMarker?, kind: MdBlockKind) {
-        self.quote = quote
-        self.depth = depth
-        self.marker = marker
-        self.kind = kind
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MdBlock: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMdBlock: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MdBlock {
-        return
-            try MdBlock(
-                quote: FfiConverterUInt32.read(from: &buf), 
-                depth: FfiConverterUInt32.read(from: &buf), 
-                marker: FfiConverterOptionTypeListMarker.read(from: &buf), 
-                kind: FfiConverterTypeMdBlockKind.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MdBlock, into buf: inout [UInt8]) {
-        FfiConverterUInt32.write(value.quote, into: &buf)
-        FfiConverterUInt32.write(value.depth, into: &buf)
-        FfiConverterOptionTypeListMarker.write(value.marker, into: &buf)
-        FfiConverterTypeMdBlockKind.write(value.kind, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMdBlock_lift(_ buf: RustBuffer) throws -> MdBlock {
-    return try FfiConverterTypeMdBlock.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeMdBlock_lower(_ value: MdBlock) -> RustBuffer {
-    return FfiConverterTypeMdBlock.lower(value)
-}
-
-
-public struct MdSpan: Equatable, Hashable {
-    public var text: String
-    public var kind: SpanKind
-    public var bold: Bool
-    public var italic: Bool
-    public var strike: Bool
-    /**
-     * An `http`, `https` or `mailto` target.
-     */
-    public var link: String?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(text: String, kind: SpanKind, bold: Bool, italic: Bool, strike: Bool, 
-        /**
-         * An `http`, `https` or `mailto` target.
-         */link: String?) {
-        self.text = text
-        self.kind = kind
-        self.bold = bold
-        self.italic = italic
-        self.strike = strike
-        self.link = link
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MdSpan: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMdSpan: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MdSpan {
-        return
-            try MdSpan(
-                text: FfiConverterString.read(from: &buf), 
-                kind: FfiConverterTypeSpanKind.read(from: &buf), 
-                bold: FfiConverterBool.read(from: &buf), 
-                italic: FfiConverterBool.read(from: &buf), 
-                strike: FfiConverterBool.read(from: &buf), 
-                link: FfiConverterOptionString.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MdSpan, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.text, into: &buf)
-        FfiConverterTypeSpanKind.write(value.kind, into: &buf)
-        FfiConverterBool.write(value.bold, into: &buf)
-        FfiConverterBool.write(value.italic, into: &buf)
-        FfiConverterBool.write(value.strike, into: &buf)
-        FfiConverterOptionString.write(value.link, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMdSpan_lift(_ buf: RustBuffer) throws -> MdSpan {
-    return try FfiConverterTypeMdSpan.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeMdSpan_lower(_ value: MdSpan) -> RustBuffer {
-    return FfiConverterTypeMdSpan.lower(value)
-}
-
-
 /**
  * Totals since the core started.
  */
@@ -4389,6 +4307,89 @@ public func FfiConverterTypeMetricsSnapshot_lift(_ buf: RustBuffer) throws -> Me
 #endif
 @Sendable public func FfiConverterTypeMetricsSnapshot_lower(_ value: MetricsSnapshot) -> RustBuffer {
     return FfiConverterTypeMetricsSnapshot.lower(value)
+}
+
+
+/**
+ * A mirrored chat in the sidebar: another device's chat, read-only.
+ */
+public struct MirroredChat: Equatable, Hashable {
+    public var chat: ChatSummary
+    /**
+     * The owner's device ID (hex), as the Devices list names it.
+     */
+    public var owner: String
+    /**
+     * The owner's name when it was mirrored.
+     */
+    public var ownerName: String
+    /**
+     * The branch the owner's clone was on, in a git project.
+     */
+    public var branch: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chat: ChatSummary, 
+        /**
+         * The owner's device ID (hex), as the Devices list names it.
+         */owner: String, 
+        /**
+         * The owner's name when it was mirrored.
+         */ownerName: String, 
+        /**
+         * The branch the owner's clone was on, in a git project.
+         */branch: String?) {
+        self.chat = chat
+        self.owner = owner
+        self.ownerName = ownerName
+        self.branch = branch
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MirroredChat: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMirroredChat: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MirroredChat {
+        return
+            try MirroredChat(
+                chat: FfiConverterTypeChatSummary.read(from: &buf), 
+                owner: FfiConverterString.read(from: &buf), 
+                ownerName: FfiConverterString.read(from: &buf), 
+                branch: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MirroredChat, into buf: inout [UInt8]) {
+        FfiConverterTypeChatSummary.write(value.chat, into: &buf)
+        FfiConverterString.write(value.owner, into: &buf)
+        FfiConverterString.write(value.ownerName, into: &buf)
+        FfiConverterOptionString.write(value.branch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMirroredChat_lift(_ buf: RustBuffer) throws -> MirroredChat {
+    return try FfiConverterTypeMirroredChat.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMirroredChat_lower(_ value: MirroredChat) -> RustBuffer {
+    return FfiConverterTypeMirroredChat.lower(value)
 }
 
 
@@ -4603,6 +4604,10 @@ public struct ProjectRow: Equatable, Hashable {
      * Which device new chats preselect. Absent on older peers.
      */
     public var runsOn: NewChatsRunOn?
+    /**
+     * Which devices keep mirrors of its chats (D11). Absent on older peers.
+     */
+    public var mirrors: ProjectMirrors?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4621,7 +4626,10 @@ public struct ProjectRow: Equatable, Hashable {
          */storage: ProjectStorage?, 
         /**
          * Which device new chats preselect. Absent on older peers.
-         */runsOn: NewChatsRunOn?) {
+         */runsOn: NewChatsRunOn?, 
+        /**
+         * Which devices keep mirrors of its chats (D11). Absent on older peers.
+         */mirrors: ProjectMirrors?) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
@@ -4629,6 +4637,7 @@ public struct ProjectRow: Equatable, Hashable {
         self.mode = mode
         self.storage = storage
         self.runsOn = runsOn
+        self.mirrors = mirrors
     }
 
     
@@ -4653,7 +4662,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 folder: FfiConverterOptionString.read(from: &buf), 
                 mode: FfiConverterOptionTypeChatMode.read(from: &buf), 
                 storage: FfiConverterOptionTypeProjectStorage.read(from: &buf), 
-                runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf)
+                runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf), 
+                mirrors: FfiConverterOptionTypeProjectMirrors.read(from: &buf)
         )
     }
 
@@ -4665,6 +4675,7 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterOptionTypeChatMode.write(value.mode, into: &buf)
         FfiConverterOptionTypeProjectStorage.write(value.storage, into: &buf)
         FfiConverterOptionTypeNewChatsRunOn.write(value.runsOn, into: &buf)
+        FfiConverterOptionTypeProjectMirrors.write(value.mirrors, into: &buf)
     }
 }
 
@@ -5004,22 +5015,18 @@ public func FfiConverterTypeToolRow_lift(_ buf: RustBuffer) throws -> ToolRow {
 public struct TranscriptLive: Equatable, Hashable {
     public var state: ChatState
     /**
-     * Text streaming in after the last row, before its message is stored,
-     * parsed like an answer (unclosed constructs keep their text).
+     * Text streaming in after the last row, before its message is stored.
      */
-    public var streaming: Markdown?
-    public var context: ContextGauge?
+    public var streaming: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(state: ChatState, 
         /**
-         * Text streaming in after the last row, before its message is stored,
-         * parsed like an answer (unclosed constructs keep their text).
-         */streaming: Markdown?, context: ContextGauge? = nil) {
+         * Text streaming in after the last row, before its message is stored.
+         */streaming: String?) {
         self.state = state
         self.streaming = streaming
-        self.context = context
     }
 
     
@@ -5039,15 +5046,13 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         return
             try TranscriptLive(
                 state: FfiConverterTypeChatState.read(from: &buf), 
-                streaming: FfiConverterOptionTypeMarkdown.read(from: &buf), 
-                context: FfiConverterOptionTypeContextGauge.read(from: &buf)
+                streaming: FfiConverterOptionString.read(from: &buf)
         )
     }
 
     public static func write(_ value: TranscriptLive, into buf: inout [UInt8]) {
         FfiConverterTypeChatState.write(value.state, into: &buf)
-        FfiConverterOptionTypeMarkdown.write(value.streaming, into: &buf)
-        FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
+        FfiConverterOptionString.write(value.streaming, into: &buf)
     }
 }
 
@@ -5815,86 +5820,6 @@ public func FfiConverterTypeChatsPatch_lift(_ buf: RustBuffer) throws -> ChatsPa
 
 
 
-
-public enum ColumnAlignment: Equatable, Hashable {
-    
-    case natural
-    case left
-    case center
-    case right
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension ColumnAlignment: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeColumnAlignment: FfiConverterRustBuffer {
-    typealias SwiftType = ColumnAlignment
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ColumnAlignment {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .natural
-        
-        case 2: return .left
-        
-        case 3: return .center
-        
-        case 4: return .right
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: ColumnAlignment, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .natural:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .left:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .center:
-            writeInt(&buf, Int32(3))
-        
-        
-        case .right:
-            writeInt(&buf, Int32(4))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeColumnAlignment_lift(_ buf: RustBuffer) throws -> ColumnAlignment {
-    return try FfiConverterTypeColumnAlignment.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeColumnAlignment_lower(_ value: ColumnAlignment) -> RustBuffer {
-    return FfiConverterTypeColumnAlignment.lower(value)
-}
-
-
-
 /**
  * Errors an app sees. Each carries a message fit to show.
  */
@@ -6422,99 +6347,6 @@ public func FfiConverterTypeDevicesPatch_lift(_ buf: RustBuffer) throws -> Devic
 
 
 
-
-public enum ImageSource: Equatable, Hashable {
-    
-    /**
-     * A picture file in the chat's folder, with its size in pixels.
-     */
-    case file(path: String, width: UInt32, height: UInt32
-    )
-    /**
-     * On the web: never fetched by itself, shown as a link.
-     */
-    case remote(url: String
-    )
-    /**
-     * Missing, outside the chat's folder, or not a picture.
-     */
-    case unavailable(reference: String
-    )
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension ImageSource: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
-    typealias SwiftType = ImageSource
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImageSource {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .file(path: try FfiConverterString.read(from: &buf), width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf)
-        )
-        
-        case 2: return .remote(url: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 3: return .unavailable(reference: try FfiConverterString.read(from: &buf)
-        )
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: ImageSource, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case let .file(path,width,height):
-            writeInt(&buf, Int32(1))
-            FfiConverterString.write(path, into: &buf)
-            FfiConverterUInt32.write(width, into: &buf)
-            FfiConverterUInt32.write(height, into: &buf)
-            
-        
-        case let .remote(url):
-            writeInt(&buf, Int32(2))
-            FfiConverterString.write(url, into: &buf)
-            
-        
-        case let .unavailable(reference):
-            writeInt(&buf, Int32(3))
-            FfiConverterString.write(reference, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeImageSource_lift(_ buf: RustBuffer) throws -> ImageSource {
-    return try FfiConverterTypeImageSource.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeImageSource_lower(_ value: ImageSource) -> RustBuffer {
-    return FfiConverterTypeImageSource.lower(value)
-}
-
-
-
 public 
 enum KeyStoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -6945,37 +6777,21 @@ public func FfiConverterTypeMcpServersPatch_lift(_ buf: RustBuffer) throws -> Mc
 
 
 
+/**
+ * Other devices' chats mirrored here (D11), most recently active first:
+ * read-only, with their owner.
+ */
 
-public enum MdBlockKind: Equatable, Hashable {
+public enum MirrorsPatch: Equatable, Hashable {
     
-    case paragraph(spans: [MdSpan]
+    case reset(chats: [MirroredChat]
     )
-    case heading(
-        /**
-         * 1 to 6.
-         */level: UInt8, spans: [MdSpan]
+    case insert(index: UInt32, chat: MirroredChat
     )
-    case code(
-        /**
-         * The fence's first word, if any.
-         */language: String?, code: String, 
-        /**
-         * Whether the end was cut off at [`MAX_CODE`].
-         */cut: Bool
+    case remove(index: UInt32
     )
-    /**
-     * Display math, as LaTeX. An app that can't draw it shows the source.
-     */
-    case math(tex: String
+    case update(index: UInt32, chat: MirroredChat
     )
-    case table(alignments: [ColumnAlignment], header: [[MdSpan]], 
-        /**
-         * Each row has as many cells as `header`.
-         */rows: [[[MdSpan]]]
-    )
-    case image(alt: String, source: ImageSource
-    )
-    case rule
 
 
 
@@ -6984,86 +6800,60 @@ public enum MdBlockKind: Equatable, Hashable {
 }
 
 #if compiler(>=6)
-extension MdBlockKind: Sendable {}
+extension MirrorsPatch: Sendable {}
 #endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
-    typealias SwiftType = MdBlockKind
+public struct FfiConverterTypeMirrorsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = MirrorsPatch
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MdBlockKind {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MirrorsPatch {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .paragraph(spans: try FfiConverterSequenceTypeMdSpan.read(from: &buf)
+        case 1: return .reset(chats: try FfiConverterSequenceTypeMirroredChat.read(from: &buf)
         )
         
-        case 2: return .heading(level: try FfiConverterUInt8.read(from: &buf), spans: try FfiConverterSequenceTypeMdSpan.read(from: &buf)
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), chat: try FfiConverterTypeMirroredChat.read(from: &buf)
         )
         
-        case 3: return .code(language: try FfiConverterOptionString.read(from: &buf), code: try FfiConverterString.read(from: &buf), cut: try FfiConverterBool.read(from: &buf)
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
         )
         
-        case 4: return .math(tex: try FfiConverterString.read(from: &buf)
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), chat: try FfiConverterTypeMirroredChat.read(from: &buf)
         )
-        
-        case 5: return .table(alignments: try FfiConverterSequenceTypeColumnAlignment.read(from: &buf), header: try FfiConverterSequenceSequenceTypeMdSpan.read(from: &buf), rows: try FfiConverterSequenceSequenceSequenceTypeMdSpan.read(from: &buf)
-        )
-        
-        case 6: return .image(alt: try FfiConverterString.read(from: &buf), source: try FfiConverterTypeImageSource.read(from: &buf)
-        )
-        
-        case 7: return .rule
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
 
-    public static func write(_ value: MdBlockKind, into buf: inout [UInt8]) {
+    public static func write(_ value: MirrorsPatch, into buf: inout [UInt8]) {
         switch value {
         
         
-        case let .paragraph(spans):
+        case let .reset(chats):
             writeInt(&buf, Int32(1))
-            FfiConverterSequenceTypeMdSpan.write(spans, into: &buf)
+            FfiConverterSequenceTypeMirroredChat.write(chats, into: &buf)
             
         
-        case let .heading(level,spans):
+        case let .insert(index,chat):
             writeInt(&buf, Int32(2))
-            FfiConverterUInt8.write(level, into: &buf)
-            FfiConverterSequenceTypeMdSpan.write(spans, into: &buf)
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMirroredChat.write(chat, into: &buf)
             
         
-        case let .code(language,code,cut):
+        case let .remove(index):
             writeInt(&buf, Int32(3))
-            FfiConverterOptionString.write(language, into: &buf)
-            FfiConverterString.write(code, into: &buf)
-            FfiConverterBool.write(cut, into: &buf)
+            FfiConverterUInt32.write(index, into: &buf)
             
         
-        case let .math(tex):
+        case let .update(index,chat):
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(tex, into: &buf)
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMirroredChat.write(chat, into: &buf)
             
-        
-        case let .table(alignments,header,rows):
-            writeInt(&buf, Int32(5))
-            FfiConverterSequenceTypeColumnAlignment.write(alignments, into: &buf)
-            FfiConverterSequenceSequenceTypeMdSpan.write(header, into: &buf)
-            FfiConverterSequenceSequenceSequenceTypeMdSpan.write(rows, into: &buf)
-            
-        
-        case let .image(alt,source):
-            writeInt(&buf, Int32(6))
-            FfiConverterString.write(alt, into: &buf)
-            FfiConverterTypeImageSource.write(source, into: &buf)
-            
-        
-        case .rule:
-            writeInt(&buf, Int32(7))
-        
         }
     }
 }
@@ -7072,15 +6862,15 @@ public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMdBlockKind_lift(_ buf: RustBuffer) throws -> MdBlockKind {
-    return try FfiConverterTypeMdBlockKind.lift(buf)
+public func FfiConverterTypeMirrorsPatch_lift(_ buf: RustBuffer) throws -> MirrorsPatch {
+    return try FfiConverterTypeMirrorsPatch.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-@Sendable public func FfiConverterTypeMdBlockKind_lower(_ value: MdBlockKind) -> RustBuffer {
-    return FfiConverterTypeMdBlockKind.lower(value)
+@Sendable public func FfiConverterTypeMirrorsPatch_lower(_ value: MirrorsPatch) -> RustBuffer {
+    return FfiConverterTypeMirrorsPatch.lower(value)
 }
 
 
@@ -7252,6 +7042,88 @@ public func FfiConverterTypeNewChatsRunOn_lift(_ buf: RustBuffer) throws -> NewC
 #endif
 @Sendable public func FfiConverterTypeNewChatsRunOn_lower(_ value: NewChatsRunOn) -> RustBuffer {
     return FfiConverterTypeNewChatsRunOn.lower(value)
+}
+
+
+
+/**
+ * Which devices keep read-only mirrors of a project's chats (D11).
+ */
+
+public enum ProjectMirrors: Equatable, Hashable {
+    
+    case allDevices
+    /**
+     * These devices (mesh IDs, hex); the server keeps a copy all the same.
+     */
+    case selected(devices: [String]
+    )
+    case off
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProjectMirrors: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectMirrors: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectMirrors
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectMirrors {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .allDevices
+        
+        case 2: return .selected(devices: try FfiConverterSequenceString.read(from: &buf)
+        )
+        
+        case 3: return .off
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProjectMirrors, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .allDevices:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .selected(devices):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceString.write(devices, into: &buf)
+            
+        
+        case .off:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectMirrors_lift(_ buf: RustBuffer) throws -> ProjectMirrors {
+    return try FfiConverterTypeProjectMirrors.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectMirrors_lower(_ value: ProjectMirrors) -> RustBuffer {
+    return FfiConverterTypeProjectMirrors.lower(value)
 }
 
 
@@ -7612,82 +7484,6 @@ public func FfiConverterTypeSignInState_lift(_ buf: RustBuffer) throws -> SignIn
 
 
 
-
-public enum SpanKind: Equatable, Hashable {
-    
-    case text
-    case code
-    /**
-     * Inline math, as LaTeX.
-     */
-    case math
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension SpanKind: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeSpanKind: FfiConverterRustBuffer {
-    typealias SwiftType = SpanKind
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpanKind {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .text
-        
-        case 2: return .code
-        
-        case 3: return .math
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: SpanKind, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .text:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .code:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .math:
-            writeInt(&buf, Int32(3))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeSpanKind_lift(_ buf: RustBuffer) throws -> SpanKind {
-    return try FfiConverterTypeSpanKind.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeSpanKind_lower(_ value: SpanKind) -> RustBuffer {
-    return FfiConverterTypeSpanKind.lower(value)
-}
-
-
-
 /**
  * A tool's mark, as the settings screen offers it.
  */
@@ -7873,9 +7669,9 @@ public enum TranscriptItem: Equatable, Hashable {
     )
     /**
      * The agent's answer, or a progress note between tool calls
-     * (`commentary`, shown quieter), as Markdown blocks.
+     * (`commentary`, shown quieter).
      */
-    case assistant(answer: Markdown, commentary: Bool
+    case assistant(text: String, commentary: Bool
     )
     case tool(name: String, 
         /**
@@ -7922,7 +7718,7 @@ public enum TranscriptItem: Equatable, Hashable {
     /**
      * A plan to approve before the agent implements it.
      */
-    case plan(request: String, plan: Markdown, answered: Bool, actionable: Bool
+    case plan(request: String, text: String, answered: Bool, actionable: Bool
     )
     case questions(request: String, questions: [QuestionView], answered: Bool, actionable: Bool
     )
@@ -7955,7 +7751,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf)
         )
         
-        case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
+        case 2: return .assistant(text: try FfiConverterString.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
         case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf)
@@ -7967,7 +7763,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
-        case 6: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 6: return .plan(request: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
         case 7: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -7990,9 +7786,9 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(accepted, into: &buf)
             
         
-        case let .assistant(answer,commentary):
+        case let .assistant(text,commentary):
             writeInt(&buf, Int32(2))
-            FfiConverterTypeMarkdown.write(answer, into: &buf)
+            FfiConverterString.write(text, into: &buf)
             FfiConverterBool.write(commentary, into: &buf)
             
         
@@ -8026,10 +7822,10 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(actionable, into: &buf)
             
         
-        case let .plan(request,plan,answered,actionable):
+        case let .plan(request,text,answered,actionable):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
-            FfiConverterTypeMarkdown.write(plan, into: &buf)
+            FfiConverterString.write(text, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
             
@@ -8341,54 +8137,6 @@ fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
-    typealias SwiftType = UInt64?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterUInt64.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterUInt64.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
-    typealias SwiftType = Bool?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterBool.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterBool.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -8437,8 +8185,8 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeContextGauge: FfiConverterRustBuffer {
-    typealias SwiftType = ContextGauge?
+fileprivate struct FfiConverterOptionTypeChatLink: FfiConverterRustBuffer {
+    typealias SwiftType = ChatLink?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
         guard let value = value else {
@@ -8446,13 +8194,13 @@ fileprivate struct FfiConverterOptionTypeContextGauge: FfiConverterRustBuffer {
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeContextGauge.write(value, into: &buf)
+        FfiConverterTypeChatLink.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeContextGauge.read(from: &buf)
+        case 1: return try FfiConverterTypeChatLink.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8477,54 +8225,6 @@ fileprivate struct FfiConverterOptionTypeFolderDifferences: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeFolderDifferences.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeListMarker: FfiConverterRustBuffer {
-    typealias SwiftType = ListMarker?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeListMarker.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeListMarker.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeMarkdown: FfiConverterRustBuffer {
-    typealias SwiftType = Markdown?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeMarkdown.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeMarkdown.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8573,6 +8273,30 @@ fileprivate struct FfiConverterOptionTypeNewChatsRunOn: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNewChatsRunOn.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeProjectMirrors: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectMirrors?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProjectMirrors.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProjectMirrors.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8697,6 +8421,31 @@ fileprivate struct FfiConverterSequenceTypeApprovalCardView: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeApprovalCardView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatLink: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatLink]
+
+    public static func write(_ value: [ChatLink], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatLink.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatLink] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatLink]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatLink.read(from: &buf))
         }
         return seq
     }
@@ -8905,48 +8654,23 @@ fileprivate struct FfiConverterSequenceTypeMcpSettingInput: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeMdBlock: FfiConverterRustBuffer {
-    typealias SwiftType = [MdBlock]
+fileprivate struct FfiConverterSequenceTypeMirroredChat: FfiConverterRustBuffer {
+    typealias SwiftType = [MirroredChat]
 
-    public static func write(_ value: [MdBlock], into buf: inout [UInt8]) {
+    public static func write(_ value: [MirroredChat], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeMdBlock.write(item, into: &buf)
+            FfiConverterTypeMirroredChat.write(item, into: &buf)
         }
     }
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MdBlock] {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MirroredChat] {
         let len: Int32 = try readInt(&buf)
-        var seq = [MdBlock]()
+        var seq = [MirroredChat]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMdBlock.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeMdSpan: FfiConverterRustBuffer {
-    typealias SwiftType = [MdSpan]
-
-    public static func write(_ value: [MdSpan], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeMdSpan.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MdSpan] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [MdSpan]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMdSpan.read(from: &buf))
+            seq.append(try FfiConverterTypeMirroredChat.read(from: &buf))
         }
         return seq
     }
@@ -9180,31 +8904,6 @@ fileprivate struct FfiConverterSequenceTypeChatsPatch: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeColumnAlignment: FfiConverterRustBuffer {
-    typealias SwiftType = [ColumnAlignment]
-
-    public static func write(_ value: [ColumnAlignment], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeColumnAlignment.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ColumnAlignment] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [ColumnAlignment]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeColumnAlignment.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeDevicePatch: FfiConverterRustBuffer {
     typealias SwiftType = [DevicePatch]
 
@@ -9280,6 +8979,31 @@ fileprivate struct FfiConverterSequenceTypeMcpServersPatch: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMirrorsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [MirrorsPatch]
+
+    public static func write(_ value: [MirrorsPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMirrorsPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MirrorsPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MirrorsPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMirrorsPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectsPatch: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectsPatch]
 
@@ -9327,56 +9051,6 @@ fileprivate struct FfiConverterSequenceTypeTranscriptPatch: FfiConverterRustBuff
     }
 }
 
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceSequenceTypeMdSpan: FfiConverterRustBuffer {
-    typealias SwiftType = [[MdSpan]]
-
-    public static func write(_ value: [[MdSpan]], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterSequenceTypeMdSpan.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[MdSpan]] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [[MdSpan]]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterSequenceTypeMdSpan.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBuffer {
-    typealias SwiftType = [[[MdSpan]]]
-
-    public static func write(_ value: [[[MdSpan]]], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterSequenceSequenceTypeMdSpan.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[[MdSpan]]] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [[[MdSpan]]]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterSequenceSequenceTypeMdSpan.read(from: &buf))
-        }
-        return seq
-    }
-}
-
 private enum InitializationResult {
     case ok
     case contractVersionMismatch
@@ -9399,6 +9073,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_chatslistener_on_patches() != 15583) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches() != 54131) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
@@ -9430,6 +9107,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitDeviceListener()
     uniffiCallbackInitDevicesListener()
     uniffiCallbackInitMcpServersListener()
+    uniffiCallbackInitMirrorsListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitTranscriptListener()
     return InitializationResult.ok

@@ -66,6 +66,9 @@ issues from that app that are still wanted.
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. The open chat stays put until the user leaves it.
+- **Delete** removes an idle chat on its owning device, after an approval
+  card, together with its mirrors on every device
+  ([devices-and-sync.md](devices-and-sync.md)).
 - **Titles.** On first Send, a placeholder from the first meaningful words
   appears. The chat's own model replaces it: its first turn's instructions
   ask it to call the gateway tool `aitvaras_set_title` once, with a 2–4 word

@@ -30,8 +30,8 @@ pub use mcp::{McpServerDefinition, McpTransport, Setting, SettingValue, StoredMa
 pub use mode::Mode;
 pub use provenance::{Provenance, Trigger};
 pub use record::{
-    ActivityEntry, ApprovalCard, ApprovalScope, CardState, DecidedBy, Grant, Outcome, Project,
-    ProjectSettings, RunsOn, StorageMode,
+    ActivityEntry, ApprovalCard, ApprovalScope, CardState, DecidedBy, Grant, MirrorSetting,
+    Outcome, Project, ProjectSettings, RunsOn, StorageMode,
 };
 pub use risk::Risk;
 pub use tool::{DefinitionHash, Tool, ToolDefinition, ToolError, ToolOutput};

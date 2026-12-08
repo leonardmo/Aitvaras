@@ -201,7 +201,9 @@ async fn chat_patches_as_json() {
 /// the same way: a change here is a protocol change.
 #[test]
 fn remote_messages_as_json() {
-    use aitvaras_viewmodels::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
+    use aitvaras_viewmodels::remote::wire::{
+        Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHead, WireRow,
+    };
     use aitvaras_viewmodels::{
         ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
         DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli,
@@ -237,6 +239,19 @@ fn remote_messages_as_json() {
         },
         AppMessage::Ended { sub: 2 },
         AppMessage::OpsChanged,
+        AppMessage::MirrorHeads {
+            after: Some("c".into()),
+        },
+        AppMessage::MirrorRows {
+            chat: "c".into(),
+            hops: 1,
+            since: 4,
+            after_seq: 10,
+        },
+        AppMessage::MirrorsChanged,
+        AppMessage::Action {
+            action: Action::DeleteChat { chat: "c".into() },
+        },
         AppMessage::Action {
             action: Action::StartChatInMode {
                 project: "p".into(),
@@ -269,6 +284,24 @@ fn remote_messages_as_json() {
             },
         },
     ];
+    let head = WireHead {
+        chat: "c".into(),
+        owner: "ab".repeat(32),
+        owner_name: "Mac".into(),
+        hops: 1,
+        project: "p".into(),
+        agent: "claude".into(),
+        title: "Fix login".into(),
+        status: "idle".into(),
+        mode: ChatMode::Auto,
+        created_ms: 1_700_000_000_000,
+        updated_ms: 1_700_000_000_001,
+        rev: 5,
+        rows: 2,
+        branch: Some("feature".into()),
+        continued_from: Some("o".into()),
+        continued_owner: Some("cd".repeat(32)),
+    };
     let replies = vec![
         Reply::Done,
         Reply::LoginRequested {
@@ -290,6 +323,25 @@ fn remote_messages_as_json() {
             },
         },
         Reply::Kept { unknown: vec![2] },
+        Reply::Heads {
+            heads: vec![
+                MirrorEntry::Chat(Box::new(head.clone())),
+                MirrorEntry::Deleted {
+                    chat: "d".into(),
+                    deleted_ms: 1_700_000_000_000,
+                },
+            ],
+            more: false,
+        },
+        Reply::Rows {
+            head: Box::new(head),
+            rows: vec![WireRow {
+                seq: 1,
+                rev: 5,
+                row: "{}".into(),
+            }],
+            more: true,
+        },
         Reply::Failed {
             error: CoreError::Unreachable {
                 message: "Server is offline.".into(),

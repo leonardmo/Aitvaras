@@ -82,6 +82,80 @@ pub enum AppMessage {
     MoveOutcome {
         id: String,
     },
+    // Mirrors (`crate::mirrors`). Every device answers these.
+    /// The chats this device owns or mirrors, and deleted ones, after the
+    /// chat `after` in ID order.
+    MirrorHeads {
+        after: Option<String>,
+    },
+    /// Rows of one chat changed after the owner's revision `since`, from
+    /// `after_seq` on. `hops` is the copy the asker holds.
+    MirrorRows {
+        chat: String,
+        hops: u32,
+        since: u64,
+        after_seq: u64,
+    },
+    /// Chats changed on the sender: pull its heads.
+    MirrorsChanged,
+}
+
+/// One chat as devices announce it to each other (`crate::mirrors`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MirrorEntry {
+    Chat(Box<WireHead>),
+    /// The owner deleted it.
+    Deleted {
+        chat: String,
+        deleted_ms: u64,
+    },
+}
+
+impl MirrorEntry {
+    pub fn chat(&self) -> &str {
+        match self {
+            MirrorEntry::Chat(head) => &head.chat,
+            MirrorEntry::Deleted { chat, .. } => chat,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHead {
+    pub chat: String,
+    /// The owner's mesh ID (hex).
+    pub owner: String,
+    pub owner_name: String,
+    pub hops: u32,
+    pub project: String,
+    pub agent: String,
+    pub title: String,
+    pub status: String,
+    pub mode: ChatMode,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// The owner's transcript revision.
+    pub rev: u64,
+    pub rows: u64,
+    pub branch: Option<String>,
+    pub continued_from: Option<String>,
+    pub continued_owner: Option<String>,
+}
+
+/// One transcript row of a mirror, as the owner stored it (tool outputs
+/// shortened).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRow {
+    pub seq: u64,
+    pub rev: u64,
+    pub row: String,
 }
 
 /// The parts of a Move the target fetches from the source.
@@ -149,6 +223,14 @@ pub struct MoveOffer {
     pub files: OfferedFiles,
     /// A folder the user picked on the target.
     pub folder: Option<String>,
+    /// How often the chat changed owners before this Move (mirrors).
+    #[serde(default)]
+    pub hops: u32,
+    /// The chat this one continues, and its owner (Continue from mirror).
+    #[serde(default)]
+    pub continued_from: Option<String>,
+    #[serde(default)]
+    pub continued_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +362,9 @@ pub enum Action {
         to: String,
         options: crate::moves::MoveOptions,
     },
+    DeleteChat {
+        chat: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -321,6 +406,15 @@ pub enum Reply {
     },
     MoveState {
         state: MoveAnswer,
+    },
+    Heads {
+        heads: Vec<MirrorEntry>,
+        more: bool,
+    },
+    Rows {
+        head: Box<WireHead>,
+        rows: Vec<WireRow>,
+        more: bool,
     },
     Failed {
         error: CoreError,

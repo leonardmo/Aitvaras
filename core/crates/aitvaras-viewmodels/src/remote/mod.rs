@@ -65,6 +65,7 @@ pub(crate) struct AppRouter {
     pub(crate) host: Option<Arc<ScreenHost>>,
     pub(crate) client: Arc<RemoteClient>,
     pub(crate) mover: Arc<crate::moves::Mover>,
+    pub(crate) mirrorer: Arc<crate::mirrors::Mirrorer>,
 }
 
 #[async_trait]
@@ -86,6 +87,12 @@ impl AppHandler for AppRouter {
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }
             | AppMessage::MoveOutcome { .. }) => match self.mover.handle(from, m).await {
+                Ok(reply) => reply,
+                Err(error) => Reply::Failed { error },
+            },
+            m @ (AppMessage::MirrorHeads { .. }
+            | AppMessage::MirrorRows { .. }
+            | AppMessage::MirrorsChanged) => match self.mirrorer.handle(from, m).await {
                 Ok(reply) => reply,
                 Err(error) => Reply::Failed { error },
             },

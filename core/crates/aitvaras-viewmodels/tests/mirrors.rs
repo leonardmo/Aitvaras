@@ -1,0 +1,988 @@
+//! Mirrors of chats on every device and Continue from mirror (#161), over
+//! the in-memory mesh: a "Mac" and a "Phone" that only ever meet the
+//! "Server", deletion, the project's mirror setting, a Move, Continue in a
+//! git project with and without a copy of the branch, and the attacks on
+//! that path (unpaired and revoked devices, rows out of order).
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aitvaras_agents::InputId;
+use aitvaras_agents::transcript::{Row, ToolState};
+use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
+use aitvaras_model::{ChatId, Mode, ProjectId};
+use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_store::chats::{self, ChatStatus, NewChat};
+use aitvaras_store::mirrors::{self, Head, MirrorRow};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::mirrors::{MAX_MIRRORED_OUTPUT, SHORTENED};
+use aitvaras_viewmodels::{
+    AgentSource, Core, CoreConfig, MeshSetup, MoveOptions, ProjectMirrors, ProjectStorage,
+};
+
+fn device(n: u8) -> DeviceId {
+    DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
+}
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: MemoryMesh,
+    dir: tempfile::TempDir,
+}
+
+impl Peer {
+    fn id(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
+    fn store(&self) -> &aitvaras_store::Store {
+        self.core.store()
+    }
+
+    fn mirror(&self, chat: ChatId) -> Option<mirrors::Mirror> {
+        self.store().read(|conn| mirrors::get(conn, chat)).unwrap()
+    }
+
+    fn mirror_rows(&self, chat: ChatId) -> Vec<String> {
+        let mirror = self.mirror(chat).unwrap();
+        self.store()
+            .read(|conn| mirrors::range(conn, chat, 1, mirror.head.rows))
+            .unwrap()
+            .into_iter()
+            .map(|r| r.json)
+            .collect()
+    }
+
+    fn deleted(&self, chat: ChatId) -> bool {
+        self.store()
+            .read(|conn| mirrors::is_deleted(conn, chat))
+            .unwrap()
+    }
+
+    /// Adds a chat with these rows, as a finished turn leaves it.
+    async fn chat(&self, project: &str, title: &str, rows: Vec<Row>) -> ChatId {
+        let chat = ChatId::new(self.store().ids().as_ref());
+        let project: ProjectId = project.parse().unwrap();
+        let title = title.to_owned();
+        let rows: Vec<(u64, String)> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| (i as u64 + 1, serde_json::to_string(row).unwrap()))
+            .collect();
+        self.store()
+            .write(move |ctx| {
+                chats::create(ctx, &NewChat::by_user(chat, project, "claude", title))?;
+                chats::write_rows(ctx, chat, &rows)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        chat
+    }
+
+    async fn add_rows(&self, chat: ChatId, rows: Vec<Row>) {
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|row| serde_json::to_string(row).unwrap())
+            .collect();
+        self.store()
+            .write(move |ctx| {
+                let length = chats::get(ctx.conn(), chat)?.unwrap().rows;
+                let rows: Vec<(u64, String)> = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, json)| (length + i as u64 + 1, json))
+                    .collect();
+                chats::write_rows(ctx, chat, &rows)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+fn user(text: &str) -> Row {
+    Row::User {
+        input: InputId(uuid::Uuid::nil()),
+        text: text.into(),
+        accepted: true,
+    }
+}
+
+fn agent(text: &str) -> Row {
+    Row::Assistant {
+        item: "m".into(),
+        text: text.into(),
+        commentary: false,
+    }
+}
+
+async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
+    config.agents = AgentSource::Disabled;
+    config.home = Some(dir.path().join("home"));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let (mesh, inbox) = net.join(device(n));
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: dir.path().join("peers.json"),
+        info: Arc::new(Info(name)),
+        serve_screens: name == "Server",
+    })
+    .unwrap();
+    Peer { core, mesh, dir }
+}
+
+/// Waits until `done` holds; 10 s at most.
+async fn eventually(mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// A server, a Mac and a phone. The Mac and the phone are each paired
+/// with the server only, never with each other. The Mac made a project
+/// all three know.
+async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let mac = peer(&net, 2, "Mac").await;
+    let phone = peer(&net, 3, "Phone").await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let project = mac.core.create_project("Site").await.unwrap().id;
+    let p: ProjectId = project.parse().unwrap();
+    let knows = |peer: &Peer| {
+        peer.store()
+            .read(|conn| aitvaras_store::ops::get_project(conn, p))
+            .unwrap()
+            .is_some()
+    };
+    eventually(|| knows(&server)).await;
+    // Pairing syncs at once, so the phone gets the project through the
+    // server.
+    phone
+        .core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    eventually(|| knows(&phone)).await;
+    (server, mac, phone, net, project)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mirror_reaches_a_device_that_meets_the_owner_only_through_the_server() {
+    let (server, mac, phone, net, project) = three().await;
+    let chat = mac
+        .chat(
+            &project,
+            "Fix login",
+            vec![user("Fix it"), agent("Done: fixed")],
+        )
+        .await;
+
+    eventually(|| server.mirror(chat).is_some()).await;
+    net.set_online(mac.mesh.local_id(), false);
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    let mirror = phone.mirror(chat).unwrap();
+    assert_eq!(mirror.head.owner, mac.id(), "the owner, not the server");
+    assert_eq!(mirror.head.owner_name, "Mac");
+    assert_eq!(mirror.head.title, "Fix login");
+    let rows = phone.mirror_rows(chat);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].contains("Fix it") && rows[1].contains("Done: fixed"));
+
+    // New rows follow, through the server again.
+    net.set_online(mac.mesh.local_id(), true);
+    mac.add_rows(chat, vec![user("And the tests"), agent("Added")])
+        .await;
+    // The Mac's hint brings the server back to it, even while the server
+    // still counts it as offline from its last failed pull.
+    eventually(|| server.mirror(chat).is_some_and(|m| m.head.rows == 4)).await;
+    net.set_online(mac.mesh.local_id(), false);
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror_rows(chat).len() == 4).await;
+    assert!(phone.mirror_rows(chat)[3].contains("Added"));
+
+    // The phone's lists: the mirror with its owner, not among its own.
+    let mirrored = phone
+        .store()
+        .read(mirrors::list)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.head.chat)
+        .collect::<Vec<_>>();
+    assert_eq!(mirrored, [chat]);
+    assert!(phone.store().read(chats::list).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn long_tool_output_is_shortened_in_mirrors_and_kept_whole_at_the_owner() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let output = format!("{}THE END", "x".repeat(40 * 1024));
+    let big_input = "y".repeat(20 * 1024);
+    let chat = mac
+        .chat(
+            &project,
+            "Build",
+            vec![
+                user("Build it"),
+                Row::Tool {
+                    call: "c1".into(),
+                    name: "Bash".into(),
+                    input: serde_json::json!({"command": big_input}),
+                    state: ToolState::Succeeded,
+                    output: output.clone(),
+                },
+            ],
+        )
+        .await;
+
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    let rows = server.mirror_rows(chat);
+    let Row::Tool {
+        output: kept,
+        input,
+        ..
+    } = serde_json::from_str::<Row>(&rows[1]).unwrap()
+    else {
+        panic!("not a tool row")
+    };
+    assert!(kept.starts_with(SHORTENED), "marked as shortened");
+    assert!(kept.ends_with("THE END"), "the end is kept");
+    assert!(kept.len() <= MAX_MIRRORED_OUTPUT);
+    assert!(input["command"].as_str().unwrap().len() < 5 * 1024);
+
+    let own = mac
+        .store()
+        .read(|conn| chats::range(conn, chat, 2, 2))
+        .unwrap();
+    assert!(own[0].json.contains(&output), "the owner keeps all of it");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_chat_disappears_from_mirrors_everywhere() {
+    let (server, mac, phone, net, project) = three().await;
+    let chat = mac.chat(&project, "Old", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    // Deleting asks first: nothing goes until the card is approved.
+    let card = mac.core.delete_chat(&chat.to_string()).await.unwrap();
+    assert!(mac.store().read(|c| chats::get(c, chat)).unwrap().is_some());
+    mac.core.approve(&card, false).await.unwrap();
+    eventually(|| mac.store().read(|c| chats::get(c, chat)).unwrap().is_none()).await;
+
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_none() && server.deleted(chat)).await;
+    net.set_online(mac.mesh.local_id(), false);
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_none() && phone.deleted(chat)).await;
+
+    // A stale copy of the head can't bring it back.
+    let stale = Head {
+        chat,
+        owner: mac.id(),
+        owner_name: "Mac".into(),
+        hops: 0,
+        project: project.parse().unwrap(),
+        agent: "claude".into(),
+        title: "Old".into(),
+        status: ChatStatus::Idle,
+        mode: Mode::Auto,
+        created_ms: 0,
+        updated_ms: u64::MAX / 2,
+        rev: 99,
+        rows: 1,
+        branch: None,
+        continued_from: None,
+    };
+    let applied = phone
+        .store()
+        .write(move |ctx| {
+            mirrors::apply(
+                ctx,
+                &stale,
+                &[MirrorRow {
+                    seq: 1,
+                    owner_rev: 99,
+                    json: "{}".into(),
+                }],
+                true,
+            )
+        })
+        .await
+        .unwrap();
+    assert!(!applied);
+    assert!(phone.mirror(chat).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_running_chat_is_refused() {
+    let (_server, mac, _phone, _net, project) = three().await;
+    let chat = mac.chat(&project, "Busy", vec![user("Hi")]).await;
+    mac.store()
+        .write(move |ctx| chats::set_status(ctx, chat, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let error = mac.core.delete_chat(&chat.to_string()).await.unwrap_err();
+    assert!(error.to_string().contains("Stop"), "{error}");
+    let error = mac.core.delete_chat("not a chat").await.unwrap_err();
+    assert!(error.to_string().contains("not found"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rows_out_of_order_and_twice_never_replace_newer_ones() {
+    let (server, _mac, _phone, _net, project) = three().await;
+    let chat = ChatId::new(server.store().ids().as_ref());
+    let project: ProjectId = project.parse().unwrap();
+    let head = move |rev: u64, rows: u64| Head {
+        chat,
+        owner: "ab".repeat(32),
+        owner_name: "Laptop".into(),
+        hops: 0,
+        project,
+        agent: "claude".into(),
+        title: "T".into(),
+        status: ChatStatus::Idle,
+        mode: Mode::Auto,
+        created_ms: 1,
+        updated_ms: rev,
+        rev,
+        rows,
+        branch: None,
+        continued_from: None,
+    };
+    let row = |seq: u64, owner_rev: u64, text: &str| MirrorRow {
+        seq,
+        owner_rev,
+        json: text.into(),
+    };
+    let apply = |head: Head, rows: Vec<MirrorRow>, complete: bool| {
+        let store = server.store().clone();
+        async move {
+            store
+                .write(move |ctx| mirrors::apply(ctx, &head, &rows, complete))
+                .await
+                .unwrap()
+        }
+    };
+    // Revision 3 first, then the older revision 2 of the same row.
+    assert!(apply(head(3, 2), vec![row(1, 1, "a"), row(2, 3, "b-new")], true).await);
+    apply(head(2, 2), vec![row(2, 2, "b-old")], true).await;
+    assert_eq!(server.mirror_rows(chat), ["a", "b-new"]);
+    assert_eq!(
+        server.mirror(chat).unwrap().head.rev,
+        3,
+        "the head stays newer"
+    );
+    // The same rows again change nothing.
+    assert!(!apply(head(3, 2), vec![row(1, 1, "a"), row(2, 3, "b-new")], true).await);
+    // A row beyond the head is refused.
+    let beyond = server
+        .store()
+        .write(move |ctx| mirrors::apply(ctx, &head(3, 2), &[row(3, 3, "c")], false))
+        .await;
+    assert!(beyond.is_err());
+    // A head that claims rows that never arrived isn't taken.
+    let missing = server
+        .store()
+        .write(move |ctx| mirrors::apply(ctx, &head(5, 4), &[], true))
+        .await;
+    assert!(missing.is_err());
+    assert_eq!(server.mirror(chat).unwrap().head.rows, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaired_or_revoked_device_gets_and_gives_no_mirrors() {
+    let (server, mac, _phone, net, project) = three().await;
+
+    // A device nobody paired asks the Mac for its chats: the mesh refuses.
+    let (stranger, _inbox) = net.join(device(9));
+    let body = Envelope::new(Request::App {
+        body: serde_json::json!({"type": "mirrorHeads", "after": null}),
+    })
+    .encode();
+    let refused = stranger
+        .request(mac.mesh.local_id(), body.clone(), Duration::from_secs(2))
+        .await;
+    assert!(refused.is_err(), "an unpaired device is refused");
+
+    // The server revokes the Mac: chats the Mac starts afterwards never
+    // reach the server, and the Mac can't pull the server's.
+    server.core.unpair(&mac.id()).await.unwrap();
+    let chat = mac
+        .chat(&project, "Private", vec![user("secret plan")])
+        .await;
+    server.core.pull_mirrors().await.unwrap();
+    mac.core.pull_mirrors().await.unwrap();
+    assert!(server.mirror(chat).is_none());
+    let reply = mac
+        .mesh
+        .request(server.mesh.local_id(), body, Duration::from_secs(2))
+        .await;
+    if let Ok(reply) = reply {
+        let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+        assert!(matches!(reply.body, Response::Error { .. }), "{reply:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_heads_are_skipped_and_the_rest_still_arrive() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let good = mac.chat(&project, "Good", vec![user("ok")]).await;
+    // A head claiming to be owned by the server itself is never taken.
+    let own_claim = ChatId::new(mac.store().ids().as_ref());
+    let p: ProjectId = project.parse().unwrap();
+    let server_id = server.id();
+    mac.store()
+        .write(move |ctx| {
+            let head = Head {
+                chat: own_claim,
+                owner: server_id,
+                owner_name: "Server".into(),
+                hops: 0,
+                project: p,
+                agent: "claude".into(),
+                title: "Spoofed".into(),
+                status: ChatStatus::Idle,
+                mode: Mode::Auto,
+                created_ms: 0,
+                updated_ms: 0,
+                rev: 0,
+                rows: 0,
+                branch: None,
+                continued_from: None,
+            };
+            mirrors::apply(ctx, &head, &[], true)
+        })
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(good).is_some()).await;
+    assert!(server.mirror(own_claim).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mirror_setting_decides_who_keeps_copies() {
+    let (server, mac, phone, _net, project) = three().await;
+    let chat = mac.chat(&project, "Notes", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    // Selected without the phone: the phone drops its copy, the server
+    // keeps one all the same.
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Selected { devices: vec![] })
+        .await
+        .unwrap();
+    let p: ProjectId = project.parse().unwrap();
+    eventually(|| {
+        phone
+            .store()
+            .read(|c| aitvaras_store::ops::project_settings(c, p))
+            .unwrap()
+            .mirrors
+            != aitvaras_model::MirrorSetting::AllDevices
+    })
+    .await;
+    phone.core.pull_mirrors().await.unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    assert!(phone.mirror(chat).is_none());
+    assert!(server.mirror(chat).is_some());
+
+    // Off: nobody keeps one, and the owner serves none.
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|c| aitvaras_store::ops::project_settings(c, p))
+            .unwrap()
+            .mirrors
+            == aitvaras_model::MirrorSetting::Off
+    })
+    .await;
+    server.core.pull_mirrors().await.unwrap();
+    assert!(server.mirror(chat).is_none());
+
+    // Only paired devices can be selected.
+    let unknown = mac
+        .core
+        .set_project_mirrors(
+            &project,
+            ProjectMirrors::Selected {
+                devices: vec!["cd".repeat(32)],
+            },
+        )
+        .await;
+    assert!(unknown.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_move_mirrors_follow_the_new_owner() {
+    let (server, mac, phone, _net, project) = three().await;
+    mac.core
+        .set_project_storage(&project, ProjectStorage::LinkedFolder)
+        .await
+        .unwrap();
+    for peer in [&mac, &server] {
+        let dir = peer.dir.path().join("site");
+        std::fs::create_dir_all(&dir).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let chat = mac.chat(&project, "Travels", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    mac.core
+        .move_chat(&chat.to_string(), &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert!(
+        server.mirror(chat).is_none(),
+        "its own chat now, not a mirror"
+    );
+
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        phone
+            .mirror(chat)
+            .is_some_and(|m| m.head.owner == server.id() && m.head.hops == 1)
+    })
+    .await;
+    assert!(phone.mirror_rows(chat).last().unwrap().contains("moved"));
+
+    // The Mac gave the chat away; it mirrors it now too.
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        mac.mirror(chat)
+            .is_some_and(|m| m.head.owner == server.id())
+    })
+    .await;
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A repository with `main` and a `feature` branch one commit ahead.
+fn repo(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("a.txt"), "one").unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "one"]);
+    git(dir, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(dir.join("a.txt"), "two").unwrap();
+    git(dir, &["commit", "-q", "-am", "two"]);
+}
+
+/// A git project: the Mac's clone on `feature`, its chat mirrored on the
+/// server, the Mac offline. `server_has_branch` gives the server's clone
+/// a copy of `feature`.
+async fn git_setup(server_has_branch: bool) -> (Peer, Peer, MemoryNetwork, String, ChatId) {
+    let (server, mac, _phone, net, project) = three().await;
+    mac.core
+        .set_project_storage(&project, ProjectStorage::Git)
+        .await
+        .unwrap();
+    let p: ProjectId = project.parse().unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|c| aitvaras_store::ops::project_settings(c, p))
+            .unwrap()
+            .storage
+            == aitvaras_model::StorageMode::Git
+    })
+    .await;
+    let mac_repo = mac.dir.path().join("repo");
+    repo(&mac_repo);
+    mac.core
+        .set_project_folder(&project, Some(mac_repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let server_repo = server.dir.path().join("repo");
+    repo(&server_repo);
+    git(&server_repo, &["checkout", "-q", "main"]);
+    if !server_has_branch {
+        git(&server_repo, &["branch", "-q", "-D", "feature"]);
+    }
+    server
+        .core
+        .set_project_folder(&project, Some(server_repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = mac
+        .chat(
+            &project,
+            "Feature work",
+            vec![user("Build the feature"), agent("Half done")],
+        )
+        .await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    assert_eq!(
+        server.mirror(chat).unwrap().head.branch.as_deref(),
+        Some("feature")
+    );
+    (server, mac, net, project, chat)
+}
+
+fn catch_up(peer: &Peer, chat: &str) -> String {
+    let chat: ChatId = chat.parse().unwrap();
+    peer.store()
+        .read(|conn| aitvaras_store::moves::catch_up(conn, chat))
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continue_from_mirror_branches_from_the_newest_copy_of_the_branch() {
+    let (server, mac, net, _project, chat) = git_setup(true).await;
+
+    // While the owner answers, there's nothing to continue.
+    let online = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap_err();
+    assert!(online.to_string().contains("online"), "{online}");
+
+    net.set_online(mac.mesh.local_id(), false);
+    let new = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap();
+    let repo = server.dir.path().join("repo");
+    let branch = git(&repo, &["symbolic-ref", "--short", "HEAD"]);
+    assert!(branch.starts_with("aitvaras/chat-"), "{branch}");
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "feature"])
+    );
+    let note = catch_up(&server, &new);
+    assert!(note.contains("continues “Feature work” from Mac"), "{note}");
+    assert!(note.contains("started from `feature`"), "{note}");
+    assert!(note.contains("User: Build the feature"), "{note}");
+
+    // Both link to each other; the original is untouched.
+    let new_id: ChatId = new.parse().unwrap();
+    let links = server
+        .store()
+        .read(|conn| mirrors::own_links(conn, new_id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(links.1, Some((chat, mac.id())));
+    let continued = server
+        .store()
+        .read(|conn| mirrors::continued_as(conn, chat))
+        .unwrap();
+    assert_eq!(continued, [(new_id, None)]);
+    assert_eq!(server.mirror_rows(chat).len(), 2);
+    let first = server
+        .store()
+        .read(|conn| chats::range(conn, new_id, 1, 1))
+        .unwrap();
+    assert!(
+        first[0].json.contains("aitvaras/chat-"),
+        "the first row says which branch"
+    );
+
+    // The Mac, back online, learns of the continuation from the server.
+    net.set_online(mac.mesh.local_id(), true);
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        mac.store()
+            .read(|conn| mirrors::continued_as(conn, chat))
+            .unwrap()
+            == [(new_id, Some(server.id()))]
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continue_from_mirror_without_the_branch_starts_from_the_default_branch() {
+    let (server, mac, net, _project, chat) = git_setup(false).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let new = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap();
+    let repo = server.dir.path().join("repo");
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "main"])
+    );
+    let note = catch_up(&server, &new);
+    assert!(note.contains("default branch `main`"), "{note}");
+    assert!(
+        note.contains("no copy of the original chat's branch"),
+        "{note}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continue_from_mirror_refuses_a_clone_with_changes_of_its_own() {
+    let (server, mac, net, _project, chat) = git_setup(true).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let repo = server.dir.path().join("repo");
+    std::fs::write(repo.join("mine.txt"), "work in progress").unwrap();
+    let error = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("uncommitted"), "{error}");
+    assert_eq!(git(&repo, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert!(server.store().read(chats::list).unwrap().is_empty());
+    let missing = server
+        .core
+        .continue_from_mirror(&ChatId::new(server.store().ids().as_ref()).to_string())
+        .await
+        .unwrap_err();
+    assert!(missing.to_string().contains("not found"), "{missing}");
+}
+
+/// The mirrors list as an app builds it from patches.
+#[derive(Default)]
+struct MirrorsList {
+    rows: std::sync::Mutex<Vec<aitvaras_viewmodels::MirroredChat>>,
+}
+
+impl aitvaras_viewmodels::MirrorsListener for MirrorsList {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::MirrorsPatch>) {
+        use aitvaras_viewmodels::MirrorsPatch;
+        let mut rows = self.rows.lock().unwrap();
+        for patch in patches {
+            match patch {
+                MirrorsPatch::Reset { chats } => *rows = chats,
+                MirrorsPatch::Insert { index, chat } => rows.insert(index as usize, chat),
+                MirrorsPatch::Remove { index } => {
+                    rows.remove(index as usize);
+                }
+                MirrorsPatch::Update { index, chat } => rows[index as usize] = chat,
+            }
+        }
+    }
+}
+
+fn shown(list: &MirrorsList) -> Vec<(String, String, u64)> {
+    list.rows
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|m| (m.chat.id.clone(), m.chat.title.clone(), m.chat.updated_ms))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mirrors_list_built_from_patches_equals_a_fresh_load() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let live = Arc::new(MirrorsList::default());
+    let _sub = server.core.subscribe_mirrors(live.clone());
+
+    let first = mac.chat(&project, "One", vec![user("a")]).await;
+    let second = mac.chat(&project, "Two", vec![user("b")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| shown(&live).len() == 2).await;
+    mac.add_rows(first, vec![agent("more")]).await;
+    let card = mac.core.delete_chat(&second.to_string()).await.unwrap();
+    mac.core.approve(&card, false).await.unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| shown(&live).len() == 1).await;
+
+    let fresh = Arc::new(MirrorsList::default());
+    let _fresh = server.core.subscribe_mirrors(fresh.clone());
+    eventually(|| !shown(&fresh).is_empty()).await;
+    eventually(|| shown(&live) == shown(&fresh)).await;
+    let row = live.rows.lock().unwrap()[0].clone();
+    assert_eq!(row.chat.id, first.to_string());
+    assert_eq!(row.owner, mac.id());
+    assert_eq!(row.owner_name, "Mac");
+
+    // Its transcript opens read-only with the same screen as a local one.
+    let transcript = common::chat::TranscriptMirror::new();
+    let _t = server
+        .core
+        .subscribe_mirror_transcript(
+            &first.to_string(),
+            aitvaras_viewmodels::WindowRequest::Tail { rows: 50 },
+            transcript.clone(),
+        )
+        .unwrap();
+    eventually(|| transcript.window().seqs() == [1, 2]).await;
+}
+
+/// Another device asks the owner to delete: the owner's card decides, and
+/// a denied card deletes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delete_from_another_device_asks_on_the_owner() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = server.chat(&project, "Server work", vec![user("Hi")]).await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    let exists = |peer: &Peer| {
+        peer.store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .is_some()
+    };
+
+    let card = remote.delete_chat(&chat.to_string()).await.unwrap();
+    server.core.deny(&card, None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(exists(&server), "a denied card deletes nothing");
+    assert!(!server.deleted(chat));
+
+    let card = remote.delete_chat(&chat.to_string()).await.unwrap();
+    server.core.approve(&card, false).await.unwrap();
+    eventually(|| !exists(&server)).await;
+    assert!(server.deleted(chat));
+
+    // A chat the server doesn't own (the Mac's) can't be deleted there.
+    let mine = mac.chat(&project, "Mac work", vec![user("Hi")]).await;
+    assert!(remote.delete_chat(&mine.to_string()).await.is_err());
+    assert!(mac.store().read(|c| chats::get(c, mine)).unwrap().is_some());
+}
+
+/// A message near the 256 KiB limit, full of characters JSON escapes,
+/// still mirrors: shortened, keeping its beginning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_message_is_shortened_and_the_mirror_still_completes() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let long = format!("FIRST{}", "\"\n".repeat(120 * 1024));
+    let chat = mac
+        .chat(&project, "Paste", vec![user(&long), agent("Read it")])
+        .await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    let rows = server.mirror_rows(chat);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].len() < 200 * 1024, "{}", rows[0].len());
+    let Row::User { text, .. } = serde_json::from_str::<Row>(&rows[0]).unwrap() else {
+        panic!("not a user row");
+    };
+    assert!(text.starts_with("FIRST") && text.ends_with("[… shortened in this mirror]"));
+    // The owner keeps the whole message.
+    let whole = mac
+        .store()
+        .read(|c| chats::range(c, chat, 1, 1))
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    assert!(whole.json.len() > 240 * 1024);
+}
+
+/// Full access is chosen per device: a continuation starts in Auto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_continued_full_access_chat_starts_in_auto() {
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = ChatId::new(mac.store().ids().as_ref());
+    let p: ProjectId = project.parse().unwrap();
+    mac.store()
+        .write(move |ctx| {
+            chats::create(
+                ctx,
+                &NewChat {
+                    id: chat,
+                    project: p,
+                    agent: "claude".into(),
+                    title: "Wide open".into(),
+                    mode: Some(Mode::FullAccess),
+                    user_started: true,
+                },
+            )?;
+            chats::write_rows(
+                ctx,
+                chat,
+                &[(1, serde_json::to_string(&user("Go")).unwrap())],
+            )
+        })
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        server
+            .mirror(chat)
+            .is_some_and(|m| m.head.mode == Mode::FullAccess)
+    })
+    .await;
+    net.set_online(mac.mesh.local_id(), false);
+    let new: ChatId = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap()
+        .parse()
+        .unwrap();
+    let record = server
+        .store()
+        .read(|c| chats::get(c, new))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.mode, Mode::Auto);
+}

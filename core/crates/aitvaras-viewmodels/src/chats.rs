@@ -6,6 +6,9 @@ use std::sync::Arc;
 use aitvaras_chat::{agent_title, parse_agent};
 use aitvaras_model::Mode;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
+use aitvaras_store::mirrors;
+
+use crate::mirrors::MirroredChat;
 use aitvaras_store::{Change, Store, StoreError};
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +114,47 @@ pub struct ChatSummary {
     /// The agent runs inside Aitvaras's sandbox. False only in Full access
     /// in a chat the user started; the chat header says so (D31).
     pub sandboxed: bool,
+    /// The chat this one continues (Continue from mirror, D11).
+    #[serde(default)]
+    pub continued_from: Option<ChatLink>,
+    /// Chats that continue this one, here or on other devices.
+    #[serde(default)]
+    pub continued_as: Vec<ChatLink>,
+}
+
+/// A link to another chat and the device that owns it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLink {
+    pub chat: String,
+    /// The owner's device ID (hex); `None` for this device.
+    pub device: Option<String>,
+}
+
+impl ChatSummary {
+    /// Fills in the links to and from other chats.
+    pub(crate) fn with_links(mut self, conn: &rusqlite::Connection) -> Result<Self, StoreError> {
+        let Ok(id) = self.id.parse::<aitvaras_model::ChatId>() else {
+            return Ok(self);
+        };
+        let from = match mirrors::own_links(conn, id)? {
+            Some((_, from)) => from,
+            None => mirrors::get(conn, id)?.and_then(|m| m.head.continued_from),
+        };
+        self.continued_from = from.map(|(chat, owner)| ChatLink {
+            chat: chat.to_string(),
+            device: Some(owner).filter(|o| !o.is_empty()),
+        });
+        self.continued_as = mirrors::continued_as(conn, id)?
+            .into_iter()
+            .map(|(chat, owner)| ChatLink {
+                chat: chat.to_string(),
+                device: owner,
+            })
+            .collect();
+        Ok(self)
+    }
 }
 
 impl From<&ChatRecord> for ChatSummary {
@@ -128,6 +172,8 @@ impl From<&ChatRecord> for ChatSummary {
             updated_ms: record.updated_ms,
             mode: record.mode.into(),
             sandboxed: record.sandboxed(),
+            continued_from: None,
+            continued_as: Vec::new(),
         }
     }
 }
@@ -156,6 +202,30 @@ pub(crate) struct ChatsScreen {
     pub(crate) listener: Arc<dyn ChatsListener>,
 }
 
+fn patches(previous: Option<&Vec<ChatSummary>>, rows: &[ChatSummary]) -> Vec<ChatsPatch> {
+    match previous {
+        None => vec![ChatsPatch::Reset {
+            chats: rows.to_vec(),
+        }],
+        Some(previous) => keyed_diff(previous, rows, |row| row.id.clone())
+            .into_iter()
+            .map(|edit| match edit {
+                Edit::Insert { index, item } => ChatsPatch::Insert {
+                    index: index as u32,
+                    chat: item,
+                },
+                Edit::Remove { index } => ChatsPatch::Remove {
+                    index: index as u32,
+                },
+                Edit::Update { index, item } => ChatsPatch::Update {
+                    index: index as u32,
+                    chat: item,
+                },
+            })
+            .collect(),
+    }
+}
+
 impl Screen for ChatsScreen {
     type Request = ();
     type State = Vec<ChatSummary>;
@@ -172,26 +242,94 @@ impl Screen for ChatsScreen {
         previous: Option<&Vec<ChatSummary>>,
         _changes: &[Change],
     ) -> Result<(Vec<ChatSummary>, Vec<ChatsPatch>), StoreError> {
-        let rows: Vec<ChatSummary> = store
-            .read(chats::list)?
-            .iter()
-            .map(ChatSummary::from)
-            .collect();
+        let rows: Vec<ChatSummary> = store.read(|conn| {
+            chats::list(conn)?
+                .iter()
+                .map(|record| ChatSummary::from(record).with_links(conn))
+                .collect()
+        })?;
+        let patches = patches(previous, &rows);
+        Ok((rows, patches))
+    }
+
+    fn deliver(&self, patches: Vec<ChatsPatch>) {
+        self.listener.on_patches(patches);
+    }
+}
+
+/// Other devices' chats mirrored here (D11), most recently active first:
+/// read-only, with their owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MirrorsPatch {
+    Reset { chats: Vec<MirroredChat> },
+    Insert { index: u32, chat: MirroredChat },
+    Remove { index: u32 },
+    Update { index: u32, chat: MirroredChat },
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait MirrorsListener: Send + Sync {
+    fn on_patches(&self, patches: Vec<MirrorsPatch>);
+}
+
+pub(crate) struct MirrorsScreen {
+    pub(crate) listener: Arc<dyn MirrorsListener>,
+}
+
+impl Screen for MirrorsScreen {
+    type Request = ();
+    type State = Vec<MirroredChat>;
+    type Patch = MirrorsPatch;
+
+    fn cares(&self, change: Change) -> bool {
+        change == Change::Chats
+    }
+
+    fn update(
+        &mut self,
+        store: &Store,
+        _request: &(),
+        previous: Option<&Vec<MirroredChat>>,
+        _changes: &[Change],
+    ) -> Result<(Vec<MirroredChat>, Vec<MirrorsPatch>), StoreError> {
+        let rows: Vec<MirroredChat> = store.read(|conn| {
+            let mut out = Vec::new();
+            for mirror in mirrors::list(conn)? {
+                // Already this device's own (a Move arrived): shown there.
+                if mirrors::owns(conn, mirror.head.chat)? {
+                    continue;
+                }
+                let chat = ChatSummary::from(&mirror.record()).with_links(conn)?;
+                out.push(MirroredChat {
+                    chat,
+                    owner: mirror.head.owner.clone(),
+                    owner_name: mirror.head.owner_name.clone(),
+                    branch: mirror.head.branch.clone(),
+                });
+            }
+            Ok(out)
+        })?;
         let patches = match previous {
-            None => vec![ChatsPatch::Reset {
+            None => vec![MirrorsPatch::Reset {
                 chats: rows.clone(),
             }],
-            Some(previous) => keyed_diff(previous, &rows, |row| row.id.clone())
+            Some(previous) => keyed_diff(previous, &rows, |row| row.chat.id.clone())
                 .into_iter()
                 .map(|edit| match edit {
-                    Edit::Insert { index, item } => ChatsPatch::Insert {
+                    Edit::Insert { index, item } => MirrorsPatch::Insert {
                         index: index as u32,
                         chat: item,
                     },
-                    Edit::Remove { index } => ChatsPatch::Remove {
+                    Edit::Remove { index } => MirrorsPatch::Remove {
                         index: index as u32,
                     },
-                    Edit::Update { index, item } => ChatsPatch::Update {
+                    Edit::Update { index, item } => MirrorsPatch::Update {
                         index: index as u32,
                         chat: item,
                     },
@@ -201,7 +339,7 @@ impl Screen for ChatsScreen {
         Ok((rows, patches))
     }
 
-    fn deliver(&self, patches: Vec<ChatsPatch>) {
+    fn deliver(&self, patches: Vec<MirrorsPatch>) {
         self.listener.on_patches(patches);
     }
 }

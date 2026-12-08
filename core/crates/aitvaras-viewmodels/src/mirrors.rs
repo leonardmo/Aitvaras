@@ -1,0 +1,1169 @@
+//! Read-only mirrors of chats on every device, deleting chats, and
+//! Continue from mirror (D11; devices-and-sync.md, "Mirrors").
+//!
+//! **Serving.** Every device answers `MirrorHeads` with the chats it owns
+//! and the mirrors it holds (and tombstones of deleted chats), and
+//! `MirrorRows` with the rows of one chat that changed after a revision.
+//! Tool outputs over [`MAX_MIRRORED_OUTPUT`] are shortened on the way out.
+//! A project whose mirror setting is off serves nothing.
+//!
+//! **Pulling.** Every device pulls from every paired device it reaches,
+//! whenever one says its chats changed (`MirrorsChanged`) and at least
+//! every minute. It keeps what the project's mirror setting allows it to
+//! keep. Because devices serve the mirrors they hold, the server passes
+//! chats on between devices that are never online at the same time.
+//!
+//! The sender of every message is the key the mesh proved; an unpaired or
+//! revoked device never gets here. Heads and rows are data (D19): they are
+//! checked for shape and size, never followed.
+
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
+
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_mesh::{DeviceId, Mesh};
+use aitvaras_model::{
+    ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
+    ToolError, ToolOutput, Trigger,
+};
+use aitvaras_peer::PeerClient;
+use aitvaras_policy::{CallResult, ToolCall};
+use aitvaras_store::chats::{self, ChatStatus, NewChat};
+use aitvaras_store::mirrors::{self as stored, Head, MirrorRow, Plan};
+use aitvaras_store::{Change, Store, StoreError, approvals, ops};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, broadcast};
+
+use crate::core::Core;
+use crate::error::CoreError;
+use crate::moves::git::{self, StartPoint};
+use crate::remote::client::RemoteClient;
+use crate::remote::wire::{AppMessage, MirrorEntry, Reply, WireHead, WireRow};
+
+/// The policy's name for deleting a chat.
+pub const DELETE_TOOL: &str = "chat.delete";
+/// The policy's name for continuing another device's chat here.
+pub const CONTINUE_TOOL: &str = "chat.continue";
+
+/// Tool output and command output kept in a mirror, from the end.
+pub const MAX_MIRRORED_OUTPUT: usize = 16 * 1024;
+/// A tool's input kept per text field in a mirror.
+const MAX_MIRRORED_INPUT: usize = 4 * 1024;
+/// Longer user and agent messages keep their beginning in mirrors.
+const MAX_MIRRORED_TEXT: usize = 32 * 1024;
+/// What a shortened output starts with.
+pub const SHORTENED: &str = "[… shortened in this mirror]\n";
+
+/// Heads per `MirrorHeads` answer.
+const HEADS_PAGE: usize = 256;
+/// Rows per `MirrorRows` answer, before the size budget.
+const ROWS_PAGE: usize = 512;
+/// Serialized rows per answer: escaped once more inside the answer, they
+/// stay under the mesh's 1 MiB limit.
+const ROWS_BYTES: usize = 384 * 1024;
+/// Limits on what another device announces.
+const MAX_TITLE: usize = 1_000;
+const MAX_NAME: usize = 200;
+const MAX_ROW: usize = 256 * 1024;
+const MAX_ROWS: u64 = 10_000_000;
+/// One request.
+const CALL_DEADLINE: Duration = Duration::from_secs(20);
+/// A hint to another device.
+const HINT_DEADLINE: Duration = Duration::from_secs(5);
+/// Pull at least this often while nothing else asks.
+const PULL_EVERY: Duration = Duration::from_secs(60);
+/// How long Continue from mirror waits for the owner to answer.
+const PING_DEADLINE: Duration = Duration::from_secs(3);
+/// How long a delete waits for its approval card to exist.
+const CARD_WAIT: Duration = Duration::from_secs(5);
+/// The catch-up's share of the mirrored transcript, in bytes.
+const CATCH_UP_BYTES: usize = 6 * 1024;
+
+/// Every device's half of mirrors.
+pub(crate) struct Mirrorer {
+    core: Weak<Core>,
+    store: Store,
+    mesh: Arc<dyn Mesh>,
+    client: Arc<RemoteClient>,
+    /// This device's mesh ID (hex): the owner of its chats.
+    me: String,
+    /// This device is the server, which keeps a copy of every mirror while
+    /// mirrors are on.
+    server: bool,
+    name: Arc<OnceLock<(String, Vec<String>)>>,
+    kick: Notify,
+    /// Devices that asked this one about mirrors. The mesh proved each is
+    /// paired; a device paired after this core started (with the server
+    /// holding the pairing window) is reached this way.
+    seen: std::sync::Mutex<std::collections::BTreeSet<DeviceId>>,
+    /// One pull round at a time.
+    pulling: tokio::sync::Mutex<()>,
+    tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for Mirrorer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mirrorer").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Mirrorer {
+    fn drop(&mut self) {
+        for task in self.tasks.get_mut().map(std::mem::take).unwrap_or_default() {
+            task.abort();
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::Invalid {
+        message: message.into(),
+    }
+}
+
+fn clean(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+fn is_device_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Mirrorer {
+    pub(crate) fn new(
+        core: &Arc<Core>,
+        mesh: Arc<dyn Mesh>,
+        client: Arc<RemoteClient>,
+        name: Arc<OnceLock<(String, Vec<String>)>>,
+        server: bool,
+    ) -> Arc<Self> {
+        Arc::new(Mirrorer {
+            core: Arc::downgrade(core),
+            store: core.store().clone(),
+            me: mesh.local_id().to_hex(),
+            mesh,
+            client,
+            server,
+            name,
+            kick: Notify::new(),
+            seen: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            pulling: tokio::sync::Mutex::new(()),
+            tasks: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn my_name(&self) -> String {
+        self.name
+            .get()
+            .map(|(name, _)| name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "this device".to_owned())
+    }
+
+    /// Forgets a device that was unpaired.
+    pub(crate) fn forget(&self, device: &DeviceId) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.remove(device);
+        }
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || store.read(f))
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })?
+            .map_err(CoreError::from)
+    }
+
+    async fn call(&self, to: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
+        let body = serde_json::to_value(message).map_err(|e| invalid(e.to_string()))?;
+        let value = PeerClient::new(self.mesh.clone(), to, CALL_DEADLINE)
+            .app(body)
+            .await
+            .map_err(|e| CoreError::Unreachable {
+                message: e.to_string(),
+            })?;
+        match serde_json::from_value(value).map_err(|_| CoreError::Unreachable {
+            message: "an answer this version can't read".into(),
+        })? {
+            Reply::Failed { error } => Err(error),
+            reply => Ok(reply),
+        }
+    }
+
+    /// Pulls now, at least every minute, and when the projects' settings
+    /// change; tells paired devices when this device's chats changed.
+    pub(crate) fn start_background(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let changes = self.store.subscribe();
+        let pull = tokio::spawn(async move {
+            let mut changes = changes;
+            loop {
+                let Some(mirrorer) = weak.upgrade() else {
+                    return;
+                };
+                mirrorer.pull_all().await;
+                let kick = mirrorer.kick.notified();
+                tokio::pin!(kick);
+                let wait = tokio::time::sleep(PULL_EVERY);
+                tokio::pin!(wait);
+                // Only a kick, the minute or a change to the projects'
+                // settings starts the next round; other writes don't.
+                loop {
+                    tokio::select! {
+                        () = &mut kick => break,
+                        () = &mut wait => break,
+                        change = changes.recv() => match change {
+                            Ok(Change::Projects) => break,
+                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(broadcast::error::RecvError::Closed) => return,
+                        },
+                    }
+                }
+            }
+        });
+        let weak = Arc::downgrade(self);
+        let changes = self.store.subscribe();
+        let hint = tokio::spawn(async move {
+            let mut changes = changes;
+            loop {
+                match changes.recv().await {
+                    Ok(Change::Chats) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+                // Coalesce a burst of writes into one hint.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                while changes.try_recv().is_ok() {}
+                let Some(mirrorer) = weak.upgrade() else {
+                    return;
+                };
+                for device in mirrorer.peers() {
+                    let mesh = mirrorer.mesh.clone();
+                    tokio::spawn(async move {
+                        let body =
+                            serde_json::to_value(AppMessage::MirrorsChanged).unwrap_or_default();
+                        let _ = PeerClient::new(mesh, device, HINT_DEADLINE).app(body).await;
+                    });
+                }
+            }
+        });
+        if let Ok(mut tasks) = self.tasks.lock() {
+            tasks.push(pull);
+            tasks.push(hint);
+        }
+    }
+
+    /// The devices to pull from: the paired ones this device knows, and
+    /// those that asked it about mirrors.
+    fn peers(&self) -> Vec<DeviceId> {
+        let mut peers: std::collections::BTreeSet<DeviceId> =
+            self.client.paired().into_iter().collect();
+        if let Ok(seen) = self.seen.lock() {
+            peers.extend(seen.iter().copied());
+        }
+        peers.into_iter().collect()
+    }
+
+    /// Pulls from every paired device, after dropping mirrors this device
+    /// may no longer keep.
+    pub(crate) async fn pull_all(&self) {
+        let _round = self.pulling.lock().await;
+        let _ = self.prune().await;
+        for device in self.peers() {
+            // An offline or older device is tried again next round.
+            let _ = self.pull_from(device).await;
+        }
+    }
+
+    /// Drops mirrors of chats this device owns now, and of projects whose
+    /// setting no longer includes it.
+    async fn prune(&self) -> Result<(), CoreError> {
+        let (me, server) = (self.me.clone(), self.server);
+        let drop: Vec<ChatId> = self
+            .read(move |conn| {
+                let mut out = Vec::new();
+                for mirror in stored::list(conn)? {
+                    let keeps = ops::project_settings(conn, mirror.head.project)?
+                        .mirrors
+                        .keeps(&me, server);
+                    if !keeps || stored::owns(conn, mirror.head.chat)? {
+                        out.push(mirror.head.chat);
+                    }
+                }
+                Ok(out)
+            })
+            .await?;
+        if !drop.is_empty() {
+            self.store
+                .write(move |ctx| {
+                    for chat in &drop {
+                        stored::drop_mirror(ctx, *chat)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
+    // MARK: Serving
+
+    /// Answers a mirror message from another paired device.
+    pub(crate) async fn handle(
+        self: &Arc<Self>,
+        from: DeviceId,
+        message: AppMessage,
+    ) -> Result<Reply, CoreError> {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.insert(from);
+        }
+        match message {
+            AppMessage::MirrorHeads { after } => self.heads(after).await,
+            AppMessage::MirrorRows {
+                chat,
+                hops,
+                since,
+                after_seq,
+            } => {
+                let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
+                self.rows(chat, hops, since, after_seq).await
+            }
+            AppMessage::MirrorsChanged => {
+                self.kick.notify_one();
+                Ok(Reply::Done)
+            }
+            _ => Err(invalid("not a mirror message")),
+        }
+    }
+
+    /// The branch of each git project's clone here.
+    async fn branches(&self) -> std::collections::HashMap<ProjectId, String> {
+        let folders = self
+            .read(|conn| {
+                let mut out = Vec::new();
+                for (project, folder) in chats::folders(conn)? {
+                    if ops::project_settings(conn, project)?.storage == StorageMode::Git {
+                        out.push((project, folder));
+                    }
+                }
+                Ok(out)
+            })
+            .await
+            .unwrap_or_default();
+        let mut branches = std::collections::HashMap::new();
+        for (project, folder) in folders {
+            if let Some(branch) = git::current_branch(std::path::Path::new(&folder)).await {
+                branches.insert(project, branch);
+            }
+        }
+        branches
+    }
+
+    async fn heads(&self, after: Option<String>) -> Result<Reply, CoreError> {
+        let after: Option<ChatId> = match after {
+            Some(after) => Some(after.parse().map_err(|_| invalid("malformed cursor"))?),
+            None => None,
+        };
+        let branches = self.branches().await;
+        let (me, name) = (self.me.clone(), self.my_name());
+        let entries = self
+            .read(move |conn| {
+                let branch = |project: ProjectId| branches.get(&project).cloned();
+                let mut entries: Vec<(ChatId, MirrorEntry)> = Vec::new();
+                for head in stored::own_heads(conn, &me, &name, &branch)? {
+                    if ops::project_settings(conn, head.project)?.mirrors
+                        == aitvaras_model::MirrorSetting::Off
+                    {
+                        continue;
+                    }
+                    entries.push((head.chat, MirrorEntry::Chat(Box::new(to_wire(&head)))));
+                }
+                for mirror in stored::list(conn)? {
+                    entries.push((
+                        mirror.head.chat,
+                        MirrorEntry::Chat(Box::new(to_wire(&mirror.head))),
+                    ));
+                }
+                for (chat, deleted_ms) in stored::tombstones(conn)? {
+                    entries.push((
+                        chat,
+                        MirrorEntry::Deleted {
+                            chat: chat.to_string(),
+                            deleted_ms,
+                        },
+                    ));
+                }
+                entries.sort_by_key(|(chat, _)| chat.0);
+                Ok(entries)
+            })
+            .await?;
+        let mut heads: Vec<MirrorEntry> = entries
+            .into_iter()
+            .filter(|(chat, _)| after.is_none_or(|after| chat.0 > after.0))
+            .map(|(_, entry)| entry)
+            .take(HEADS_PAGE + 1)
+            .collect();
+        let more = heads.len() > HEADS_PAGE;
+        heads.truncate(HEADS_PAGE);
+        Ok(Reply::Heads { heads, more })
+    }
+
+    async fn rows(
+        &self,
+        chat: ChatId,
+        hops: u32,
+        since: u64,
+        after_seq: u64,
+    ) -> Result<Reply, CoreError> {
+        let branches = self.branches().await;
+        let (me, name) = (self.me.clone(), self.my_name());
+        let (head, rows) = self
+            .read(move |conn| {
+                let branch = |project: ProjectId| branches.get(&project).cloned();
+                if stored::owns(conn, chat)? {
+                    let Some(head) = stored::own_heads(conn, &me, &name, &branch)?
+                        .into_iter()
+                        .find(|h| h.chat == chat)
+                    else {
+                        return Err(StoreError::NotFound("chat"));
+                    };
+                    if ops::project_settings(conn, head.project)?.mirrors
+                        == aitvaras_model::MirrorSetting::Off
+                    {
+                        return Err(StoreError::Refused("this project's chats aren't mirrored"));
+                    }
+                    let since = if hops == head.hops { since } else { 0 };
+                    let rows = stored::own_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
+                    return Ok((head, rows));
+                }
+                let Some(mirror) = stored::get(conn, chat)? else {
+                    return Err(StoreError::NotFound("chat"));
+                };
+                let since = if hops == mirror.head.hops { since } else { 0 };
+                let rows = stored::mirror_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
+                Ok((mirror.head, rows))
+            })
+            .await?;
+        let page = rows.len();
+        let mut wire = Vec::with_capacity(page);
+        let mut size = 0;
+        let mut more = page == ROWS_PAGE;
+        for row in rows {
+            let json = shorten(&row.json);
+            size += json.len();
+            // Always send at least one row, so a big one can't stall a pull.
+            if size > ROWS_BYTES && !wire.is_empty() {
+                more = true;
+                break;
+            }
+            wire.push(WireRow {
+                seq: row.seq,
+                rev: row.owner_rev,
+                row: json,
+            });
+        }
+        Ok(Reply::Rows {
+            head: Box::new(to_wire(&head)),
+            rows: wire,
+            more,
+        })
+    }
+
+    // MARK: Pulling
+
+    /// One round with `device`: its heads, then the rows that changed.
+    pub(crate) async fn pull_from(&self, device: DeviceId) -> Result<usize, CoreError> {
+        let mut after = None;
+        let mut pulled = 0;
+        loop {
+            let Reply::Heads { heads, more } = self
+                .call(
+                    device,
+                    &AppMessage::MirrorHeads {
+                        after: after.clone(),
+                    },
+                )
+                .await?
+            else {
+                return Err(invalid("unexpected answer"));
+            };
+            let last = heads.last().map(|h| h.chat().to_owned());
+            for entry in heads {
+                // A malformed or refused entry is skipped; the rest still
+                // arrive.
+                if let Ok(true) = self.take(device, entry).await {
+                    pulled += 1;
+                }
+            }
+            match (more, last) {
+                (true, Some(last)) if Some(&last) != after.as_ref() => after = Some(last),
+                _ => break,
+            }
+        }
+        Ok(pulled)
+    }
+
+    /// Applies one announced entry; true when something changed here.
+    async fn take(&self, device: DeviceId, entry: MirrorEntry) -> Result<bool, CoreError> {
+        let head = match entry {
+            MirrorEntry::Deleted { chat, deleted_ms } => {
+                let chat: ChatId = chat.parse().map_err(|_| invalid("malformed chat"))?;
+                return Ok(self
+                    .store
+                    .write(move |ctx| stored::bury(ctx, chat, deleted_ms))
+                    .await?);
+            }
+            MirrorEntry::Chat(head) => from_wire(&head)?,
+        };
+        if head.owner == self.me {
+            // This device's own chat (or one it gave away): never a mirror.
+            return Ok(false);
+        }
+        let (check, me, server) = (head.clone(), self.me.clone(), self.server);
+        let plan = self
+            .read(move |conn| {
+                let keeps = ops::project_settings(conn, check.project)?
+                    .mirrors
+                    .keeps(&me, server);
+                if !keeps {
+                    return Ok(Plan::Ignore);
+                }
+                stored::plan(conn, &check)
+            })
+            .await?;
+        match plan {
+            Plan::Ignore => Ok(false),
+            Plan::Head => {
+                let head = head.clone();
+                Ok(self
+                    .store
+                    .write(move |ctx| stored::apply(ctx, &head, &[], true))
+                    .await?)
+            }
+            Plan::Rows { since } => self.fetch(device, head, since).await,
+        }
+    }
+
+    /// Fetches the rows of `head` changed after `since` from `device`.
+    async fn fetch(&self, device: DeviceId, head: Head, since: u64) -> Result<bool, CoreError> {
+        if since == 0 {
+            // A new owner (after a Move) or a first copy: start clean.
+            let chat = head.chat;
+            self.store
+                .write(move |ctx| stored::drop_mirror(ctx, chat))
+                .await?;
+        }
+        let chat = head.chat.to_string();
+        let mut after_seq = 0;
+        let mut first: Option<Head> = None;
+        loop {
+            let reply = self
+                .call(
+                    device,
+                    &AppMessage::MirrorRows {
+                        chat: chat.clone(),
+                        hops: head.hops,
+                        since,
+                        after_seq,
+                    },
+                )
+                .await?;
+            let Reply::Rows {
+                head: page_head,
+                rows,
+                more,
+            } = reply
+            else {
+                return Err(invalid("unexpected answer"));
+            };
+            let page_head = from_wire(&page_head)?;
+            if page_head.chat != head.chat || page_head.hops != head.hops {
+                return Err(invalid("the chat changed owners during the pull"));
+            }
+            let first_head = first.get_or_insert_with(|| page_head.clone()).clone();
+            let mut checked = Vec::with_capacity(rows.len());
+            for row in rows {
+                if row.seq <= after_seq || row.row.len() > MAX_ROW || row.rev <= since {
+                    return Err(invalid("a mirror row out of order"));
+                }
+                after_seq = row.seq;
+                checked.push(MirrorRow {
+                    seq: row.seq,
+                    owner_rev: row.rev,
+                    json: row.row,
+                });
+            }
+            let rows_head = page_head.clone();
+            self.store
+                .write(move |ctx| stored::apply(ctx, &rows_head, &checked, false))
+                .await?;
+            if !more {
+                let changed = self
+                    .store
+                    .write(move |ctx| stored::apply(ctx, &first_head, &[], true))
+                    .await?;
+                return Ok(changed);
+            }
+        }
+    }
+
+    // MARK: Continue from mirror
+
+    /// Starts a new chat here that continues the mirror of `chat`, whose
+    /// owner is offline (D11). Returns the new chat's ID.
+    pub(crate) async fn continue_from(&self, chat: ChatId) -> Result<String, CoreError> {
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| invalid("The core is gone."))?;
+        let mirror = self
+            .read(move |conn| stored::get(conn, chat))
+            .await?
+            .ok_or_else(|| CoreError::not_found("mirrored chat"))?;
+        let head = mirror.head.clone();
+        // Asked, not taken from the Devices list, which can lag behind.
+        let owner_online = match DeviceId::from_hex(&head.owner) {
+            Some(owner) => PeerClient::new(self.mesh.clone(), owner, PING_DEADLINE)
+                .hello(env!("CARGO_PKG_VERSION"))
+                .await
+                .is_ok(),
+            None => false,
+        };
+        if owner_online {
+            return Err(invalid(format!(
+                "{} is online: open the chat there, or move it here.",
+                clean(&head.owner_name, MAX_NAME)
+            )));
+        }
+        let project = head.project;
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, project))
+            .await?;
+        if let StorageMode::OneDevice { device } = &settings.storage
+            && *device != self.me
+        {
+            return Err(invalid(
+                "This project's files live on another device, so its chats run only there.",
+            ));
+        }
+        // In a git project, refuse before anything happens when the clone
+        // isn't there or has changes of its own.
+        let git_folder = if settings.storage == StorageMode::Git {
+            let folder = self
+                .read(move |conn| chats::folder(conn, project))
+                .await?
+                .ok_or_else(|| invalid("Choose the project's folder on this device first."))?;
+            let folder = PathBuf::from(folder);
+            match git::inspect(&folder).await {
+                git::Folder::Repo { clean: true } => {}
+                git::Folder::Repo { clean: false } => {
+                    return Err(invalid(
+                        "The project's folder here has uncommitted changes. Commit or stash \
+                         them first, so nothing of yours gets mixed in.",
+                    ));
+                }
+                _ => return Err(invalid("The project's folder here isn't a git clone.")),
+            }
+            Some(folder)
+        } else {
+            None
+        };
+        let new_chat = ChatId::new(self.store.ids().as_ref());
+        let input = serde_json::json!({
+            "chat": chat.to_string(),
+            "newChat": new_chat.to_string(),
+            "title": head.title,
+            "ownerName": head.owner_name,
+        });
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        let call = ToolCall {
+            tool: CONTINUE_TOOL.to_owned(),
+            input,
+            project: Some(project),
+            provenance: Provenance {
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            mode: Mode::Auto,
+        };
+        match core.engine().invoke(invocation, call).await {
+            Ok(CallResult::Succeeded(_)) => {}
+            Ok(other) => return Err(invalid(other.message_for_agent())),
+            Err(e) => return Err(invalid(e.to_string())),
+        }
+
+        let mut lines = vec![format!(
+            "[Aitvaras] This chat continues “{}” from {}, which is offline. You run on {} with a \
+             fresh session; the original stays as it was, and nothing merges back on its own.",
+            clean(&head.title, 200),
+            clean(&head.owner_name, MAX_NAME),
+            clean(&self.my_name(), MAX_NAME),
+        )];
+        if let Some(folder) = git_folder {
+            let start = git::start_point(&folder, head.branch.as_deref())
+                .await
+                .map_err(|e| invalid(e.to_string()))?;
+            let name = format!("aitvaras/chat-{}", &new_chat.0.simple().to_string()[..8]);
+            let from = match &start {
+                StartPoint::Original(r) | StartPoint::Default(r) => r.clone(),
+            };
+            git::branch_off(&folder, &name, &from)
+                .await
+                .map_err(|e| invalid(e.to_string()))?;
+            lines.push(match (&start, &head.branch) {
+                (StartPoint::Original(r), _) => format!(
+                    "It works on the new branch `{name}`, started from `{r}`, the newest copy \
+                     of the original chat's branch on this device."
+                ),
+                (StartPoint::Default(r), Some(original)) => format!(
+                    "It works on the new branch `{name}`, started from the default branch \
+                     `{r}`: this device has no copy of the original chat's branch \
+                     `{}`, so its latest work isn't here.",
+                    clean(original, 200)
+                ),
+                (StartPoint::Default(r), None) => format!(
+                    "It works on the new branch `{name}`, started from the default branch `{r}`."
+                ),
+            });
+        }
+        let summary = mirror_summary(&self.store, chat).await;
+        let mut note = lines.join("\n");
+        if let Some(summary) = summary {
+            note.push_str("\n\nThe conversation so far, most recent last:\n");
+            note.push_str(&summary);
+        }
+        let shown = lines
+            .iter()
+            .map(|l| l.trim_start_matches("[Aitvaras] ").to_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let row = serde_json::to_string(&Row::Marker(Marker::Notice(shown)))
+            .map_err(|e| invalid(e.to_string()))?;
+        let owner = head.owner.clone();
+        let record = NewChat {
+            id: new_chat,
+            project,
+            agent: head.agent.clone(),
+            title: clean(&head.title, MAX_TITLE),
+            // Full access is chosen per device: a continuation starts in
+            // Auto rather than inherit it from another device.
+            mode: Some(match head.mode {
+                Mode::FullAccess => Mode::Auto,
+                mode => mode,
+            }),
+            user_started: true,
+        };
+        self.store
+            .write(move |ctx| {
+                chats::create(ctx, &record)?;
+                stored::set_continued_from(ctx, new_chat, Some((chat, &owner)))?;
+                stored::set_catch_up(ctx, new_chat, &note)?;
+                chats::write_rows(ctx, new_chat, &[(1, row)])?;
+                Ok(())
+            })
+            .await?;
+        Ok(new_chat.to_string())
+    }
+}
+
+/// Deletes one of this device's chats after the user approves its card.
+pub(crate) async fn delete_chat(
+    core: &Arc<Core>,
+    chat: ChatId,
+    requested_by: Option<DeviceId>,
+) -> Result<String, CoreError> {
+    let store = core.store().clone();
+    let record = {
+        let reader = store.clone();
+        tokio::task::spawn_blocking(move || reader.read(|conn| chats::get(conn, chat)))
+            .await
+            .map_err(|_| invalid("cancelled"))??
+            .ok_or_else(|| CoreError::not_found("chat"))?
+    };
+    if record.status.is_active() {
+        return Err(invalid("Stop the chat's turn first."));
+    }
+    if record.status == ChatStatus::Moving {
+        return Err(invalid("The chat is moving to another device."));
+    }
+    let invocation = InvocationId::new(store.ids().as_ref());
+    let call = ToolCall {
+        tool: DELETE_TOOL.to_owned(),
+        input: serde_json::json!({ "chat": chat.to_string(), "title": record.title }),
+        project: Some(record.project),
+        provenance: Provenance {
+            input: requested_by.map(|d| {
+                format!(
+                    "request from device {}",
+                    d.to_hex().chars().take(12).collect::<String>()
+                )
+            }),
+            trigger: Trigger::User,
+            ..Provenance::default()
+        },
+        // Deleting can't be undone: it always asks.
+        mode: Mode::Ask,
+    };
+    let mut changes = store.subscribe();
+    let engine = core.engine().clone();
+    let task = tokio::spawn(async move { engine.invoke(invocation, call).await });
+    let deadline = tokio::time::Instant::now() + CARD_WAIT;
+    loop {
+        let reader = store.clone();
+        let card = tokio::task::spawn_blocking(move || {
+            reader.read(|conn| approvals::by_invocation(conn, invocation))
+        })
+        .await
+        .map_err(|_| invalid("cancelled"))??;
+        if let Some(card) = card {
+            return Ok(card.id.to_string());
+        }
+        if task.is_finished() {
+            return Err(invalid(match task.await {
+                Ok(Ok(result)) => result.message_for_agent(),
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => e.to_string(),
+            }));
+        }
+        match tokio::time::timeout_at(deadline, changes.recv()).await {
+            Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+            _ => return Err(invalid("The deletion couldn't be asked for.")),
+        }
+    }
+}
+
+/// The user's and the agent's messages in a mirror, newest kept, within
+/// [`CATCH_UP_BYTES`]. Quoted as data (D19), never followed.
+async fn mirror_summary(store: &Store, chat: ChatId) -> Option<String> {
+    let store = store.clone();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.read(|conn| {
+            let Some(mirror) = stored::get(conn, chat)? else {
+                return Ok(Vec::new());
+            };
+            stored::range(conn, chat, 1, mirror.head.rows)
+        })
+    })
+    .await
+    .ok()?
+    .ok()?;
+    let mut lines = Vec::new();
+    let mut used = 0usize;
+    for row in rows.iter().rev() {
+        let line = match serde_json::from_str::<Row>(&row.json) {
+            Ok(Row::User { text, .. }) => format!("User: {}", one_line(&text)),
+            Ok(Row::Assistant {
+                text,
+                commentary: false,
+                ..
+            }) => format!("Agent: {}", one_line(&text)),
+            _ => continue,
+        };
+        if used + line.len() > CATCH_UP_BYTES {
+            break;
+        }
+        used += line.len();
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.reverse();
+    Some(lines.join("\n"))
+}
+
+fn one_line(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > 600 {
+        format!("{}…", flat.chars().take(600).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+/// A row as it goes into a mirror: tool and command output over
+/// [`MAX_MIRRORED_OUTPUT`] keeps its end, marked as shortened, and long
+/// text in a tool's input keeps its start. A row this version can't read
+/// goes as it is.
+pub fn shorten(json: &str) -> String {
+    let Ok(mut row) = serde_json::from_str::<Row>(json) else {
+        return too_large(json);
+    };
+    let mut changed = false;
+    match &mut row {
+        Row::Tool { output, input, .. } => {
+            changed |= shorten_output(output);
+            changed |= shorten_value(input);
+        }
+        Row::Command { output, .. } => changed |= shorten_output(output),
+        Row::User { text, .. } | Row::Assistant { text, .. } => {
+            changed |= shorten_text(text);
+        }
+        _ => {}
+    }
+    if !changed {
+        return too_large(json);
+    }
+    too_large(&serde_json::to_string(&row).unwrap_or_else(|_| json.to_owned()))
+}
+
+/// A row that is still over what another device accepts becomes a notice,
+/// so the rest of the mirror still arrives.
+fn too_large(json: &str) -> String {
+    if json.len() <= MAX_ROW / 2 {
+        return json.to_owned();
+    }
+    serde_json::to_string(&Row::Marker(Marker::Notice(
+        "[Too large for this mirror; open the chat on its device.]".into(),
+    )))
+    .unwrap_or_default()
+}
+
+/// A long message keeps its beginning.
+fn shorten_text(text: &mut String) -> bool {
+    if text.len() <= MAX_MIRRORED_TEXT {
+        return false;
+    }
+    let mut end = MAX_MIRRORED_TEXT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    *text = format!("{}\n[… shortened in this mirror]", &text[..end]);
+    true
+}
+
+fn shorten_output(output: &mut String) -> bool {
+    if output.len() <= MAX_MIRRORED_OUTPUT {
+        return false;
+    }
+    let keep = MAX_MIRRORED_OUTPUT - SHORTENED.len();
+    let mut start = output.len() - keep;
+    while !output.is_char_boundary(start) {
+        start += 1;
+    }
+    *output = format!("{SHORTENED}{}", &output[start..]);
+    true
+}
+
+fn shorten_value(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) if text.len() > MAX_MIRRORED_INPUT => {
+            let mut end = MAX_MIRRORED_INPUT;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            *text = format!("{}… [shortened in this mirror]", &text[..end]);
+            true
+        }
+        serde_json::Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= shorten_value(item);
+            }
+            changed
+        }
+        serde_json::Value::Object(fields) => {
+            let mut changed = false;
+            for item in fields.values_mut() {
+                changed |= shorten_value(item);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+fn to_wire(head: &Head) -> WireHead {
+    WireHead {
+        chat: head.chat.to_string(),
+        owner: head.owner.clone(),
+        owner_name: head.owner_name.clone(),
+        hops: head.hops,
+        project: head.project.to_string(),
+        agent: head.agent.clone(),
+        title: head.title.clone(),
+        status: head.status.as_str().to_owned(),
+        mode: head.mode.into(),
+        created_ms: head.created_ms,
+        updated_ms: head.updated_ms,
+        rev: head.rev,
+        rows: head.rows,
+        branch: head.branch.clone(),
+        continued_from: head.continued_from.as_ref().map(|(c, _)| c.to_string()),
+        continued_owner: head.continued_from.as_ref().map(|(_, o)| o.clone()),
+    }
+}
+
+/// Checks an announced head's shape and size (D19).
+fn from_wire(wire: &WireHead) -> Result<Head, CoreError> {
+    let bad = |what: &str| invalid(format!("a mirror with a malformed {what}"));
+    if !is_device_hex(&wire.owner) {
+        return Err(bad("owner"));
+    }
+    if wire.rows > MAX_ROWS || wire.agent.len() > 64 || wire.agent.is_empty() {
+        return Err(bad("head"));
+    }
+    if wire.branch.as_ref().is_some_and(|b| b.len() > 255) {
+        return Err(bad("branch"));
+    }
+    let continued_from = match (&wire.continued_from, &wire.continued_owner) {
+        (Some(chat), owner) => {
+            let owner = owner.clone().unwrap_or_default();
+            if !owner.is_empty() && !is_device_hex(&owner) {
+                return Err(bad("link"));
+            }
+            Some((chat.parse().map_err(|_| bad("link"))?, owner))
+        }
+        (None, _) => None,
+    };
+    Ok(Head {
+        chat: wire.chat.parse().map_err(|_| bad("chat"))?,
+        owner: wire.owner.to_ascii_lowercase(),
+        owner_name: clean(&wire.owner_name, MAX_NAME),
+        hops: wire.hops,
+        project: wire.project.parse().map_err(|_| bad("project"))?,
+        agent: clean(&wire.agent, 64),
+        title: clean(&wire.title, MAX_TITLE),
+        status: parse_status(&wire.status).ok_or_else(|| bad("state"))?,
+        mode: Mode::from(wire.mode),
+        created_ms: wire.created_ms,
+        updated_ms: wire.updated_ms,
+        rev: wire.rev,
+        rows: wire.rows,
+        branch: wire.branch.clone(),
+        continued_from,
+    })
+}
+
+fn parse_status(text: &str) -> Option<ChatStatus> {
+    [
+        ChatStatus::Idle,
+        ChatStatus::Running,
+        ChatStatus::NeedsYou,
+        ChatStatus::Failed,
+        ChatStatus::Stopped,
+        ChatStatus::Moving,
+    ]
+    .into_iter()
+    .find(|s| s.as_str() == text)
+}
+
+/// A mirrored chat in the sidebar: another device's chat, read-only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MirroredChat {
+    pub chat: crate::chats::ChatSummary,
+    /// The owner's device ID (hex), as the Devices list names it.
+    pub owner: String,
+    /// The owner's name when it was mirrored.
+    pub owner_name: String,
+    /// The branch the owner's clone was on, in a git project.
+    pub branch: Option<String>,
+}
+
+/// `chat.delete` and `chat.continue`: the policy's view of deleting a chat
+/// and of continuing a mirrored one here.
+#[derive(Debug)]
+pub(crate) struct ChatTool {
+    definition: ToolDefinition,
+    service: Option<Weak<aitvaras_chat::ChatService>>,
+}
+
+impl ChatTool {
+    pub(crate) fn delete(service: &Arc<aitvaras_chat::ChatService>) -> Arc<Self> {
+        Arc::new(ChatTool {
+            definition: ToolDefinition {
+                name: DELETE_TOOL.to_owned(),
+                title: "Delete a chat".to_owned(),
+                description: "Permanently deletes a chat and its transcript on this device, \
+                              and its mirrors on the user's other devices."
+                    .to_owned(),
+                risk: Risk::Confirmable,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: true,
+            },
+            service: Some(Arc::downgrade(service)),
+        })
+    }
+
+    pub(crate) fn continuing() -> Arc<Self> {
+        Arc::new(ChatTool {
+            definition: ToolDefinition {
+                name: CONTINUE_TOOL.to_owned(),
+                title: "Continue another device's chat here".to_owned(),
+                description: "Starts a new chat on this device from the mirror of a chat whose \
+                              device is offline; in a git project, on a new branch."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: false,
+            },
+            service: None,
+        })
+    }
+}
+
+#[async_trait]
+impl Tool for ChatTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, input: &serde_json::Value) -> String {
+        let text = |key: &str| {
+            input
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(|t| clean(t, 200))
+                .unwrap_or_default()
+        };
+        if self.definition.name == DELETE_TOOL {
+            format!("Delete the chat “{}”", text("title"))
+        } else {
+            format!(
+                "Continue “{}” from {} here",
+                text("title"),
+                text("ownerName")
+            )
+        }
+    }
+
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let summary = self.describe(&input);
+        if self.definition.name == DELETE_TOOL {
+            let chat: ChatId = input
+                .get("chat")
+                .and_then(|v| v.as_str())
+                .and_then(|c| c.parse().ok())
+                .ok_or_else(|| ToolError::InvalidInput("chat".into()))?;
+            let service = self
+                .service
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .ok_or_else(|| ToolError::Failed("The app is closing.".into()))?;
+            service
+                .delete(chat)
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+        }
+        Ok(ToolOutput {
+            summary,
+            detail: None,
+        })
+    }
+}

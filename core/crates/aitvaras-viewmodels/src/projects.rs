@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use aitvaras_model::{Project, ProjectId, RunsOn, StorageMode};
+use aitvaras_model::{MirrorSetting, Project, ProjectId, RunsOn, StorageMode};
 use aitvaras_store::{Change, Store, StoreError, chats, ops};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,42 @@ pub struct ProjectRow {
     /// Which device new chats preselect. Absent on older peers.
     #[serde(default)]
     pub runs_on: Option<NewChatsRunOn>,
+    /// Which devices keep mirrors of its chats (D11). Absent on older peers.
+    #[serde(default)]
+    pub mirrors: Option<ProjectMirrors>,
+}
+
+/// Which devices keep read-only mirrors of a project's chats (D11).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(tag = "on", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ProjectMirrors {
+    AllDevices,
+    /// These devices (mesh IDs, hex); the server keeps a copy all the same.
+    Selected {
+        devices: Vec<String>,
+    },
+    Off,
+}
+
+impl From<MirrorSetting> for ProjectMirrors {
+    fn from(setting: MirrorSetting) -> Self {
+        match setting {
+            MirrorSetting::AllDevices => ProjectMirrors::AllDevices,
+            MirrorSetting::Selected { devices } => ProjectMirrors::Selected { devices },
+            MirrorSetting::Off => ProjectMirrors::Off,
+        }
+    }
+}
+
+impl From<ProjectMirrors> for MirrorSetting {
+    fn from(setting: ProjectMirrors) -> Self {
+        match setting {
+            ProjectMirrors::AllDevices => MirrorSetting::AllDevices,
+            ProjectMirrors::Selected { devices } => MirrorSetting::Selected { devices },
+            ProjectMirrors::Off => MirrorSetting::Off,
+        }
+    }
 }
 
 /// Where a project's files live, and so how a chat's files move (D22).
@@ -112,6 +148,7 @@ impl From<&Project> for ProjectRow {
             mode: Some(ChatMode::Auto),
             storage: Some(ProjectStorage::LinkedFolder),
             runs_on: Some(NewChatsRunOn::ThisDevice),
+            mirrors: Some(ProjectMirrors::AllDevices),
         }
     }
 }
@@ -167,6 +204,7 @@ impl Screen for ProjectsScreen {
                         mode: Some(chats::project_mode(conn, project.id)?.into()),
                         storage: Some(settings.storage.into()),
                         runs_on: Some(settings.runs_on.into()),
+                        mirrors: Some(settings.mirrors.into()),
                         ..ProjectRow::from(project)
                     })
                 })

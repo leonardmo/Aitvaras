@@ -1,0 +1,625 @@
+//! Read-only mirrors of other devices' chats (D11; devices-and-sync.md,
+//! "Mirrors"), chat deletions and the links between chats.
+//!
+//! A mirror is a copy of another device's chat: its head (title, state,
+//! owner) and its transcript rows. It is not part of the replicated
+//! operation log: every device pulls the heads and the rows that changed
+//! from the owner or from any device that holds a copy (the server), so a
+//! mirror reaches devices that never meet the owner.
+//!
+//! **Which copy wins.** A head is ordered by `(hops, owner_rev,
+//! updated_ms)`: a later owner (after a Move) beats an earlier one, then a
+//! longer transcript, then newer state. Rows carry the owner's revision, so
+//! a duplicate or an older copy of a row never replaces a newer one,
+//! whatever order they arrive in.
+//!
+//! **Deletion.** The owner deletes its chat and keeps a tombstone; every
+//! device that hears of it deletes its mirror and keeps the tombstone too,
+//! and passes it on. A tombstone always wins.
+
+use aitvaras_model::{ChatId, Mode, ProjectId};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::chats::{self, ChatRecord, ChatStatus, StoredRow};
+use crate::error::StoreError;
+use crate::store::{Change, WriteCtx};
+
+/// A chat as devices announce it to each other: its owner, where its
+/// transcript stands, and what the sidebar shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub chat: ChatId,
+    /// The owner's mesh ID (hex).
+    pub owner: String,
+    /// The owner's name, for devices that don't know it.
+    pub owner_name: String,
+    /// How often the chat changed owners.
+    pub hops: u32,
+    pub project: ProjectId,
+    pub agent: String,
+    pub title: String,
+    pub status: ChatStatus,
+    pub mode: Mode,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// The owner's transcript revision this head describes.
+    pub rev: u64,
+    /// Transcript rows.
+    pub rows: u64,
+    /// The branch the owner's clone was on, in a git project.
+    pub branch: Option<String>,
+    /// The chat this one continues, and the device that owned it.
+    pub continued_from: Option<(ChatId, String)>,
+}
+
+impl Head {
+    fn key(&self) -> (u32, u64, u64) {
+        (self.hops, self.rev, self.updated_ms)
+    }
+}
+
+/// A mirror as stored here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mirror {
+    pub head: Head,
+    /// This device's revision of the rows (for screens).
+    pub local_rev: u64,
+}
+
+impl Mirror {
+    /// The mirror in the shape of a chat of this device's own, for
+    /// screens that show either.
+    pub fn record(&self) -> ChatRecord {
+        let head = &self.head;
+        ChatRecord {
+            id: head.chat,
+            project: head.project,
+            agent: head.agent.clone(),
+            title: head.title.clone(),
+            session: None,
+            status: head.status,
+            unseen: false,
+            created_ms: head.created_ms,
+            updated_ms: head.updated_ms,
+            rows: head.rows,
+            rev: self.local_rev,
+            mode: head.mode,
+            user_started: true,
+        }
+    }
+}
+
+/// A chat and the device (mesh ID, hex) that owns it.
+pub type Link = (ChatId, String);
+
+/// What to do about a head another device announced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Nothing: it's this device's own chat, a deleted one, or not newer.
+    Ignore,
+    /// Only the head changed (title, state).
+    Head,
+    /// Rows changed: fetch those with an owner revision above `since`.
+    Rows { since: u64 },
+}
+
+/// One transcript row in transit, with the owner's revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MirrorRow {
+    pub seq: u64,
+    pub owner_rev: u64,
+    pub json: String,
+}
+
+const MIRROR_COLUMNS: &str = "id, owner, owner_name, hops, project, agent, title, status, mode, \
+     created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner";
+
+fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
+    ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
+}
+
+fn link(bytes: Option<Vec<u8>>, owner: Option<String>) -> Option<(ChatId, String)> {
+    let chat = ChatId::from_slice(&bytes?)?;
+    Some((chat, owner.unwrap_or_default()))
+}
+
+fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
+    let status: String = row.get(7)?;
+    let mode: String = row.get(8)?;
+    let project: Vec<u8> = row.get(4)?;
+    Ok(Mirror {
+        head: Head {
+            chat: chat_id(&row.get::<_, Vec<u8>>(0)?)?,
+            owner: row.get(1)?,
+            owner_name: row.get(2)?,
+            hops: row.get(3)?,
+            project: ProjectId::from_slice(&project)
+                .ok_or_else(|| StoreError::Corrupt("mirror project".into()))?,
+            agent: row.get(5)?,
+            title: row.get(6)?,
+            status: ChatStatus::parse(&status)?,
+            mode: Mode::parse(&mode)
+                .ok_or_else(|| StoreError::Corrupt(format!("mirror mode {mode:?}")))?,
+            created_ms: row.get::<_, i64>(9)? as u64,
+            updated_ms: row.get::<_, i64>(10)? as u64,
+            rev: row.get::<_, i64>(11)? as u64,
+            rows: row.get::<_, i64>(12)? as u64,
+            branch: row.get(14)?,
+            continued_from: link(row.get(15)?, row.get(16)?),
+        },
+        local_rev: row.get::<_, i64>(13)? as u64,
+    })
+}
+
+/// The mirror of `chat`, if this device holds one.
+pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Mirror>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {MIRROR_COLUMNS} FROM mirrors WHERE id = ?1"
+    ))?;
+    let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(mirror(row)?)),
+        None => Ok(None),
+    }
+}
+
+/// Every mirror held here, most recently active first.
+pub fn list(conn: &Connection) -> Result<Vec<Mirror>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {MIRROR_COLUMNS} FROM mirrors ORDER BY updated_ms DESC, id DESC"
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(mirror(row)?);
+    }
+    Ok(out)
+}
+
+/// Heads of this device's own chats. `branch` gives a project's current
+/// branch, for git projects.
+pub fn own_heads(
+    conn: &Connection,
+    owner: &str,
+    owner_name: &str,
+    branch: &dyn Fn(ProjectId) -> Option<String>,
+) -> Result<Vec<Head>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {}, hops, continued_from, continued_owner FROM chats WHERE arriving IS NULL \
+         ORDER BY id",
+        chats::COLUMNS
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut heads = Vec::new();
+    while let Some(row) = rows.next()? {
+        let record = chats::record(row)?;
+        heads.push(Head {
+            chat: record.id,
+            owner: owner.to_owned(),
+            owner_name: owner_name.to_owned(),
+            hops: row.get(13)?,
+            project: record.project,
+            agent: record.agent,
+            title: record.title,
+            status: record.status,
+            mode: record.mode,
+            created_ms: record.created_ms,
+            updated_ms: record.updated_ms,
+            rev: record.rev,
+            rows: record.rows,
+            branch: branch(record.project),
+            continued_from: link(row.get(14)?, row.get(15)?),
+        });
+    }
+    Ok(heads)
+}
+
+/// Every tombstone: deleted chats and when.
+pub fn tombstones(conn: &Connection) -> Result<Vec<(ChatId, u64)>, StoreError> {
+    let mut statement =
+        conn.prepare_cached("SELECT id, deleted_ms FROM chat_tombstones ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push((
+            chat_id(&row.get::<_, Vec<u8>>(0)?)?,
+            row.get::<_, i64>(1)? as u64,
+        ));
+    }
+    Ok(out)
+}
+
+pub fn is_deleted(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_tombstones WHERE id = ?1",
+            params![chat.as_bytes().as_slice()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Whether this device has the chat as its own, arriving ones included.
+pub fn owns(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chats WHERE id = ?1",
+            params![chat.as_bytes().as_slice()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// What to do about `head`, announced by another device.
+pub fn plan(conn: &Connection, head: &Head) -> Result<Plan, StoreError> {
+    if owns(conn, head.chat)? || is_deleted(conn, head.chat)? {
+        return Ok(Plan::Ignore);
+    }
+    let Some(held) = get(conn, head.chat)? else {
+        return Ok(Plan::Rows { since: 0 });
+    };
+    let held = held.head;
+    if head.key() <= held.key() {
+        return Ok(Plan::Ignore);
+    }
+    if head.hops != held.hops {
+        return Ok(Plan::Rows { since: 0 });
+    }
+    if head.rev > held.rev {
+        return Ok(Plan::Rows { since: held.rev });
+    }
+    Ok(Plan::Head)
+}
+
+/// Stores rows of `head` that are newer than the copies held here, and
+/// with `complete` (every row changed up to `head.rev` arrived) the head
+/// itself. A head with more hops than the held one replaces it entirely.
+/// Returns whether anything changed.
+pub fn apply(
+    ctx: &mut WriteCtx<'_>,
+    head: &Head,
+    rows: &[MirrorRow],
+    complete: bool,
+) -> Result<bool, StoreError> {
+    if owns(ctx.conn(), head.chat)? || is_deleted(ctx.conn(), head.chat)? {
+        return Ok(false);
+    }
+    let key = head.chat.as_bytes().as_slice().to_vec();
+    let held = get(ctx.conn(), head.chat)?;
+    let replaced = held.as_ref().is_some_and(|m| m.head.hops < head.hops);
+    if held.as_ref().is_some_and(|m| m.head.hops > head.hops) {
+        return Ok(false);
+    }
+    if replaced {
+        ctx.conn()
+            .execute("DELETE FROM mirror_rows WHERE chat = ?1", [&key])?;
+    }
+    let local_rev = held.as_ref().map_or(0, |m| m.local_rev) + 1;
+    let mut changed = replaced;
+    {
+        let mut upsert = ctx.conn().prepare_cached(
+            "INSERT INTO mirror_rows (chat, seq, owner_rev, rev, row) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (chat, seq) DO UPDATE SET owner_rev = excluded.owner_rev, \
+             rev = excluded.rev, row = excluded.row WHERE excluded.owner_rev > owner_rev",
+        )?;
+        for row in rows {
+            if row.seq == 0 || row.seq > head.rows {
+                return Err(StoreError::Corrupt(format!(
+                    "mirror row {} outside 1..={}",
+                    row.seq, head.rows
+                )));
+            }
+            changed |= upsert.execute(params![
+                key,
+                row.seq as i64,
+                row.owner_rev as i64,
+                local_rev as i64,
+                row.json
+            ])? > 0;
+        }
+    }
+    let held_key = held.as_ref().map(|m| m.head.key());
+    let newer_head = replaced || held_key.is_none_or(|k| head.key() > k);
+    if complete && newer_head {
+        // A head is complete only with every row it counts.
+        let present: i64 = ctx.conn().query_row(
+            "SELECT COUNT(*) FROM mirror_rows WHERE chat = ?1 AND seq <= ?2",
+            params![key, head.rows as i64],
+            |row| row.get(0),
+        )?;
+        if present as u64 != head.rows {
+            return Err(StoreError::Corrupt(format!(
+                "mirror has {present} of {} rows",
+                head.rows
+            )));
+        }
+        let (from, from_owner) = match &head.continued_from {
+            Some((chat, owner)) => (Some(chat.as_bytes().to_vec()), Some(owner.clone())),
+            None => (None, None),
+        };
+        ctx.conn().execute(
+            &format!(
+                "INSERT OR REPLACE INTO mirrors ({MIRROR_COLUMNS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+            ),
+            params![
+                key,
+                head.owner,
+                head.owner_name,
+                head.hops,
+                head.project.as_bytes().as_slice(),
+                head.agent,
+                head.title,
+                head.status.as_str(),
+                head.mode.as_str(),
+                head.created_ms as i64,
+                head.updated_ms as i64,
+                head.rev as i64,
+                head.rows as i64,
+                if changed { local_rev } else { local_rev - 1 } as i64,
+                head.branch,
+                from,
+                from_owner,
+            ],
+        )?;
+        changed = true;
+    }
+    if changed {
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(head.chat));
+    }
+    Ok(changed)
+}
+
+/// Rows of this device's own chat changed after the owner's revision
+/// `since`, from `after_seq` on, at most `limit`, in order.
+pub fn own_rows_since(
+    conn: &Connection,
+    chat: ChatId,
+    since: u64,
+    after_seq: u64,
+    limit: usize,
+) -> Result<Vec<MirrorRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, rev, row FROM transcript WHERE chat = ?1 AND rev > ?2 AND seq > ?3 \
+         ORDER BY seq LIMIT ?4",
+    )?;
+    let rows = statement.query_map(
+        params![
+            chat.as_bytes().as_slice(),
+            since as i64,
+            after_seq as i64,
+            limit as i64
+        ],
+        |row| {
+            Ok(MirrorRow {
+                seq: row.get::<_, i64>(0)? as u64,
+                owner_rev: row.get::<_, i64>(1)? as u64,
+                json: row.get(2)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Rows of a mirror held here whose owner revision is above `since`, from
+/// `after_seq` on and within its complete head, at most `limit`.
+pub fn mirror_rows_since(
+    conn: &Connection,
+    chat: ChatId,
+    since: u64,
+    after_seq: u64,
+    limit: usize,
+) -> Result<Vec<MirrorRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT r.seq, r.owner_rev, r.row FROM mirror_rows r JOIN mirrors m ON m.id = r.chat \
+         WHERE r.chat = ?1 AND r.owner_rev > ?2 AND r.seq > ?3 AND r.seq <= m.rows ORDER BY r.seq LIMIT ?4",
+    )?;
+    let rows = statement.query_map(
+        params![
+            chat.as_bytes().as_slice(),
+            since as i64,
+            after_seq as i64,
+            limit as i64
+        ],
+        |row| {
+            Ok(MirrorRow {
+                seq: row.get::<_, i64>(0)? as u64,
+                owner_rev: row.get::<_, i64>(1)? as u64,
+                json: row.get(2)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Rows `first..=last` of a mirror.
+pub fn range(
+    conn: &Connection,
+    chat: ChatId,
+    first: u64,
+    last: u64,
+) -> Result<Vec<StoredRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, rev, row FROM mirror_rows WHERE chat = ?1 AND seq BETWEEN ?2 AND ?3 \
+         ORDER BY seq",
+    )?;
+    stored(statement.query(params![
+        chat.as_bytes().as_slice(),
+        first as i64,
+        last as i64
+    ])?)
+}
+
+/// Rows of a mirror in `first..=last` that changed here after `rev`.
+pub fn changed_since(
+    conn: &Connection,
+    chat: ChatId,
+    rev: u64,
+    first: u64,
+    last: u64,
+) -> Result<Vec<StoredRow>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT seq, rev, row FROM mirror_rows WHERE chat = ?1 AND rev > ?2 \
+         AND seq BETWEEN ?3 AND ?4 ORDER BY seq",
+    )?;
+    stored(statement.query(params![
+        chat.as_bytes().as_slice(),
+        rev as i64,
+        first as i64,
+        last as i64
+    ])?)
+}
+
+fn stored(mut rows: rusqlite::Rows<'_>) -> Result<Vec<StoredRow>, StoreError> {
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(StoredRow {
+            seq: row.get::<_, i64>(0)? as u64,
+            rev: row.get::<_, i64>(1)? as u64,
+            json: row.get(2)?,
+        });
+    }
+    Ok(out)
+}
+
+/// Records that `chat` was deleted and removes the mirror of it, if one is
+/// held. Never touches a chat of this device's own. Returns whether
+/// anything changed.
+pub fn bury(ctx: &mut WriteCtx<'_>, chat: ChatId, deleted_ms: u64) -> Result<bool, StoreError> {
+    if owns(ctx.conn(), chat)? {
+        return Ok(false);
+    }
+    let key = chat.as_bytes().as_slice().to_vec();
+    let added = ctx.conn().execute(
+        "INSERT OR IGNORE INTO chat_tombstones (id, deleted_ms) VALUES (?1, ?2)",
+        params![key, deleted_ms as i64],
+    )?;
+    let removed = drop_mirror(ctx, chat)?;
+    Ok(added > 0 || removed)
+}
+
+/// Removes the mirror of `chat` (the project's mirror setting excludes
+/// this device, or the chat is this device's own now). Returns whether
+/// there was one.
+pub fn drop_mirror(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreError> {
+    let key = chat.as_bytes().as_slice().to_vec();
+    ctx.conn()
+        .execute("DELETE FROM mirror_rows WHERE chat = ?1", [&key])?;
+    let removed = ctx
+        .conn()
+        .execute("DELETE FROM mirrors WHERE id = ?1", [&key])?
+        > 0;
+    if removed {
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed)
+}
+
+/// Deletes this device's own chat and leaves a tombstone. The caller
+/// checks that no turn runs.
+pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    if chats::get(ctx.conn(), chat)?.is_none() {
+        return Err(StoreError::NotFound("chat"));
+    }
+    let key = chat.as_bytes().as_slice().to_vec();
+    let now = ctx.now_ms() as i64;
+    ctx.conn()
+        .execute("DELETE FROM transcript WHERE chat = ?1", [&key])?;
+    ctx.conn()
+        .execute("DELETE FROM chats WHERE id = ?1", [&key])?;
+    ctx.conn().execute(
+        "INSERT OR IGNORE INTO chat_tombstones (id, deleted_ms) VALUES (?1, ?2)",
+        params![key, now],
+    )?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+/// Sets how often a chat of this device's own changed owners.
+pub fn set_hops(ctx: &mut WriteCtx<'_>, chat: ChatId, hops: u32) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET hops = ?2 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), hops],
+    )?;
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+/// How often a chat of this device's own changed owners, and the chat it
+/// continues.
+pub fn own_links(
+    conn: &Connection,
+    chat: ChatId,
+) -> Result<Option<(u32, Option<Link>)>, StoreError> {
+    conn.query_row(
+        "SELECT hops, continued_from, continued_owner FROM chats WHERE id = ?1",
+        params![chat.as_bytes().as_slice()],
+        |row| {
+            Ok((
+                row.get::<_, u32>(0)?,
+                row.get::<_, Option<Vec<u8>>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
+    )
+    .optional()?
+    .map(|(hops, from, owner)| Ok((hops, link(from, owner))))
+    .transpose()
+}
+
+/// Marks a chat of this device's own as continuing `from` (owned by
+/// `owner`).
+pub fn set_continued_from(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    from: Option<(ChatId, &str)>,
+) -> Result<(), StoreError> {
+    let (bytes, owner) = match from {
+        Some((from, owner)) => (Some(from.as_bytes().to_vec()), Some(owner.to_owned())),
+        None => (None, None),
+    };
+    ctx.conn().execute(
+        "UPDATE chats SET continued_from = ?2, continued_owner = ?3 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), bytes, owner],
+    )?;
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+/// Chats, here or mirrored, that continue `chat`, with their owners
+/// (`None` for this device).
+pub fn continued_as(
+    conn: &Connection,
+    chat: ChatId,
+) -> Result<Vec<(ChatId, Option<String>)>, StoreError> {
+    let key = chat.as_bytes().as_slice();
+    let mut out = Vec::new();
+    let mut own =
+        conn.prepare_cached("SELECT id FROM chats WHERE continued_from = ?1 AND arriving IS NULL")?;
+    for id in own.query_map([key], |row| row.get::<_, Vec<u8>>(0))? {
+        out.push((chat_id(&id?)?, None));
+    }
+    let mut mirrored =
+        conn.prepare_cached("SELECT id, owner FROM mirrors WHERE continued_from = ?1")?;
+    for row in mirrored.query_map([key], |row| {
+        Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (id, owner) = row?;
+        out.push((chat_id(&id)?, Some(owner)));
+    }
+    Ok(out)
+}
+
+/// Sets the note the agent gets with its next turn (a catch-up).
+pub fn set_catch_up(ctx: &mut WriteCtx<'_>, chat: ChatId, note: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET catch_up = ?2 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), note],
+    )?;
+    Ok(())
+}

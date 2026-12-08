@@ -572,3 +572,139 @@ async fn valid_branch(folder: &Path, branch: &str) -> bool {
     command.args(["check-ref-format", "--branch", branch]);
     ok(command).await
 }
+
+/// The branch the clone at `folder` has checked out.
+pub(crate) async fn current_branch(folder: &Path) -> Option<String> {
+    let mut command = git(folder);
+    command.args(["symbolic-ref", "--short", "-q", "HEAD"]);
+    run(command, "symbolic-ref")
+        .await
+        .ok()
+        .filter(|b| !b.is_empty())
+}
+
+/// Where a continued chat's branch starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StartPoint {
+    /// The newest copy of the original chat's branch here (a ref name such
+    /// as `fix-login` or `origin/fix-login`).
+    Original(String),
+    /// The default branch (such as `origin/main`), because no copy of the
+    /// original branch is here.
+    Default(String),
+}
+
+/// The newest copy of `branch` in the clone at `folder` (its own branch,
+/// one a Move left as `<branch>-moved-<n>`, or a remote-tracking one), or
+/// the default branch without one.
+pub(crate) async fn start_point(
+    folder: &Path,
+    branch: Option<&str>,
+) -> Result<StartPoint, GitError> {
+    if let Some(branch) = branch
+        && valid_branch(folder, branch).await
+    {
+        let mut command = git(folder);
+        command.args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            &format!("refs/heads/{branch}"),
+            &format!("refs/heads/{branch}-moved-*"),
+            &format!("refs/remotes/*/{branch}"),
+        ]);
+        let refs = run(command, "for-each-ref").await?;
+        if let Some(newest) = refs.lines().map(str::trim).find(|r| !r.is_empty()) {
+            return Ok(StartPoint::Original(newest.to_owned()));
+        }
+    }
+    let mut command = git(folder);
+    command.args(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]);
+    if let Ok(default) = run(command, "symbolic-ref").await
+        && !default.is_empty()
+    {
+        return Ok(StartPoint::Default(default));
+    }
+    for name in ["main", "master"] {
+        let mut command = git(folder);
+        command.args(["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")]);
+        if ok(command).await {
+            return Ok(StartPoint::Default(name.to_owned()));
+        }
+    }
+    match current_branch(folder).await {
+        Some(branch) => Ok(StartPoint::Default(branch)),
+        None => Err(GitError::Refused(
+            "The project's clone here has no branch to start from.".into(),
+        )),
+    }
+}
+
+/// Creates `name` at `start` in the clean clone at `folder` and checks it
+/// out. Hooks don't run.
+pub(crate) async fn branch_off(folder: &Path, name: &str, start: &str) -> Result<(), GitError> {
+    if inspect(folder).await != (Folder::Repo { clean: true }) {
+        return Err(GitError::Refused(
+            "The project's folder here has uncommitted changes. Commit or stash them first, so \
+             nothing of yours gets mixed in."
+                .into(),
+        ));
+    }
+    let mut command = git(folder);
+    command.args(["checkout", "-q", "-b", name, start, "--"]);
+    run(command, "checkout").await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+    }
+
+    /// A branch name comes from another device's mirror head: nothing in
+    /// it may act as an option, a revision expression or a pattern.
+    #[tokio::test]
+    async fn a_hostile_branch_name_from_a_mirror_starts_from_the_default_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        sh(repo, &["init", "-q", "-b", "main"]);
+        sh(repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        sh(repo, &["branch", "-q", "other"]);
+        for hostile in [
+            "-x",
+            "--upload-pack=touch pwned",
+            "@{-1}",
+            "*",
+            "o*",
+            "main..other",
+            "../other",
+            "refs/heads/other",
+            "",
+        ] {
+            assert_eq!(
+                start_point(repo, Some(hostile)).await.unwrap(),
+                StartPoint::Default("main".into()),
+                "{hostile:?}"
+            );
+        }
+        assert!(!repo.join("pwned").exists());
+        assert_eq!(
+            start_point(repo, Some("other")).await.unwrap(),
+            StartPoint::Original("other".into())
+        );
+    }
+}

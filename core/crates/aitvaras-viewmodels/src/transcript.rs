@@ -23,6 +23,7 @@ use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReaso
 use aitvaras_chat::{ChatService, Live, summarize};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
+use aitvaras_store::mirrors;
 use aitvaras_store::{Change, Store, StoreError, approvals};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -297,6 +298,9 @@ impl TranscriptState {
 
 pub(crate) struct TranscriptScreen {
     pub(crate) chat: ChatId,
+    /// Read the mirror of another device's chat, not a chat of this
+    /// device's own.
+    pub(crate) mirror: bool,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
@@ -511,6 +515,33 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
 }
 
 impl TranscriptScreen {
+    fn range(
+        &self,
+        conn: &Connection,
+        first: u64,
+        last: u64,
+    ) -> Result<Vec<StoredRow>, StoreError> {
+        if self.mirror {
+            mirrors::range(conn, self.chat, first, last)
+        } else {
+            chats::range(conn, self.chat, first, last)
+        }
+    }
+
+    fn changed_since(
+        &self,
+        conn: &Connection,
+        rev: u64,
+        first: u64,
+        last: u64,
+    ) -> Result<Vec<StoredRow>, StoreError> {
+        if self.mirror {
+            mirrors::changed_since(conn, self.chat, rev, first, last)
+        } else {
+            chats::changed_since(conn, self.chat, rev, first, last)
+        }
+    }
+
     /// Reads rows and their views; unanswered cards also go into `cards`.
     fn rows(
         &self,
@@ -571,7 +602,11 @@ impl Screen for TranscriptScreen {
         store.read(|conn| {
             // An unknown chat shows as empty (the ID came from a list that
             // has since changed).
-            let record = chats::get(conn, chat)?;
+            let record = if self.mirror {
+                mirrors::get(conn, chat)?.map(|m| m.record())
+            } else {
+                chats::get(conn, chat)?
+            };
             let (total, rev, status, unseen) = record
                 .as_ref()
                 .map_or((0, 0, ChatStatus::Idle, false), |r| {
@@ -615,7 +650,7 @@ impl Screen for TranscriptScreen {
                 let mut cards = BTreeMap::new();
                 let rows = match range {
                     Some((first, last)) => {
-                        let stored = chats::range(conn, chat, first, last)?;
+                        let stored = self.range(conn, first, last)?;
                         self.rows(&context, stored, &mut cards)?
                     }
                     None => Vec::new(),
@@ -663,7 +698,7 @@ impl Screen for TranscriptScreen {
             let mut updated: Vec<TranscriptRow> = Vec::new();
             if let Some((first, last)) = kept {
                 if rev != previous.rev {
-                    let stored = chats::changed_since(conn, chat, previous.rev, first, last)?;
+                    let stored = self.changed_since(conn, previous.rev, first, last)?;
                     updated = self.rows(&context, stored, &mut cards)?;
                 }
                 let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
@@ -686,13 +721,13 @@ impl Screen for TranscriptScreen {
                 patches.push(TranscriptPatch::Update { rows: updated });
             }
             if let Some((first, last)) = prepend {
-                let stored = chats::range(conn, chat, first, last)?;
+                let stored = self.range(conn, first, last)?;
                 patches.push(TranscriptPatch::Prepend {
                     rows: self.rows(&context, stored, &mut cards)?,
                 });
             }
             if let Some((first, last)) = append {
-                let stored = chats::range(conn, chat, first, last)?;
+                let stored = self.range(conn, first, last)?;
                 patches.push(TranscriptPatch::Append {
                     rows: self.rows(&context, stored, &mut cards)?,
                 });

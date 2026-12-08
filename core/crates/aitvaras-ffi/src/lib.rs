@@ -19,9 +19,9 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatMode,
     ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
     DevicesListener, FolderListing, LoginRequest, McpServerInput, McpServersListener,
-    MetricsSnapshot, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, ProjectRow,
-    ProjectStorage, ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
-    TranscriptListener, WindowRequest, WindowSubscription,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, QuestionAnswer, RemoteDevice,
+    SignInCli, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -317,6 +317,58 @@ impl AitvarasCore {
     ) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.set_project_storage(&project_id, storage).await })
+            .await
+    }
+
+    /// Other devices' chats mirrored here, read-only.
+    pub fn subscribe_mirrors(&self, listener: Arc<dyn MirrorsListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_mirrors(listener), &self.runtime)
+    }
+
+    /// The transcript of a mirrored chat as a window.
+    pub fn subscribe_mirror_transcript(
+        &self,
+        chat_id: String,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<Arc<WindowScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = self
+            .core
+            .subscribe_mirror_transcript(&chat_id, window, listener)?;
+        Ok(WindowScreenSubscription::new(subscription, &self.runtime))
+    }
+
+    /// Asks to delete a chat of this device; returns the approval card.
+    pub async fn delete_chat(&self, chat_id: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.delete_chat(&chat_id).await })
+            .await
+    }
+
+    /// Continues a mirrored chat whose device is offline in a new chat
+    /// here; returns the new chat's ID.
+    pub async fn continue_from_mirror(&self, chat_id: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.continue_from_mirror(&chat_id).await })
+            .await
+    }
+
+    /// Pulls mirrors from paired devices now.
+    pub async fn pull_mirrors(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.pull_mirrors().await }).await
+    }
+
+    /// Sets which devices keep mirrors of the project's chats (replicated).
+    pub async fn set_project_mirrors(
+        &self,
+        project_id: String,
+        mirrors: ProjectMirrors,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_mirrors(&project_id, mirrors).await })
             .await
     }
 
@@ -703,6 +755,13 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.preview_move(&chat_id, &device, folder).await })
             .await
+    }
+
+    /// Asks that device to delete one of its chats; returns the approval
+    /// card that waits there.
+    pub async fn delete_chat(&self, chat_id: String) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.delete_chat(&chat_id).await }).await
     }
 
     /// Moves one of that device's chats to `device`.

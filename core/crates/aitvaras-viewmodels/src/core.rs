@@ -177,6 +177,7 @@ pub(crate) struct MeshLink {
     client: Arc<RemoteClient>,
     host: Option<Arc<ScreenHost>>,
     mover: Arc<crate::moves::Mover>,
+    mirrorer: Arc<crate::mirrors::Mirrorer>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -266,6 +267,7 @@ impl Core {
         tools.register(LoginTool::new(logins.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
+        tools.register(crate::mirrors::ChatTool::continuing());
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
@@ -289,6 +291,7 @@ impl Core {
             input_ids,
         );
         chats.recover().await?;
+        engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
         let core = Arc::new(Core {
             store,
             engine,
@@ -419,12 +422,20 @@ impl Core {
             self.moves_dir.clone(),
             self.move_timeout,
         );
+        let mirrorer = crate::mirrors::Mirrorer::new(
+            self,
+            mesh.clone(),
+            client.clone(),
+            name.clone(),
+            setup.serve_screens,
+        );
         let server = Arc::new(
             PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
                 Arc::new(AppRouter {
                     host: host.clone(),
                     client: client.clone(),
                     mover: mover.clone(),
+                    mirrorer: mirrorer.clone(),
                 }),
             ),
         );
@@ -459,6 +470,7 @@ impl Core {
         {
             let _guard = self.runtime.enter();
             mover.start_background(self.move_retry);
+            mirrorer.start_background();
         }
         let link = MeshLink {
             name,
@@ -466,6 +478,7 @@ impl Core {
             client,
             host,
             mover,
+            mirrorer,
             tasks: vec![serve, background],
         };
         self.link.set(link).map_err(|_| CoreError::Invalid {
@@ -540,6 +553,7 @@ impl Core {
         let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         mesh.network.revoke(&id);
+        mesh.mirrorer.forget(&id);
         let removed = mesh.client.remove_device(&id);
         self.forget_device(&id).await?;
         removed
@@ -783,12 +797,100 @@ impl Core {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
+        self.transcript(chat, false, window, listener)
+    }
+
+    /// The transcript of another device's chat as mirrored here:
+    /// read-only, the same screen as a chat of this device's own.
+    pub fn subscribe_mirror_transcript(
+        &self,
+        chat: &str,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
+        self.transcript(chat, true, window, listener)
+    }
+
+    /// Other devices' chats mirrored here.
+    pub fn subscribe_mirrors(
+        &self,
+        listener: Arc<dyn crate::chats::MirrorsListener>,
+    ) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            crate::chats::MirrorsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// Asks to delete one of this device's chats (D11). Deleting can't be
+    /// undone, so it waits on an approval card, whose ID comes back; the
+    /// chat and its mirrors on every device go once it's approved.
+    pub async fn delete_chat(self: &Arc<Self>, chat: &str) -> Result<String, CoreError> {
+        crate::mirrors::delete_chat(self, chat_id(chat)?, None).await
+    }
+
+    pub(crate) async fn delete_chat_for(
+        self: &Arc<Self>,
+        chat: &str,
+        requested_by: DeviceId,
+    ) -> Result<String, CoreError> {
+        crate::mirrors::delete_chat(self, chat_id(chat)?, Some(requested_by)).await
+    }
+
+    /// Starts a new chat here that continues the mirror of `chat`, whose
+    /// device is offline (D11). Returns the new chat's ID.
+    pub async fn continue_from_mirror(&self, chat: &str) -> Result<String, CoreError> {
+        self.mesh_link()?
+            .mirrorer
+            .continue_from(chat_id(chat)?)
+            .await
+    }
+
+    /// Pulls mirrors from every paired device now (also happens on its
+    /// own whenever a device says its chats changed).
+    pub async fn pull_mirrors(&self) -> Result<(), CoreError> {
+        self.mesh_link()?.mirrorer.pull_all().await;
+        Ok(())
+    }
+
+    /// Sets which devices keep mirrors of the project's chats (replicated).
+    pub async fn set_project_mirrors(
+        &self,
+        project: &str,
+        mirrors: crate::projects::ProjectMirrors,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        if let crate::projects::ProjectMirrors::Selected { devices } = &mirrors {
+            for device in devices {
+                self.known_device(device)?;
+            }
+        }
+        let mirrors: aitvaras_model::MirrorSetting = mirrors.into();
+        self.store
+            .write(move |ctx| ctx.set_project_mirrors(project, &mirrors))
+            .await?;
+        Ok(())
+    }
+
+    fn transcript(
+        &self,
+        chat: &str,
+        mirror: bool,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
         let chat = chat_id(chat)?;
         let (sender, request) = watch::channel(window);
         let subscription = spawn(
             &self.runtime,
             TranscriptScreen {
                 chat,
+                mirror,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -1537,6 +1639,20 @@ impl RemoteDevice {
         };
         match self.act(action).await? {
             Reply::Moved { started } => Ok(started),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Asks the device to delete one of its chats; returns the approval
+    /// card that now waits there.
+    pub async fn delete_chat(&self, chat: &str) -> Result<String, CoreError> {
+        match self
+            .act(Action::DeleteChat {
+                chat: chat.to_owned(),
+            })
+            .await?
+        {
+            Reply::Created { id } => Ok(id),
             _ => Err(unexpected()),
         }
     }

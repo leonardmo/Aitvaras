@@ -94,12 +94,31 @@ Decisions: D1, D5, D7, D8, D9, D11.
   setting (default: all devices). An offline owner's chats stay readable
   everywhere.
   - A mirror is the chat's own append-only stream, pulled from the owner or
-    the server, not part of the replicated operation log.
-  - Tool outputs over about 16 KB are shortened; attachments are references,
-    fetched when opened.
+    the server, not part of the replicated operation log. A device pulls
+    when a peer hints that its chats changed, when project settings change
+    and every minute: first the heads (title, status, row count, owner),
+    then only the rows it lacks, in pages. A head is applied only once all
+    its rows are there, rows never go back to an older revision, and a head
+    from before a Move never replaces one from after it.
+  - Mirrors pass through the server: it pulls from every device that talks
+    to it and serves what it holds, so a phone reads a Mac's chats without
+    ever meeting the Mac. Only paired devices are pulled from or served (an
+    unpaired or revoked device's mirror requests are refused), and malformed
+    heads and rows are refused.
+  - Tool and command outputs over 16 KB keep their last 16 KB, marked as
+    shortened; long tool inputs are cut too, and messages over 32 KB keep
+    their beginning. Attachments will be references
+    (chats have none yet).
   - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
-    chats stay readable on the phone.
-  - Deleting a chat deletes its mirrors everywhere.
+    chats stay readable on the phone. "Off" keeps no mirrors and the owner
+    serves none; "selected" keeps them on the named devices and the server.
+  - A mirror opens read-only, with the same transcript as a local chat, and
+    names its owner.
+  - **Delete** is for the owner, on an idle chat, after an approval card
+    (`chat.delete`, `confirmable`). It deletes the chat and its transcript
+    and leaves a tombstone that travels like a mirror head, so the mirrors
+    disappear everywhere, the server's included, and an older head can't
+    bring one back.
 - **Move.** Both devices online, the chat idle. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
   first. It can be started from any device; the source's policy checks it
@@ -164,13 +183,23 @@ Decisions: D1, D5, D7, D8, D9, D11.
     (name, OS, architecture), its folder, and the other devices with
     whether they're online. The `aitvaras_devices` tool ([agents.md](agents.md))
     gives the details.
-- **Continue from mirror.** Owner offline. It creates a linked new chat on
-  this device, seeded from the mirror. The original stays untouched, both
-  chats link to each other, and nothing merges automatically.
-  - In a git project the new chat branches from the newest copy of the
-    original chat's branch this device has (from an earlier Move or a
-    push), otherwise from the default branch, and its first message says
-    which.
+- **Continue from mirror.** Owner offline: the device asks the owner first
+  and refuses if it answers (Move or steer it instead). It creates a linked
+  new chat on this device, seeded from the mirror. The original stays
+  untouched, both chats link to each other (the links travel with Moves and
+  mirrors), and nothing merges automatically. The policy checks it
+  (`chat.continue`, `reversibleWrite`). A project that lives on one other
+  device can't be continued here.
+  - The new chat has the original's agent, title and mode, except that
+    Full access becomes Auto: it is chosen on each device. Its first row
+    and the catch-up note of its first turn say where it came from, which
+    branch it is on and summarize the conversation (at most 6 KB).
+  - In a git project the new chat gets its own branch,
+    `aitvaras/chat-<id>`, checked out in this device's clone. It starts
+    from the newest copy of the original chat's branch this device has
+    (from an earlier Move or a push), otherwise from the default branch,
+    and its first message says which. A clone with uncommitted changes is
+    refused before anything is created.
 - **Where chats run.** Each project's "New chats run on" setting (the
   device you start them on, or a named device) is replicated and
   preselects the composer's device picker, so long-running work starts on

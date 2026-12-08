@@ -20,7 +20,7 @@
 //! the target recovers its fully received copy.
 
 pub mod fingerprint;
-mod git;
+pub(crate) mod git;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -959,7 +959,15 @@ impl Mover {
             OfferedFiles::Git { bundle, .. } => digest_of(&[&transcript_info, bundle]),
             _ => digest_of(&[&transcript_info]),
         };
+        let chat_id = frozen.id;
+        let (hops, continued) = self
+            .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat_id))
+            .await?
+            .unwrap_or_default();
         let offer = MoveOffer {
+            hops,
+            continued_from: continued.as_ref().map(|(chat, _)| chat.to_string()),
+            continued_owner: continued.map(|(_, owner)| owner),
             id: id.to_string(),
             chat: frozen.id.to_string(),
             project: frozen.project.to_string(),
@@ -1783,7 +1791,32 @@ impl Mover {
         }
         if self.own(id, recovered_as, note).await {
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+            if let Some(chat) = recovered_as.or(chat) {
+                self.link_arrived(chat, offer).await;
+            }
         }
+    }
+
+    /// Records one more owner for mirrors, and what the chat continues.
+    async fn link_arrived(&self, chat: ChatId, offer: &MoveOffer) {
+        let hops = offer.hops.saturating_add(1);
+        let continued = offer
+            .continued_from
+            .as_deref()
+            .and_then(|c| c.parse::<ChatId>().ok())
+            .map(|c| (c, offer.continued_owner.clone().unwrap_or_default()));
+        let _ = self
+            .store
+            .write(move |ctx| {
+                aitvaras_store::mirrors::set_hops(ctx, chat, hops)?;
+                if let Some((from, owner)) = &continued {
+                    aitvaras_store::mirrors::set_continued_from(ctx, chat, Some((*from, owner)))?;
+                }
+                // The mirror it had of this chat is its own chat now.
+                aitvaras_store::mirrors::drop_mirror(ctx, chat)?;
+                Ok(())
+            })
+            .await;
     }
 
     async fn own(&self, id: Uuid, recovered_as: Option<ChatId>, note: String) -> bool {

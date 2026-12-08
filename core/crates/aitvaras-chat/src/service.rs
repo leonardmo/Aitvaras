@@ -745,6 +745,41 @@ impl ChatService {
         Ok(committed)
     }
 
+    /// Deletes an idle chat and its transcript, leaving a tombstone so its
+    /// mirrors go too (D11). Refused while a turn runs, a card waits or
+    /// the chat moves.
+    pub async fn delete(&self, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        // Serialized with Send, so no turn starts while the chat goes.
+        let _sending = session.sending.lock().await;
+        self.store
+            .write(move |ctx| {
+                let Some(record) = chats::get(ctx.conn(), chat)? else {
+                    return Err(StoreError::NotFound("chat"));
+                };
+                if record.status.is_active() {
+                    return Err(StoreError::Refused("a turn is running"));
+                }
+                if record.status == ChatStatus::Moving {
+                    return Err(StoreError::Refused("the chat is already moving"));
+                }
+                aitvaras_store::mirrors::delete_own(ctx, chat)
+            })
+            .await
+            .map_err(|error| match error {
+                StoreError::Refused("a turn is running") => ChatError::Busy,
+                StoreError::Refused("the chat is already moving") => ChatError::Moving,
+                other => other.into(),
+            })?;
+        let session = lock(&self.sessions).remove(&chat);
+        if let Some(session) = session {
+            let _launching = session.launching.lock().await;
+            self.detach(&session).await;
+        }
+        Ok(())
+    }
+
     /// The stored transcript, row by row, for a Move.
     pub async fn export_rows(&self, chat: ChatId) -> Result<Vec<String>, ChatError> {
         let record = self.record(chat).await?;

@@ -15,7 +15,7 @@
 //! servers, tools and grants, never with how long the app is used.
 
 use aitvaras_model::{
-    DefinitionHash, Grant, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
+    DefinitionHash, Grant, MirrorSetting, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
 };
 use aitvaras_sync::{ClockError, DeviceId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, params};
@@ -107,6 +107,7 @@ pub(crate) mod field {
     pub const MARK: &str = "mark";
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
+    pub const MIRRORS: &str = "mirrors";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that
@@ -340,6 +341,20 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Sets which devices keep mirrors of the project's chats.
+    pub fn set_project_mirrors(
+        &mut self,
+        id: ProjectId,
+        mirrors: &MirrorSetting,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        let value = serde_json::to_value(mirrors)?;
+        self.local_op(EntityKind::Project, id.0, field::MIRRORS, value)?;
+        Ok(())
+    }
+
     /// Creates the built-in General project (D2) unless this device already
     /// knows it. Its ID is the same everywhere, so every device's copy
     /// merges into one. Returns whether it wrote.
@@ -517,12 +532,13 @@ pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, 
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
-         AND field IN (?2, ?3)",
+         AND field IN (?2, ?3, ?4)",
     )?;
     let mut rows = statement.query(params![
         id.0.as_bytes().as_slice(),
         field::STORAGE,
-        field::RUNS_ON
+        field::RUNS_ON,
+        field::MIRRORS
     ])?;
     let mut settings = ProjectSettings::default();
     while let Some(row) = rows.next()? {
@@ -530,6 +546,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         let value: String = row.get(1)?;
         if name == field::STORAGE {
             settings.storage = serde_json::from_str(&value).unwrap_or_default();
+        } else if name == field::MIRRORS {
+            settings.mirrors = serde_json::from_str(&value).unwrap_or_default();
         } else {
             settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
         }
