@@ -536,22 +536,27 @@ impl Core {
     }
 
     /// Stops trusting a paired device on this one.
-    pub fn unpair(&self, device: &str) -> Result<(), CoreError> {
+    pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         mesh.network.revoke(&id);
-        if let Some(host) = &mesh.host {
-            host.forget(&id);
-        }
-        mesh.client.remove_device(&id)
+        let removed = mesh.client.remove_device(&id);
+        self.forget_device(&id).await?;
+        removed
     }
 
-    /// Drops what `device` had open here (its screens), after the app
-    /// revoked it on the mesh itself.
-    pub fn forget_device(&self, device: &DeviceId) {
+    /// Drops the device's screens and records the explicit unpair for
+    /// ready Move recovery. Called after mesh revocation so a storage
+    /// failure cannot keep the device trusted.
+    pub async fn forget_device(&self, device: &DeviceId) -> Result<(), CoreError> {
         if let Some(host) = self.link.get().and_then(|l| l.host.as_ref()) {
             host.forget(device);
         }
+        let peer = device.to_hex();
+        self.store
+            .write(move |ctx| aitvaras_store::moves::request_recovery(ctx, &peer))
+            .await?;
+        Ok(())
     }
 
     /// The paired devices and how they're reached.

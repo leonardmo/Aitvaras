@@ -4,9 +4,9 @@
 //! chat: until it says `committed`, the source does. The source freezes the
 //! chat (status `moving`), the target stages a hidden copy (`arriving`),
 //! and only once the target said it has everything does the source commit,
-//! in one transaction with deleting its copy. Every other ending leaves the
-//! source the owner and the target drops its copy, so there is always
-//! exactly one owner.
+//! in one transaction with deleting its copy. An abort keeps the source
+//! as owner. If the user unpairs an unreachable source, the target can
+//! recover a fully received chat.
 
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -84,6 +84,7 @@ pub struct MoveRecord {
     /// The other device's mesh ID (hex).
     pub peer: String,
     pub state: MoveState,
+    pub recovery_requested: bool,
 }
 
 /// What the target stores for an arriving chat.
@@ -113,10 +114,11 @@ fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
         },
         peer: row.get(3)?,
         state: MoveState::parse(&state)?,
+        recovery_requested: row.get(5)?,
     })
 }
 
-const MOVE_COLUMNS: &str = "id, chat, role, peer, state";
+const MOVE_COLUMNS: &str = "id, chat, role, peer, state, recovery_requested";
 
 pub fn get(conn: &Connection, id: Uuid) -> Result<Option<MoveRecord>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
@@ -388,7 +390,7 @@ pub fn write_arriving_rows(
 }
 
 /// The target is about to tell the source it has everything. From here on
-/// only the source's answer decides (see [`own`] and [`drop_arriving`]).
+/// the target awaits the source's answer or an explicit unpair.
 pub fn mark_ready(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
     match get(ctx.conn(), id)? {
         Some(record) if record.role == Role::Target && record.state == MoveState::Staged => {
@@ -399,38 +401,62 @@ pub fn mark_ready(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
     }
 }
 
-/// The source committed: the arriving chat is this device's now, with the
-/// catch-up for its first turn here and a system row in its transcript.
+/// Records an explicit unpair for the peer's incomplete arrivals. A staged
+/// copy still needs to finish receiving before it can be recovered.
+pub fn request_recovery(ctx: &mut WriteCtx<'_>, peer: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chat_moves SET recovery_requested = 1 \
+         WHERE role = 'target' AND peer = ?1 AND state IN ('staged', 'ready')",
+        [peer],
+    )?;
+    Ok(())
+}
+
+/// Takes ownership after commit, or under a new ID after explicit unpair.
+/// The Move record keeps the original chat ID and source as provenance.
 pub fn own(
     ctx: &mut WriteCtx<'_>,
     id: Uuid,
+    recovered_as: Option<ChatId>,
     catch_up: &str,
     row: &str,
-) -> Result<Option<ChatId>, StoreError> {
+) -> Result<bool, StoreError> {
     let Some(record) = get(ctx.conn(), id)? else {
-        return Ok(None);
+        return Ok(false);
     };
     if record.role != Role::Target {
-        return Ok(None);
+        return Ok(false);
     }
     match record.state {
-        MoveState::Owned => return Ok(Some(record.chat)),
-        MoveState::Staged | MoveState::Ready => {}
-        _ => return Ok(None),
+        MoveState::Owned => return Ok(true),
+        MoveState::Ready if recovered_as.is_none() || record.recovery_requested => {}
+        _ => return Ok(false),
+    }
+    let chat = recovered_as.unwrap_or(record.chat);
+    let original = record.chat.as_bytes().as_slice();
+    let key = chat.as_bytes().as_slice();
+    let now = ctx.now_ms() as i64;
+    let updated = ctx.conn().execute(
+        "UPDATE chats SET id = ?2, arriving = NULL, catch_up = ?3, updated_ms = ?4 \
+         WHERE id = ?1 AND arriving = ?5",
+        params![original, key, catch_up, now, id.as_bytes().as_slice()],
+    )?;
+    if updated == 0 {
+        return Err(StoreError::NotFound("arriving chat"));
+    }
+    if recovered_as.is_some() {
+        ctx.conn().execute(
+            "UPDATE transcript SET chat = ?2 WHERE chat = ?1",
+            params![original, key],
+        )?;
     }
     set_state(ctx, id, MoveState::Owned)?;
-    let key = record.chat.as_bytes().as_slice().to_vec();
-    let now = ctx.now_ms() as i64;
-    ctx.conn().execute(
-        "UPDATE chats SET arriving = NULL, catch_up = ?2, updated_ms = ?3 WHERE id = ?1",
-        params![key, catch_up, now],
-    )?;
-    let length = chats::get(ctx.conn(), record.chat)?
+    let length = chats::get(ctx.conn(), chat)?
         .ok_or(StoreError::NotFound("chat"))?
         .rows;
-    chats::write_rows(ctx, record.chat, &[(length + 1, row.to_owned())])?;
+    chats::write_rows(ctx, chat, &[(length + 1, row.to_owned())])?;
     ctx.changed(Change::Chats);
-    Ok(Some(record.chat))
+    Ok(true)
 }
 
 /// The Move failed: drops what arrived. Returns whether there was

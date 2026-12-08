@@ -14,11 +14,10 @@
 //!    target as owner. Only then does the target own the chat, check the
 //!    files out and add the catch-up.
 //!
-//! Anything else (a refusal, a dropped connection, a timeout, a restart)
-//! leaves the source the owner and the target drops what it received. A
-//! target that said it was ready but never heard back asks the source
-//! (`MoveOutcome`) until it gets an answer, so there is always exactly one
-//! owner.
+//! A refusal or a failure before commit leaves the source the owner.
+//! A target that said it was ready but never heard back asks the source
+//! (`MoveOutcome`) until it gets an answer. If the user unpairs the source,
+//! the target recovers its fully received copy.
 
 pub mod fingerprint;
 mod git;
@@ -43,6 +42,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
@@ -182,10 +182,34 @@ impl Part {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hash_hex(&Sha256::digest(bytes))
+}
+
+fn hash_hex(hash: &[u8]) -> String {
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+async fn bundle_info(path: &Path) -> Result<PartInfo, CoreError> {
+    let read_error = |e| invalid(format!("Can't read the bundle: {e}"));
+    let mut file = tokio::fs::File::open(path).await.map_err(read_error)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; CHUNK];
+    let mut bytes = 0;
+    loop {
+        let n = file.read(&mut buffer).await.map_err(read_error)?;
+        if n == 0 {
+            break;
+        }
+        bytes += n as u64;
+        if bytes > MAX_BUNDLE {
+            return Err(invalid("The Move is too large."));
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(PartInfo {
+        bytes,
+        sha256: hash_hex(&hash.finalize()),
+    })
 }
 
 fn digest_of(parts: &[&PartInfo]) -> String {
@@ -324,7 +348,8 @@ impl Mover {
         lock(&self.tasks).push(task);
     }
 
-    /// Asks the source of every Move that is ready here how it ended.
+    /// Resolves ready arrivals. Paired peers decide their outcome. Unpairing
+    /// a source is the user's recovery signal for the fully received copy.
     async fn resolve_ready(&self) {
         let ready = self
             .read(|conn| stored::in_states(conn, Role::Target, &[MoveState::Ready]))
@@ -332,6 +357,10 @@ impl Mover {
             .unwrap_or_default();
         for record in ready {
             if lock(&self.incoming).contains_key(&record.id) {
+                continue;
+            }
+            if record.recovery_requested {
+                self.finish(record.id, true).await;
                 continue;
             }
             let Some(source) = DeviceId::from_hex(&record.peer) else {
@@ -348,7 +377,7 @@ impl Mover {
             match asked {
                 Ok(Reply::MoveState {
                     state: MoveAnswer::Committed,
-                }) => self.finish(record.id).await,
+                }) => self.finish(record.id, false).await,
                 Ok(Reply::MoveState {
                     state: MoveAnswer::Aborted,
                 }) => self.drop_arrival(record.id, None).await,
@@ -618,6 +647,7 @@ impl Mover {
                 to,
                 options,
                 differences,
+                &checked.git_have,
             )
             .await
         {
@@ -646,6 +676,7 @@ impl Mover {
         to: DeviceId,
         options: MoveOptions,
         differences: Option<FolderDifferences>,
+        git_have: &[String],
     ) -> Result<(), CoreError> {
         let rows = core.chats().export_rows(frozen.id).await?;
         let transcript = serde_json::to_vec(&rows).map_err(|e| invalid(e.to_string()))?;
@@ -665,18 +696,19 @@ impl Mover {
                     .await?
                     .ok_or_else(|| invalid("This project has no folder on this device."))?;
                 let bundle = scratch.join("chat.bundle");
-                let packed = git::pack(Path::new(&folder), &id, &bundle, &scratch)
+                let packed = git::pack(Path::new(&folder), &id, &bundle, &scratch, git_have)
                     .await
                     .map_err(|e| invalid(e.to_string()))?;
-                let bytes = tokio::fs::read(&bundle)
-                    .await
-                    .map_err(|e| invalid(format!("Can't read the bundle: {e}")))?;
-                let info = PartInfo {
-                    bytes: bytes.len() as u64,
-                    sha256: sha256_hex(&bytes),
+                let info = if packed.has_bundle {
+                    let info = bundle_info(&bundle).await?;
+                    parts.insert(MovePart::Bundle, Part::File(bundle, info.bytes));
+                    info
+                } else {
+                    PartInfo {
+                        bytes: 0,
+                        sha256: sha256_hex(&[]),
+                    }
                 };
-                drop(bytes);
-                parts.insert(MovePart::Bundle, Part::File(bundle, info.bytes));
                 OfferedFiles::Git {
                     branch: packed.branch,
                     tip: packed.tip,
@@ -797,24 +829,29 @@ impl Mover {
 
     /// How a Move this device was the source of ended, as `from` may know.
     async fn outcome(&self, from: DeviceId, id: Uuid) -> Result<MoveAnswer, CoreError> {
-        let record = self.read(move |conn| stored::get(conn, id)).await?;
-        Ok(match record {
-            Some(record) if record.role == Role::Source && record.peer == from.to_hex() => {
-                match record.state {
-                    MoveState::Committed => MoveAnswer::Committed,
-                    MoveState::Offered if lock(&self.outgoing).contains_key(&id) => {
-                        MoveAnswer::Open
-                    }
-                    MoveState::Offered => {
-                        // Nobody waits for it any more: it can't commit.
-                        let _ = self.core()?.chats().unfreeze(id).await;
-                        MoveAnswer::Aborted
-                    }
-                    _ => MoveAnswer::Aborted,
-                }
-            }
-            _ => MoveAnswer::Aborted,
-        })
+        let record = self
+            .read(move |conn| stored::get(conn, id))
+            .await?
+            .filter(|record| record.role == Role::Source && record.peer == from.to_hex())
+            .ok_or_else(|| CoreError::not_found("move"))?;
+        let state = if record.state == MoveState::Offered && !lock(&self.outgoing).contains_key(&id)
+        {
+            // The caller can cancel after offering. Abort the orphan, then
+            // read the recorded outcome in case Ready committed first.
+            self.core()?.chats().unfreeze(id).await?;
+            self.read(move |conn| stored::get(conn, id))
+                .await?
+                .ok_or_else(|| CoreError::not_found("move"))?
+                .state
+        } else {
+            record.state
+        };
+        match state {
+            MoveState::Committed => Ok(MoveAnswer::Committed),
+            MoveState::Aborted => Ok(MoveAnswer::Aborted),
+            MoveState::Offered => Ok(MoveAnswer::Open),
+            _ => Err(CoreError::not_found("move")),
+        }
     }
 
     async fn failed(&self, from: DeviceId, id: Uuid, reason: &str) -> Result<(), CoreError> {
@@ -859,7 +896,6 @@ impl Mover {
                 bytes[start..end].to_vec()
             }
             Part::File(path, _) => {
-                use tokio::io::{AsyncReadExt, AsyncSeekExt};
                 let mut file = tokio::fs::File::open(&path)
                     .await
                     .map_err(|e| invalid(e.to_string()))?;
@@ -970,7 +1006,8 @@ impl Mover {
         let shown = Some(folder.to_string_lossy().into_owned());
         match storage {
             StorageMode::Git => {
-                let refused = match git::inspect(&folder).await {
+                let layout = git::inspect(&folder).await;
+                let refused = match layout {
                     git::Folder::Empty => None,
                     git::Folder::Repo { clean: true } => None,
                     git::Folder::Repo { clean: false } => Some(
@@ -983,9 +1020,17 @@ impl Mover {
                             .to_owned(),
                     ),
                 };
+                // Only advertise refs from the checkout configured here,
+                // never a peer-picked path or an enclosing repository.
+                let git_have = if !picked && layout == (git::Folder::Repo { clean: true }) {
+                    git::have(&folder).await
+                } else {
+                    Vec::new()
+                };
                 Ok(MoveChecked {
                     refused,
                     folder: shown,
+                    git_have,
                     ..MoveChecked::default()
                 })
             }
@@ -1032,10 +1077,27 @@ impl Mover {
         info: &PartInfo,
         max: u64,
     ) -> Result<Vec<u8>, CoreError> {
+        let mut data = Vec::new();
+        self.download_into(from, id, part, info, max, &mut data)
+            .await?;
+        Ok(data)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_into(
+        &self,
+        from: DeviceId,
+        id: Uuid,
+        part: MovePart,
+        info: &PartInfo,
+        max: u64,
+        output: &mut (impl AsyncWrite + Unpin),
+    ) -> Result<(), CoreError> {
         if info.bytes > max {
             return Err(invalid("The Move is too large."));
         }
-        let mut data = Vec::with_capacity(info.bytes.min(64 * 1024 * 1024) as usize);
+        let mut offset = 0;
+        let mut hash = Sha256::new();
         loop {
             let reply = self
                 .call(
@@ -1043,7 +1105,7 @@ impl Mover {
                     &AppMessage::MoveFetch {
                         id: id.to_string(),
                         part,
-                        offset: data.len() as u64,
+                        offset,
                     },
                 )
                 .await?;
@@ -1056,21 +1118,31 @@ impl Mover {
             let chunk = base64::engine::general_purpose::STANDARD
                 .decode(chunk)
                 .map_err(|_| invalid("A broken piece arrived."))?;
-            if chunk.is_empty() && (data.len() as u64) < total {
+            if chunk.is_empty() && offset < total {
                 return Err(invalid("The part ended early."));
             }
-            if data.len() as u64 + chunk.len() as u64 > total {
+            offset += chunk.len() as u64;
+            if offset > total || chunk.len() > CHUNK {
                 return Err(invalid("More arrived than was offered."));
             }
-            data.extend_from_slice(&chunk);
-            if data.len() as u64 == total {
+            hash.update(&chunk);
+            output
+                .write_all(&chunk)
+                .await
+                .map_err(|e| invalid(format!("Can't keep the arriving part: {e}")))?;
+            // Finish this write before asking for another network chunk.
+            output
+                .flush()
+                .await
+                .map_err(|e| invalid(format!("Can't keep the arriving part: {e}")))?;
+            if offset == total {
                 break;
             }
         }
-        if sha256_hex(&data) != info.sha256 {
+        if hash_hex(&hash.finalize()) != info.sha256 {
             return Err(invalid("What arrived doesn't match what was offered."));
         }
-        Ok(data)
+        Ok(())
     }
 
     /// `MoveOffer` from the source: checks it, lets this device's policy
@@ -1255,8 +1327,8 @@ impl Mover {
             OfferedFiles::Git { bundle, .. } => digest_of(&[&arrival.offer.transcript, bundle]),
             _ => digest_of(&[&arrival.offer.transcript]),
         };
-        // Ready first, then tell the source: from here on only its answer
-        // decides, and a restart asks it again.
+        // Record ready before contacting the source so a restart can
+        // resolve the fully received arrival.
         if self
             .store
             .write(move |ctx| stored::mark_ready(ctx, id))
@@ -1278,7 +1350,7 @@ impl Mover {
         match answer {
             Ok(Reply::MoveState {
                 state: MoveAnswer::Committed,
-            }) => self.finish(id).await,
+            }) => self.finish(id, false).await,
             Ok(Reply::MoveState {
                 state: MoveAnswer::Aborted,
             }) => self.drop_arrival(id, Some(arrival)).await,
@@ -1328,14 +1400,21 @@ impl Mover {
                 .folder
                 .clone()
                 .ok_or_else(|| invalid("This device has no folder for the project."))?;
-            let data = self
-                .download(from, id, MovePart::Bundle, bundle, MAX_BUNDLE)
-                .await?;
+            if bundle.bytes == 0 {
+                if bundle.sha256 != sha256_hex(&[]) {
+                    return Err(invalid("What arrived doesn't match what was offered."));
+                }
+                return git::receive_existing(Path::new(&folder), &id, tip)
+                    .await
+                    .map_err(|e| invalid(e.to_string()));
+            }
             let path = self.dir.join(id.to_string()).join("chat.bundle");
-            tokio::fs::write(&path, &data)
+            let mut file = tokio::fs::File::create_new(&path)
                 .await
                 .map_err(|e| invalid(format!("Can't keep the branch: {e}")))?;
-            drop(data);
+            self.download_into(from, id, MovePart::Bundle, bundle, MAX_BUNDLE, &mut file)
+                .await?;
+            drop(file);
             let received =
                 git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref()).await;
             let _ = tokio::fs::remove_file(&path).await;
@@ -1345,12 +1424,18 @@ impl Mover {
         Ok(())
     }
 
-    /// The source committed: the chat is this device's now.
-    async fn finish(&self, id: Uuid) {
+    /// Finishes a ready arrival after commit or after the user unpairs its source.
+    async fn finish(&self, id: Uuid, source_unpaired: bool) {
+        let recovered_as = source_unpaired.then(|| ChatId::new(self.store.ids().as_ref()));
         let Some(arrival) = self.load(id).await else {
             // Nothing on disk to check out: own the chat with what arrived.
-            let note = "[Aitvaras] This chat moved here from another device.".to_owned();
-            self.own(id, note).await;
+            let note = if source_unpaired {
+                "[Aitvaras] This chat was recovered here after its source device was unpaired."
+            } else {
+                "[Aitvaras] This chat moved here from another device."
+            };
+            let note = note.to_owned();
+            self.own(id, recovered_as, note).await;
             return;
         };
         let offer = &arrival.offer;
@@ -1359,6 +1444,14 @@ impl Mover {
             clean(&offer.from_name),
             clean(&self.my_name()),
         )];
+        if source_unpaired {
+            lines[0] = format!(
+                "[Aitvaras] This chat was recovered on {} after {} was unpaired. \
+                 You run here with a fresh session.",
+                clean(&self.my_name()),
+                clean(&offer.from_name),
+            );
+        }
         if let Some(folder) = &arrival.folder {
             lines.push(format!("The project's folder here is `{folder}`."));
         }
@@ -1455,11 +1548,12 @@ impl Mover {
             note.push_str("\n\nThe conversation so far, most recent last:\n");
             note.push_str(&summary);
         }
-        self.own(id, note).await;
-        let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+        if self.own(id, recovered_as, note).await {
+            let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+        }
     }
 
-    async fn own(&self, id: Uuid, note: String) {
+    async fn own(&self, id: Uuid, recovered_as: Option<ChatId>, note: String) -> bool {
         // The system row says where it came from; the agent gets the rest.
         let row_text = note
             .lines()
@@ -1468,13 +1562,17 @@ impl Mover {
             .trim_start_matches("[Aitvaras] ")
             .to_owned();
         let Ok(row) = serde_json::to_string(&Row::Marker(Marker::Notice(row_text))) else {
-            return;
+            return false;
         };
-        let _ = self
+        let owned = self
             .store
-            .write(move |ctx| stored::own(ctx, id, &note, &row))
-            .await;
-        self.store.announce(Change::Chats);
+            .write(move |ctx| stored::own(ctx, id, recovered_as, &note, &row))
+            .await
+            .unwrap_or(false);
+        if owned {
+            self.store.announce(Change::Chats);
+        }
+        owned
     }
 
     /// The user's and the agent's messages, newest kept, within

@@ -126,6 +126,9 @@ pub struct MoveChecked {
     /// starting at this one.
     pub needs_folder: Option<String>,
     pub differences: Option<crate::moves::FolderDifferences>,
+    /// Commit IDs already in the target checkout. Older peers send none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git_have: Vec<String>,
 }
 
 /// The chat and how its files come along.
@@ -162,6 +165,8 @@ pub enum OfferedFiles {
         tip: String,
         wip: bool,
         remote: Option<String>,
+        /// Zero bytes when the target's check already advertised the tip
+        /// or one of its descendants.
         bundle: PartInfo,
         left_out: Vec<String>,
         left_out_count: u64,
