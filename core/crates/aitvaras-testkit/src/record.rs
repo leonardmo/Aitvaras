@@ -103,10 +103,17 @@ pub fn check_profile(kind: AgentKind, home: &Path) -> Result<(), String> {
                 }
             }
             // `skills/synced` holds the account's Anthropic-provided skills,
-            // which the CLI syncs on its own; skills the user wrote don't
+            // which the CLI syncs on its own (staging them in `.staging`,
+            // moving old ones to `.trash`); skills the user wrote don't
             // belong in a recording profile.
             let own_skills = std::fs::read_dir(home.join("skills"))
-                .map(|entries| entries.flatten().any(|entry| entry.file_name() != "synced"))
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        !["synced", ".staging", ".trash"]
+                            .iter()
+                            .any(|name| entry.file_name() == *name)
+                    })
+                })
                 .unwrap_or(false);
             if own_skills {
                 problems.push("skills".to_owned());

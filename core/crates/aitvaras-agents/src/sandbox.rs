@@ -67,6 +67,9 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     (".claude/settings.local.json", Missing::File("{}")),
     (".claude/commands", Missing::Folder),
     (".claude/agents", Missing::Folder),
+    (".claude/skills", Missing::Folder),
+    // Codex's project skills (and other CLIs' that share the folder).
+    (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
@@ -241,10 +244,15 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// The same in the CLI's own home, which it writes otherwise: what a later
 /// launch loads as configuration or instructions and the CLI never writes
 /// by itself. Its settings (hooks, MCP servers, notify commands, and the
-/// plugins it enables), commands and subagents, its memory file, and
-/// Codex's prompts and command rules. Not Claude Code's `skills` and
-/// `plugins` folders: the CLI syncs the account's skills and its plugin
-/// marketplaces there as it runs, and a plugin loads only once the
+/// plugins it enables), commands, subagents and skills, its memory file,
+/// and Codex's prompts and command rules. The skills folder has no
+/// writable part (#184): Claude Code syncs the account's skills into
+/// `skills/synced` and Codex installs its own into `skills/.system`, but
+/// both load whatever is there, so a skill an agent planted would load in
+/// every later launch. Inside the sandbox both CLIs start without writing
+/// there and use the skills already in place; they update them when they
+/// run outside it. Not Claude Code's `plugins` folder: the CLI syncs its
+/// plugin marketplaces there as it runs, and a plugin loads only once the
 /// read-only settings enable it.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
@@ -253,6 +261,7 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("settings.local.json", Missing::File("{}")),
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
+            ("skills", Missing::Folder),
             ("CLAUDE.md", Missing::File("")),
         ],
         AgentKind::Codex => &[
@@ -260,6 +269,7 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("AGENTS.md", Missing::File("")),
             ("prompts", Missing::Folder),
             ("rules", Missing::Folder),
+            ("skills", Missing::Folder),
         ],
     }
 }
@@ -640,11 +650,13 @@ mod tests {
                 ".aitvaras/claude/settings.local.json",
                 ".aitvaras/claude/commands",
                 ".aitvaras/claude/agents",
+                ".aitvaras/claude/skills",
                 ".aitvaras/claude/CLAUDE.md",
                 ".codex/config.toml",
                 ".codex/AGENTS.md",
                 ".codex/prompts",
-                ".codex/rules"
+                ".codex/rules",
+                ".codex/skills"
             ]
             .map(|path| f.home.join(path))
         );

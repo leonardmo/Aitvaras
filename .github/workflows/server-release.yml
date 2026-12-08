@@ -132,8 +132,8 @@ jobs:
           out=$(docker exec aitvarasd aitvarasd probe)
           echo "$out"
           grep -q '^✓ sandbox (container mode' <<<"$out"
-          # The CLIs' own settings in the volume stay read-only for the
-          # server's user (and so for every agent); their homes don't.
+          # The CLIs' own settings and skills in the volume stay read-only
+          # for the server's user (and so for every agent); their homes don't.
           for attack in \
             'echo x > ~/.aitvaras/claude/settings.json' \
             'mv ~/.aitvaras/claude/settings.json ~/.aitvaras/claude/old' \
@@ -147,6 +147,8 @@ jobs:
             'echo x > ~/.codex/AGENTS.md' \
             'touch ~/.codex/rules/x.rules' \
             'touch ~/.codex/prompts/x.md' \
+            'mkdir ~/.aitvaras/claude/skills/synced' \
+            'mkdir ~/.codex/skills/.system' \
             'chmod 666 ~/.aitvaras/claude/settings.json'; do
             if docker exec aitvarasd sh -c "$attack" 2>/dev/null; then
               echo "::error::in the image, '$attack' worked"
@@ -154,7 +156,7 @@ jobs:
             fi
           done
           docker exec aitvarasd sh -c \
-            'mkdir -p ~/.aitvaras/claude/projects/x ~/.aitvaras/claude/plugins/x ~/.aitvaras/claude/skills/synced && echo {} > ~/.aitvaras/claude/.claude.json && echo {} > ~/.codex/auth.json && rm ~/.aitvaras/claude/.claude.json ~/.codex/auth.json'
+            'mkdir -p ~/.aitvaras/claude/projects/x ~/.aitvaras/claude/plugins/x && echo {} > ~/.aitvaras/claude/.claude.json && echo {} > ~/.codex/auth.json && rm ~/.aitvaras/claude/.claude.json ~/.codex/auth.json'
           # Writable settings make probe fail, and the sandbox refuses.
           docker exec -u root aitvarasd chown aitvaras /var/lib/aitvarasd/.aitvaras/claude/settings.json
           out=$(docker exec aitvarasd aitvarasd probe || true)

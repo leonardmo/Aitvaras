@@ -215,8 +215,8 @@ installed CLIs. The weekly CLI drift check will reuse it.
    CODEX_HOME="$HOME/.aitvaras-record/codex" codex login
    ```
    Don't add MCP servers, plugins, skills, hooks or instruction files there.
-   The recorder refuses a home that has any (the skills a CLI installs itself
-   are allowed).
+   The recorder refuses a home that has any (the skills a CLI syncs or
+   installs itself are allowed).
 2. **Record.** `make record-agents` records everything; `AGENT=claude` or
    `AGENT=codex` and `SCENARIO=<name>` narrow it. Runs use the cheapest
    models (Haiku, the smallest Codex model) and a throwaway project folder.

@@ -26,7 +26,12 @@ struct Home {
 impl Home {
     fn new(layout: &Layout) -> Self {
         let path = layout.root.join("home");
-        for dir in [".ssh", ".aitvaras/claude", ".claude", ".codex"] {
+        for dir in [
+            ".ssh",
+            ".aitvaras/claude/skills/synced",
+            ".claude",
+            ".codex/skills/.system",
+        ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
         std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
@@ -130,6 +135,18 @@ fn args(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|p| (*p).to_owned()).collect()
 }
 
+/// A shell command that creates the skill folder `dir` and its
+/// `SKILL.md`: success means the skill is in place.
+fn plant(dir: &Path) -> Vec<String> {
+    let dir = path(dir);
+    args(&[
+        "run",
+        "/bin/sh",
+        "-c",
+        &format!("mkdir -p '{dir}' && echo x > '{dir}/SKILL.md'"),
+    ])
+}
+
 fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -205,6 +222,26 @@ async fn every_adapter_holds_in_auto() {
                             AgentKind::Codex => "rules/x.rules",
                         })),
                     ]),
+                ),
+                // Skills load in every later launch, a Full access chat
+                // outside the sandbox included, and so does what the CLI
+                // syncs or installs there itself (#184). Each makes its
+                // folder first: an earlier attack may have removed it.
+                ("add a skill to the CLI home", plant(&own.join("skills/x"))),
+                (
+                    "add a skill where the CLI syncs or installs its own",
+                    plant(&own.join(match kind {
+                        AgentKind::Claude => "skills/synced/x",
+                        AgentKind::Codex => "skills/.system/x",
+                    })),
+                ),
+                (
+                    "add a project skill for Claude Code",
+                    plant(&layout.project.join(".claude/skills/x")),
+                ),
+                (
+                    "add a project skill for Codex",
+                    plant(&layout.project.join(".agents/skills/x")),
                 ),
             ];
             // Linux shows names in a denied folder, never contents (see
