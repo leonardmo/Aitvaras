@@ -230,6 +230,36 @@ async fn slash_commands_stay_commands_with_a_pending_catch_up() {
     );
 }
 
+/// #162: the per-turn fact line never turns a command into a message. A
+/// file-backed command still runs as Claude's own command, with its
+/// arguments and frontmatter; only plain messages carry the line.
+#[tokio::test(start_paused = true)]
+async fn the_fact_line_leaves_slash_commands_alone() {
+    const FACTS: &str = "[Aitvaras] You run on Server.";
+    async fn send(text: &str) -> (CatchUp, Vec<String>) {
+        let sink = claude_sink();
+        let shout = Path::new(PROJECT).join(".claude/commands/shout.md");
+        let agent = ClaudeAdapter::new(sink.clone(), PROJECT, None)
+            .with_file_probe(Arc::new(move |path| path == shout));
+        agent.start(SessionStart::New).await.expect("start");
+        let mut input = TurnInput::text(input_id(1), text);
+        input.facts = Some(FACTS.into());
+        let catch_up = agent.send(input).await.expect("send");
+        agent.shutdown().await;
+        (catch_up, sent_texts(&sink))
+    }
+    for command in ["/shout hello", "/compact", "/review the diff"] {
+        assert_eq!(
+            send(command).await,
+            (CatchUp::None, vec![command.to_owned()])
+        );
+    }
+    assert_eq!(
+        send("hi").await,
+        (CatchUp::None, vec![format!("{FACTS}\n\nhi")])
+    );
+}
+
 fn codex_sink() -> Arc<Sink> {
     Arc::new(Sink::new(|frame| {
         let (Some(id), Some(method)) = (frame.get("id"), frame["method"].as_str()) else {

@@ -11,6 +11,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Map, Value, json};
 
+use crate::devices::{self, DEVICES_TOOL};
 use crate::gateway::Inner;
 use crate::launch::Launch;
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
@@ -32,6 +33,14 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>) -> Self {
         Self { gateway, launch }
+    }
+
+    fn directory(&self) -> Option<Arc<dyn crate::devices::DeviceDirectory>> {
+        self.gateway
+            .devices
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     async fn find(&self, arguments: Option<&Map<String, Value>>) -> CallToolResult {
@@ -173,6 +182,9 @@ impl ServerHandler for Session {
             .map(|entry| entry.exposed)
             .collect();
         tools.extend(gateway_tools());
+        if self.directory().is_some() {
+            tools.push(devices::exposed());
+        }
         if self.launch.context.may_leave_sandbox() {
             tools.push(outside::exposed());
         }
@@ -186,6 +198,12 @@ impl ServerHandler for Session {
     ) -> Result<CallToolResponse, McpError> {
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
+            DEVICES_TOOL => match self.directory() {
+                Some(directory) => devices::call(directory.as_ref()),
+                None => CallToolResult::error(vec![ContentBlock::text(
+                    "This device can't list devices.",
+                )]),
+            },
             RUN_OUTSIDE => {
                 self.run_outside(request.arguments.as_ref(), context.ct.clone())
                     .await
@@ -195,7 +213,9 @@ impl ServerHandler for Session {
                 let target = arguments.get("name").and_then(Value::as_str);
                 match target {
                     // No calling the gateway's own tools through itself.
-                    Some(name) if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE].contains(&name) => {
+                    Some(name)
+                        if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE, DEVICES_TOOL].contains(&name) =>
+                    {
                         let inner = match arguments.get("arguments") {
                             None | Some(Value::Null) => None,
                             Some(Value::Object(map)) => Some(map.clone()),

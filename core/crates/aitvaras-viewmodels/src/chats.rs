@@ -25,6 +25,8 @@ pub enum ChatState {
     Finished,
     Failed,
     Stopped,
+    /// Frozen while it moves to another device.
+    Moving,
     /// Nothing new.
     Seen,
 }
@@ -36,6 +38,7 @@ impl ChatState {
             ChatStatus::NeedsYou => ChatState::NeedsYou,
             ChatStatus::Failed => ChatState::Failed,
             ChatStatus::Stopped => ChatState::Stopped,
+            ChatStatus::Moving => ChatState::Moving,
             ChatStatus::Idle if unseen => ChatState::Finished,
             ChatStatus::Idle => ChatState::Seen,
         }

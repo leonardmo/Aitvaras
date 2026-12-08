@@ -3141,6 +3141,95 @@ public func FfiConverterTypeDeviceRow_lift(_ buf: RustBuffer) throws -> DeviceRo
 }
 
 
+/**
+ * How a linked folder differs between the source and the target.
+ */
+public struct FolderDifferences: Equatable, Hashable {
+    /**
+     * On both, with a different size or time.
+     */
+    public var differ: UInt32
+    /**
+     * Only on the source.
+     */
+    public var missingOnTarget: UInt32
+    /**
+     * Only on the target.
+     */
+    public var onlyOnTarget: UInt32
+    /**
+     * The paths, at most [`MAX_LISTED`].
+     */
+    public var paths: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * On both, with a different size or time.
+         */differ: UInt32, 
+        /**
+         * Only on the source.
+         */missingOnTarget: UInt32, 
+        /**
+         * Only on the target.
+         */onlyOnTarget: UInt32, 
+        /**
+         * The paths, at most [`MAX_LISTED`].
+         */paths: [String]) {
+        self.differ = differ
+        self.missingOnTarget = missingOnTarget
+        self.onlyOnTarget = onlyOnTarget
+        self.paths = paths
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FolderDifferences: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFolderDifferences: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FolderDifferences {
+        return
+            try FolderDifferences(
+                differ: FfiConverterUInt32.read(from: &buf), 
+                missingOnTarget: FfiConverterUInt32.read(from: &buf), 
+                onlyOnTarget: FfiConverterUInt32.read(from: &buf), 
+                paths: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FolderDifferences, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.differ, into: &buf)
+        FfiConverterUInt32.write(value.missingOnTarget, into: &buf)
+        FfiConverterUInt32.write(value.onlyOnTarget, into: &buf)
+        FfiConverterSequenceString.write(value.paths, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFolderDifferences_lift(_ buf: RustBuffer) throws -> FolderDifferences {
+    return try FfiConverterTypeFolderDifferences.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFolderDifferences_lower(_ value: FolderDifferences) -> RustBuffer {
+    return FfiConverterTypeFolderDifferences.lower(value)
+}
+
+
 public struct FolderEntry: Equatable, Hashable {
     public var name: String
     public var path: String
@@ -3914,6 +4003,180 @@ public func FfiConverterTypeMetricsSnapshot_lift(_ buf: RustBuffer) throws -> Me
 }
 
 
+/**
+ * What the user chose for a Move.
+ */
+public struct MoveOptions: Equatable, Hashable {
+    /**
+     * The folder on the target, when it has none for the project yet.
+     */
+    public var folder: String?
+    /**
+     * A linked folder differs: move anyway.
+     */
+    public var moveAnyway: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The folder on the target, when it has none for the project yet.
+         */folder: String?, 
+        /**
+         * A linked folder differs: move anyway.
+         */moveAnyway: Bool) {
+        self.folder = folder
+        self.moveAnyway = moveAnyway
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MoveOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMoveOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MoveOptions {
+        return
+            try MoveOptions(
+                folder: FfiConverterOptionString.read(from: &buf), 
+                moveAnyway: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MoveOptions, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.folder, into: &buf)
+        FfiConverterBool.write(value.moveAnyway, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMoveOptions_lift(_ buf: RustBuffer) throws -> MoveOptions {
+    return try FfiConverterTypeMoveOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMoveOptions_lower(_ value: MoveOptions) -> RustBuffer {
+    return FfiConverterTypeMoveOptions.lower(value)
+}
+
+
+/**
+ * What a Move would do, for the Move card.
+ */
+public struct MovePreview: Equatable, Hashable {
+    /**
+     * Why the chat can't move there, if it can't.
+     */
+    public var refused: String?
+    /**
+     * A turn runs: the action reads "Move when this turn ends".
+     */
+    public var afterTurn: Bool
+    public var storage: ProjectStorage?
+    /**
+     * The folder the chat would work in on the target.
+     */
+    public var folder: String?
+    /**
+     * The target has no folder for the project: the user picks one,
+     * starting at this one.
+     */
+    public var needsFolder: String?
+    /**
+     * A linked folder that differs: Move anyway or Cancel.
+     */
+    public var differences: FolderDifferences?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Why the chat can't move there, if it can't.
+         */refused: String?, 
+        /**
+         * A turn runs: the action reads "Move when this turn ends".
+         */afterTurn: Bool, storage: ProjectStorage?, 
+        /**
+         * The folder the chat would work in on the target.
+         */folder: String?, 
+        /**
+         * The target has no folder for the project: the user picks one,
+         * starting at this one.
+         */needsFolder: String?, 
+        /**
+         * A linked folder that differs: Move anyway or Cancel.
+         */differences: FolderDifferences?) {
+        self.refused = refused
+        self.afterTurn = afterTurn
+        self.storage = storage
+        self.folder = folder
+        self.needsFolder = needsFolder
+        self.differences = differences
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MovePreview: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMovePreview: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MovePreview {
+        return
+            try MovePreview(
+                refused: FfiConverterOptionString.read(from: &buf), 
+                afterTurn: FfiConverterBool.read(from: &buf), 
+                storage: FfiConverterOptionTypeProjectStorage.read(from: &buf), 
+                folder: FfiConverterOptionString.read(from: &buf), 
+                needsFolder: FfiConverterOptionString.read(from: &buf), 
+                differences: FfiConverterOptionTypeFolderDifferences.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MovePreview, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.refused, into: &buf)
+        FfiConverterBool.write(value.afterTurn, into: &buf)
+        FfiConverterOptionTypeProjectStorage.write(value.storage, into: &buf)
+        FfiConverterOptionString.write(value.folder, into: &buf)
+        FfiConverterOptionString.write(value.needsFolder, into: &buf)
+        FfiConverterOptionTypeFolderDifferences.write(value.differences, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMovePreview_lift(_ buf: RustBuffer) throws -> MovePreview {
+    return try FfiConverterTypeMovePreview.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMovePreview_lower(_ value: MovePreview) -> RustBuffer {
+    return FfiConverterTypeMovePreview.lower(value)
+}
+
+
 public struct ProjectRow: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -3929,6 +4192,14 @@ public struct ProjectRow: Equatable, Hashable {
      * Mode inherited by new chats. Absent on older peers.
      */
     public var mode: ChatMode?
+    /**
+     * Where the project's files live (D22). Absent on older peers.
+     */
+    public var storage: ProjectStorage?
+    /**
+     * Which device new chats preselect. Absent on older peers.
+     */
+    public var runsOn: NewChatsRunOn?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3941,12 +4212,20 @@ public struct ProjectRow: Equatable, Hashable {
          */folder: String?, 
         /**
          * Mode inherited by new chats. Absent on older peers.
-         */mode: ChatMode?) {
+         */mode: ChatMode?, 
+        /**
+         * Where the project's files live (D22). Absent on older peers.
+         */storage: ProjectStorage?, 
+        /**
+         * Which device new chats preselect. Absent on older peers.
+         */runsOn: NewChatsRunOn?) {
         self.id = id
         self.name = name
         self.isGeneral = isGeneral
         self.folder = folder
         self.mode = mode
+        self.storage = storage
+        self.runsOn = runsOn
     }
 
     
@@ -3969,7 +4248,9 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 isGeneral: FfiConverterBool.read(from: &buf), 
                 folder: FfiConverterOptionString.read(from: &buf), 
-                mode: FfiConverterOptionTypeChatMode.read(from: &buf)
+                mode: FfiConverterOptionTypeChatMode.read(from: &buf), 
+                storage: FfiConverterOptionTypeProjectStorage.read(from: &buf), 
+                runsOn: FfiConverterOptionTypeNewChatsRunOn.read(from: &buf)
         )
     }
 
@@ -3979,6 +4260,8 @@ public struct FfiConverterTypeProjectRow: FfiConverterRustBuffer {
         FfiConverterBool.write(value.isGeneral, into: &buf)
         FfiConverterOptionString.write(value.folder, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.mode, into: &buf)
+        FfiConverterOptionTypeProjectStorage.write(value.storage, into: &buf)
+        FfiConverterOptionTypeNewChatsRunOn.write(value.runsOn, into: &buf)
     }
 }
 
@@ -4928,6 +5211,10 @@ public enum ChatState: Equatable, Hashable {
     case failed
     case stopped
     /**
+     * Frozen while it moves to another device.
+     */
+    case moving
+    /**
      * Nothing new.
      */
     case seen
@@ -4962,7 +5249,9 @@ public struct FfiConverterTypeChatState: FfiConverterRustBuffer {
         
         case 5: return .stopped
         
-        case 6: return .seen
+        case 6: return .moving
+        
+        case 7: return .seen
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4992,8 +5281,12 @@ public struct FfiConverterTypeChatState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
         
         
-        case .seen:
+        case .moving:
             writeInt(&buf, Int32(6))
+        
+        
+        case .seen:
+            writeInt(&buf, Int32(7))
         
         }
     }
@@ -6070,6 +6363,248 @@ public func FfiConverterTypeMcpServersPatch_lift(_ buf: RustBuffer) throws -> Mc
 
 
 
+
+public enum MoveStarted: Equatable, Hashable {
+    
+    /**
+     * The chat runs on the target now.
+     */
+    case moved
+    /**
+     * A turn runs: the Move starts when it ends.
+     */
+    case afterTurn
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MoveStarted: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMoveStarted: FfiConverterRustBuffer {
+    typealias SwiftType = MoveStarted
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MoveStarted {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .moved
+        
+        case 2: return .afterTurn
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MoveStarted, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .moved:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .afterTurn:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMoveStarted_lift(_ buf: RustBuffer) throws -> MoveStarted {
+    return try FfiConverterTypeMoveStarted.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMoveStarted_lower(_ value: MoveStarted) -> RustBuffer {
+    return FfiConverterTypeMoveStarted.lower(value)
+}
+
+
+
+/**
+ * "New chats run on" (devices-and-sync.md, "Where chats run").
+ */
+
+public enum NewChatsRunOn: Equatable, Hashable {
+    
+    /**
+     * The device the user starts the chat from.
+     */
+    case thisDevice
+    /**
+     * One device (mesh ID, hex), such as the server.
+     */
+    case device(device: String
+    )
+    /**
+     * The composer asks each time.
+     */
+    case ask
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NewChatsRunOn: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewChatsRunOn: FfiConverterRustBuffer {
+    typealias SwiftType = NewChatsRunOn
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewChatsRunOn {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .thisDevice
+        
+        case 2: return .device(device: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .ask
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NewChatsRunOn, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .thisDevice:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .device(device):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(device, into: &buf)
+            
+        
+        case .ask:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewChatsRunOn_lift(_ buf: RustBuffer) throws -> NewChatsRunOn {
+    return try FfiConverterTypeNewChatsRunOn.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewChatsRunOn_lower(_ value: NewChatsRunOn) -> RustBuffer {
+    return FfiConverterTypeNewChatsRunOn.lower(value)
+}
+
+
+
+/**
+ * Where a project's files live, and so how a chat's files move (D22).
+ */
+
+public enum ProjectStorage: Equatable, Hashable {
+    
+    case git
+    case linkedFolder
+    /**
+     * Files stay on this device (mesh ID, hex); chats run only there.
+     */
+    case oneDevice(device: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProjectStorage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProjectStorage: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStorage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProjectStorage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .git
+        
+        case 2: return .linkedFolder
+        
+        case 3: return .oneDevice(device: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProjectStorage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .git:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .linkedFolder:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .oneDevice(device):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(device, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProjectStorage_lift(_ buf: RustBuffer) throws -> ProjectStorage {
+    return try FfiConverterTypeProjectStorage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProjectStorage_lower(_ value: ProjectStorage) -> RustBuffer {
+    return FfiConverterTypeProjectStorage.lower(value)
+}
+
+
+
 /**
  * Applied in order. Indexes refer to the list as it is after the patches
  * before it.
@@ -7036,6 +7571,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFolderDifferences: FfiConverterRustBuffer {
+    typealias SwiftType = FolderDifferences?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFolderDifferences.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFolderDifferences.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
     typealias SwiftType = ChatMode?
 
@@ -7052,6 +7611,54 @@ fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeChatMode.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNewChatsRunOn: FfiConverterRustBuffer {
+    typealias SwiftType = NewChatsRunOn?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNewChatsRunOn.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNewChatsRunOn.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeProjectStorage: FfiConverterRustBuffer {
+    typealias SwiftType = ProjectStorage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProjectStorage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProjectStorage.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

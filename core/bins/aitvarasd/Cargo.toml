@@ -38,6 +38,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "std"] }
 
 [dev-dependencies]
+aitvaras-chat.workspace = true
 aitvaras-testkit.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true

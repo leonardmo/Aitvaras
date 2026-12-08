@@ -201,9 +201,7 @@ impl ScreenHost {
                 Ok(reply) => reply,
                 Err(error) => failed(error),
             }),
-            AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged => {
-                Err("not a host message".into())
-            }
+            _ => Err("not a host message".into()),
         }
     }
 
@@ -354,6 +352,12 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::StartLogin { cli } => self.start_login(&core, from, cli).await?,
+            Action::PreviewMove { chat, to, folder } => Reply::Preview {
+                preview: core.preview_move(&chat, &to, folder).await?,
+            },
+            Action::MoveChat { chat, to, options } => Reply::Moved {
+                started: core.move_chat_for(&chat, &to, options, from).await?,
+            },
             Action::LoginCallback { login, target } => {
                 self.logins
                     .callback(&login, &from.to_hex(), &target)

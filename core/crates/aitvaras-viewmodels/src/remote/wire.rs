@@ -51,6 +51,125 @@ pub enum AppMessage {
     },
     /// Replicated data changed on the host: sync.
     OpsChanged,
+    // A Move between two devices (`crate::moves`). Every device answers
+    // these, whether or not it serves screens.
+    /// Source → target: can this chat come over, and how do the folders
+    /// compare?
+    MoveCheck {
+        check: MoveCheck,
+    },
+    /// Source → target: the frozen chat is ready to be fetched.
+    MoveOffer {
+        offer: Box<MoveOffer>,
+    },
+    /// Target → source: a piece of one of the Move's parts.
+    MoveFetch {
+        id: String,
+        part: MovePart,
+        offset: u64,
+    },
+    /// Target → source: everything arrived and checked out.
+    MoveReady {
+        id: String,
+        digest: String,
+    },
+    /// Target → source: the target gave up.
+    MoveFailed {
+        id: String,
+        reason: String,
+    },
+    /// Target → source: how did the Move end?
+    MoveOutcome {
+        id: String,
+    },
+}
+
+/// The parts of a Move the target fetches from the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MovePart {
+    Transcript,
+    Bundle,
+    Fingerprint,
+}
+
+/// A part's size and SHA-256 (hex).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartInfo {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// What the source asks before freezing the chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveCheck {
+    /// Names the source's fingerprint, fetched as [`MovePart::Fingerprint`].
+    pub id: String,
+    pub project: String,
+    pub storage: crate::projects::ProjectStorage,
+    /// A folder the user picked on the target.
+    pub folder: Option<String>,
+    pub fingerprint: Option<PartInfo>,
+}
+
+/// The target's answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveChecked {
+    /// Why the chat can't come over, if it can't.
+    pub refused: Option<String>,
+    /// The folder the chat would work in there.
+    pub folder: Option<String>,
+    /// The target has no folder for the project: the user picks one,
+    /// starting at this one.
+    pub needs_folder: Option<String>,
+    pub differences: Option<crate::moves::FolderDifferences>,
+}
+
+/// The chat and how its files come along.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveOffer {
+    pub id: String,
+    pub chat: String,
+    pub project: String,
+    pub agent: String,
+    pub title: String,
+    pub mode: ChatMode,
+    pub user_started: bool,
+    pub created_ms: u64,
+    /// The source's name, for the catch-up.
+    pub from_name: String,
+    pub transcript: PartInfo,
+    pub files: OfferedFiles,
+    /// A folder the user picked on the target.
+    pub folder: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum OfferedFiles {
+    /// No files move (General, whose folder is Aitvaras's own per device).
+    None,
+    Git {
+        branch: String,
+        tip: String,
+        wip: bool,
+        remote: Option<String>,
+        bundle: PartInfo,
+        left_out: Vec<String>,
+        left_out_count: u64,
+    },
+    Linked {
+        /// What differed when the user chose to move anyway.
+        differences: Option<crate::moves::FolderDifferences>,
+    },
 }
 
 /// Which screen a subscription is for.
@@ -145,6 +264,17 @@ pub enum Action {
     CancelLogin {
         login: String,
     },
+    /// What moving the chat to `to` would do.
+    PreviewMove {
+        chat: String,
+        to: String,
+        folder: Option<String>,
+    },
+    MoveChat {
+        chat: String,
+        to: String,
+        options: crate::moves::MoveOptions,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -170,7 +300,36 @@ pub enum Reply {
     Kept {
         unknown: Vec<u64>,
     },
+    Preview {
+        preview: crate::moves::MovePreview,
+    },
+    Moved {
+        started: crate::moves::MoveStarted,
+    },
+    Checked {
+        checked: MoveChecked,
+    },
+    /// A piece of a Move's part, base64, and the part's whole size.
+    Chunk {
+        data: String,
+        total: u64,
+    },
+    MoveState {
+        state: MoveAnswer,
+    },
     Failed {
         error: CoreError,
     },
+}
+
+/// How a Move stands at its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveAnswer {
+    /// The target owns the chat.
+    Committed,
+    /// The source still owns it and the Move is over.
+    Aborted,
+    /// Still undecided: ask again.
+    Open,
 }

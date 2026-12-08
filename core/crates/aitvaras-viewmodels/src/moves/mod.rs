@@ -1,0 +1,1689 @@
+//! Moving a chat between devices (D11; devices-and-sync.md, "Move").
+//!
+//! The source owns the chat until its own record says the target does:
+//!
+//! 1. The source's policy checks the Move (`chat.move`, a reversible
+//!    write) and asks the target whether the chat can come (`MoveCheck`):
+//!    the project, its storage mode and the target's folder.
+//! 2. The source freezes the chat and packs its transcript and files, then
+//!    offers them (`MoveOffer`). The target's policy checks the Move too
+//!    (`chat.receive`); it stages a hidden copy and fetches every part in
+//!    pieces (`MoveFetch`), checking sizes and hashes.
+//! 3. The target marks itself ready, then tells the source (`MoveReady`).
+//!    The source commits: one transaction deletes its copy and records the
+//!    target as owner. Only then does the target own the chat, check the
+//!    files out and add the catch-up.
+//!
+//! Anything else (a refusal, a dropped connection, a timeout, a restart)
+//! leaves the source the owner and the target drops what it received. A
+//! target that said it was ready but never heard back asks the source
+//! (`MoveOutcome`) until it gets an answer, so there is always exactly one
+//! owner.
+
+pub mod fingerprint;
+mod git;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_mesh::{DeviceId, Mesh};
+use aitvaras_model::{
+    ChatId, InvocationId, Mode, ProjectId, Provenance, Risk, StorageMode, Tool, ToolDefinition,
+    ToolError, ToolOutput, Trigger,
+};
+use aitvaras_peer::PeerClient;
+use aitvaras_policy::{CallResult, ToolCall};
+use aitvaras_store::chats::{self, ChatStatus};
+use aitvaras_store::moves::{self as stored, ArrivingChat, MoveState, Role};
+use aitvaras_store::{Change, Store, ops};
+use async_trait::async_trait;
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::{broadcast, watch};
+use uuid::Uuid;
+
+pub use fingerprint::FolderDifferences;
+
+use crate::core::Core;
+use crate::error::CoreError;
+use crate::projects::ProjectStorage;
+use crate::remote::wire::{
+    AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, OfferedFiles, PartInfo,
+    Reply,
+};
+
+/// The policy's name for moving a chat away from this device.
+pub const MOVE_TOOL: &str = "chat.move";
+/// The policy's name for taking a chat over from another device.
+pub const RECEIVE_TOOL: &str = "chat.receive";
+
+/// Raw bytes per `MoveFetch` answer; base64 keeps it under the mesh's
+/// 1 MiB message limit.
+const CHUNK: usize = 512 * 1024;
+/// Largest transcript and bundle a Move carries.
+const MAX_TRANSCRIPT: u64 = 256 * 1024 * 1024;
+const MAX_BUNDLE: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_FINGERPRINT: u64 = 64 * 1024 * 1024;
+/// Moves arriving at once.
+/// Why a second git Move into a project waits.
+const ARRIVING: &str = "Another chat of this project is arriving here. Try again when it's done.";
+
+const MAX_INCOMING: usize = 4;
+/// One request of a Move, at most.
+const CALL_DEADLINE: Duration = Duration::from_secs(30);
+/// How long a source keeps a fingerprint for a check.
+const CHECK_KEEP: Duration = Duration::from_secs(120);
+/// The catch-up's share of the transcript, in bytes.
+const CATCH_UP_BYTES: usize = 6 * 1024;
+
+/// What the user chose for a Move.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MoveOptions {
+    /// The folder on the target, when it has none for the project yet.
+    pub folder: Option<String>,
+    /// A linked folder differs: move anyway.
+    pub move_anyway: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum MoveStarted {
+    /// The chat runs on the target now.
+    Moved,
+    /// A turn runs: the Move starts when it ends.
+    AfterTurn,
+}
+
+/// What a Move would do, for the Move card.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MovePreview {
+    /// Why the chat can't move there, if it can't.
+    pub refused: Option<String>,
+    /// A turn runs: the action reads "Move when this turn ends".
+    pub after_turn: bool,
+    pub storage: Option<ProjectStorage>,
+    /// The folder the chat would work in on the target.
+    pub folder: Option<String>,
+    /// The target has no folder for the project: the user picks one,
+    /// starting at this one.
+    pub needs_folder: Option<String>,
+    /// A linked folder that differs: Move anyway or Cancel.
+    pub differences: Option<FolderDifferences>,
+}
+
+/// Every device's half of moving chats.
+pub(crate) struct Mover {
+    core: Weak<Core>,
+    store: Store,
+    mesh: Arc<dyn Mesh>,
+    name: Arc<OnceLock<(String, Vec<String>)>>,
+    dir: PathBuf,
+    timeout: Duration,
+    outgoing: Mutex<HashMap<Uuid, Outgoing>>,
+    /// Moves arriving here: who sends them, their project, and whether
+    /// they bring a git repository.
+    incoming: Mutex<HashMap<Uuid, (DeviceId, ProjectId, bool)>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for Mover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mover").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Mover {
+    fn drop(&mut self) {
+        for task in lock(&self.tasks).drain(..) {
+            task.abort();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What the source keeps for the target to fetch.
+struct Outgoing {
+    to: DeviceId,
+    parts: HashMap<MovePart, Part>,
+    /// Over every part's hash: what `MoveReady` must name.
+    digest: Option<String>,
+    /// Set once the Move ended: `Ok` committed, `Err` why not.
+    done: Option<watch::Sender<Option<Result<(), String>>>>,
+    expires: tokio::time::Instant,
+}
+
+#[derive(Clone)]
+enum Part {
+    Bytes(Arc<Vec<u8>>),
+    File(PathBuf, u64),
+}
+
+impl Part {
+    fn len(&self) -> u64 {
+        match self {
+            Part::Bytes(bytes) => bytes.len() as u64,
+            Part::File(_, len) => *len,
+        }
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn digest_of(parts: &[&PartInfo]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part.sha256.as_bytes());
+        hasher.update([0]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn invalid(message: impl Into<String>) -> CoreError {
+    CoreError::Invalid {
+        message: message.into(),
+    }
+}
+
+fn short(id: &DeviceId) -> String {
+    id.to_hex().chars().take(12).collect()
+}
+
+/// What the target keeps on disk while a Move arrives, so a restart can
+/// still finish it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrival {
+    offer: MoveOffer,
+    /// The folder the chat works in here.
+    folder: Option<String>,
+    /// The Move set the project's folder here (it had none).
+    sets_folder: bool,
+    /// The Move created the repository there.
+    created_repo: bool,
+}
+
+impl Mover {
+    pub(crate) fn new(
+        core: &Arc<Core>,
+        mesh: Arc<dyn Mesh>,
+        name: Arc<OnceLock<(String, Vec<String>)>>,
+        dir: PathBuf,
+        timeout: Duration,
+    ) -> Arc<Self> {
+        Arc::new(Mover {
+            core: Arc::downgrade(core),
+            store: core.store().clone(),
+            mesh,
+            name,
+            dir,
+            timeout,
+            outgoing: Mutex::new(HashMap::new()),
+            incoming: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn keep(&self, task: tokio::task::JoinHandle<()>) {
+        let mut tasks = lock(&self.tasks);
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(task);
+    }
+
+    fn core(&self) -> Result<Arc<Core>, CoreError> {
+        self.core.upgrade().ok_or_else(|| CoreError::Unreachable {
+            message: "this device is shutting down".into(),
+        })
+    }
+
+    fn my_name(&self) -> String {
+        self.name
+            .get()
+            .map(|(name, _)| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| short(&self.mesh.local_id()))
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> Result<T, aitvaras_store::StoreError> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || store.read(f))
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "cancelled".into(),
+            })??)
+    }
+
+    async fn call(&self, to: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
+        let body = serde_json::to_value(message).map_err(|e| invalid(e.to_string()))?;
+        let value = PeerClient::new(self.mesh.clone(), to, CALL_DEADLINE)
+            .app(body)
+            .await
+            .map_err(|e| CoreError::Unreachable {
+                message: format!("The other device didn't answer: {e}"),
+            })?;
+        match serde_json::from_value::<Reply>(value) {
+            Ok(Reply::Failed { error }) => Err(error),
+            Ok(reply) => Ok(reply),
+            Err(_) => Err(CoreError::Unreachable {
+                message: "The other device sent an answer this one can't read.".into(),
+            }),
+        }
+    }
+
+    /// Recovers Moves a restart interrupted and keeps asking about Moves
+    /// whose outcome this device (as target) hasn't heard yet.
+    pub(crate) fn start_background(self: &Arc<Self>, every: Duration) {
+        let mover = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            // Arrivals that never told their source they were ready can't
+            // be committed: drop them.
+            if let Some(mover) = mover.upgrade() {
+                let staged = mover
+                    .read(|conn| stored::in_states(conn, Role::Target, &[MoveState::Staged]))
+                    .await
+                    .unwrap_or_default();
+                for record in staged {
+                    if !lock(&mover.incoming).contains_key(&record.id) {
+                        mover.drop_arrival(record.id, None).await;
+                    }
+                }
+            }
+            loop {
+                let Some(mover) = mover.upgrade() else { return };
+                mover.resolve_ready().await;
+                mover.expire();
+                drop(mover);
+                tokio::time::sleep(every).await;
+            }
+        });
+        lock(&self.tasks).push(task);
+    }
+
+    /// Asks the source of every Move that is ready here how it ended.
+    async fn resolve_ready(&self) {
+        let ready = self
+            .read(|conn| stored::in_states(conn, Role::Target, &[MoveState::Ready]))
+            .await
+            .unwrap_or_default();
+        for record in ready {
+            if lock(&self.incoming).contains_key(&record.id) {
+                continue;
+            }
+            let Some(source) = DeviceId::from_hex(&record.peer) else {
+                continue;
+            };
+            let asked = self
+                .call(
+                    source,
+                    &AppMessage::MoveOutcome {
+                        id: record.id.to_string(),
+                    },
+                )
+                .await;
+            match asked {
+                Ok(Reply::MoveState {
+                    state: MoveAnswer::Committed,
+                }) => self.finish(record.id).await,
+                Ok(Reply::MoveState {
+                    state: MoveAnswer::Aborted,
+                }) => self.drop_arrival(record.id, None).await,
+                _ => {}
+            }
+        }
+    }
+
+    fn expire(&self) {
+        let now = tokio::time::Instant::now();
+        lock(&self.outgoing).retain(|_, out| out.done.is_some() || out.expires > now);
+    }
+
+    // MARK: Source
+
+    /// What moving `chat` to `to` would do.
+    pub(crate) async fn preview(
+        &self,
+        chat: &str,
+        to: &str,
+        folder: Option<String>,
+    ) -> Result<MovePreview, CoreError> {
+        let (chat, to) = self.ids(chat, to)?;
+        let record = self
+            .read(move |conn| chats::get(conn, chat))
+            .await?
+            .ok_or_else(|| CoreError::not_found("chat"))?;
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, record.project))
+            .await?;
+        let mut preview = MovePreview {
+            storage: Some(settings.storage.clone().into()),
+            after_turn: record.status == ChatStatus::Running,
+            ..MovePreview::default()
+        };
+        if let Some(reason) = self.refusal(&record, &settings.storage) {
+            preview.refused = Some(reason);
+            return Ok(preview);
+        }
+        match self
+            .check(record.project, &settings.storage, to, folder)
+            .await
+        {
+            Ok(checked) => {
+                preview.refused = checked.refused;
+                preview.folder = checked.folder;
+                preview.needs_folder = checked.needs_folder;
+                preview.differences = checked.differences.filter(|d| !d.is_empty());
+            }
+            Err(error) => preview.refused = Some(error.to_string()),
+        }
+        Ok(preview)
+    }
+
+    fn ids(&self, chat: &str, to: &str) -> Result<(ChatId, DeviceId), CoreError> {
+        let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
+        let to = DeviceId::from_hex(to).ok_or_else(|| CoreError::not_found("device"))?;
+        if to == self.mesh.local_id() {
+            return Err(invalid("The chat already runs on this device."));
+        }
+        Ok((chat, to))
+    }
+
+    /// Why a chat can't move at all, whatever the target.
+    fn refusal(&self, record: &chats::ChatRecord, storage: &StorageMode) -> Option<String> {
+        if matches!(storage, StorageMode::OneDevice { .. }) {
+            return Some(
+                "This project's files live on one device, so its chats stay there.".into(),
+            );
+        }
+        match record.status {
+            ChatStatus::NeedsYou => Some("Answer the waiting card first.".into()),
+            ChatStatus::Moving => Some("The chat is already moving.".into()),
+            _ => None,
+        }
+    }
+
+    /// Asks the target about the project's folder there.
+    async fn check(
+        &self,
+        project: ProjectId,
+        storage: &StorageMode,
+        to: DeviceId,
+        folder: Option<String>,
+    ) -> Result<MoveChecked, CoreError> {
+        let id = Uuid::new_v4();
+        let mut fingerprint = None;
+        if *storage == StorageMode::LinkedFolder && project != ProjectId::GENERAL {
+            let here = self
+                .read(move |conn| chats::folder(conn, project))
+                .await?
+                .ok_or_else(|| invalid("This project has no folder on this device."))?;
+            let entries =
+                tokio::task::spawn_blocking(move || fingerprint::fingerprint(Path::new(&here)))
+                    .await
+                    .map_err(|_| invalid("cancelled"))?
+                    .map_err(|e| invalid(e.to_string()))?;
+            let bytes = serde_json::to_vec(&entries).map_err(|e| invalid(e.to_string()))?;
+            fingerprint = Some(PartInfo {
+                bytes: bytes.len() as u64,
+                sha256: sha256_hex(&bytes),
+            });
+            lock(&self.outgoing).insert(
+                id,
+                Outgoing {
+                    to,
+                    parts: HashMap::from([(MovePart::Fingerprint, Part::Bytes(Arc::new(bytes)))]),
+                    digest: None,
+                    done: None,
+                    expires: tokio::time::Instant::now() + CHECK_KEEP,
+                },
+            );
+        }
+        let reply = self
+            .call(
+                to,
+                &AppMessage::MoveCheck {
+                    check: MoveCheck {
+                        id: id.to_string(),
+                        project: project.to_string(),
+                        storage: storage.clone().into(),
+                        folder,
+                        fingerprint,
+                    },
+                },
+            )
+            .await;
+        lock(&self.outgoing).remove(&id);
+        match reply? {
+            Reply::Checked { checked } => Ok(checked),
+            _ => Err(invalid("The other device sent an unexpected answer.")),
+        }
+    }
+
+    /// Moves `chat` to `to`. While a turn runs, the Move waits for it to
+    /// end ([`MoveStarted::AfterTurn`]); a waiting card must be answered
+    /// first.
+    pub(crate) async fn start(
+        self: &Arc<Self>,
+        chat: &str,
+        to: &str,
+        options: MoveOptions,
+        requested_by: Option<DeviceId>,
+    ) -> Result<MoveStarted, CoreError> {
+        let (chat, to) = self.ids(chat, to)?;
+        let record = self
+            .read(move |conn| chats::get(conn, chat))
+            .await?
+            .ok_or_else(|| CoreError::not_found("chat"))?;
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, record.project))
+            .await?;
+        if let Some(reason) = self.refusal(&record, &settings.storage) {
+            return Err(invalid(reason));
+        }
+        if record.status == ChatStatus::Running {
+            let mover = Arc::clone(self);
+            let mut changes = self.store.subscribe();
+            let task = tokio::spawn(async move {
+                loop {
+                    let status = mover
+                        .read(move |conn| chats::get(conn, chat))
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|r| r.status);
+                    match status {
+                        None => return,
+                        Some(status) if !status.is_active() => break,
+                        Some(_) => {}
+                    }
+                    match changes.recv().await {
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+                if let Err(error) = mover.run(chat, to, options, requested_by).await {
+                    mover
+                        .notice(chat, &format!("The Move didn't happen: {error}"))
+                        .await;
+                }
+            });
+            self.keep(task);
+            return Ok(MoveStarted::AfterTurn);
+        }
+        self.run(chat, to, options, requested_by).await?;
+        Ok(MoveStarted::Moved)
+    }
+
+    async fn notice(&self, chat: ChatId, text: &str) {
+        if let Ok(core) = self.core() {
+            let _ = core.chats().notice(chat, text).await;
+        }
+    }
+
+    async fn run(
+        self: &Arc<Self>,
+        chat: ChatId,
+        to: DeviceId,
+        options: MoveOptions,
+        requested_by: Option<DeviceId>,
+    ) -> Result<(), CoreError> {
+        let core = self.core()?;
+        let record = self
+            .read(move |conn| chats::get(conn, chat))
+            .await?
+            .ok_or_else(|| CoreError::not_found("chat"))?;
+        let project = record.project;
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, project))
+            .await?;
+        if let Some(reason) = self.refusal(&record, &settings.storage) {
+            return Err(invalid(reason));
+        }
+        let to_name = core.device_name(&to);
+        // This device's policy decides (D14), and the activity log keeps it.
+        let call = ToolCall {
+            tool: MOVE_TOOL.to_owned(),
+            input: serde_json::json!({
+                "chat": chat.to_string(),
+                "title": record.title,
+                "to": to.to_hex(),
+                "toName": to_name,
+            }),
+            project: Some(project),
+            provenance: Provenance {
+                chat: Some(chat),
+                input: requested_by.map(|d| format!("request from device {}", short(&d))),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            mode: Mode::Auto,
+        };
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        match core.engine().invoke(invocation, call).await {
+            Ok(CallResult::Succeeded(_)) => {}
+            Ok(other) => return Err(invalid(other.message_for_agent())),
+            Err(error) => return Err(invalid(error.to_string())),
+        }
+
+        let checked = self
+            .check(project, &settings.storage, to, options.folder.clone())
+            .await?;
+        if let Some(reason) = checked.refused {
+            return Err(invalid(reason));
+        }
+        if checked.needs_folder.is_some() && options.folder.is_none() {
+            return Err(invalid(format!(
+                "{to_name} has no folder for this project yet. Pick one first."
+            )));
+        }
+        let differences = checked.differences.filter(|d| !d.is_empty());
+        if differences.is_some() && !options.move_anyway {
+            return Err(invalid(format!(
+                "The project's folder differs on {to_name}. Move anyway, or wait for it to sync."
+            )));
+        }
+
+        let id = Uuid::new_v4();
+        let frozen = core.chats().freeze(chat, id, &to.to_hex()).await?;
+        match self
+            .hand_over(
+                &core,
+                id,
+                &frozen,
+                &settings.storage,
+                to,
+                options,
+                differences,
+            )
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                // Unfreezes unless the target already took it.
+                let _ = core.chats().unfreeze(id).await;
+                let committed = self
+                    .read(move |conn| stored::get(conn, id))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|r| r.state == MoveState::Committed);
+                if committed { Ok(()) } else { Err(error) }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn hand_over(
+        self: &Arc<Self>,
+        core: &Arc<Core>,
+        id: Uuid,
+        frozen: &chats::ChatRecord,
+        storage: &StorageMode,
+        to: DeviceId,
+        options: MoveOptions,
+        differences: Option<FolderDifferences>,
+    ) -> Result<(), CoreError> {
+        let rows = core.chats().export_rows(frozen.id).await?;
+        let transcript = serde_json::to_vec(&rows).map_err(|e| invalid(e.to_string()))?;
+        let transcript_info = PartInfo {
+            bytes: transcript.len() as u64,
+            sha256: sha256_hex(&transcript),
+        };
+        let mut parts = HashMap::from([(MovePart::Transcript, Part::Bytes(Arc::new(transcript)))]);
+        let scratch = self.dir.join(id.to_string());
+        let cleanup = Cleanup(scratch.clone());
+        let files = match storage {
+            _ if frozen.project == ProjectId::GENERAL => OfferedFiles::None,
+            StorageMode::Git => {
+                let project = frozen.project;
+                let folder = self
+                    .read(move |conn| chats::folder(conn, project))
+                    .await?
+                    .ok_or_else(|| invalid("This project has no folder on this device."))?;
+                let bundle = scratch.join("chat.bundle");
+                let packed = git::pack(Path::new(&folder), &id, &bundle, &scratch)
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
+                let bytes = tokio::fs::read(&bundle)
+                    .await
+                    .map_err(|e| invalid(format!("Can't read the bundle: {e}")))?;
+                let info = PartInfo {
+                    bytes: bytes.len() as u64,
+                    sha256: sha256_hex(&bytes),
+                };
+                drop(bytes);
+                parts.insert(MovePart::Bundle, Part::File(bundle, info.bytes));
+                OfferedFiles::Git {
+                    branch: packed.branch,
+                    tip: packed.tip,
+                    wip: packed.wip,
+                    remote: packed.remote,
+                    bundle: info,
+                    left_out: packed.left_out,
+                    left_out_count: packed.left_out_count as u64,
+                }
+            }
+            StorageMode::LinkedFolder => OfferedFiles::Linked { differences },
+            StorageMode::OneDevice { .. } => return Err(invalid("This chat can't move.")),
+        };
+        let digest = match &files {
+            OfferedFiles::Git { bundle, .. } => digest_of(&[&transcript_info, bundle]),
+            _ => digest_of(&[&transcript_info]),
+        };
+        let offer = MoveOffer {
+            id: id.to_string(),
+            chat: frozen.id.to_string(),
+            project: frozen.project.to_string(),
+            agent: frozen.agent.clone(),
+            title: frozen.title.clone(),
+            mode: frozen.mode.into(),
+            user_started: frozen.user_started,
+            created_ms: frozen.created_ms,
+            from_name: self.my_name(),
+            transcript: transcript_info,
+            files,
+            folder: options.folder,
+        };
+        let (done, mut ended) = watch::channel(None);
+        lock(&self.outgoing).insert(
+            id,
+            Outgoing {
+                to,
+                parts,
+                digest: Some(digest),
+                done: Some(done),
+                expires: tokio::time::Instant::now() + self.timeout,
+            },
+        );
+        let _remove = RemoveOutgoing(Arc::clone(self), id);
+        match self
+            .call(
+                to,
+                &AppMessage::MoveOffer {
+                    offer: Box::new(offer),
+                },
+            )
+            .await?
+        {
+            Reply::Done => {}
+            _ => return Err(invalid("The other device sent an unexpected answer.")),
+        }
+        let outcome = tokio::time::timeout(self.timeout, async {
+            loop {
+                if let Some(outcome) = ended.borrow_and_update().clone() {
+                    return outcome;
+                }
+                if ended.changed().await.is_err() {
+                    return Err("The Move was interrupted.".to_owned());
+                }
+            }
+        })
+        .await;
+        drop(cleanup);
+        match outcome {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(reason)) => Err(invalid(reason)),
+            Err(_) => Err(invalid(
+                "The other device didn't finish in time. The chat stays here.",
+            )),
+        }
+    }
+
+    /// `MoveReady` from the target: commit, unless the Move already ended.
+    async fn ready(&self, from: DeviceId, id: Uuid, digest: &str) -> Result<MoveAnswer, CoreError> {
+        let core = self.core()?;
+        let expected = {
+            let outgoing = lock(&self.outgoing);
+            outgoing
+                .get(&id)
+                .filter(|out| out.to == from)
+                .map(|out| out.digest.clone())
+        };
+        let Some(expected) = expected else {
+            return self.outcome(from, id).await;
+        };
+        if expected.as_deref() != Some(digest) {
+            self.end(id, Err("What arrived doesn't match what was sent.".into()));
+            let _ = core.chats().unfreeze(id).await;
+            return Ok(MoveAnswer::Aborted);
+        }
+        let committed = core.chats().commit_move(id, &from.to_hex()).await?;
+        self.end(
+            id,
+            if committed {
+                Ok(())
+            } else {
+                Err("The Move ended before the other device was ready.".into())
+            },
+        );
+        Ok(if committed {
+            MoveAnswer::Committed
+        } else {
+            MoveAnswer::Aborted
+        })
+    }
+
+    fn end(&self, id: Uuid, outcome: Result<(), String>) {
+        if let Some(out) = lock(&self.outgoing).get(&id)
+            && let Some(done) = &out.done
+        {
+            let _ = done.send(Some(outcome));
+        }
+    }
+
+    /// How a Move this device was the source of ended, as `from` may know.
+    async fn outcome(&self, from: DeviceId, id: Uuid) -> Result<MoveAnswer, CoreError> {
+        let record = self.read(move |conn| stored::get(conn, id)).await?;
+        Ok(match record {
+            Some(record) if record.role == Role::Source && record.peer == from.to_hex() => {
+                match record.state {
+                    MoveState::Committed => MoveAnswer::Committed,
+                    MoveState::Offered if lock(&self.outgoing).contains_key(&id) => {
+                        MoveAnswer::Open
+                    }
+                    MoveState::Offered => {
+                        // Nobody waits for it any more: it can't commit.
+                        let _ = self.core()?.chats().unfreeze(id).await;
+                        MoveAnswer::Aborted
+                    }
+                    _ => MoveAnswer::Aborted,
+                }
+            }
+            _ => MoveAnswer::Aborted,
+        })
+    }
+
+    async fn failed(&self, from: DeviceId, id: Uuid, reason: &str) -> Result<(), CoreError> {
+        let mine = lock(&self.outgoing)
+            .get(&id)
+            .is_some_and(|out| out.to == from && out.done.is_some());
+        if mine {
+            let reason: String = reason
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(300)
+                .collect();
+            self.end(id, Err(reason));
+            self.core()?.chats().unfreeze(id).await?;
+        }
+        Ok(())
+    }
+
+    async fn fetch(
+        &self,
+        from: DeviceId,
+        id: Uuid,
+        part: MovePart,
+        offset: u64,
+    ) -> Result<Reply, CoreError> {
+        let found = {
+            let outgoing = lock(&self.outgoing);
+            outgoing
+                .get(&id)
+                .filter(|out| out.to == from)
+                .and_then(|out| out.parts.get(&part).cloned())
+        };
+        let part = found.ok_or_else(|| CoreError::not_found("move"))?;
+        let total = part.len();
+        if offset > total {
+            return Err(invalid("past the end"));
+        }
+        let data = match part {
+            Part::Bytes(bytes) => {
+                let start = offset as usize;
+                let end = (start + CHUNK).min(bytes.len());
+                bytes[start..end].to_vec()
+            }
+            Part::File(path, _) => {
+                use tokio::io::{AsyncReadExt, AsyncSeekExt};
+                let mut file = tokio::fs::File::open(&path)
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
+                file.seek(std::io::SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
+                let mut data = vec![0u8; CHUNK.min((total - offset) as usize)];
+                file.read_exact(&mut data)
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
+                data
+            }
+        };
+        Ok(Reply::Chunk {
+            data: base64::engine::general_purpose::STANDARD.encode(data),
+            total,
+        })
+    }
+
+    // MARK: Target
+
+    /// The folder the chat would work in here, and what's there.
+    async fn target_folder(
+        &self,
+        project: ProjectId,
+        picked: Option<String>,
+    ) -> Result<(Option<PathBuf>, bool), CoreError> {
+        let current = self.read(move |conn| chats::folder(conn, project)).await?;
+        match (current, picked) {
+            (Some(current), _) => Ok((Some(PathBuf::from(current)), false)),
+            (None, Some(picked)) => {
+                let path = PathBuf::from(&picked);
+                if !path.is_absolute()
+                    || path
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(invalid("Choose a full path for the folder."));
+                }
+                Ok((Some(path), true))
+            }
+            (None, None) => Ok((None, false)),
+        }
+    }
+
+    /// Whether a git Move into `project` is arriving here (in progress or
+    /// stored and not yet owned).
+    async fn git_arriving(&self, project: ProjectId) -> Result<bool, CoreError> {
+        let in_progress = lock(&self.incoming)
+            .values()
+            .any(|(_, other, git)| *other == project && *git);
+        Ok(in_progress
+            || self
+                .read(move |conn| stored::arriving_in(conn, project))
+                .await?)
+    }
+
+    async fn checked(&self, from: DeviceId, check: MoveCheck) -> Result<MoveChecked, CoreError> {
+        let core = self.core()?;
+        let project: ProjectId = check
+            .project
+            .parse()
+            .map_err(|_| CoreError::not_found("project"))?;
+        let Some(known) = self
+            .read(move |conn| ops::get_project(conn, project))
+            .await?
+        else {
+            return Ok(MoveChecked {
+                refused: Some(
+                    "The project isn't on the other device yet. Let it sync first.".into(),
+                ),
+                ..MoveChecked::default()
+            });
+        };
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, project))
+            .await?;
+        let storage: StorageMode = check.storage.clone().into();
+        if settings.storage != storage {
+            return Ok(MoveChecked {
+                refused: Some(
+                    "The two devices disagree on how the project is stored. Let them sync first."
+                        .into(),
+                ),
+                ..MoveChecked::default()
+            });
+        }
+        if project == ProjectId::GENERAL {
+            return Ok(MoveChecked::default());
+        }
+        if storage == StorageMode::Git && self.git_arriving(project).await? {
+            return Ok(MoveChecked {
+                refused: Some(ARRIVING.into()),
+                ..MoveChecked::default()
+            });
+        }
+        let (folder, picked) = self.target_folder(project, check.folder.clone()).await?;
+        let Some(folder) = folder else {
+            let used = self.read(chats::folders).await?;
+            let suggestion =
+                crate::folders::free_default_folder(core.home(), &known.name, project, &used)
+                    .map(|p| p.to_string_lossy().into_owned());
+            return Ok(MoveChecked {
+                needs_folder: suggestion,
+                ..MoveChecked::default()
+            });
+        };
+        let shown = Some(folder.to_string_lossy().into_owned());
+        match storage {
+            StorageMode::Git => {
+                let refused = match git::inspect(&folder).await {
+                    git::Folder::Empty => None,
+                    git::Folder::Repo { clean: true } => None,
+                    git::Folder::Repo { clean: false } => Some(
+                        "The project's folder there has changes of its own. Commit or stash \
+                         them first."
+                            .to_owned(),
+                    ),
+                    git::Folder::Other => Some(
+                        "The folder there isn't empty and isn't the top of a git repository."
+                            .to_owned(),
+                    ),
+                };
+                Ok(MoveChecked {
+                    refused,
+                    folder: shown,
+                    ..MoveChecked::default()
+                })
+            }
+            StorageMode::LinkedFolder => {
+                if picked && !folder.is_dir() {
+                    return Ok(MoveChecked {
+                        refused: Some("The folder there doesn't exist.".into()),
+                        ..MoveChecked::default()
+                    });
+                }
+                let info = check
+                    .fingerprint
+                    .ok_or_else(|| invalid("The fingerprint is missing."))?;
+                let id: Uuid = check.id.parse().map_err(|_| CoreError::not_found("move"))?;
+                let bytes = self
+                    .download(from, id, MovePart::Fingerprint, &info, MAX_FINGERPRINT)
+                    .await?;
+                let theirs: Vec<fingerprint::Entry> =
+                    serde_json::from_slice(&bytes).map_err(|_| invalid("A broken fingerprint."))?;
+                let here = folder.clone();
+                let ours = tokio::task::spawn_blocking(move || fingerprint::fingerprint(&here))
+                    .await
+                    .map_err(|_| invalid("cancelled"))?
+                    .map_err(|e| invalid(e.to_string()))?;
+                Ok(MoveChecked {
+                    folder: shown,
+                    differences: Some(fingerprint::compare(&theirs, &ours)),
+                    ..MoveChecked::default()
+                })
+            }
+            StorageMode::OneDevice { .. } => Ok(MoveChecked {
+                refused: Some("This project's files live on one device.".into()),
+                ..MoveChecked::default()
+            }),
+        }
+    }
+
+    /// Fetches a whole part from `from`, checking its size and hash.
+    async fn download(
+        &self,
+        from: DeviceId,
+        id: Uuid,
+        part: MovePart,
+        info: &PartInfo,
+        max: u64,
+    ) -> Result<Vec<u8>, CoreError> {
+        if info.bytes > max {
+            return Err(invalid("The Move is too large."));
+        }
+        let mut data = Vec::with_capacity(info.bytes.min(64 * 1024 * 1024) as usize);
+        loop {
+            let reply = self
+                .call(
+                    from,
+                    &AppMessage::MoveFetch {
+                        id: id.to_string(),
+                        part,
+                        offset: data.len() as u64,
+                    },
+                )
+                .await?;
+            let Reply::Chunk { data: chunk, total } = reply else {
+                return Err(invalid("The other device sent an unexpected answer."));
+            };
+            if total != info.bytes {
+                return Err(invalid("The part's size changed during the Move."));
+            }
+            let chunk = base64::engine::general_purpose::STANDARD
+                .decode(chunk)
+                .map_err(|_| invalid("A broken piece arrived."))?;
+            if chunk.is_empty() && (data.len() as u64) < total {
+                return Err(invalid("The part ended early."));
+            }
+            if data.len() as u64 + chunk.len() as u64 > total {
+                return Err(invalid("More arrived than was offered."));
+            }
+            data.extend_from_slice(&chunk);
+            if data.len() as u64 == total {
+                break;
+            }
+        }
+        if sha256_hex(&data) != info.sha256 {
+            return Err(invalid("What arrived doesn't match what was offered."));
+        }
+        Ok(data)
+    }
+
+    /// `MoveOffer` from the source: checks it, lets this device's policy
+    /// decide, stages a hidden copy and starts fetching.
+    async fn offered(self: &Arc<Self>, from: DeviceId, offer: MoveOffer) -> Result<(), CoreError> {
+        let core = self.core()?;
+        let id: Uuid = offer.id.parse().map_err(|_| CoreError::not_found("move"))?;
+        let chat: ChatId = offer
+            .chat
+            .parse()
+            .map_err(|_| CoreError::not_found("chat"))?;
+        let project: ProjectId = offer
+            .project
+            .parse()
+            .map_err(|_| CoreError::not_found("project"))?;
+        aitvaras_chat::parse_agent(&offer.agent)?;
+        if offer.transcript.bytes > MAX_TRANSCRIPT {
+            return Err(invalid("The chat is too large to move."));
+        }
+        if self
+            .read(move |conn| ops::get_project(conn, project))
+            .await?
+            .is_none()
+        {
+            return Err(invalid(
+                "The project isn't on this device yet. Let it sync first.",
+            ));
+        }
+        let settings = self
+            .read(move |conn| ops::project_settings(conn, project))
+            .await?;
+        let files_match = match (&offer.files, &settings.storage) {
+            (OfferedFiles::None, _) => project == ProjectId::GENERAL,
+            (OfferedFiles::Git { bundle, .. }, StorageMode::Git) => bundle.bytes <= MAX_BUNDLE,
+            (OfferedFiles::Linked { .. }, StorageMode::LinkedFolder) => true,
+            _ => false,
+        };
+        if !files_match || project == ProjectId::GENERAL && offer.files != OfferedFiles::None {
+            return Err(invalid(
+                "The two devices disagree on how the project is stored. Let them sync first.",
+            ));
+        }
+        let (folder, sets_folder) = if project == ProjectId::GENERAL {
+            (None, false)
+        } else {
+            match self.target_folder(project, offer.folder.clone()).await? {
+                (Some(folder), sets) => (Some(folder), sets),
+                (None, _) => return Err(invalid("This device has no folder for the project.")),
+            }
+        };
+        if let (OfferedFiles::Linked { .. }, Some(folder)) = (&offer.files, &folder)
+            && !folder.is_dir()
+        {
+            return Err(invalid("The project's folder isn't on this device."));
+        }
+        // A dropped git Move empties a folder it made a repository in, so
+        // only one git Move arrives in a project's folder at a time: a
+        // second one could otherwise lose its checkout with the first.
+        let git = matches!(offer.files, OfferedFiles::Git { .. });
+        let arriving = git
+            && self
+                .read(move |conn| stored::arriving_in(conn, project))
+                .await?;
+        {
+            let mut incoming = lock(&self.incoming);
+            if incoming.contains_key(&id) {
+                return Ok(());
+            }
+            if incoming.len() >= MAX_INCOMING {
+                return Err(invalid(
+                    "Too many chats are arriving at once. Try again soon.",
+                ));
+            }
+            if arriving
+                || git
+                    && incoming
+                        .values()
+                        .any(|(_, other, other_git)| *other == project && *other_git)
+            {
+                return Err(invalid(ARRIVING));
+            }
+            incoming.insert(id, (from, project, git));
+        }
+        let guard = scopeguard(Arc::clone(self), id);
+        // This device's policy decides too, and logs it with the source.
+        let call = ToolCall {
+            tool: RECEIVE_TOOL.to_owned(),
+            input: serde_json::json!({
+                "chat": offer.chat,
+                "title": offer.title,
+                "from": from.to_hex(),
+                "fromName": offer.from_name,
+                "folder": folder.as_ref().map(|f| f.to_string_lossy().into_owned()),
+            }),
+            project: Some(project),
+            provenance: Provenance {
+                chat: Some(chat),
+                input: Some(format!("Move from device {}", short(&from))),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            mode: Mode::Auto,
+        };
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        match core.engine().invoke(invocation, call).await {
+            Ok(CallResult::Succeeded(_)) => {}
+            Ok(other) => return Err(invalid(other.message_for_agent())),
+            Err(error) => return Err(invalid(error.to_string())),
+        }
+        let arriving = ArrivingChat {
+            id: chat,
+            project,
+            agent: offer.agent.clone(),
+            title: offer.title.chars().take(500).collect(),
+            mode: Mode::from(offer.mode),
+            user_started: offer.user_started,
+            created_ms: offer.created_ms,
+        };
+        let peer = from.to_hex();
+        self.store
+            .write(move |ctx| stored::stage(ctx, id, &arriving, &peer))
+            .await
+            .map_err(|e| match e {
+                aitvaras_store::StoreError::Refused(why) => invalid(why),
+                other => other.into(),
+            })?;
+        let arrival = Arrival {
+            offer,
+            folder: folder.map(|f| f.to_string_lossy().into_owned()),
+            sets_folder,
+            created_repo: false,
+        };
+        self.save(id, &arrival).await?;
+        let mover = Arc::clone(self);
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            mover.arrive(from, id, arrival).await;
+        });
+        self.keep(task);
+        Ok(())
+    }
+
+    fn arrival_path(&self, id: Uuid) -> PathBuf {
+        self.dir.join(id.to_string()).join("arrival.json")
+    }
+
+    async fn save(&self, id: Uuid, arrival: &Arrival) -> Result<(), CoreError> {
+        let path = self.arrival_path(id);
+        let bytes = serde_json::to_vec(arrival).map_err(|e| invalid(e.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            aitvaras_peer::write_atomic(&path, &bytes)
+        })
+        .await
+        .map_err(|_| invalid("cancelled"))?
+        .map_err(|e| invalid(format!("Can't keep the arriving chat: {e}")))
+    }
+
+    async fn load(&self, id: Uuid) -> Option<Arrival> {
+        let bytes = tokio::fs::read(self.arrival_path(id)).await.ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Fetches and checks everything, then tells the source.
+    async fn arrive(self: &Arc<Self>, from: DeviceId, id: Uuid, mut arrival: Arrival) {
+        if let Err(error) = self.receive(from, id, &mut arrival).await {
+            let _ = self
+                .call(
+                    from,
+                    &AppMessage::MoveFailed {
+                        id: id.to_string(),
+                        reason: error.to_string(),
+                    },
+                )
+                .await;
+            self.drop_arrival(id, Some(arrival)).await;
+            return;
+        }
+        let digest = match &arrival.offer.files {
+            OfferedFiles::Git { bundle, .. } => digest_of(&[&arrival.offer.transcript, bundle]),
+            _ => digest_of(&[&arrival.offer.transcript]),
+        };
+        // Ready first, then tell the source: from here on only its answer
+        // decides, and a restart asks it again.
+        if self
+            .store
+            .write(move |ctx| stored::mark_ready(ctx, id))
+            .await
+            .is_err()
+        {
+            self.drop_arrival(id, Some(arrival)).await;
+            return;
+        }
+        let answer = self
+            .call(
+                from,
+                &AppMessage::MoveReady {
+                    id: id.to_string(),
+                    digest,
+                },
+            )
+            .await;
+        match answer {
+            Ok(Reply::MoveState {
+                state: MoveAnswer::Committed,
+            }) => self.finish(id).await,
+            Ok(Reply::MoveState {
+                state: MoveAnswer::Aborted,
+            }) => self.drop_arrival(id, Some(arrival)).await,
+            // No answer: the background task asks until there is one.
+            _ => {}
+        }
+    }
+
+    async fn receive(
+        &self,
+        from: DeviceId,
+        id: Uuid,
+        arrival: &mut Arrival,
+    ) -> Result<(), CoreError> {
+        let offer = arrival.offer.clone();
+        let chat: ChatId = offer
+            .chat
+            .parse()
+            .map_err(|_| CoreError::not_found("chat"))?;
+        let bytes = self
+            .download(
+                from,
+                id,
+                MovePart::Transcript,
+                &offer.transcript,
+                MAX_TRANSCRIPT,
+            )
+            .await?;
+        let rows: Vec<String> =
+            serde_json::from_slice(&bytes).map_err(|_| invalid("A broken transcript arrived."))?;
+        // Every row must be one this build can show; nothing else is stored.
+        for row in &rows {
+            serde_json::from_str::<Row>(row)
+                .map_err(|_| invalid("A broken transcript arrived."))?;
+        }
+        self.store
+            .write(move |ctx| stored::write_arriving_rows(ctx, id, chat, &rows))
+            .await?;
+        if let OfferedFiles::Git {
+            tip,
+            remote,
+            bundle,
+            ..
+        } = &offer.files
+        {
+            let folder = arrival
+                .folder
+                .clone()
+                .ok_or_else(|| invalid("This device has no folder for the project."))?;
+            let data = self
+                .download(from, id, MovePart::Bundle, bundle, MAX_BUNDLE)
+                .await?;
+            let path = self.dir.join(id.to_string()).join("chat.bundle");
+            tokio::fs::write(&path, &data)
+                .await
+                .map_err(|e| invalid(format!("Can't keep the branch: {e}")))?;
+            drop(data);
+            let received =
+                git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref()).await;
+            let _ = tokio::fs::remove_file(&path).await;
+            arrival.created_repo = received.map_err(|e| invalid(e.to_string()))?;
+            self.save(id, arrival).await?;
+        }
+        Ok(())
+    }
+
+    /// The source committed: the chat is this device's now.
+    async fn finish(&self, id: Uuid) {
+        let Some(arrival) = self.load(id).await else {
+            // Nothing on disk to check out: own the chat with what arrived.
+            let note = "[Aitvaras] This chat moved here from another device.".to_owned();
+            self.own(id, note).await;
+            return;
+        };
+        let offer = &arrival.offer;
+        let mut lines = vec![format!(
+            "[Aitvaras] This chat moved from {} to {}. You run here with a fresh session.",
+            clean(&offer.from_name),
+            clean(&self.my_name()),
+        )];
+        if let Some(folder) = &arrival.folder {
+            lines.push(format!("The project's folder here is `{folder}`."));
+        }
+        match &offer.files {
+            OfferedFiles::Git {
+                branch,
+                wip,
+                left_out,
+                left_out_count,
+                ..
+            } => {
+                let folder = arrival.folder.clone().unwrap_or_default();
+                match git::apply(Path::new(&folder), &id, branch, *wip).await {
+                    Ok(name) => {
+                        lines.push(if *wip {
+                            format!(
+                                "The branch `{name}` came along with its uncommitted work, \
+                                 which is uncommitted here again."
+                            )
+                        } else {
+                            format!("The branch `{name}` came along.")
+                        });
+                    }
+                    Err(error) => lines.push(format!(
+                        "The branch couldn't be checked out here ({error}); it waits as \
+                         `{}`.",
+                        git::incoming_ref(&id)
+                    )),
+                }
+                if *left_out_count > 0 {
+                    let more = left_out_count.saturating_sub(left_out.len() as u64);
+                    let mut list = left_out
+                        .iter()
+                        .take(20)
+                        .map(|p| clean(p))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if more > 0 || left_out.len() > 20 {
+                        list.push_str(&format!(
+                            " and {} more",
+                            left_out_count.saturating_sub(left_out.len().min(20) as u64)
+                        ));
+                    }
+                    lines.push(format!(
+                        "Ignored files didn't move (build output, dependencies, secrets): {list}."
+                    ));
+                }
+            }
+            OfferedFiles::Linked {
+                differences: Some(differences),
+            } if !differences.is_empty() => {
+                let total =
+                    differences.differ + differences.missing_on_target + differences.only_on_target;
+                let list = differences
+                    .paths
+                    .iter()
+                    .take(20)
+                    .map(|p| clean(p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!(
+                    "{total} files differed between the two devices and weren't synced when the \
+                     chat moved: {list}{}.",
+                    if total as usize > differences.paths.len().min(20) {
+                        " and more"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            _ => {}
+        }
+        if arrival.sets_folder
+            && let Some(folder) = arrival.folder.clone()
+            && let Ok(project) = offer.project.parse::<ProjectId>()
+        {
+            let _ = self
+                .store
+                .write(move |ctx| {
+                    if chats::folder(ctx.conn(), project)?.is_none() {
+                        chats::set_folder(ctx, project, Some(&folder))?;
+                    }
+                    Ok(())
+                })
+                .await;
+        }
+        let chat: Option<ChatId> = offer.chat.parse().ok();
+        let summary = match chat {
+            Some(chat) => self.transcript_summary(chat).await,
+            None => None,
+        };
+        let mut note = lines.join("\n");
+        if let Some(summary) = summary {
+            note.push_str("\n\nThe conversation so far, most recent last:\n");
+            note.push_str(&summary);
+        }
+        self.own(id, note).await;
+        let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+    }
+
+    async fn own(&self, id: Uuid, note: String) {
+        // The system row says where it came from; the agent gets the rest.
+        let row_text = note
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches("[Aitvaras] ")
+            .to_owned();
+        let Ok(row) = serde_json::to_string(&Row::Marker(Marker::Notice(row_text))) else {
+            return;
+        };
+        let _ = self
+            .store
+            .write(move |ctx| stored::own(ctx, id, &note, &row))
+            .await;
+        self.store.announce(Change::Chats);
+    }
+
+    /// The user's and the agent's messages, newest kept, within
+    /// [`CATCH_UP_BYTES`]. The transcript is data (D19): it's quoted, never
+    /// followed.
+    async fn transcript_summary(&self, chat: ChatId) -> Option<String> {
+        let rows = self
+            .read(move |conn| {
+                let Some(record) = stored::arriving(conn, chat)? else {
+                    return Ok(Vec::new());
+                };
+                chats::range(conn, chat, 1, record.rows)
+            })
+            .await
+            .ok()?;
+        let mut lines = Vec::new();
+        let mut used = 0usize;
+        for row in rows.iter().rev() {
+            let line = match serde_json::from_str::<Row>(&row.json).ok()? {
+                Row::User { text, .. } => format!("User: {}", one_line(&text)),
+                Row::Assistant {
+                    text,
+                    commentary: false,
+                    ..
+                } => format!("Agent: {}", one_line(&text)),
+                _ => continue,
+            };
+            if used + line.len() > CATCH_UP_BYTES {
+                break;
+            }
+            used += line.len();
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        lines.reverse();
+        Some(lines.join("\n"))
+    }
+
+    /// The Move failed: drops what arrived (rows, the received branch, a
+    /// repository this Move created).
+    async fn drop_arrival(&self, id: Uuid, arrival: Option<Arrival>) {
+        let arrival = match arrival {
+            Some(arrival) => Some(arrival),
+            None => self.load(id).await,
+        };
+        if let Some(arrival) = &arrival
+            && let (OfferedFiles::Git { .. }, Some(folder)) =
+                (&arrival.offer.files, &arrival.folder)
+        {
+            git::drop_received(Path::new(folder), &id, arrival.created_repo).await;
+        }
+        let _ = self
+            .store
+            .write(move |ctx| stored::drop_arriving(ctx, id))
+            .await;
+        let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+    }
+
+    // MARK: Messages
+
+    /// Answers a Move message from another paired device.
+    pub(crate) async fn handle(
+        self: &Arc<Self>,
+        from: DeviceId,
+        message: AppMessage,
+    ) -> Result<Reply, CoreError> {
+        let parse = |id: &str| id.parse::<Uuid>().map_err(|_| CoreError::not_found("move"));
+        Ok(match message {
+            AppMessage::MoveCheck { check } => Reply::Checked {
+                checked: self.checked(from, check).await?,
+            },
+            AppMessage::MoveOffer { offer } => {
+                self.offered(from, *offer).await?;
+                Reply::Done
+            }
+            AppMessage::MoveFetch { id, part, offset } => {
+                self.fetch(from, parse(&id)?, part, offset).await?
+            }
+            AppMessage::MoveReady { id, digest } => Reply::MoveState {
+                state: self.ready(from, parse(&id)?, &digest).await?,
+            },
+            AppMessage::MoveFailed { id, reason } => {
+                self.failed(from, parse(&id)?, &reason).await?;
+                Reply::Done
+            }
+            AppMessage::MoveOutcome { id } => Reply::MoveState {
+                state: self.outcome(from, parse(&id)?).await?,
+            },
+            _ => return Err(invalid("not a Move message")),
+        })
+    }
+}
+
+/// Removes an arriving Move from the set of those in flight when dropped.
+struct Incoming(Arc<Mover>, Uuid);
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        lock(&self.0.incoming).remove(&self.1);
+    }
+}
+
+fn scopeguard(mover: Arc<Mover>, id: Uuid) -> Incoming {
+    Incoming(mover, id)
+}
+
+/// Forgets an outgoing Move when the source's call ends.
+struct RemoveOutgoing(Arc<Mover>, Uuid);
+
+impl Drop for RemoveOutgoing {
+    fn drop(&mut self) {
+        lock(&self.0.outgoing).remove(&self.1);
+    }
+}
+
+/// Removes a Move's scratch folder.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+fn one_line(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > 600 {
+        format!("{}…", flat.chars().take(600).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+/// `chat.move` and `chat.receive`: the policy's view of a Move. Running
+/// them only records the decision; the Move itself follows.
+#[derive(Debug)]
+pub(crate) struct MoveTool {
+    definition: ToolDefinition,
+}
+
+impl MoveTool {
+    pub(crate) fn sending() -> Arc<Self> {
+        Arc::new(MoveTool {
+            definition: ToolDefinition {
+                name: MOVE_TOOL.to_owned(),
+                title: "Move a chat to another device".to_owned(),
+                description: "Hands a chat, its transcript and its files over to another of \
+                              the user's devices."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+
+    pub(crate) fn receiving() -> Arc<Self> {
+        Arc::new(MoveTool {
+            definition: ToolDefinition {
+                name: RECEIVE_TOOL.to_owned(),
+                title: "Take a chat over from another device".to_owned(),
+                description: "Takes over a chat, its transcript and its files from another of \
+                              the user's devices."
+                    .to_owned(),
+                risk: Risk::ReversibleWrite,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: false,
+            },
+        })
+    }
+}
+
+#[async_trait]
+impl Tool for MoveTool {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, input: &serde_json::Value) -> String {
+        let text = |key: &str| {
+            input
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(clean)
+                .unwrap_or_default()
+        };
+        if self.definition.name == MOVE_TOOL {
+            format!("Move “{}” to {}", text("title"), text("toName"))
+        } else {
+            format!("Take “{}” over from {}", text("title"), text("fromName"))
+        }
+    }
+
+    async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput {
+            summary: self.describe(&input),
+            detail: None,
+        })
+    }
+}

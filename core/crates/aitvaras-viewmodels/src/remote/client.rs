@@ -29,8 +29,13 @@ use crate::remote::devices::{DeviceLink, DeviceRow};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
 
+/// A device's OS and agents, from its last status report.
+type Report = (Option<String>, Vec<String>);
+
 /// Deadline for a screen request or an action.
 const CALL_DEADLINE: Duration = Duration::from_secs(10);
+/// Time a remote Move or its preview gets beyond the Move's own timeout.
+const MOVE_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// Deadline for relaying a sign-in callback: longer than the peer's own
 /// wait for the CLI (20 s).
 const CALLBACK_DEADLINE: Duration = Duration::from_secs(30);
@@ -70,6 +75,8 @@ pub struct RemoteClient {
     routes: Mutex<HashMap<u64, Route>>,
     next_sub: AtomicU64,
     devices: watch::Sender<Vec<DeviceRow>>,
+    /// What each device last said about itself: OS and agent CLIs found.
+    reports: Mutex<HashMap<DeviceId, Report>>,
     kick: Notify,
 }
 
@@ -111,6 +118,7 @@ impl RemoteClient {
             routes: Mutex::new(HashMap::new()),
             next_sub: AtomicU64::new(1),
             devices: watch::channel(rows).0,
+            reports: Mutex::new(HashMap::new()),
             kick: Notify::new(),
         })
     }
@@ -125,6 +133,16 @@ impl RemoteClient {
 
     pub(crate) fn devices(&self) -> watch::Receiver<Vec<DeviceRow>> {
         self.devices.subscribe()
+    }
+
+    /// What `device` last said about itself: its OS and the agent CLIs it
+    /// has.
+    pub(crate) fn report(&self, device: &DeviceId) -> (Option<String>, Vec<String>) {
+        self.reports
+            .lock()
+            .ok()
+            .and_then(|reports| reports.get(device).cloned())
+            .unwrap_or_default()
     }
 
     pub(crate) fn paired(&self) -> Vec<DeviceId> {
@@ -233,6 +251,18 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::LoginCallback { .. },
             } => CALLBACK_DEADLINE,
+            // A Move answers once it's done or gave up: its check, packing
+            // and offer, then up to its own timeout for the transfer. The
+            // margin covers the steps before the timeout starts, so a Move
+            // still under way there isn't reported as failed here.
+            AppMessage::Action {
+                action: Action::MoveChat { .. },
+            } => crate::core::MOVE_TIMEOUT + MOVE_MARGIN,
+            // The check is a round trip to the target, which fingerprints
+            // its folder.
+            AppMessage::Action {
+                action: Action::PreviewMove { .. },
+            } => MOVE_MARGIN,
             _ => CALL_DEADLINE,
         };
         if !self.paired().contains(&device) {
@@ -380,7 +410,20 @@ impl RemoteClient {
             self.set_link(&device, DeviceLink::UpdateNeeded);
             return;
         }
-        if let Ok(report) = client.status().await
+        let report = client.status().await;
+        if let Ok(report) = &report
+            && let Ok(mut reports) = self.reports.lock()
+        {
+            let agents = report
+                .tools
+                .iter()
+                .filter(|tool| tool.found)
+                .map(|tool| tool.name.chars().take(64).collect())
+                .collect();
+            let os = report.os.as_ref().map(|os| os.chars().take(32).collect());
+            reports.insert(device, (os, agents));
+        }
+        if let Ok(report) = report
             && !report.name.trim().is_empty()
         {
             let hex = device.to_hex();

@@ -24,5 +24,7 @@ mod title;
 
 pub use bridge::{agent_name, agent_title, summarize};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launcher};
-pub use service::{ChatError, ChatService, Live, MAX_MESSAGE_BYTES, OpenRequest, parse_agent};
+pub use service::{
+    ChatError, ChatService, Live, MAX_MESSAGE_BYTES, OpenRequest, TurnContext, parse_agent,
+};
 pub use title::placeholder_title;

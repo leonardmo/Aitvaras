@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::devices::DeviceDirectory;
 use crate::launch::{Launch, LaunchContext, LaunchRegistration, Launches};
 use crate::secrets::McpSecrets;
 use crate::session::Session;
@@ -60,6 +61,8 @@ pub(crate) struct Inner {
     /// The definition hash each tool's grants were last checked against.
     retired: Mutex<HashMap<(ProjectId, String), DefinitionHash>>,
     shutdown: CancellationToken,
+    /// The peer's devices, for `aitvaras_devices`.
+    pub(crate) devices: Mutex<Option<Arc<dyn DeviceDirectory>>>,
 }
 
 /// One tool the gateway offers a launch right now.
@@ -94,10 +97,18 @@ impl Gateway {
             next_session: AtomicU64::new(0),
             retired: Mutex::new(HashMap::new()),
             shutdown: CancellationToken::new(),
+            devices: Mutex::new(None),
         });
         tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
         tokio::spawn(watch_settings(Arc::downgrade(&inner), store.subscribe()));
         Self { inner }
+    }
+
+    /// Offers `aitvaras_devices` from now on, answered from `directory`.
+    pub fn set_devices(&self, directory: Arc<dyn DeviceDirectory>) {
+        if let Ok(mut slot) = self.inner.devices.lock() {
+            *slot = Some(directory);
+        }
     }
 
     /// A token for one CLI launch. Keep the registration for as long as the

@@ -16,6 +16,46 @@ pub struct Project {
     pub created_ms: u64,
 }
 
+/// Where a project's files live and so how a chat's files move (D22).
+/// Replicated with the project; projects from before it are linked folders.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StorageMode {
+    /// A git repository: each device has its own clone; a chat's branch and
+    /// uncommitted work move with it.
+    Git,
+    /// A folder per device that the user keeps in sync with their own tool.
+    #[default]
+    LinkedFolder,
+    /// Files stay on one device (its mesh ID, hex); chats run only there.
+    OneDevice { device: String },
+}
+
+/// Which device a project's new chats preselect (devices-and-sync.md,
+/// "Where chats run"). Replicated, so "this device" means whichever device
+/// the user starts the chat from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RunsOn {
+    #[default]
+    ThisDevice,
+    /// One device (its mesh ID, hex), such as the server.
+    Device { device: String },
+    /// The composer asks each time.
+    Ask,
+}
+
+/// A project's replicated settings besides its name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub storage: StorageMode,
+    pub runs_on: RunsOn,
+}
+
 /// "Always allow in this project": an exact grant for one tool definition in
 /// one project (D14). It stops applying when the definition hash changes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

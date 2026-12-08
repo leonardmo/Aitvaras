@@ -19,8 +19,9 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatMode,
     ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
     DevicesListener, FolderListing, LoginRequest, McpServerInput, McpServersListener,
-    MetricsSnapshot, ProjectRow, ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli,
-    Subscription, TranscriptListener, WindowRequest, WindowSubscription,
+    MetricsSnapshot, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, ProjectRow,
+    ProjectStorage, ProjectsListener, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
+    TranscriptListener, WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -305,6 +306,52 @@ impl AitvarasCore {
     pub async fn mark_chat_seen(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.mark_chat_seen(&chat_id).await })
+            .await
+    }
+
+    /// Sets how the project's files reach other devices (replicated).
+    pub async fn set_project_storage(
+        &self,
+        project_id: String,
+        storage: ProjectStorage,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_storage(&project_id, storage).await })
+            .await
+    }
+
+    /// Sets which device the project's new chats run on (replicated).
+    pub async fn set_project_runs_on(
+        &self,
+        project_id: String,
+        runs_on: NewChatsRunOn,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_runs_on(&project_id, runs_on).await })
+            .await
+    }
+
+    /// What moving a chat of this device to `device` would do.
+    pub async fn preview_move(
+        &self,
+        chat_id: String,
+        device: String,
+        folder: Option<String>,
+    ) -> Result<MovePreview, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.preview_move(&chat_id, &device, folder).await })
+            .await
+    }
+
+    /// Moves a chat of this device to `device`.
+    pub async fn move_chat(
+        &self,
+        chat_id: String,
+        device: String,
+        options: MoveOptions,
+    ) -> Result<MoveStarted, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.move_chat(&chat_id, &device, options).await })
             .await
     }
 
@@ -642,6 +689,30 @@ impl RemoteCore {
     pub async fn deny(&self, card_id: String, reason: Option<String>) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.deny(&card_id, reason).await })
+            .await
+    }
+
+    /// What moving one of that device's chats to `device` would do.
+    pub async fn preview_move(
+        &self,
+        chat_id: String,
+        device: String,
+        folder: Option<String>,
+    ) -> Result<MovePreview, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.preview_move(&chat_id, &device, folder).await })
+            .await
+    }
+
+    /// Moves one of that device's chats to `device`.
+    pub async fn move_chat(
+        &self,
+        chat_id: String,
+        device: String,
+        options: MoveOptions,
+    ) -> Result<MoveStarted, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.move_chat(&chat_id, &device, options).await })
             .await
     }
 

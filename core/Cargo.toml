@@ -19,6 +19,7 @@ aitvaras-sandbox = { path = "crates/aitvaras-sandbox", version = "0.1.0" }
 aitvaras-store = { path = "crates/aitvaras-store", version = "0.1.0" }
 aitvaras-sync = { path = "crates/aitvaras-sync", version = "0.1.0" }
 aitvaras-testkit = { path = "crates/aitvaras-testkit", version = "0.1.0" }
+aitvaras-tools = { path = "crates/aitvaras-tools", version = "0.1.0" }
 aitvaras-viewmodels = { path = "crates/aitvaras-viewmodels", version = "0.1.0" }
 async-trait = "0.1"
 base64 = "0.23"

@@ -177,6 +177,20 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func previewMove(chat: String, to device: String) async throws -> MovePreview {
+        switch self {
+        case .mac(let c): try await c.previewMove(chatId: chat, device: device, folder: nil)
+        case .device(let r): try await r.previewMove(chatId: chat, device: device, folder: nil)
+        }
+    }
+
+    func moveChat(chat: String, to device: String, options: MoveOptions) async throws -> MoveStarted {
+        switch self {
+        case .mac(let c): try await c.moveChat(chatId: chat, device: device, options: options)
+        case .device(let r): try await r.moveChat(chatId: chat, device: device, options: options)
+        }
+    }
+
     func subscribeTranscript(
         chat: String, window: WindowRequest, listener: TranscriptListener
     ) throws -> WindowScreenSubscription {

@@ -174,6 +174,10 @@ public final class AppSession {
     /// when no device has one. This Mac comes first and is the default.
     public func places(for project: String?) -> [Place] {
         guard let project = project ?? generalProjectId else { return [.mac] }
+        // One device keeps the files: its chats run only there.
+        if case .oneDevice(let device) = projects.rows.first(where: { $0.id == project })?.storage {
+            return [place(ofDevice: device)]
+        }
         let general = projects.rows.first { $0.id == project }?.isGeneral ?? false
         let macFolder = projects.rows.first { $0.id == project }?.folder != nil
         let others = devices.filter { $0.isOnline && $0.folder(for: project) != nil }
@@ -272,6 +276,91 @@ public final class AppSession {
     /// Sets the folder a project's agents work in on this Mac.
     public func setFolder(_ folder: URL?, for project: String) {
         perform { try await $0.setProjectFolder(projectId: project, folder: folder?.path) }
+    }
+
+    // MARK: Moving chats (#162)
+
+    /// The device ID of `place`, as other devices know it.
+    func deviceId(of place: Place) -> String? {
+        switch place {
+        case .mac: deviceId
+        case .device(let id): id
+        }
+    }
+
+    /// The place of a device ID: this Mac or a paired device.
+    func place(ofDevice id: String) -> Place {
+        id == deviceId ? .mac : .device(id)
+    }
+
+    /// Where a chat on `place` can move to: this Mac and the online paired
+    /// devices, without the one it runs on.
+    func moveTargets(from place: Place) -> [Place] {
+        let all: [Place] = [.mac] + devices.filter(\.isOnline).map { .device($0.id) }
+        return all.filter { $0 != place }
+    }
+
+    /// What moving `chat` to `place` would do; `nil` after an error.
+    func previewMove(_ chat: OpenChat, to place: Place) async -> MovePreview? {
+        guard let to = deviceId(of: place) else {
+            lastError = "This Mac isn't connected to other devices yet."
+            return nil
+        }
+        do {
+            return try await chat.target.previewMove(chat: chat.id, to: to)
+        } catch {
+            lastError = Self.describe(error)
+            return nil
+        }
+    }
+
+    /// Moves `chat` to `place`. Once it arrived there, it opens there.
+    func moveChat(_ chat: OpenChat, to place: Place, moveAnyway: Bool) async -> MoveStarted? {
+        guard let to = deviceId(of: place) else { return nil }
+        do {
+            let started = try await chat.target.moveChat(
+                chat: chat.id, to: to, options: MoveOptions(folder: nil, moveAnyway: moveAnyway))
+            if started == .moved { follow(chat.id, to: place) }
+            return started
+        } catch {
+            lastError = Self.describe(error)
+            return nil
+        }
+    }
+
+    /// Opens the moved chat on its new device as soon as its row is there.
+    private func follow(_ chat: String, to place: Place) {
+        Task {
+            for _ in 0..<100 {
+                if summary(of: chat, on: place) != nil {
+                    if case .chat(chat, _) = selection { select(.chat(chat, on: place)) }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Sets how the project's files reach other devices (replicated).
+    func setStorage(_ storage: ProjectStorage, for project: String) {
+        perform { try await $0.setProjectStorage(projectId: project, storage: storage) }
+    }
+
+    /// Sets which device the project's new chats run on (replicated).
+    func setRunsOn(_ runsOn: NewChatsRunOn, for project: String) {
+        perform { try await $0.setProjectRunsOn(projectId: project, runsOn: runsOn) }
+    }
+
+    /// The place a new chat in `project` starts on: the project's "New chats
+    /// run on" device when it is offered, else the first offered place.
+    func defaultPlace(for project: String?) -> Place {
+        let offered = places(for: project)
+        let id = project ?? generalProjectId
+        if case .device(let device) = projects.rows.first(where: { $0.id == id })?.runsOn {
+            let place = place(ofDevice: device)
+            if offered.contains(place) { return place }
+        }
+        return offered.first ?? .mac
     }
 
     private func transcriptActions(_ target: ChatTarget) -> TranscriptActions {

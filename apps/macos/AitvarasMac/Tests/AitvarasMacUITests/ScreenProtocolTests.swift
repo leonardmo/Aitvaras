@@ -8,10 +8,10 @@ struct ScreenProtocolTests {
     @Test func keyedListAppliesEditsInOrder() {
         let list = KeyedList<ProjectsPatch>()
         #expect(!list.hasLoaded)
-        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil, mode: .auto), ProjectRow(id: "c", name: "C", isGeneral: false, folder: nil, mode: .auto)])])
+        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil), ProjectRow(id: "c", name: "C", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil)])])
         list.apply([
-            .insert(index: 1, row: ProjectRow(id: "b", name: "B", isGeneral: false, folder: nil, mode: .auto)),
-            .update(index: 2, row: ProjectRow(id: "c", name: "C2", isGeneral: false, folder: nil, mode: .auto)),
+            .insert(index: 1, row: ProjectRow(id: "b", name: "B", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil)),
+            .update(index: 2, row: ProjectRow(id: "c", name: "C2", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil)),
             .remove(index: 0),
         ])
         #expect(list.rows.map(\.name) == ["B", "C2"])
@@ -21,8 +21,8 @@ struct ScreenProtocolTests {
 
     @Test func aPatchThatDoesNotFitIsFlaggedNotFatal() {
         let list = KeyedList<ProjectsPatch>()
-        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil, mode: .auto)])])
-        list.apply([.remove(index: 5), .update(index: 9, row: ProjectRow(id: "x", name: "X", isGeneral: false, folder: nil, mode: .auto))])
+        list.apply([.reset(rows: [ProjectRow(id: "a", name: "A", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil)])])
+        list.apply([.remove(index: 5), .update(index: 9, row: ProjectRow(id: "x", name: "X", isGeneral: false, folder: nil, mode: .auto, storage: nil, runsOn: nil))])
         #expect(list.rows.map(\.id) == ["a"])
         #expect(list.outOfSync)
         list.apply([.reset(rows: [])])

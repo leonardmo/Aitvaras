@@ -82,7 +82,10 @@ issues from that app that are still wanted.
   - **Device:** where the chat runs (agent, commands, files). Each entry
     shows what that device can run. It starts at the project's "New chats
     run on"; changing it in a running chat is a Move
-    ([devices-and-sync.md](devices-and-sync.md)).
+    ([devices-and-sync.md](devices-and-sync.md)). Built: the device picker
+    for new chats and, in an open chat, a device chip whose menu moves it;
+    the combined chip row with Model and How comes with the composer
+    redesign.
   - **Model:** agent, account, model and effort. It lists the cloud agents
     installed on the chosen device plus local models on every device (D7).
   - **Mode:** Ask / Auto / Full access.

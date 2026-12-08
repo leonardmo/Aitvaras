@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use aitvaras_model::{Project, ProjectId};
+use aitvaras_model::{Project, ProjectId, RunsOn, StorageMode};
 use aitvaras_store::{Change, Store, StoreError, chats, ops};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,82 @@ pub struct ProjectRow {
     /// Mode inherited by new chats. Absent on older peers.
     #[serde(default)]
     pub mode: Option<ChatMode>,
+    /// Where the project's files live (D22). Absent on older peers.
+    #[serde(default)]
+    pub storage: Option<ProjectStorage>,
+    /// Which device new chats preselect. Absent on older peers.
+    #[serde(default)]
+    pub runs_on: Option<NewChatsRunOn>,
+}
+
+/// Where a project's files live, and so how a chat's files move (D22).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "mode",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectStorage {
+    Git,
+    LinkedFolder,
+    /// Files stay on this device (mesh ID, hex); chats run only there.
+    OneDevice {
+        device: String,
+    },
+}
+
+impl From<StorageMode> for ProjectStorage {
+    fn from(mode: StorageMode) -> Self {
+        match mode {
+            StorageMode::Git => ProjectStorage::Git,
+            StorageMode::LinkedFolder => ProjectStorage::LinkedFolder,
+            StorageMode::OneDevice { device } => ProjectStorage::OneDevice { device },
+        }
+    }
+}
+
+impl From<ProjectStorage> for StorageMode {
+    fn from(mode: ProjectStorage) -> Self {
+        match mode {
+            ProjectStorage::Git => StorageMode::Git,
+            ProjectStorage::LinkedFolder => StorageMode::LinkedFolder,
+            ProjectStorage::OneDevice { device } => StorageMode::OneDevice { device },
+        }
+    }
+}
+
+/// "New chats run on" (devices-and-sync.md, "Where chats run").
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(tag = "on", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum NewChatsRunOn {
+    /// The device the user starts the chat from.
+    ThisDevice,
+    /// One device (mesh ID, hex), such as the server.
+    Device { device: String },
+    /// The composer asks each time.
+    Ask,
+}
+
+impl From<RunsOn> for NewChatsRunOn {
+    fn from(on: RunsOn) -> Self {
+        match on {
+            RunsOn::ThisDevice => NewChatsRunOn::ThisDevice,
+            RunsOn::Device { device } => NewChatsRunOn::Device { device },
+            RunsOn::Ask => NewChatsRunOn::Ask,
+        }
+    }
+}
+
+impl From<NewChatsRunOn> for RunsOn {
+    fn from(on: NewChatsRunOn) -> Self {
+        match on {
+            NewChatsRunOn::ThisDevice => RunsOn::ThisDevice,
+            NewChatsRunOn::Device { device } => RunsOn::Device { device },
+            NewChatsRunOn::Ask => RunsOn::Ask,
+        }
+    }
 }
 
 impl From<&Project> for ProjectRow {
@@ -34,6 +110,8 @@ impl From<&Project> for ProjectRow {
             is_general: project.id == ProjectId::GENERAL,
             folder: None,
             mode: Some(ChatMode::Auto),
+            storage: Some(ProjectStorage::LinkedFolder),
+            runs_on: Some(NewChatsRunOn::ThisDevice),
         }
     }
 }
@@ -83,9 +161,12 @@ impl Screen for ProjectsScreen {
             ops::list_projects(conn)?
                 .iter()
                 .map(|project| {
+                    let settings = ops::project_settings(conn, project.id)?;
                     Ok(ProjectRow {
                         folder: chats::folder(conn, project.id)?,
                         mode: Some(chats::project_mode(conn, project.id)?.into()),
+                        storage: Some(settings.storage.into()),
+                        runs_on: Some(settings.runs_on.into()),
                         ..ProjectRow::from(project)
                     })
                 })

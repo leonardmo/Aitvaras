@@ -225,12 +225,15 @@ dependencies = [
  "aitvaras-store",
  "aitvaras-sync",
  "aitvaras-testkit",
+ "aitvaras-tools",
  "async-trait",
+ "base64",
  "insta",
  "proptest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
@@ -245,6 +248,7 @@ name = "aitvarasd"
 version = "0.1.0"
 dependencies = [
  "aitvaras-agents",
+ "aitvaras-chat",
  "aitvaras-mesh",
  "aitvaras-model",
  "aitvaras-peer",

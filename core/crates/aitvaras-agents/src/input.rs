@@ -27,6 +27,10 @@ pub struct TurnInput {
     pub text: String,
     /// The catch-up handover (D11), if this backend missed messages.
     pub catch_up: Option<String>,
+    /// Facts for every turn (where the agent runs). Unlike the catch-up,
+    /// they never change how a command is sent: a turn that starts with a
+    /// command goes without them.
+    pub facts: Option<String>,
     pub attachments: Vec<Attachment>,
 }
 
@@ -36,6 +40,7 @@ impl TurnInput {
             id,
             text: text.into(),
             catch_up: None,
+            facts: None,
             attachments: Vec::new(),
         }
     }

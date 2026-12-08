@@ -15,7 +15,7 @@ use aitvaras_model::{ChatId, IdSource, InvocationId, Mode, ProjectId, Provenance
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
-use aitvaras_store::{Change, Store, StoreError, ops};
+use aitvaras_store::{Change, Store, StoreError, moves, ops};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
@@ -37,6 +37,8 @@ pub enum ChatError {
     NotFound(&'static str),
     #[error("a turn is running; stop it or wait until it ends")]
     Busy,
+    #[error("the chat is moving to another device")]
+    Moving,
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]
@@ -77,6 +79,16 @@ impl Live {
     }
 }
 
+/// What the chat service needs to know about the device it runs on.
+pub trait TurnContext: Send + Sync {
+    /// This device's mesh ID (hex), once it has one.
+    fn device(&self) -> Option<String>;
+    /// The fact line every turn starts with (agents.md, "Where the agent
+    /// runs"): this device, its OS, the project's folder and the devices
+    /// online. Built only from facts.
+    fn facts(&self, folder: &std::path::Path) -> Option<String>;
+}
+
 /// One chat with its in-memory transcript and, while one runs, its agent.
 struct Session {
     chat: ChatId,
@@ -89,6 +101,8 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
+    /// The folder the running agent works in.
+    cwd: Mutex<Option<PathBuf>>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -167,6 +181,7 @@ pub struct ChatService {
     input_ids: Arc<dyn IdSource>,
     runtime: Handle,
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
+    context: std::sync::OnceLock<Arc<dyn TurnContext>>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -195,7 +210,37 @@ impl ChatService {
             input_ids,
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
+            context: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Tells the service about its device. Once; later calls are ignored.
+    pub fn set_context(&self, context: Arc<dyn TurnContext>) {
+        let _ = self.context.set(context);
+    }
+
+    /// Adds a notice row to a chat's transcript. A chat with a live
+    /// session gets it through that session, so the session's next rows
+    /// go after it instead of over it.
+    pub async fn notice(&self, chat: ChatId, text: &str) -> Result<(), ChatError> {
+        let session = lock(&self.sessions).get(&chat).cloned();
+        if let Some(session) = session {
+            let mut state = session.state.lock().await;
+            state.transcript.add_marker(Marker::Notice(text.to_owned()));
+            return self.flush(&session, &mut state).await;
+        }
+        let json = serde_json::to_string(&Row::Marker(Marker::Notice(text.to_owned())))
+            .map_err(StoreError::from)?;
+        self.store
+            .write(move |ctx| {
+                let Some(record) = chats::get(ctx.conn(), chat)? else {
+                    return Ok(());
+                };
+                chats::write_rows(ctx, chat, &[(record.rows + 1, json)])?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
     }
 
     /// At startup: turns don't survive a restart. Chats that were running
@@ -209,6 +254,9 @@ impl ChatService {
         self.store
             .write(move |ctx| {
                 ctx.ensure_general()?;
+                // A Move this device was offering can't finish after a
+                // restart: the chat stays here, unfrozen.
+                moves::abort_offered(ctx)?;
                 for chat in chats::stop_all_active(ctx)? {
                     let record =
                         chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
@@ -260,6 +308,7 @@ impl ChatService {
         if known.is_none() {
             return Err(ChatError::NotFound("project"));
         }
+        self.check_runs_here(project).await?;
         let id = ChatId::new(self.store.ids().as_ref());
         let mut chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
         chat.mode = mode;
@@ -276,6 +325,25 @@ impl ChatService {
         Ok(id)
     }
 
+    /// A project whose files live on one device runs chats only there
+    /// (D22).
+    async fn check_runs_here(&self, project: ProjectId) -> Result<(), ChatError> {
+        let settings = self
+            .read(move |store| store.read(|conn| ops::project_settings(conn, project)))
+            .await?;
+        if let aitvaras_model::StorageMode::OneDevice { device } = settings.storage {
+            let here = self.context.get().and_then(|c| c.device());
+            if here.as_deref() != Some(device.as_str()) {
+                return Err(ChatError::Invalid(
+                    "This project's files live on another device, so its chats run there. \
+                     Change the project's Files setting to continue here."
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Sends a message. While a turn runs, Send is refused (the queue comes
     /// later); the user can stop the turn.
     pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<(), ChatError> {
@@ -286,9 +354,15 @@ impl ChatService {
         let guarded = Arc::clone(&session);
         let _sending = guarded.sending.lock().await;
         let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
+        // The project may have become one device's after this chat began
+        // here: its files are there now, so the agent doesn't run here.
+        self.check_runs_here(record.project).await?;
         let input = InputId(self.input_ids.new_uuid());
         // Numbered before the status says running: a Stop that sees the
         // turn running always cancels this number.
@@ -452,6 +526,9 @@ impl ChatService {
         // another device has this chat open.
         let _sending = session.sending.lock().await;
         let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
         let wanted = LaunchMode {
             mode,
             user_started: record.user_started,
@@ -469,6 +546,76 @@ impl ChatService {
             .write(move |ctx| chats::set_mode(ctx, chat, mode))
             .await?;
         Ok(())
+    }
+
+    // MARK: Moves
+
+    /// Freezes an idle chat for a Move (D11): its idle agent ends, and Send
+    /// and mode changes are refused until the Move commits or aborts.
+    /// Refused while a turn runs or a card waits.
+    pub async fn freeze(
+        &self,
+        chat: ChatId,
+        move_id: uuid::Uuid,
+        peer: &str,
+    ) -> Result<ChatRecord, ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        // Serialized with Send, so no turn starts while the chat freezes.
+        let _sending = session.sending.lock().await;
+        let peer = peer.to_owned();
+        let frozen = self
+            .store
+            .write(move |ctx| moves::freeze(ctx, move_id, chat, &peer))
+            .await
+            .map_err(|error| match error {
+                StoreError::Refused("a turn is running") => ChatError::Busy,
+                StoreError::Refused("the chat is already moving") => ChatError::Moving,
+                other => other.into(),
+            })?;
+        let _launching = session.launching.lock().await;
+        self.detach(&session).await;
+        Ok(frozen)
+    }
+
+    /// The Move failed: the chat is unfrozen here. False when it wasn't
+    /// open any more.
+    pub async fn unfreeze(&self, move_id: uuid::Uuid) -> Result<bool, ChatError> {
+        Ok(self
+            .store
+            .write(move |ctx| moves::abort(ctx, move_id))
+            .await?)
+    }
+
+    /// The target has everything: the chat is gone from here. Idempotent;
+    /// false when the Move was aborted (or isn't this peer's).
+    pub async fn commit_move(&self, move_id: uuid::Uuid, peer: &str) -> Result<bool, ChatError> {
+        let peer = peer.to_owned();
+        let committed = self
+            .store
+            .write(move |ctx| moves::commit(ctx, move_id, &peer))
+            .await?;
+        if committed {
+            let chat = self
+                .read(move |store| store.read(|conn| moves::get(conn, move_id)))
+                .await?
+                .map(|record| record.chat);
+            let session = chat.and_then(|chat| lock(&self.sessions).remove(&chat));
+            if let Some(session) = session {
+                let _launching = session.launching.lock().await;
+                self.detach(&session).await;
+            }
+        }
+        Ok(committed)
+    }
+
+    /// The stored transcript, row by row, for a Move.
+    pub async fn export_rows(&self, chat: ChatId) -> Result<Vec<String>, ChatError> {
+        let record = self.record(chat).await?;
+        let rows = self
+            .read(move |store| store.read(|conn| chats::range(conn, chat, 1, record.rows)))
+            .await?;
+        Ok(rows.into_iter().map(|row| row.json).collect())
     }
 
     /// The chat's live state (streaming text, open requests).
@@ -547,7 +694,19 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
-        if let Err(error) = agent.send(TurnInput::text(input, text)).await {
+        let mut turn_input = TurnInput::text(input, text);
+        turn_input.catch_up = self.catch_up(&session).await;
+        turn_input.facts = self.facts(&session);
+        let has_note = turn_input.catch_up.is_some();
+        let sent = agent.send(turn_input).await;
+        if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
+            let chat = session.chat;
+            let _ = self
+                .store
+                .write(move |ctx| moves::clear_catch_up(ctx, chat))
+                .await;
+        }
+        if let Err(error) = sent {
             self.end_turn(
                 &session,
                 Some(Marker::Notice(format!(
@@ -557,6 +716,23 @@ impl ChatService {
                 ChatStatus::Failed,
             )
             .await;
+        }
+    }
+
+    /// The stored catch-up note (after a Move), until the agent got it.
+    async fn catch_up(&self, session: &Session) -> Option<String> {
+        let chat = session.chat;
+        self.read(move |store| store.read(|conn| moves::catch_up(conn, chat)))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// The fact line every turn starts with: where the agent runs.
+    fn facts(&self, session: &Session) -> Option<String> {
+        match (self.context.get(), lock(&session.cwd).clone()) {
+            (Some(context), Some(cwd)) => context.facts(&cwd),
+            _ => None,
         }
     }
 
@@ -600,6 +776,7 @@ impl ChatService {
             .map_err(|error| error.to_string())?;
         *lock(&session.agent) = Some(agent.clone());
         *lock(&session.launched) = Some(mode);
+        *lock(&session.cwd) = Some(cwd.clone());
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
@@ -1107,6 +1284,7 @@ impl ChatService {
                     }),
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
+                    cwd: Mutex::new(None),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),
