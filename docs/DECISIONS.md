@@ -735,7 +735,13 @@ background process, or a job that runs on a schedule or a trigger.
 ## Delivery
 
 ### D27: Order and the first complete build ✅
-1. Core + Mac app + server peer: replaces the Swift app.
+1. Core + Mac app + server peer, in two steps:
+   - **First build (M1):** Claude Code and Codex chats on Mac and server for
+     daily use, with memory and a mesh for any number of devices. It skips
+     what is easy to add later, not architecture. The Swift app stays for
+     the rest. It has no local models yet, so D4's local-only mode comes
+     with M1.1.
+   - **M1.1:** the design, then what is left to replace the Swift app.
 2. Meeting mode on Mac.
 3. Android (after a feasibility spike for on-device CLI agents), as a full peer.
 4. Web UI + Tauri desktop app (Windows/Linux, and browser access to the server).
