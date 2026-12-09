@@ -213,6 +213,13 @@ final class ServerPairingTests: XCTestCase {
             second.mirror(tomatoes.id) != nil && second.mirror(beans.id) != nil
         }
 
+        // While the first Mac is online (the server reaches it), there's
+        // nothing to continue here.
+        let before = second.selection
+        await second.continueHere(try XCTUnwrap(second.mirror(tomatoes.id)))
+        XCTAssertTrue(second.lastError?.contains("online") == true, second.lastError ?? "no error")
+        XCTAssertEqual(second.selection, before)
+        second.lastError = nil
         // A link to a chat this Mac knows nothing of opens nothing.
         XCTAssertNil(second.open(ChatLink(chat: "00000000-0000-7000-8000-000000000000", device: nil), from: .mac))
 
