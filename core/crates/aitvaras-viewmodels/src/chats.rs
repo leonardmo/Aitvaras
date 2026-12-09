@@ -7,11 +7,11 @@ use aitvaras_chat::{agent_title, parse_agent};
 use aitvaras_model::Mode;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::mirrors;
-
-use crate::mirrors::MirroredChat;
+use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{Change, Store, StoreError};
 use serde::{Deserialize, Serialize};
 
+use crate::mirrors::MirroredChat;
 use crate::diff::{Edit, keyed_diff};
 use crate::subscription::Screen;
 
@@ -120,6 +120,30 @@ pub struct ChatSummary {
     /// Chats that continue this one, here or on other devices.
     #[serde(default)]
     pub continued_as: Vec<ChatLink>,
+    /// The chat's own worktree, when it has one. Absent on older peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<ChatWorktree>,
+}
+
+/// A chat's worktree, as the chat header shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatWorktree {
+    pub path: String,
+    pub branch: String,
+    /// The folder is gone: the chat offers "Recreate from branch".
+    pub gone: bool,
+}
+
+impl From<&WorktreeRecord> for ChatWorktree {
+    fn from(worktree: &WorktreeRecord) -> Self {
+        ChatWorktree {
+            path: worktree.path.clone(),
+            branch: worktree.branch.clone(),
+            gone: worktree.gone,
+        }
+    }
 }
 
 /// A link to another chat and the device that owns it.
@@ -174,6 +198,7 @@ impl From<&ChatRecord> for ChatSummary {
             sandboxed: record.sandboxed(),
             continued_from: None,
             continued_as: Vec::new(),
+            worktree: None,
         }
     }
 }
@@ -243,9 +268,19 @@ impl Screen for ChatsScreen {
         _changes: &[Change],
     ) -> Result<(Vec<ChatSummary>, Vec<ChatsPatch>), StoreError> {
         let rows: Vec<ChatSummary> = store.read(|conn| {
+            let worktrees: std::collections::HashMap<_, _> = worktrees::list(conn)?
+                .into_iter()
+                .map(|w| (w.chat, w))
+                .collect();
             chats::list(conn)?
                 .iter()
-                .map(|record| ChatSummary::from(record).with_links(conn))
+                .map(|record| {
+                    ChatSummary {
+                        worktree: worktrees.get(&record.id).map(ChatWorktree::from),
+                        ..ChatSummary::from(record)
+                    }
+                    .with_links(conn)
+                })
                 .collect()
         })?;
         let patches = patches(previous, &rows);

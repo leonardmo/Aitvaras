@@ -20,6 +20,7 @@
 
 pub mod activity;
 pub mod approvals;
+pub mod changes;
 pub mod chats;
 mod core;
 pub mod demo;
@@ -48,8 +49,11 @@ pub use activity::{
 };
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
+pub use changes::{
+    ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
+};
 pub use chats::{
-    ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch,
+    ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatWorktree, ChatsListener, ChatsPatch,
     MirrorsListener, MirrorsPatch,
 };
 pub use demo::DemoAction;
