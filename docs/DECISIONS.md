@@ -491,29 +491,23 @@ command comes with something they can judge.
   `plugins/synced`, and a plugin's hooks may run what it keeps in
   `plugins/data`. Inside the sandbox the CLI loads the plugins in place
   and its marketplace sync fails; marketplaces and plugins update when it
-  runs outside. Below every writable folder, at any depth: the CLI
-  folders Claude Code discovers in subfolders by itself (a subfolder's
-  `.claude/skills` and `.claude/commands` load once it works on a file
-  there), with `.claude/agents` and `.agents/skills`, and the `.claude`
-  and `.agents` folders themselves (#189); so on macOS a clone, checkout
-  or package install that brings one fails inside the sandbox and goes
-  through `run_outside_sandbox`. They can't be written, created, replaced, moved
+  runs outside. In each subfolder up to three levels down: the CLI
+  folders that are there when the launch starts and that Claude Code
+  discovers in subfolders by itself (a subfolder's `.claude/skills` and
+  `.claude/commands` load once it works on a file there), with
+  `.claude/agents` and `.agents/skills` (#189); a symlinked one at its
+  target, and one that is a symlink to nothing yet as a whole, so its
+  target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
   - **How:** Seatbelt refuses them by path, a missing one included (its
-    first missing part is refused too); the ones at any depth by name,
-    with a regex below each writable folder, which also refuses a
-    `.claude` prepared elsewhere and moved or renamed into place. Linux mounts each one read-only in
+    first missing part is refused too). Linux mounts each one read-only in
     the helper's own user, mount and PID namespace (seccomp then refuses
     every mount call), a symlink over itself; it can only mount what
     exists, so the launcher first creates a placeholder for each missing
     one, as Claude Code's own sandbox does: an empty folder or a file that
-    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Of the
-    folders at any depth it protects the ones that exist in the
-    subfolders up to three levels down (a symlinked one at its target,
-    on macOS too; a symlink to nothing yet as a whole, so its target
-    can't be created). Outside the
+    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
     sandbox the user and their tools can still write it; when the last
     launch holding it ends (launches at once share one) it is removed if
     still untouched. The PID namespace ends every
@@ -527,10 +521,13 @@ command comes with something they can judge.
     repository or submodule the agent creates is the agent's own;
     Repositories are looked for in at most 20,000 folders, so one an
     agent hides behind more folders than that stays unprotected (it would
-    have to create them in an earlier launch). On Linux, a subfolder's
-    `.claude/skills` (or the others at any depth) that doesn't exist at
-    launch, or lies deeper than three levels, can be created: Landlock
-    and mounts can't refuse a name. A plugin Claude Code loads in place
+    have to create them in an earlier launch). A subfolder's CLI folder
+    that doesn't exist at launch, or lies deeper than three levels, can
+    be created, on every platform. Refusing the names everywhere (#212
+    did on macOS) broke every clone, checkout and package install that
+    brings a `.claude` or `.agents` folder, a common one, and still left
+    the same content reachable through a commit the agent makes, which
+    appears on a later checkout. A plugin Claude Code loads in place
     from a folder of the user's (a marketplace added from a local path,
     `--plugin-dir`) is that folder's code, writable when it is in a
     project. Claude Code's own

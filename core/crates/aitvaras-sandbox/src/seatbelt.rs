@@ -140,9 +140,6 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             param("PIN", i, dir)
         ));
     }
-    for filter in everywhere(policy)? {
-        text.push_str(&format!("(deny file-write* {filter})\n"));
-    }
 
     text.push_str("\n; --- Aitvaras: network ---\n");
     if let Network::Proxy { port } = policy.network {
@@ -151,42 +148,6 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         ));
     }
     Ok((text, params))
-}
-
-/// The filters for [`Policy::protect_everywhere`]: below every writable
-/// folder, at any depth, each folder on the way by its own name (so it
-/// can't be created, moved in or out, or replaced, whatever it holds) and
-/// the path itself with everything below it. `.claude/skills` becomes
-/// `^<root>/(.*/)?\.claude$` and `^<root>/(.*/)?\.claude/skills(/.*)?$`.
-/// Seatbelt matches these regexes without regard to case on a volume that
-/// ignores case, as it does its other path filters. A writable folder
-/// whose path can't go into a regex (a `"` in it) refuses the launch
-/// rather than leave it out.
-fn everywhere(policy: &Policy) -> Result<Vec<String>, SandboxError> {
-    let mut filters = Vec::new();
-    if policy.protect_everywhere.is_empty() {
-        return Ok(filters);
-    }
-    for root in &policy.write_dirs {
-        let root = regex_escape(root)?;
-        for relative in &policy.protect_everywhere {
-            let parts: Vec<String> = relative
-                .components()
-                .map(|part| regex_escape(Path::new(part.as_os_str())))
-                .collect::<Result<_, _>>()?;
-            for end in 1..=parts.len() {
-                let tail = if end == parts.len() { "(/.*)?" } else { "" };
-                let filter = format!(
-                    "(regex #\"^{root}/(.*/)?{}{tail}$\")",
-                    parts[..end].join("/")
-                );
-                if !filters.contains(&filter) {
-                    filters.push(filter);
-                }
-            }
-        }
-    }
-    Ok(filters)
 }
 
 /// `path` as a regex that matches only itself. Refuses characters that
@@ -241,41 +202,6 @@ mod tests {
             regex_escape(Path::new("/home/user/.claude.json")).unwrap(),
             "/home/user/\\.claude\\.json"
         );
-    }
-
-    #[test]
-    fn protected_everywhere_names_each_folder_and_the_path() {
-        let mut policy = Policy::new();
-        policy.write_dirs.push(PathBuf::from("/p"));
-        policy.write_dirs.push(PathBuf::from("/t"));
-        policy
-            .protect_everywhere(Path::new(".claude/skills"))
-            .protect_everywhere(Path::new(".claude/commands"));
-        let (text, _) = profile(&policy).unwrap();
-        for filter in [
-            r#"(deny file-write* (regex #"^/p/(.*/)?\.claude$"))"#,
-            r#"(deny file-write* (regex #"^/p/(.*/)?\.claude/skills(/.*)?$"))"#,
-            r#"(deny file-write* (regex #"^/p/(.*/)?\.claude/commands(/.*)?$"))"#,
-            r#"(deny file-write* (regex #"^/t/(.*/)?\.claude/skills(/.*)?$"))"#,
-        ] {
-            assert!(text.contains(filter), "{filter}\n{text}");
-        }
-        assert_eq!(text.matches(r#"/p/(.*/)?\.claude$"#).count(), 1);
-    }
-
-    #[test]
-    fn protected_everywhere_takes_only_plain_relative_paths() {
-        let mut policy = Policy::new();
-        for bad in ["/abs", "../up", "a/../b", "", "./x"] {
-            policy.protect_everywhere(Path::new(bad));
-        }
-        assert!(
-            policy.protect_everywhere.is_empty(),
-            "{:?}",
-            policy.protect_everywhere
-        );
-        policy.protect_everywhere.push(PathBuf::from("../up"));
-        assert!(profile(&policy).is_err());
     }
 
     #[test]

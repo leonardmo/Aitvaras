@@ -134,17 +134,16 @@ const NOT_SEARCHED: &[&str] = &[
     ".git",
 ];
 
-/// What the CLIs discover in subfolders of their project by themselves,
-/// which stays read-only at any depth below every writable folder (#189):
-/// Claude Code loads a subfolder's skills (and commands, the same
+/// What the CLIs discover in subfolders of their project by themselves
+/// (#189): Claude Code loads a subfolder's skills (and commands, the same
 /// mechanism) once it works on a file there, in a later launch outside the
 /// sandbox too. Subagents and Codex's skills are found by walking up from
 /// the working folder, so a subfolder's load once it is a project of its
-/// own; they are here so that one can't be prepared in advance either.
-/// macOS refuses them by name, missing ones included
-/// ([`Policy::protect_everywhere`]); Linux protects the existing ones
-/// [`scan`] finds.
-pub const PROTECTED_EVERYWHERE: &[&str] = &[
+/// own. The ones that exist when a launch starts stay read-only, in the
+/// subfolders [`scan`] looks at. Not by name: that would also refuse every
+/// clone, checkout or package install that brings a `.claude` folder, and
+/// an agent can put one into a commit without creating it anyway (D31).
+pub const NESTED_CLI: &[&str] = &[
     ".claude/skills",
     ".claude/commands",
     ".claude/agents",
@@ -156,7 +155,7 @@ pub const PROTECTED_EVERYWHERE: &[&str] = &[
 pub struct Found {
     /// The folder itself and the repositories inside it.
     pub repositories: Vec<PathBuf>,
-    /// Folders below it that hold one of [`PROTECTED_EVERYWHERE`]'s first
+    /// Folders below it that hold one of [`NESTED_CLI`]'s first
     /// parts (`.claude`, `.agents`), as a folder or a symlink.
     pub cli_folders: Vec<PathBuf>,
 }
@@ -200,10 +199,10 @@ pub fn scan(dir: &Path) -> Found {
     found
 }
 
-/// The entries of [`PROTECTED_EVERYWHERE`] whose first part exists in
+/// The entries of [`NESTED_CLI`] whose first part exists in
 /// `folder` (as anything, a symlink included).
 fn cli_parts(folder: &Path) -> impl Iterator<Item = &'static str> + '_ {
-    PROTECTED_EVERYWHERE.iter().copied().filter(move |path| {
+    NESTED_CLI.iter().copied().filter(move |path| {
         let first = path.split('/').next().unwrap_or(path);
         std::fs::symlink_metadata(folder.join(first)).is_ok()
     })
@@ -211,15 +210,14 @@ fn cli_parts(folder: &Path) -> impl Iterator<Item = &'static str> + '_ {
 
 /// A CLI folder in `folder` that is a symlink to nothing yet
 /// (`.claude -> ../shared` before `shared` exists): its own protected
-/// paths can't be resolved, and a name doesn't cover where it leads, so
-/// the link is protected as a whole, which keeps its target from being
+/// paths can't be resolved, so the link is protected as a whole, which keeps its target from being
 /// created ([`Policy::protect`]). A link to an existing folder is covered
 /// by protecting the paths below it.
 fn protect_dangling_links(policy: &mut Policy, folder: &Path) {
     let firsts = PROTECTED
         .iter()
         .map(|(path, _)| *path)
-        .chain(PROTECTED_EVERYWHERE.iter().copied())
+        .chain(NESTED_CLI.iter().copied())
         .filter_map(|path| path.split('/').next());
     for first in firsts {
         let link = folder.join(first);
@@ -483,9 +481,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                     policy.protect(&path, missing);
                 }
             }
-            // The CLI folders already in subfolders, for Linux, which can't
-            // refuse them by name, and for a symlinked one, whose target
-            // a name doesn't cover.
+            // The CLI folders already in subfolders (a symlinked one at
+            // its target).
             for folder in &found.cli_folders {
                 for path in cli_parts(folder) {
                     policy.protect(&folder.join(path), Missing::Folder);
@@ -493,9 +490,6 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 protect_dangling_links(&mut policy, folder);
             }
         }
-    }
-    for path in PROTECTED_EVERYWHERE {
-        policy.protect_everywhere(Path::new(path));
     }
     for dir in cli_home(kind, spec, host.home.as_deref()) {
         policy.write_dir(&dir);
@@ -1033,24 +1027,14 @@ mod tests {
     }
 
     #[test]
-    fn cli_folders_in_subfolders_are_protected_by_name_and_where_they_exist() {
+    fn cli_folders_in_subfolders_are_protected_where_they_exist() {
         let f = fixture();
         std::fs::create_dir_all(f.project.join("packages/a/.claude/skills")).unwrap();
         std::fs::create_dir_all(f.project.join("packages/b/.agents")).unwrap();
-        // A symlinked one: a name doesn't cover where it leads.
+        // A symlinked one, at its target.
         std::fs::create_dir_all(f.project.join("shared")).unwrap();
         std::fs::create_dir_all(f.project.join("packages/c")).unwrap();
         std::os::unix::fs::symlink("../../shared", f.project.join("packages/c/.claude")).unwrap();
-        for policy in [PermissionPolicy::Auto, PermissionPolicy::Lockdown] {
-            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f)).unwrap();
-            let everywhere: Vec<&str> = sandbox
-                .policy
-                .protect_everywhere
-                .iter()
-                .filter_map(|p| p.to_str())
-                .collect();
-            assert_eq!(everywhere, PROTECTED_EVERYWHERE, "{policy:?}");
-        }
         let sandbox = for_launch(
             AgentKind::Claude,
             &spec(&f, PermissionPolicy::Auto),
