@@ -76,7 +76,10 @@ Every agent process starts through one place (`ProcessSpec` in
   launch's own values for these variables are dropped.
 - **macOS:** `/usr/bin/sandbox-exec` with a closed-by-default Seatbelt
   profile (based on Codex's); paths go in as parameters, never as profile
-  text. Processes start disclaimed (`posix_spawn` with the responsibility
+  text. The CLI folders protected at any depth (`.claude/skills` in a
+  subfolder, `sandbox::PROTECTED_EVERYWHERE`) are refused by name, with a
+  regex below each writable folder built from escaped characters.
+  Processes start disclaimed (`posix_spawn` with the responsibility
   attribute), so they never use Aitvaras's privacy grants, sandboxed or
   not.
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
@@ -85,7 +88,10 @@ Every agent process starts through one place (`ProcessSpec` in
   then runs the CLI. Before that it enters its own user, mount and PID
   namespace and mounts the protected paths (git hooks and config, the
   CLIs' settings, D31) over themselves read-only, and the folders on their
-  way over themselves, so they can't be moved. Protected paths that don't
+  way over themselves, so they can't be moved. Of the CLI folders
+  protected at any depth it covers the ones that exist when the launch
+  starts (`sandbox::scan`, three levels down); one created later isn't
+  (D31). Protected paths that don't
   exist get a placeholder from the launcher first
   (`aitvaras-sandbox::placeholder`), removed after the launch if
   untouched. The helper stays as the namespace's init, so every process

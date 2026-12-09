@@ -463,7 +463,8 @@ command comes with something they can judge.
   Aitvaras's proxy instead.
 - **What runs later stays read-only**, on every platform, as Claude Code's
   own sandbox does it. In each writable project folder, and in every
-  repository up to three levels inside it: git's hooks and config (which
+  repository up to three levels inside it (a project of its own in a later
+  chat, #189): git's hooks and config (which
   can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
   that point git at another config (`commondir`, `config.worktree`, a
   worktree's `.git` file), the same in each submodule's and linked
@@ -483,19 +484,33 @@ command comes with something they can judge.
   `~/.codex`). Inside the sandbox both CLIs start without writing there
   and use the skills already in place; the skills update when the CLI
   runs outside it (a Full access chat the user started, or the user's own
-  Codex). Claude Code's `plugins` folder stays writable, because the CLI
-  syncs its plugin marketplaces there as it runs; a plugin only loads
-  once the read-only settings enable it. They can't be written, created, replaced, moved
+  Codex). Claude Code's `plugins` folder is read-only as a whole too
+  (#191): an enabled plugin loads from the copy `installed_plugins.json`
+  names (in `plugins/cache`), an update copies it from the marketplace's
+  checkout (`plugins/marketplaces`), account plugins sync into
+  `plugins/synced`, and a plugin's hooks may run what it keeps in
+  `plugins/data`. Inside the sandbox the CLI loads the plugins in place
+  and its marketplace sync fails; marketplaces and plugins update when it
+  runs outside. Below every writable folder, at any depth: the CLI
+  folders Claude Code discovers in subfolders by itself (a subfolder's
+  `.claude/skills` and `.claude/commands` load once it works on a file
+  there), with `.claude/agents` and `.agents/skills`, and the `.claude`
+  and `.agents` folders themselves (#189). They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
   - **How:** Seatbelt refuses them by path, a missing one included (its
-    first missing part is refused too). Linux mounts each one read-only in
+    first missing part is refused too); the ones at any depth by name,
+    with a regex below each writable folder, which also refuses a
+    `.claude` prepared elsewhere and moved or renamed into place. Linux mounts each one read-only in
     the helper's own user, mount and PID namespace (seccomp then refuses
     every mount call), a symlink over itself; it can only mount what
     exists, so the launcher first creates a placeholder for each missing
     one, as Claude Code's own sandbox does: an empty folder or a file that
-    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Outside the
+    reads as "nothing set" (`{}`, empty, `.` for `commondir`). Of the
+    folders at any depth it protects the ones that exist in the
+    subfolders up to three levels down (a symlinked one at its target,
+    on macOS too). Outside the
     sandbox the user and their tools can still write it; when the last
     launch holding it ends (launches at once share one) it is removed if
     still untouched. The PID namespace ends every
@@ -509,7 +524,13 @@ command comes with something they can judge.
     repository or submodule the agent creates is the agent's own;
     Repositories are looked for in at most 20,000 folders, so one an
     agent hides behind more folders than that stays unprotected (it would
-    have to create them in an earlier launch). Claude Code's own
+    have to create them in an earlier launch). On Linux, a subfolder's
+    `.claude/skills` (or the others at any depth) that doesn't exist at
+    launch, or lies deeper than three levels, can be created: Landlock
+    and mounts can't refuse a name. A plugin Claude Code loads in place
+    from a folder of the user's (a marketplace added from a local path,
+    `--plugin-dir`) is that folder's code, writable when it is in a
+    project. Claude Code's own
     `.claude.json` stays writable, because the CLI writes it as it runs; it
     sits in Aitvaras's own folder (D13), and its MCP servers load only in
     a profile set to load the CLI's own servers (Sensitive, outside

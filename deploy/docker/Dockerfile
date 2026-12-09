@@ -41,7 +41,7 @@ RUN useradd --create-home --home-dir /var/lib/aitvarasd --shell /usr/sbin/nologi
 # The CLIs' own settings, which every launch loads, belong to root in
 # folders with the sticky bit: the CLIs write their logins and sessions
 # there, but no agent can change, replace or add settings, hooks,
-# instructions, commands, prompts, rules or skills (container mode has no
+# instructions, commands, prompts, rules, skills or plugins (container mode has no
 # read-only mounts, D31). Claude Code uses Aitvaras's own folder
 # (.aitvaras/claude), never ~/.claude. The sandbox refuses launches
 # unless they are like this. A new volume gets them from the image.
@@ -50,7 +50,7 @@ RUN set -eu; h=/var/lib/aitvarasd; \
     install -d -o root -g aitvaras -m 1770 "$h/.aitvaras/claude" "$h/.codex"; \
     install -d -o root -g root -m 0755 \
       "$h/.aitvaras/claude/commands" "$h/.aitvaras/claude/agents" \
-      "$h/.aitvaras/claude/skills" \
+      "$h/.aitvaras/claude/skills" "$h/.aitvaras/claude/plugins" \
       "$h/.codex/prompts" "$h/.codex/rules" "$h/.codex/skills"; \
     for f in settings.json settings.local.json; do \
       printf '{}' > "$h/.aitvaras/claude/$f"; \

@@ -50,6 +50,17 @@ pub struct Policy {
     /// ([`crate::placeholder::Placeholders`]).
     #[serde(default)]
     pub placeholders: Vec<Placeholder>,
+    /// Relative paths (`.claude/skills`) that stay read-only at any depth
+    /// below every writable folder, missing ones included: what a CLI
+    /// discovers in subfolders of its project by itself (#189). Each
+    /// folder on the way is protected by its own name too (`.claude`), so
+    /// one can't be created, moved there or replaced, whatever it holds.
+    /// macOS refuses them by name. Linux can only make existing paths
+    /// read-only: there the caller finds the existing ones and passes them
+    /// to [`Policy::protect`], and one created during the launch isn't
+    /// covered (a known gap, D31).
+    #[serde(default)]
+    pub protect_everywhere: Vec<PathBuf>,
     /// Inside a container whose own confinement is the outer wall (the
     /// server image sets `AITVARAS_SANDBOX=container`, [`container_mode`]):
     /// Linux skips the user, mount and PID namespace, which a container
@@ -122,6 +133,7 @@ impl Policy {
             deny_read: Vec::new(),
             protect: Vec::new(),
             placeholders: Vec::new(),
+            protect_everywhere: Vec::new(),
             container: container_mode(),
             locked: Vec::new(),
             network: Network::Off,
@@ -199,6 +211,20 @@ impl Policy {
             if !self.protect.contains(&entry) {
                 self.protect.push(entry);
             }
+        }
+        self
+    }
+
+    /// Keeps `relative` read-only at any depth below every writable folder
+    /// ([`Policy::protect_everywhere`]). Only plain relative paths: no
+    /// root, `.` or `..`.
+    pub fn protect_everywhere(&mut self, relative: &Path) -> &mut Self {
+        let plain = relative.components().count() > 0
+            && relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if plain && !self.protect_everywhere.iter().any(|p| p == relative) {
+            self.protect_everywhere.push(relative.to_path_buf());
         }
         self
     }
@@ -289,6 +315,18 @@ impl Policy {
             if path.to_str().is_none() {
                 return Err(crate::SandboxError::Policy(format!(
                     "{} isn't valid UTF-8",
+                    path.display()
+                )));
+            }
+        }
+        for path in &self.protect_everywhere {
+            let plain = path.components().count() > 0
+                && path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)));
+            if !plain || path.to_str().is_none() {
+                return Err(crate::SandboxError::Policy(format!(
+                    "{} isn't a plain relative path",
                     path.display()
                 )));
             }
