@@ -241,6 +241,13 @@ private struct ProjectHeader: View {
                             set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
                     }
                 }
+                // Named, but not paired with this Mac (anymore): listed so
+                // it can be taken off.
+                ForEach(otherSelected, id: \.self) { id in
+                    Toggle(session.ownerName(ofDevice: id), isOn: Binding(
+                        get: { true },
+                        set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
+                }
                 if let selected = selectedDevices, selected.count < 2 {
                     Text("Include a device that's always on, like the server, so copies reach the others.")
                 }
@@ -257,6 +264,12 @@ private struct ProjectHeader: View {
         if case .selected(let devices) = mirrors { devices } else { nil }
     }
 
+
+    /// Selected devices this Mac isn't paired with.
+    private var otherSelected: [String] {
+        let listed = devicePlaces.compactMap { session.deviceId(of: $0) }
+        return (selectedDevices ?? []).filter { !listed.contains($0) }
+    }
 
     /// This Mac and every paired device.
     private var devicePlaces: [Place] {

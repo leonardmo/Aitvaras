@@ -20,6 +20,9 @@ public final class AppSession {
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat?
+    /// The unsent message. It lives here, not in the composer, which makes
+    /// way for a bar while the open chat is a copy.
+    var draft = ""
     /// The last action that failed, in words for the user.
     public var lastError: String?
     /// The paired devices, in the Devices list's order.
@@ -202,6 +205,13 @@ public final class AppSession {
             return device.name
         }
         return mirror.ownerName.isEmpty ? "Another device" : mirror.ownerName
+    }
+
+    /// The name of any device, also one this Mac isn't paired with.
+    func ownerName(ofDevice id: String) -> String {
+        if let device = device(id) { return device.name }
+        let name = mirrors.rows.first { $0.owner == id && !$0.ownerName.isEmpty }?.ownerName
+        return name ?? "Another device (\(id.prefix(8)))"
     }
 
     /// What happens to the selected chat when its row changes.

@@ -14,8 +14,10 @@ struct ChatPane: View {
             header
             Divider()
             if let chat = session.openChat {
+                // Keyed by the object, not the chat's ID: a chat and its
+                // copy share the ID but not the transcript view.
                 TranscriptArea(chat: chat)
-                    .id(chat.id)
+                    .id(ObjectIdentifier(chat))
             } else {
                 emptyTranscript
             }
@@ -227,7 +229,6 @@ struct TranscriptListView: NSViewRepresentable {
 /// The message field, the agent for a new chat, and Send or Stop.
 struct Composer: View {
     let session: AppSession
-    @State private var text = ""
     @State private var agent: ChatAgent = .claudeCode
     /// The device the user picked for a new chat; `nil` follows the
     /// project's "New chats run on".
@@ -303,12 +304,12 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isWorking && !isMoving && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !settingMode && !isWorking && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            TextEditor(text: $text)
+            TextEditor(text: Bindable(session).draft)
                 .font(.system(size: AitvarasTokens.Chat.size))
                 .scrollContentBackground(.hidden)
                 .frame(
@@ -323,7 +324,7 @@ struct Composer: View {
                     return .handled
                 }
                 .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
+                    if session.draft.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "The agent is working…" : "Message")
                             .font(.system(size: AitvarasTokens.Chat.size))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -459,7 +460,7 @@ struct Composer: View {
     private func send() {
         guard canSend else { return }
         let mode = selectedMode
-        let message = text
+        let message = session.draft
         sending = true
         Task {
             let sent: Bool
@@ -469,7 +470,7 @@ struct Composer: View {
                 sent = await session.send(message)
             }
             // A refused message stays in the field.
-            if sent, text == message { text = "" }
+            if sent, session.draft == message { session.draft = "" }
             sending = false
         }
     }
