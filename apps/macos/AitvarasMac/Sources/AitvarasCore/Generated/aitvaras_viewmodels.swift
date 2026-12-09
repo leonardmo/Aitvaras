@@ -3280,6 +3280,76 @@ public func FfiConverterTypeCliRow_lift(_ buf: RustBuffer) throws -> CliRow {
 
 
 /**
+ * The context reported by the running CLI and the exact size of text
+ * Aitvaras added. Both counts travel with the transcript's live state.
+ */
+public struct ContextGauge: Equatable, Hashable {
+    public var usedTokens: UInt64?
+    public var windowTokens: UInt64?
+    public var addedBytes: UInt64
+    public var canCompact: Bool
+    public var compactQueued: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(usedTokens: UInt64?, windowTokens: UInt64?, addedBytes: UInt64, canCompact: Bool, compactQueued: Bool) {
+        self.usedTokens = usedTokens
+        self.windowTokens = windowTokens
+        self.addedBytes = addedBytes
+        self.canCompact = canCompact
+        self.compactQueued = compactQueued
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ContextGauge: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeContextGauge: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ContextGauge {
+        return
+            try ContextGauge(
+                usedTokens: FfiConverterOptionUInt64.read(from: &buf), 
+                windowTokens: FfiConverterOptionUInt64.read(from: &buf), 
+                addedBytes: FfiConverterUInt64.read(from: &buf), 
+                canCompact: FfiConverterBool.read(from: &buf), 
+                compactQueued: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ContextGauge, into buf: inout [UInt8]) {
+        FfiConverterOptionUInt64.write(value.usedTokens, into: &buf)
+        FfiConverterOptionUInt64.write(value.windowTokens, into: &buf)
+        FfiConverterUInt64.write(value.addedBytes, into: &buf)
+        FfiConverterBool.write(value.canCompact, into: &buf)
+        FfiConverterBool.write(value.compactQueued, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeContextGauge_lift(_ buf: RustBuffer) throws -> ContextGauge {
+    return try FfiConverterTypeContextGauge.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeContextGauge_lower(_ value: ContextGauge) -> RustBuffer {
+    return FfiConverterTypeContextGauge.lower(value)
+}
+
+
+/**
  * One device's own page.
  */
 public struct DeviceDetails: Equatable, Hashable {
@@ -5018,15 +5088,17 @@ public struct TranscriptLive: Equatable, Hashable {
      * Text streaming in after the last row, before its message is stored.
      */
     public var streaming: String?
+    public var context: ContextGauge?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(state: ChatState, 
         /**
          * Text streaming in after the last row, before its message is stored.
-         */streaming: String?) {
+         */streaming: String?, context: ContextGauge? = nil) {
         self.state = state
         self.streaming = streaming
+        self.context = context
     }
 
     
@@ -5046,13 +5118,15 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         return
             try TranscriptLive(
                 state: FfiConverterTypeChatState.read(from: &buf), 
-                streaming: FfiConverterOptionString.read(from: &buf)
+                streaming: FfiConverterOptionString.read(from: &buf), 
+                context: FfiConverterOptionTypeContextGauge.read(from: &buf)
         )
     }
 
     public static func write(_ value: TranscriptLive, into buf: inout [UInt8]) {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterOptionString.write(value.streaming, into: &buf)
+        FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
     }
 }
 
@@ -8138,6 +8212,30 @@ fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -8202,6 +8300,30 @@ fileprivate struct FfiConverterOptionTypeChatLink: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeChatLink.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeContextGauge: FfiConverterRustBuffer {
+    typealias SwiftType = ContextGauge?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeContextGauge.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeContextGauge.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
