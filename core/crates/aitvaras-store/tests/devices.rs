@@ -1,6 +1,7 @@
 //! The user's replicated list of devices: a removal recorded anywhere is
 //! final, whatever is recorded after it or the devices' clocks say, and
 //! the startup record never hides it.
+#![allow(clippy::unwrap_used)]
 
 mod common;
 
