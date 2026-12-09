@@ -209,6 +209,28 @@ fn cli_parts(folder: &Path) -> impl Iterator<Item = &'static str> + '_ {
     })
 }
 
+/// A CLI folder in `folder` that is a symlink to nothing yet
+/// (`.claude -> ../shared` before `shared` exists): its own protected
+/// paths can't be resolved, and a name doesn't cover where it leads, so
+/// the link is protected as a whole, which keeps its target from being
+/// created ([`Policy::protect`]). A link to an existing folder is covered
+/// by protecting the paths below it.
+fn protect_dangling_links(policy: &mut Policy, folder: &Path) {
+    let firsts = PROTECTED
+        .iter()
+        .map(|(path, _)| *path)
+        .chain(PROTECTED_EVERYWHERE.iter().copied())
+        .filter_map(|path| path.split('/').next());
+    for first in firsts {
+        let link = folder.join(first);
+        let dangling = std::fs::symlink_metadata(&link).is_ok_and(|m| m.is_symlink())
+            && link.canonicalize().is_err();
+        if dangling {
+            policy.protect(&link, Missing::Folder);
+        }
+    }
+}
+
 /// `dir` and the repositories inside it (see [`scan`]).
 pub fn repositories(dir: &Path) -> Vec<PathBuf> {
     scan(dir).repositories
@@ -446,6 +468,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
             }
+            protect_dangling_links(&mut policy, dir);
             let found = scan(dir);
             for repo in &found.repositories {
                 // A repository inside is a project of its own in a later
@@ -454,6 +477,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                     for (path, missing) in PROTECTED {
                         policy.protect(&repo.join(path), *missing);
                     }
+                    protect_dangling_links(&mut policy, repo);
                 }
                 for (path, missing) in git_protected(repo) {
                     policy.protect(&path, missing);
@@ -466,6 +490,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 for path in cli_parts(folder) {
                     policy.protect(&folder.join(path), Missing::Folder);
                 }
+                protect_dangling_links(&mut policy, folder);
             }
         }
     }

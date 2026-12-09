@@ -94,7 +94,9 @@ docker exec -u root aitvarasd sh -c 'for d in /var/lib/aitvarasd/.aitvaras/claud
 Everything inside them must be root's too (a CLI may have created
 `skills/synced`, `skills/.system` or a plugin marketplace as the
 server's user); probe checks it. The CLIs then don't sync or install
-skills or plugins there; to add a plugin, install it as root. For a bind-mounted home or an
+skills or plugins there; to add a plugin, install it as root. Probe
+refuses a locked folder that holds a symlink or more than 10,000
+entries, so a plugin that ships symlinks can't be used in the image. For a bind-mounted home or an
 account profile's home, prepare the same as the Dockerfile does; probe
 checks only the default homes. A project can't be the home folder itself
 in the image, because an agent there could swap a CLI's whole folder.

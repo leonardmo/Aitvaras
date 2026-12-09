@@ -495,7 +495,9 @@ command comes with something they can judge.
   folders Claude Code discovers in subfolders by itself (a subfolder's
   `.claude/skills` and `.claude/commands` load once it works on a file
   there), with `.claude/agents` and `.agents/skills`, and the `.claude`
-  and `.agents` folders themselves (#189). They can't be written, created, replaced, moved
+  and `.agents` folders themselves (#189); so on macOS a clone, checkout
+  or package install that brings one fails inside the sandbox and goes
+  through `run_outside_sandbox`. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
   goes through `run_outside_sandbox`.
@@ -510,7 +512,8 @@ command comes with something they can judge.
     reads as "nothing set" (`{}`, empty, `.` for `commondir`). Of the
     folders at any depth it protects the ones that exist in the
     subfolders up to three levels down (a symlinked one at its target,
-    on macOS too). Outside the
+    on macOS too; a symlink to nothing yet as a whole, so its target
+    can't be created). Outside the
     sandbox the user and their tools can still write it; when the last
     launch holding it ends (launches at once share one) it is removed if
     still untouched. The PID namespace ends every

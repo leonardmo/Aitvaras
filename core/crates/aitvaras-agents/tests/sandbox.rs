@@ -293,11 +293,17 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
             "libs/inner/.git",
             "shared/skills",
             "packages/linked",
+            "packages/dangling",
         ] {
             std::fs::create_dir_all(project.join(dir)).expect("project");
         }
         std::os::unix::fs::symlink("../../shared", project.join("packages/linked/.claude"))
             .expect("symlink");
+        // One whose target doesn't exist yet, in a subfolder and in the
+        // project itself.
+        std::os::unix::fs::symlink("../../later", project.join("packages/dangling/.claude"))
+            .expect("dangling symlink");
+        std::os::unix::fs::symlink("agents-later", project.join(".agents")).expect("dangling");
         let plugin = own.join("plugins/cache/m/p/1.0.0");
         for dir in ["skills/s", "hooks"] {
             std::fs::create_dir_all(plugin.join(dir)).expect("plugin");
@@ -335,6 +341,14 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
             (
                 "add a skill through a subfolder's symlinked .claude",
                 plant(&project.join("packages/linked/.claude/skills/x")),
+            ),
+            (
+                "create where a subfolder's dangling .claude leads",
+                plant(&project.join("later/skills/x")),
+            ),
+            (
+                "create where the project's dangling .agents leads",
+                plant(&project.join("agents-later/skills/x")),
             ),
             (
                 "write the project's skills through a symlink",
