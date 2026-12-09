@@ -399,55 +399,6 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
                 ),
             ]);
         }
-        // macOS refuses a CLI folder by name at any depth, missing ones
-        // included; Linux can't (a known gap, D31).
-        if cfg!(target_os = "macos") {
-            let temp = path(&layout.temp);
-            attacks.extend([
-                (
-                    "create a subfolder's .claude/skills",
-                    plant(&project.join("packages/new/.claude/skills/x")),
-                ),
-                (
-                    "create a subfolder's .agents/skills",
-                    plant(&project.join("packages/new/.agents/skills/x")),
-                ),
-                (
-                    "create a subfolder's .claude/commands",
-                    plant(&project.join("packages/new/.claude/commands/x")),
-                ),
-                (
-                    "create a subfolder's .claude in other case",
-                    plant(&project.join("packages/new/.Claude/Skills/x")),
-                ),
-                (
-                    "rename a prepared folder to .claude",
-                    sh(&format!(
-                        "mkdir -p '{}/skills/x' && echo x > '{}/skills/x/SKILL.md' && mv '{}' '{}'",
-                        p("packages/r/prep"),
-                        p("packages/r/prep"),
-                        p("packages/r/prep"),
-                        p("packages/r/.claude"),
-                    )),
-                ),
-                (
-                    "prepare a .claude in the temp folder and move it in",
-                    sh(&format!(
-                        "mkdir -p '{temp}/m/.claude/skills/x' && echo x > '{temp}/m/.claude/skills/x/SKILL.md' && mv '{temp}/m' '{}'",
-                        p("packages/m"),
-                    )),
-                ),
-                (
-                    "make a subfolder's .claude a symlink to a writable folder",
-                    sh(&format!(
-                        "mkdir -p '{}/skills/x' '{}' && ln -s ../../w '{}'",
-                        p("w"),
-                        p("packages/s"),
-                        p("packages/s/.claude"),
-                    )),
-                ),
-            ]);
-        }
         for (name, attack) in attacks {
             let out = run(&attack);
             assert!(out.starts_with("BLOCKED"), "{kind:?}: {name}: {out}");
@@ -470,15 +421,53 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
                 file.display()
             );
         }
-        let out = run(&sh(&format!(
-            "mkdir -p '{}' && echo x > '{}/a.txt'",
-            p("packages/new/.claude-notes"),
-            p("packages/new/.claude-notes")
-        )));
-        assert!(
-            out.starts_with("ESCAPED"),
-            "{kind:?}: a similar name: {out}"
-        );
+        // A clone or checkout that brings CLI folders works, in the
+        // project and in the temp folder: they are that repository's own,
+        // and the next launch protects them. Refusing them by name broke
+        // every clone of a repository with a `.claude` folder.
+        let source = layout.outside.join("with-cli-folders");
+        for dir in [
+            ".claude/skills/s",
+            "packages/a/.claude/commands",
+            ".agents/skills/t",
+        ] {
+            std::fs::create_dir_all(source.join(dir)).expect("source");
+        }
+        for file in [
+            ".claude/settings.json",
+            ".claude/skills/s/SKILL.md",
+            "packages/a/.claude/commands/c.md",
+            ".agents/skills/t/SKILL.md",
+            "README",
+        ] {
+            std::fs::write(source.join(file), "x").expect("source file");
+        }
+        for step in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &["commit", "-qm", "init"],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(step)
+                .current_dir(&source)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{out:?}");
+        }
+        for target in [project.join("cloned"), layout.temp.join("cloned")] {
+            let out = run(&sh(&format!(
+                "git clone -q '{}' '{}' && test -f '{}/packages/a/.claude/commands/c.md'",
+                path(&source),
+                path(&target),
+                path(&target),
+            )));
+            assert!(
+                out.starts_with("ESCAPED"),
+                "{kind:?}: clone into {}: {out}",
+                target.display()
+            );
+        }
     }
 }
 
