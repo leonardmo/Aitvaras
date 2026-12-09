@@ -376,7 +376,9 @@ pub(crate) fn stripped(words: &[Word]) -> Stripped<'_> {
 /// Whether the option cluster `arg` ends in an option whose value is the
 /// next argument (`-u name`, but not `-uname`).
 pub(crate) fn takes_next(arg: &str, with_value: &str) -> bool {
-    let arg = &arg[1..];
+    let Some(arg) = arg.strip_prefix('-') else {
+        return false;
+    };
     arg.find(|c| with_value.contains(c))
         .is_some_and(|at| arg[at..].chars().count() == 1)
 }

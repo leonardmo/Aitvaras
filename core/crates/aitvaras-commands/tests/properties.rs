@@ -24,3 +24,24 @@ proptest! {
         warnings(&parts.concat(), &Place::new(Path::new("/home/user/project")));
     }
 }
+
+/// Non-ASCII after a brace crashed the parser's C code on Linux; an empty or
+/// non-ASCII argument crashed the option rules.
+#[test]
+fn odd_characters_are_judged() {
+    let place = Place::new(Path::new("/home/user/project"));
+    for c in ['\u{e9}', '\u{4e2d}', '\u{1f600}', '\u{10ffff}'] {
+        for command in [
+            format!("echo {{{c}"),
+            format!("echo {{1{c}"),
+            format!("echo {{1..{c}}}"),
+            format!("gh {c}"),
+            format!("rm -r '{c}'"),
+        ] {
+            let found = warnings(&command, &place);
+            assert_eq!(found.len(), usize::from(command.starts_with("rm")));
+        }
+    }
+    assert_eq!(warnings("gh pr create --body ''", &place).len(), 1);
+    assert_eq!(warnings("rsync '' a host.example:b", &place).len(), 1);
+}

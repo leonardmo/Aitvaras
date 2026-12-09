@@ -83,7 +83,14 @@ impl<'a> Scan<'a> {
         {
             return;
         }
-        let Some(tree) = parser.parse(source, None) else {
+        // The grammar's scanner calls C's `isdigit` on any character after a
+        // `{`, which reads out of bounds for non-ASCII ones on Linux. It
+        // gets a copy without them; all text comes from `source`.
+        let ascii: Vec<u8> = source
+            .bytes()
+            .map(|byte| if byte.is_ascii() { byte } else { b'x' })
+            .collect();
+        let Some(tree) = parser.parse(&ascii, None) else {
             return;
         };
         self.depth += 1;
