@@ -11,16 +11,20 @@ import XCTest
 final class ServerPairingTests: XCTestCase {
     private var directory: URL!
     private var server: Process?
+    private var binary = ""
     private var session: AppSession?
+    /// More Macs in the same test, closed at the end.
+    private var others: [AppSession] = []
 
     override func setUp() async throws {
         guard let binary = ProcessInfo.processInfo.environment["AITVARASD_BIN"], !binary.isEmpty else {
             throw XCTSkip("set AITVARASD_BIN to run against a real aitvarasd")
         }
+        self.binary = binary
         _ = NSApplication.shared
         // Short: the server's control socket path must fit in `sun_path`.
         directory = URL(fileURLWithPath: "/tmp/aitv-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        for sub in ["home", "state", "mac"] {
+        for sub in ["home", "state", "mac", "mac2"] {
             try FileManager.default.createDirectory(
                 at: directory.appendingPathComponent(sub), withIntermediateDirectories: true)
         }
@@ -43,23 +47,45 @@ final class ServerPairingTests: XCTestCase {
     override func tearDown() async throws {
         await session?.close()
         session = nil
+        for other in others { await other.close() }
+        others = []
         server?.terminate()
         server?.waitUntilExit()
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
-    private func open() async throws -> AppSession {
+    private func open(_ folder: String = "mac") async throws -> AppSession {
         let session = try await AppSession.open(
-            database: directory.appendingPathComponent("mac/core.sqlite"),
+            database: directory.appendingPathComponent("\(folder)/core.sqlite"),
             notifier: MacNotifier(enabled: false), agentsEnabled: false)
         await session.firstContent(within: .seconds(10))
         return session
     }
 
-    private func connect(_ session: AppSession, _ keys: DeviceKeyStore) async {
+    private func connect(
+        _ session: AppSession, _ keys: DeviceKeyStore, folder: String = "mac", name: String = "Test Mac"
+    ) async {
         await session.connectDevices(
-            keys: keys, peersFile: directory.appendingPathComponent("mac/peers.json"),
-            name: "Test Mac", version: "0.1.0")
+            keys: keys, peersFile: directory.appendingPathComponent("\(folder)/peers.json"),
+            name: name, version: "0.1.0")
+    }
+
+    /// A new pairing link from the running server (`aitvarasd pair`).
+    private func newPairingLink() throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["pair"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = directory.appendingPathComponent("home").path
+        environment["AITVARASD_STATE_DIR"] = directory.appendingPathComponent("state").path
+        environment["NO_COLOR"] = "1"
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return try XCTUnwrap(output.firstMatch(of: /aitvaras-pair:[A-Za-z0-9:_\-]+/).map { String($0.output) })
     }
 
     private func until(_ what: String, timeout: Duration = .seconds(30), _ condition: () -> Bool) async throws {
@@ -145,5 +171,89 @@ final class ServerPairingTests: XCTestCase {
         // Unpairing removes it.
         again.unpair(try XCTUnwrap(again.devices.first))
         try await until("the server gone") { again.devices.isEmpty }
+    }
+
+    /// Two Macs that never meet: the second reads the first's chats from
+    /// copies the server passes on, sees a deletion take a copy away, and
+    /// continues a chat here once the first Mac is gone.
+    func testAnotherMacsChatsAreReadAndContinuedFromCopies() async throws {
+        let first = try await open()
+        session = first
+        await connect(first, MemoryKeyStore())
+        let firstPaired = await first.pair(link: try await pairingLink())
+        XCTAssertTrue(firstPaired, first.lastError ?? "")
+        let second = try await open("mac2")
+        others.append(second)
+        await connect(second, MemoryKeyStore(), folder: "mac2", name: "Second Mac")
+        let secondPaired = await second.pair(link: try newPairingLink())
+        XCTAssertTrue(secondPaired, second.lastError ?? "")
+        try await until("both online") {
+            first.devices.first?.isOnline == true && second.devices.first?.isOnline == true
+        }
+        XCTAssertEqual(second.devices.count, 1, "the Macs aren't paired with each other")
+
+        first.createProject(named: "Garden")
+        try await until("the project on the first Mac") { first.projects.rows.count == 2 }
+        let garden = try XCTUnwrap(first.projects.rows.first { $0.name == "Garden" }).id
+        try await until("the project on the second Mac") {
+            second.projects.rows.contains { $0.id == garden }
+        }
+
+        // Two chats on the first Mac (no agent runs in tests; the chat and
+        // its first message are there all the same).
+        let startedTomatoes = await first.startChat(in: garden, agent: .claudeCode, text: "Plant tomatoes")
+        let startedBeans = await first.startChat(in: garden, agent: .codex, text: "Water the beans")
+        XCTAssertTrue(startedTomatoes && startedBeans, first.lastError ?? "")
+        try await until("both chats on the first Mac") {
+            first.chats.rows.filter { $0.projectId == garden }.count == 2
+        }
+        let tomatoes = try XCTUnwrap(first.chats.rows.first { $0.title.contains("tomatoes") })
+        let beans = try XCTUnwrap(first.chats.rows.first { $0.title.contains("beans") })
+        try await until("their copies on the second Mac", timeout: .seconds(90)) {
+            second.mirror(tomatoes.id) != nil && second.mirror(beans.id) != nil
+        }
+
+        // A link to a chat this Mac knows nothing of opens nothing.
+        XCTAssertNil(second.open(ChatLink(chat: "00000000-0000-7000-8000-000000000000", device: nil), from: .mac))
+
+        // In the sidebar as copies, and read-only when opened.
+        let rows = second.chats(in: garden)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0.mirror != nil && $0.selection == .mirror($0.chat.id) })
+        second.select(.mirror(tomatoes.id))
+        let open = try XCTUnwrap(second.openChat)
+        XCTAssertTrue(open.isMirror)
+        try await until("the copy's transcript") {
+            open.transcript.window.rows.contains { "\($0)".contains("Plant tomatoes") }
+        }
+
+        // The first Mac deletes one chat (after its card): the copy goes.
+        let placed = try XCTUnwrap(first.chats(in: garden).first { $0.chat.id == beans.id })
+        await first.delete(placed)
+        try await until("the delete card") { !first.approvals.rows.isEmpty }
+        first.approve(try XCTUnwrap(first.allApprovals.first), forProject: false)
+        try await until("the copy deleted", timeout: .seconds(90)) { second.mirror(beans.id) == nil }
+        XCTAssertNil(first.lastError)
+
+        // The first Mac goes away; the second continues its chat here.
+        await first.close()
+        session = nil
+        let copy = try XCTUnwrap(second.mirror(tomatoes.id))
+        await second.continueHere(copy)
+        XCTAssertNil(second.lastError)
+        guard case .chat(let continued, on: .mac) = second.selection else {
+            return XCTFail("the new chat isn't open: \(second.selection)")
+        }
+        XCTAssertNotEqual(continued, tomatoes.id)
+        XCTAssertEqual(second.summary(of: continued, on: .mac)?.projectId, garden)
+        XCTAssertNotNil(second.mirror(tomatoes.id), "the original's copy stays")
+        // The new chat links back to the original, which opens from its copy.
+        let link = try XCTUnwrap(second.summary(of: continued, on: .mac)?.continuedFrom)
+        XCTAssertEqual(second.open(link, from: .mac)?.0, .mirror(tomatoes.id))
+        // And the original's copy links to the new chat here (a mirror's row
+        // is built on this Mac, so a link without a device means this Mac).
+        try await until("the original's link") { second.mirror(tomatoes.id)?.chat.continuedAs.isEmpty == false }
+        let back = try XCTUnwrap(second.mirror(tomatoes.id)?.chat.continuedAs.first)
+        XCTAssertEqual(second.open(back, from: .mac)?.0, .chat(continued, on: .mac))
     }
 }

@@ -85,3 +85,14 @@ extension ChatsPatch: KeyedListPatch {
         }
     }
 }
+
+extension MirrorsPatch: KeyedListPatch {
+    public var edit: ListEdit<MirroredChat> {
+        switch self {
+        case .reset(let chats): .reset(chats)
+        case .insert(let index, let chat): .insert(Int(index), chat)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let chat): .update(Int(index), chat)
+        }
+    }
+}

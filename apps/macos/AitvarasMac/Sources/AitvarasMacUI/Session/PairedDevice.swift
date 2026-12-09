@@ -191,6 +191,13 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func deleteChat(chat: String) async throws -> String {
+        switch self {
+        case .mac(let c): try await c.deleteChat(chatId: chat)
+        case .device(let r): try await r.deleteChat(chatId: chat)
+        }
+    }
+
     func subscribeTranscript(
         chat: String, window: WindowRequest, listener: TranscriptListener
     ) throws -> WindowScreenSubscription {
