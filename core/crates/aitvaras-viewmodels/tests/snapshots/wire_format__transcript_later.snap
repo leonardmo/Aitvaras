@@ -29,7 +29,14 @@ expression: later
     "type": "live",
     "live": {
       "state": "running",
-      "streaming": "Adding the"
+      "streaming": "Adding the",
+      "context": {
+        "usedTokens": 71000,
+        "windowTokens": 100000,
+        "addedBytes": 52,
+        "canCompact": true,
+        "compactQueued": true
+      }
     }
   }
 ]

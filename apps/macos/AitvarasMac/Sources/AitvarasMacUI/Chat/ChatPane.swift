@@ -120,6 +120,7 @@ struct Composer: View {
     /// The device the open chat is about to move to (the Move sheet).
     @State private var moving: Place?
     @State private var sending = false
+    @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
     @State private var settingMode = false
     @FocusState private var focused: Bool
@@ -243,6 +244,10 @@ struct Composer: View {
                 if let chat = session.openChat { deviceChip(chat) }
                 if canChooseMode { modePicker }
                 Spacer()
+                if let chat = session.openChat,
+                   let gauge = chat.transcript.state.live.context {
+                    contextControls(gauge, for: chat)
+                }
                 if isWorking {
                     Button {
                         session.stopOpenChat()
@@ -283,6 +288,36 @@ struct Composer: View {
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
+        if let used = gauge.usedTokens, let window = gauge.windowTokens {
+            let fraction = Double(used) / Double(window)
+            ProgressView(value: fraction)
+                .frame(width: 48)
+                .accessibilityLabel("Context used")
+                .accessibilityValue(fraction.formatted(.percent))
+                .help("\(used.formatted()) of \(window.formatted()) tokens (\(fraction.formatted(.percent)))\nBreakdown not available for \(openSummary?.agentTitle ?? "this agent")")
+        }
+        if gauge.addedBytes > 0 {
+            Text("+\(gauge.addedBytes.formatted()) B")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .help("Prompt text Aitvaras sent since the last context reset, in UTF-8 bytes")
+                .accessibilityLabel("Aitvaras sent \(gauge.addedBytes.formatted()) bytes")
+        }
+        if gauge.canCompact || gauge.compactQueued {
+            Button(gauge.compactQueued ? "Compact queued" : "Compact now") {
+                requestingCompaction = true
+                Task {
+                    defer { requestingCompaction = false }
+                    await session.compact(chat)
+                }
+            }
+            .disabled(isMoving || gauge.compactQueued || requestingCompaction)
+            .help("Ask the agent to compact at the next turn boundary")
         }
     }
 

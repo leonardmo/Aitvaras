@@ -19,7 +19,7 @@ A test keeps this file in sync with the code. After changing a table, run
 | Plan mode | native: plan permission mode; ExitPlanMode is the plan card | generic | a read-only turn that asks for a plan, shown as a plan card |
 | Questions | native: AskUserQuestion through can_use_tool | generic | questions arrive as assistant text; the user answers with the next message |
 | Approvals | native: --permission-prompt-tool stdio (can_use_tool) | native: command, file change, permission and MCP approval requests | the MCP gateway's approval cards in front of Aitvaras tools |
-| Usage and context | native: result usage, context per message, rate_limit_event | native: thread/tokenUsage/updated, account/rateLimits/updated | token counts estimated from the transcript |
+| Usage and context | native: last assistant input, cache and output counts; matching result model window; no context breakdown; rate_limit_event | native: thread/tokenUsage/updated last total and model context window; no context breakdown; account/rateLimits/updated | the gauge stays empty |
 | Wake-ups | native: wake-ups, cron, Monitor and background tasks start turns | generic | Aitvaras's trigger system starts the turn and marks it autonomous |
 | Live command output | generic | native: item/commandExecution/outputDelta | output shown when the command finishes |
 | Effort | native: --effort | native: turn/start effort | the control stays empty |

@@ -49,14 +49,16 @@ marked `→ #n` moved into a new issue for the rewrite.
   most 16 KB of tool output; a resize measures each windowed row once. A
   changed row in a 502-row chat reads and sends one row (counted in the
   view-model tests).
-- → #207 **Context use is measured and visible** (#87): a gauge breakdown
-  (agent baseline, tools including gateway upstreams, history, tool output).
-  Keep Aitvaras's own additions small.
-- → #201 **Real compaction where Aitvaras owns context** (#103; after M1; native markers in #207): a structured
-  model summary of the old part, recent messages verbatim, a "Context
-  compacted" marker, gauge reset. Show native compaction events for every
-  agent that sends them (including opencode's started/delta/ended/failed).
-  Never cut silently.
+- ✅ #207 **Context use is measured and visible** (#87): the composer shows
+  reported totals and the exact size of Aitvaras's additions. The breakdown
+  (agent baseline, tools including gateway upstreams, history, tool output)
+  depends on the CLI exposing it in the turn stream. Native compaction adds a
+  marker and resets the gauge.
+- → #201 **Real compaction where Aitvaras owns context** (#103, after M1): a
+  structured model summary of the old part, recent messages verbatim, a
+  "Context compacted" marker and a gauge reset. Add native compaction markers
+  for future adapters when their events are available (including opencode's
+  started/delta/ended/failed).
 - [ ] **Generic fallbacks for every agent** (#96): edit in place, compaction
   and "use only this project's config" work everywhere. A failed native
   version falls back with a quiet note ("Caught up from kept messages"). A

@@ -303,6 +303,7 @@ impl Transcript {
             | AgentEvent::ThinkingDelta { .. }
             | AgentEvent::PlanUpdated { .. }
             | AgentEvent::Usage(_)
+            | AgentEvent::ContextAdded { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Exited { .. } => {}
         }

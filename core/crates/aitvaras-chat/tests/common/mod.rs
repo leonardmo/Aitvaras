@@ -198,14 +198,17 @@ pub struct ReplayLauncher {
 
 impl ReplayLauncher {
     pub fn new(kind: AgentKind, name: &str) -> Arc<Self> {
-        let scenario = scenario::find(kind, name).unwrap();
         let dir = match kind {
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
         };
+        Self::with_fixture(kind, name, &Fixture::named(dir, name))
+    }
+
+    pub fn with_fixture(kind: AgentKind, name: &str, fixture: &Fixture) -> Arc<Self> {
         Arc::new(ReplayLauncher {
-            policy: scenario.policy,
-            replay: Arc::new(Replay::new(&Fixture::named(dir, name), End::Hang)),
+            policy: scenario::find(kind, name).unwrap().policy,
+            replay: Arc::new(Replay::new(fixture, End::Hang)),
             starts: Mutex::new(Vec::new()),
         })
     }

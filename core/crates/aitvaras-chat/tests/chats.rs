@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{
-    AgentEvent, AgentKind, Answer, FailureKind, RequestKind, SessionStart, TurnOutcome,
+    AgentEvent, AgentKind, Answer, CompactTrigger, FailureKind, RequestKind, SessionStart,
+    TurnOutcome, Usage,
 };
 use aitvaras_chat::ChatError;
 use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
@@ -69,6 +70,131 @@ async fn claude_answers_and_the_transcript_is_stored() {
 #[tokio::test(flavor = "multi_thread")]
 async fn codex_answers_and_the_transcript_is_stored() {
     plain(CODEX).await;
+}
+
+async fn recorded_context(kind: AgentKind, expected: (u64, u64)) {
+    let launcher = ReplayLauncher::new(kind, "compaction");
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "compaction", 0))
+        .await
+        .unwrap();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+    assert_eq!(s.service.live(chat).context, Some(expected));
+
+    s.service.send(chat, "/compact").await.unwrap();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+    assert_eq!(s.service.live(chat).context, None);
+    assert_eq!(
+        s.rows(chat)
+            .iter()
+            .filter(|row| matches!(row, Row::Marker(Marker::Compacted(CompactTrigger::Manual))))
+            .count(),
+        1
+    );
+    assert!(launcher.problems().is_empty(), "{:?}", launcher.problems());
+}
+
+#[tokio::test]
+async fn claude_context_and_compaction_are_reported_from_a_recording() {
+    recorded_context(CLAUDE, (21_938, 1_000_000)).await;
+}
+
+#[tokio::test]
+async fn codex_context_and_compaction_are_reported_from_a_recording() {
+    recorded_context(CODEX, (14_694, 258_400)).await;
+}
+
+#[tokio::test]
+async fn garbage_and_missing_context_reports_leave_the_gauge_empty() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+    use serde_json::json;
+
+    for (kind, dir) in [(CLAUDE, "claude"), (CODEX, "codex")] {
+        for invalid in [json!("garbage"), json!(null), json!(u64::MAX)] {
+            let mut fixture = Fixture::named(dir, "plain");
+            let mut changed = false;
+            for entry in &mut fixture.entries {
+                let Entry::Recv(frame) = entry else { continue };
+                match kind {
+                    CLAUDE if frame["type"] == "assistant" => {
+                        frame["message"]["usage"]["input_tokens"] = invalid.clone();
+                        changed = true;
+                    }
+                    CODEX if frame["method"] == "thread/tokenUsage/updated" => {
+                        frame["params"]["tokenUsage"]["last"]["totalTokens"] = invalid.clone();
+                        changed = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(changed);
+            let launcher = ReplayLauncher::with_fixture(kind, "plain", &fixture);
+            let s = setup(launcher.clone()).await;
+            let chat = s
+                .service
+                .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "plain", 0))
+                .await
+                .unwrap();
+            assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+            assert_eq!(s.service.live(chat).context, None);
+            assert!(launcher.problems().is_empty(), "{:?}", launcher.problems());
+        }
+    }
+}
+
+#[tokio::test]
+async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CODEX, "Hello")
+        .await
+        .unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+    let agent = launcher.latest();
+    agent.emit(AgentEvent::ContextAdded { bytes: 42 });
+    agent.emit(AgentEvent::Usage(Usage {
+        context_tokens: Some(80),
+        context_window: Some(100),
+        ..Usage::default()
+    }));
+    s.service.send(chat, "/compact").await.unwrap();
+    s.service.send(chat, "/compact").await.unwrap();
+    assert!(s.service.live(chat).compact_queued);
+    assert_eq!(agent.sent(), ["Hello"]);
+
+    agent.end_turn();
+    s.wait_until("the compact command", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|row| {
+                matches!(
+                    row, Row::User { text, accepted: true, .. } if text == "/compact"
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    assert_eq!(agent.sent(), ["Hello", "/compact"]);
+    assert_eq!(s.service.live(chat).context, Some((80, 100)));
+    assert_eq!(s.service.live(chat).added_context_bytes, 42);
+
+    agent.emit(AgentEvent::Compacted {
+        trigger: CompactTrigger::Manual,
+        tokens_before: Some(80),
+    });
+    agent.emit(AgentEvent::ContextAdded { bytes: 13 });
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(s.service.live(chat).context, None);
+    assert_eq!(s.service.live(chat).added_context_bytes, 13);
+    assert!(!s.service.live(chat).compact_queued);
 }
 
 async fn approval_allowed(kind: AgentKind) {

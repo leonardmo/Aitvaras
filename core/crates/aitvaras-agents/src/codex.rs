@@ -45,7 +45,9 @@ fn support(feature: Feature) -> Support {
         Feature::Approvals => {
             Support::Native("command, file change, permission and MCP approval requests")
         }
-        Feature::Usage => Support::Native("thread/tokenUsage/updated, account/rateLimits/updated"),
+        Feature::Usage => Support::Native(
+            "thread/tokenUsage/updated last total and model context window; no context breakdown; account/rateLimits/updated",
+        ),
         Feature::WakeUps => Support::Generic,
         Feature::LiveCommandOutput => Support::Native("item/commandExecution/outputDelta"),
         Feature::Effort => Support::Native("turn/start effort"),
@@ -495,6 +497,11 @@ impl Agent for CodexAdapter {
             AgentEvent::SessionStarted { session: thread },
             AgentEvent::Setup(setup),
         ]);
+        if let Some(instructions) = &self.spec.instructions {
+            self.link.emit([AgentEvent::ContextAdded {
+                bytes: instructions.len() as u64,
+            }]);
+        }
         Ok(())
     }
 
@@ -536,10 +543,22 @@ impl Agent for CodexAdapter {
         // text keeps what the user typed, with mentions as full paths.
         let mut text = input::resolve_paths(&segments);
         let plan = self.link.with(|p| p.policy == PermissionPolicy::Plan);
+        let mut added = input
+            .facts
+            .iter()
+            .chain(&input.catch_up)
+            .map(|s| s.len() + 2)
+            .sum::<usize>();
         if plan && running.is_none() {
             text = format!("{PLAN_INSTRUCTION}\n\n{text}");
+            added += PLAN_INSTRUCTION.len() + 2;
         }
         let items = self.content(&input, &text, &segments).await?;
+        if added > 0 {
+            self.link.emit([AgentEvent::ContextAdded {
+                bytes: added as u64,
+            }]);
+        }
         let catch_up = if input.catch_up.is_some() {
             CatchUp::Sent
         } else {
@@ -586,6 +605,9 @@ impl Agent for CodexAdapter {
                     });
                     self.link.emit([AgentEvent::RequestResolved {
                         id: request.clone(),
+                    }]);
+                    self.link.emit([AgentEvent::ContextAdded {
+                        bytes: IMPLEMENT_PLAN.len() as u64,
                     }]);
                     self.start_turn(
                         &thread,
@@ -776,6 +798,8 @@ struct Turn {
     interrupted: bool,
     /// The last complete answer or plan item, for the plan card.
     last_text: Option<String>,
+    saw_compaction_item: bool,
+    legacy_compaction: bool,
 }
 
 #[derive(Debug, Default)]
@@ -792,7 +816,6 @@ struct CodexProtocol {
     completed_items: HashSet<String>,
     streamed_reasoning: HashSet<String>,
     completed_turns: HashSet<String>,
-    compacted: bool,
 }
 
 const TOOL_ITEMS: &[&str] = &[
@@ -818,7 +841,6 @@ impl CodexProtocol {
 
     fn queue_compaction(&mut self, id: InputId) -> bool {
         self.compaction = Some(id);
-        self.compacted = false;
         self.queue_input(id)
     }
 
@@ -1074,7 +1096,12 @@ impl CodexProtocol {
                     }
                 }
             }
-            "contextCompaction" => self.compacted(out),
+            "contextCompaction" => {
+                if let Some(turn) = &mut self.turn {
+                    turn.saw_compaction_item = true;
+                    self.compacted(out);
+                }
+            }
             _ if TOOL_ITEMS.contains(&kind) => {
                 if !self.items.contains_key(id) {
                     let (name, input) = tool_view(item);
@@ -1113,11 +1140,7 @@ impl CodexProtocol {
         }
     }
 
-    fn compacted(&mut self, out: &mut Out) {
-        if self.compacted {
-            return;
-        }
-        self.compacted = true;
+    fn compacted(&self, out: &mut Out) {
         let trigger = if self.compaction.is_some() {
             CompactTrigger::Manual
         } else {
@@ -1135,6 +1158,9 @@ impl CodexProtocol {
             self.item_completed(item, out);
         }
         let Some(current) = &self.turn else { return };
+        if current.legacy_compaction && !current.saw_compaction_item {
+            self.compacted(out);
+        }
         let outcome = match turn["status"].as_str() {
             Some("completed") => TurnOutcome::Completed,
             Some("interrupted") => TurnOutcome::Interrupted,
@@ -1309,6 +1335,17 @@ impl CodexProtocol {
                 out.events.push(AgentEvent::PlanUpdated { steps });
             }
             "thread/tokenUsage/updated" => {
+                let Some(reported_turn) = params["turnId"].as_str() else {
+                    return;
+                };
+                if self.completed_turns.contains(reported_turn)
+                    || self
+                        .turn
+                        .as_ref()
+                        .is_none_or(|turn| turn.id.as_deref().is_some_and(|id| id != reported_turn))
+                {
+                    return;
+                }
                 let usage = &params["tokenUsage"];
                 let last = &usage["last"];
                 out.events.push(AgentEvent::Usage(Usage {
@@ -1341,7 +1378,13 @@ impl CodexProtocol {
                 }
             }
             "turn/completed" => self.turn_completed(params, out),
-            "thread/compacted" => self.compacted(out),
+            "thread/compacted" => {
+                // Older servers only sent this notification. Prefer completed
+                // items so distinct compactions in one turn each get a marker.
+                if let Some(turn) = &mut self.turn {
+                    turn.legacy_compaction = true;
+                }
+            }
             "serverRequest/resolved" => {
                 let key = match &params["requestId"] {
                     Value::String(id) => id.clone(),

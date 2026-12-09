@@ -198,6 +198,7 @@ impl Launcher for CliLauncher {
             AgentKind::Claude => Arc::new(
                 claude::ClaudeAdapter::new(transport, cwd, None)
                     .with_policy(spec.policy)
+                    .with_instructions(spec.instructions.as_deref())
                     .with_mcp_reach(spec.mcp_reach()),
             ),
             AgentKind::Codex => Arc::new(codex::CodexAdapter::new(transport, spec)),

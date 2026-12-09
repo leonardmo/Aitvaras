@@ -54,7 +54,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 1397,
       "cache_write_tokens": 2581,
-      "context_tokens": 3980,
+      "context_tokens": 3988,
       "context_window": 1000000,
       "cost_usd": 0.00072487,
       "event": "usage",
