@@ -164,9 +164,7 @@ impl Launcher for CliLauncher {
                 })?;
             }
         }
-        let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
-        spec.policy = mode.policy();
-        spec.unsandboxed = !mode.sandboxed();
+        let spec = chat_spec(cwd, mode);
         let host = Host {
             home: self.home.clone(),
             deny: self.denied.clone(),
@@ -214,6 +212,25 @@ impl Launcher for CliLauncher {
     }
 }
 
+/// What the chat can display, appended to every chat agent's own
+/// instructions (chat.md, "Readable answers").
+pub const CHAT_DISPLAY: &str = "\
+Your answers are shown in Aitvaras, a chat app that renders Markdown natively: \
+headings, lists (nested and task lists), quotes, tables, fenced code blocks with a \
+language, links, and LaTeX math (inline as $...$, display as $$...$$ on their own lines; \
+not \\(...\\) or \\[...\\]). It does not render raw HTML, Mermaid or other diagram \
+code; it shows those as text. To show a picture, chart or diagram, save it as a \
+PNG, JPEG or PDF file inside the project folder and reference it with \
+![description](relative/path.png); images from the web are not loaded.";
+
+fn chat_spec(cwd: &Path, mode: LaunchMode) -> LaunchSpec {
+    let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
+    spec.policy = mode.policy();
+    spec.unsandboxed = !mode.sandboxed();
+    spec.instructions = Some(CHAT_DISPLAY.to_owned());
+    spec
+}
+
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
@@ -243,6 +260,23 @@ mod tests {
 #[cfg(test)]
 mod mode_tests {
     use super::*;
+
+    #[test]
+    fn every_chat_is_told_what_the_chat_displays() {
+        let spec = chat_spec(Path::new("/home/user/project"), LaunchMode::default());
+        let instructions = spec.instructions.expect("instructions");
+        for needle in [
+            "Markdown",
+            "$$",
+            "tables",
+            "relative/path.png",
+            "not loaded",
+        ] {
+            assert!(instructions.contains(needle), "{needle}");
+        }
+        // The parser's math syntax, not the bracket forms it can't see.
+        assert!(instructions.contains("not \\(...\\)"));
+    }
 
     #[test]
     fn only_full_access_in_a_users_chat_leaves_the_sandbox() {

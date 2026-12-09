@@ -1,0 +1,757 @@
+//! Answers as typed blocks (chat.md, "Readable answers").
+//!
+//! The core parses Markdown once; every app draws the blocks natively. The
+//! blocks are a flat list, not a tree: a block carries its quote depth and
+//! list nesting, and the first block of a list item carries the item's
+//! marker. Flat lists cross the FFI simply and are what a native layout
+//! measures anyway (one part per block).
+//!
+//! What the parser guarantees, whatever the input:
+//! - Every character of text the author wrote shows somewhere; nothing
+//!   unknown is dropped (raw HTML shows as its source).
+//! - Links carry only `http`, `https` and `mailto` targets; any other
+//!   target keeps its text and loses the link.
+//! - Remote images are never fetched: they show as a link the user can
+//!   click. Local images are resolved against the chat's folder by
+//!   [`resolve_images`].
+//! - A code block keeps at most [`MAX_CODE`] bytes.
+
+use std::path::{Path, PathBuf};
+
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use serde::{Deserialize, Serialize};
+
+/// Longest code block kept, in bytes; the rest is cut at a line end.
+pub const MAX_CODE: usize = 64 * 1024;
+
+/// A text and the blocks to draw for it. `text` is the source, for copying.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct Markdown {
+    pub text: String,
+    pub blocks: Vec<MdBlock>,
+}
+
+impl Markdown {
+    pub fn parse(text: &str) -> Self {
+        Markdown {
+            text: text.to_owned(),
+            blocks: parse(text),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MdBlock {
+    /// Block quotes around it.
+    pub quote: u32,
+    /// Lists around it: 0 outside a list, 1 in a top-level item.
+    pub depth: u32,
+    /// Set on the first block of a list item.
+    pub marker: Option<ListMarker>,
+    pub kind: MdBlockKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ListMarker {
+    /// "•" or the item's number with its delimiter ("3.").
+    pub label: String,
+    /// A task item's box.
+    pub checked: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MdBlockKind {
+    Paragraph {
+        spans: Vec<MdSpan>,
+    },
+    Heading {
+        /// 1 to 6.
+        level: u8,
+        spans: Vec<MdSpan>,
+    },
+    Code {
+        /// The fence's first word, if any.
+        language: Option<String>,
+        code: String,
+        /// Whether the end was cut off at [`MAX_CODE`].
+        cut: bool,
+    },
+    /// Display math, as LaTeX. An app that can't draw it shows the source.
+    Math {
+        tex: String,
+    },
+    Table {
+        alignments: Vec<ColumnAlignment>,
+        header: Vec<Vec<MdSpan>>,
+        /// Each row has as many cells as `header`.
+        rows: Vec<Vec<Vec<MdSpan>>>,
+    },
+    Image {
+        alt: String,
+        source: ImageSource,
+    },
+    Rule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnAlignment {
+    Natural,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ImageSource {
+    /// A picture file in the chat's folder, with its size in pixels.
+    File {
+        path: String,
+        width: u32,
+        height: u32,
+    },
+    /// On the web: never fetched by itself, shown as a link.
+    Remote { url: String },
+    /// Missing, outside the chat's folder, or not a picture.
+    Unavailable { reference: String },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum SpanKind {
+    #[default]
+    Text,
+    Code,
+    /// Inline math, as LaTeX.
+    Math,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MdSpan {
+    pub text: String,
+    pub kind: SpanKind,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    /// An `http`, `https` or `mailto` target.
+    pub link: Option<String>,
+}
+
+impl MdSpan {
+    fn same_style(&self, other: &MdSpan) -> bool {
+        self.kind == other.kind
+            && self.bold == other.bold
+            && self.italic == other.italic
+            && self.strike == other.strike
+            && self.link == other.link
+    }
+}
+
+/// Whether a link target may be opened on click.
+pub fn is_openable(target: &str) -> bool {
+    let lower = target.trim_start().to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
+fn is_remote(target: &str) -> bool {
+    let lower = target.trim_start().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+pub fn parse(text: &str) -> Vec<MdBlock> {
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
+    let mut builder = Builder::default();
+    for event in Parser::new_ext(text, options) {
+        builder.event(event);
+    }
+    builder.finish()
+}
+
+/// Inline content before it becomes blocks: images are pulled out of
+/// paragraphs that hold nothing else.
+#[derive(Debug)]
+enum Inline {
+    Span(MdSpan),
+    Image { alt: String, url: String },
+}
+
+#[derive(Debug)]
+struct ListLevel {
+    /// The next item's number, for an ordered list.
+    next: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+struct TableBuilder {
+    alignments: Vec<ColumnAlignment>,
+    header: Vec<Vec<MdSpan>>,
+    rows: Vec<Vec<Vec<MdSpan>>>,
+    in_head: bool,
+}
+
+#[derive(Debug)]
+enum Container {
+    Paragraph,
+    Heading(u8),
+    Cell,
+    Code {
+        language: Option<String>,
+        code: String,
+    },
+    Html(String),
+}
+
+#[derive(Debug, Default)]
+struct Builder {
+    blocks: Vec<MdBlock>,
+    quote: u32,
+    lists: Vec<ListLevel>,
+    /// The marker for the next block, set by an item's start.
+    marker: Option<ListMarker>,
+    container: Option<Container>,
+    inlines: Vec<Inline>,
+    bold: u32,
+    italic: u32,
+    strike: u32,
+    links: Vec<Option<String>>,
+    /// Alt text and target of the image being read.
+    image: Option<(String, String)>,
+    table: Option<TableBuilder>,
+}
+
+impl Builder {
+    fn event(&mut self, event: Event<'_>) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => self.text(&text, SpanKind::Text),
+            Event::Code(text) => self.text(&text, SpanKind::Code),
+            Event::InlineMath(text) => self.text(&text, SpanKind::Math),
+            Event::DisplayMath(tex) => {
+                if self.in_cell() {
+                    self.text(&tex, SpanKind::Math);
+                } else {
+                    // Display math splits its paragraph: the text before
+                    // and after stay paragraphs.
+                    let kind = self.take_container_kind();
+                    self.flush_inlines(kind.as_ref());
+                    self.push(MdBlockKind::Math {
+                        tex: tex.trim().to_owned(),
+                    });
+                    self.container = kind;
+                }
+            }
+            Event::Html(html) => match &mut self.container {
+                Some(Container::Html(source)) => source.push_str(&html),
+                _ => self.text(&html, SpanKind::Text),
+            },
+            Event::InlineHtml(html) => self.text(&html, SpanKind::Text),
+            Event::FootnoteReference(label) => self.text(&format!("[^{label}]"), SpanKind::Text),
+            Event::SoftBreak => self.text(" ", SpanKind::Text),
+            Event::HardBreak => self.text("\n", SpanKind::Text),
+            Event::Rule => self.push(MdBlockKind::Rule),
+            Event::TaskListMarker(checked) => {
+                if let Some(marker) = &mut self.marker {
+                    marker.checked = Some(checked);
+                }
+            }
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::Paragraph => self.open(Container::Paragraph),
+            Tag::Heading { level, .. } => self.open(Container::Heading(heading_level(level))),
+            Tag::BlockQuote(_) => {
+                self.flush_tight_item();
+                self.quote += 1;
+            }
+            Tag::CodeBlock(kind) => {
+                self.flush_tight_item();
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split_whitespace()
+                        .next()
+                        .filter(|word| !word.is_empty())
+                        .map(str::to_owned),
+                    CodeBlockKind::Indented => None,
+                };
+                self.container = Some(Container::Code {
+                    language,
+                    code: String::new(),
+                });
+            }
+            Tag::HtmlBlock => {
+                self.flush_tight_item();
+                self.container = Some(Container::Html(String::new()));
+            }
+            Tag::List(start) => {
+                self.flush_tight_item();
+                self.lists.push(ListLevel { next: start });
+            }
+            Tag::Item => {
+                self.flush_tight_item();
+                let label = match self.lists.last_mut() {
+                    Some(ListLevel { next: Some(number) }) => {
+                        let label = format!("{number}.");
+                        *number += 1;
+                        label
+                    }
+                    _ => "•".to_owned(),
+                };
+                self.marker = Some(ListMarker {
+                    label,
+                    checked: None,
+                });
+            }
+            Tag::Table(alignments) => {
+                self.flush_tight_item();
+                self.table = Some(TableBuilder {
+                    alignments: alignments.into_iter().map(column_alignment).collect(),
+                    ..TableBuilder::default()
+                });
+            }
+            Tag::TableHead => {
+                if let Some(table) = &mut self.table {
+                    table.in_head = true;
+                }
+            }
+            Tag::TableRow => {
+                if let Some(table) = &mut self.table {
+                    table.rows.push(Vec::new());
+                }
+            }
+            Tag::TableCell => self.container = Some(Container::Cell),
+            Tag::Emphasis => self.italic += 1,
+            Tag::Strong => self.bold += 1,
+            Tag::Strikethrough => self.strike += 1,
+            Tag::Link { dest_url, .. } => self
+                .links
+                .push(is_openable(&dest_url).then(|| dest_url.to_string())),
+            Tag::Image { dest_url, .. } => self.image = Some((String::new(), dest_url.to_string())),
+            // Not enabled; their text still arrives as text.
+            Tag::FootnoteDefinition(_)
+            | Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::MetadataBlock(_)
+            | Tag::Superscript
+            | Tag::Subscript => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) => {
+                let kind = self.container.take();
+                self.flush_inlines(kind.as_ref());
+            }
+            TagEnd::BlockQuote(_) => {
+                self.flush_tight_item();
+                self.quote = self.quote.saturating_sub(1);
+            }
+            TagEnd::CodeBlock => {
+                if let Some(Container::Code { language, code }) = self.container.take() {
+                    let code = code.strip_suffix('\n').unwrap_or(&code);
+                    let (code, cut) = cap_code(code);
+                    self.push(MdBlockKind::Code {
+                        language,
+                        code,
+                        cut,
+                    });
+                }
+            }
+            TagEnd::HtmlBlock => {
+                if let Some(Container::Html(source)) = self.container.take() {
+                    let source = source.trim_end();
+                    if !source.is_empty() {
+                        let spans = vec![MdSpan {
+                            text: source.to_owned(),
+                            ..MdSpan::default()
+                        }];
+                        self.push(MdBlockKind::Paragraph { spans });
+                    }
+                }
+            }
+            TagEnd::List(_) => {
+                self.flush_tight_item();
+                self.lists.pop();
+            }
+            TagEnd::Item => {
+                self.flush_tight_item();
+                // An empty item still shows its marker.
+                if self.marker.is_some() {
+                    self.push(MdBlockKind::Paragraph { spans: Vec::new() });
+                }
+            }
+            TagEnd::Table => {
+                if let Some(table) = self.table.take() {
+                    let width = table
+                        .alignments
+                        .len()
+                        .max(table.header.len())
+                        .max(table.rows.iter().map(Vec::len).max().unwrap_or(0));
+                    let mut header = table.header;
+                    header.resize(width, Vec::new());
+                    let mut alignments = table.alignments;
+                    alignments.resize(width, ColumnAlignment::Natural);
+                    let rows = table
+                        .rows
+                        .into_iter()
+                        .map(|mut row| {
+                            row.resize(width, Vec::new());
+                            row
+                        })
+                        .collect();
+                    self.push(MdBlockKind::Table {
+                        alignments,
+                        header,
+                        rows,
+                    });
+                }
+            }
+            TagEnd::TableHead => {
+                if let Some(table) = &mut self.table {
+                    table.in_head = false;
+                }
+            }
+            TagEnd::TableRow => {}
+            TagEnd::TableCell => {
+                self.container = None;
+                let spans = self.take_spans();
+                if let Some(table) = &mut self.table {
+                    if table.in_head {
+                        table.header.push(spans);
+                    } else if let Some(row) = table.rows.last_mut() {
+                        row.push(spans);
+                    }
+                }
+            }
+            TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
+            TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
+            TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
+            TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image => {
+                if let Some((alt, url)) = self.image.take() {
+                    self.inlines.push(Inline::Image { alt, url });
+                }
+            }
+            TagEnd::FootnoteDefinition
+            | TagEnd::DefinitionList
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition
+            | TagEnd::MetadataBlock(_)
+            | TagEnd::Superscript
+            | TagEnd::Subscript => {}
+        }
+    }
+
+    fn open(&mut self, container: Container) {
+        self.flush_tight_item();
+        self.container = Some(container);
+    }
+
+    fn in_cell(&self) -> bool {
+        matches!(self.container, Some(Container::Cell))
+    }
+
+    fn take_container_kind(&mut self) -> Option<Container> {
+        match self.container.take() {
+            Some(Container::Heading(level)) => Some(Container::Heading(level)),
+            Some(Container::Paragraph) => Some(Container::Paragraph),
+            other => {
+                self.container = other;
+                None
+            }
+        }
+    }
+
+    fn text(&mut self, text: &str, kind: SpanKind) {
+        match &mut self.container {
+            Some(Container::Code { code, .. }) => {
+                code.push_str(text);
+                return;
+            }
+            Some(Container::Html(source)) => {
+                source.push_str(text);
+                return;
+            }
+            _ => {}
+        }
+        if let Some((alt, _)) = &mut self.image {
+            alt.push_str(text);
+            return;
+        }
+        let span = MdSpan {
+            text: text.to_owned(),
+            kind,
+            bold: self.bold > 0,
+            italic: self.italic > 0,
+            strike: self.strike > 0,
+            link: self.links.iter().rev().find_map(Clone::clone),
+        };
+        if let Some(Inline::Span(last)) = self.inlines.last_mut()
+            && kind == SpanKind::Text
+            && last.same_style(&span)
+        {
+            last.text.push_str(&span.text);
+            return;
+        }
+        self.inlines.push(Inline::Span(span));
+    }
+
+    /// Text of a tight list item arrives without a paragraph around it:
+    /// it ends where the next block starts.
+    fn flush_tight_item(&mut self) {
+        if self.container.is_none() && !self.inlines.is_empty() && self.table.is_none() {
+            self.flush_inlines(Some(&Container::Paragraph));
+        }
+    }
+
+    /// The spans read so far, with images as links.
+    fn take_spans(&mut self) -> Vec<MdSpan> {
+        let mut spans: Vec<MdSpan> = Vec::new();
+        for inline in self.inlines.drain(..) {
+            let span = match inline {
+                Inline::Span(span) => span,
+                Inline::Image { alt, url } => image_link(alt, url),
+            };
+            match spans.last_mut() {
+                Some(last) if span.kind == SpanKind::Text && last.same_style(&span) => {
+                    last.text.push_str(&span.text);
+                }
+                _ => spans.push(span),
+            }
+        }
+        spans
+    }
+
+    fn flush_inlines(&mut self, container: Option<&Container>) {
+        let level = match container {
+            Some(Container::Heading(level)) => Some(*level),
+            _ => None,
+        };
+        if level.is_none() && self.only_images() {
+            let images: Vec<_> = self
+                .inlines
+                .drain(..)
+                .filter_map(|inline| match inline {
+                    Inline::Image { alt, url } => Some((alt, url)),
+                    Inline::Span(_) => None,
+                })
+                .collect();
+            for (alt, url) in images {
+                let source = if is_remote(&url) {
+                    ImageSource::Remote { url }
+                } else {
+                    ImageSource::Unavailable { reference: url }
+                };
+                self.push(MdBlockKind::Image { alt, source });
+            }
+            return;
+        }
+        let mut spans = self.take_spans();
+        trim_spans(&mut spans);
+        if spans.is_empty() && level.is_none() {
+            return;
+        }
+        self.push(match level {
+            Some(level) => MdBlockKind::Heading { level, spans },
+            None => MdBlockKind::Paragraph { spans },
+        });
+    }
+
+    /// Whether the inline content is one or more images and blanks.
+    fn only_images(&self) -> bool {
+        let mut any = false;
+        for inline in &self.inlines {
+            match inline {
+                Inline::Image { .. } => any = true,
+                Inline::Span(span)
+                    if span.kind == SpanKind::Text && span.text.trim().is_empty() => {}
+                Inline::Span(_) => return false,
+            }
+        }
+        any
+    }
+
+    fn push(&mut self, kind: MdBlockKind) {
+        self.blocks.push(MdBlock {
+            quote: self.quote,
+            depth: u32::try_from(self.lists.len()).unwrap_or(u32::MAX),
+            marker: self.marker.take(),
+            kind,
+        });
+    }
+
+    fn finish(mut self) -> Vec<MdBlock> {
+        // Unclosed constructs keep their text.
+        if let Some(Container::Code { language, code }) = self.container.take() {
+            let (code, cut) = cap_code(&code);
+            self.push(MdBlockKind::Code {
+                language,
+                code,
+                cut,
+            });
+        }
+        if !self.inlines.is_empty() {
+            self.flush_inlines(Some(&Container::Paragraph));
+        }
+        self.blocks
+    }
+}
+
+fn image_link(alt: String, url: String) -> MdSpan {
+    let text = if alt.trim().is_empty() {
+        url.clone()
+    } else {
+        alt
+    };
+    MdSpan {
+        text,
+        link: is_openable(&url).then_some(url),
+        ..MdSpan::default()
+    }
+}
+
+/// Drops blanks at the start and end of a paragraph.
+fn trim_spans(spans: &mut Vec<MdSpan>) {
+    if let Some(first) = spans.first_mut()
+        && first.kind == SpanKind::Text
+    {
+        first.text = first.text.trim_start().to_owned();
+    }
+    if let Some(last) = spans.last_mut()
+        && last.kind == SpanKind::Text
+    {
+        last.text = last.text.trim_end().to_owned();
+    }
+    spans.retain(|span| !span.text.is_empty());
+}
+
+fn cap_code(code: &str) -> (String, bool) {
+    if code.len() <= MAX_CODE {
+        return (code.to_owned(), false);
+    }
+    let mut end = MAX_CODE;
+    while !code.is_char_boundary(end) {
+        end -= 1;
+    }
+    let end = code[..end].rfind('\n').unwrap_or(end);
+    (code[..end].to_owned(), true)
+}
+
+fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+fn column_alignment(alignment: Alignment) -> ColumnAlignment {
+    match alignment {
+        Alignment::None => ColumnAlignment::Natural,
+        Alignment::Left => ColumnAlignment::Left,
+        Alignment::Center => ColumnAlignment::Center,
+        Alignment::Right => ColumnAlignment::Right,
+    }
+}
+
+/// Largest picture file read for its size; bigger files show as
+/// unavailable instead of being read.
+const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
+
+/// Turns references to local pictures into files with their size, when
+/// they are inside `folder` (the chat's folder). Anything else stays
+/// unavailable: an answer can't make the app read a file outside the chat.
+pub fn resolve_images(blocks: &mut [MdBlock], folder: Option<&Path>) {
+    for block in blocks {
+        if let MdBlockKind::Image { source, .. } = &mut block.kind
+            && let ImageSource::Unavailable { reference } = source
+            && let Some(resolved) = folder.and_then(|folder| resolve_image(reference, folder))
+        {
+            *source = resolved;
+        }
+    }
+}
+
+fn resolve_image(reference: &str, folder: &Path) -> Option<ImageSource> {
+    let reference = reference.strip_prefix("file://").unwrap_or(reference);
+    let decoded = percent_decode(reference);
+    let candidate = PathBuf::from(&decoded);
+    let path = if candidate.is_absolute() {
+        candidate
+    } else {
+        folder.join(candidate)
+    };
+    let path = path.canonicalize().ok()?;
+    let folder = folder.canonicalize().ok()?;
+    if !path.starts_with(&folder) {
+        return None;
+    }
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_IMAGE_FILE {
+        return None;
+    }
+    let size = imagesize::size(&path).ok()?;
+    Some(ImageSource::File {
+        path: path.to_string_lossy().into_owned(),
+        width: u32::try_from(size.width).ok()?,
+        height: u32::try_from(size.height).ok()?,
+    })
+}
+
+/// `%20` and friends in a Markdown link target, as UTF-8.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let (Some(high), Some(low)) = (
+                bytes.get(index + 1).and_then(|b| (*b as char).to_digit(16)),
+                bytes.get(index + 2).and_then(|b| (*b as char).to_digit(16)),
+            )
+        {
+            out.push(u8::try_from(high * 16 + low).unwrap_or(b'?'));
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}

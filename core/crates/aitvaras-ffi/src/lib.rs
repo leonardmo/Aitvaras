@@ -840,3 +840,10 @@ impl WindowScreenSubscription {
         }
     }
 }
+
+/// Parses Markdown into blocks the way answers are parsed (chat.md,
+/// "Readable answers"). No pictures are resolved: those need a chat.
+#[uniffi::export]
+pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
+    aitvaras_viewmodels::markdown::Markdown::parse(&text)
+}

@@ -6,6 +6,7 @@ mod common;
 
 use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
+use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
     ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
     TranscriptPatch, WindowRequest,
@@ -116,10 +117,9 @@ async fn a_turn_streams_then_lands_as_rows() {
     mirror
         .deliveries
         .until(|| {
-            mirror
-                .window()
-                .live
-                .is_some_and(|live| live.streaming.as_deref() == Some("Tidying"))
+            mirror.window().live.is_some_and(|live| {
+                live.streaming.as_ref().map(|m| m.text.as_str()) == Some("Tidying")
+            })
         })
         .await;
     assert_eq!(mirror.window().total, 1);
@@ -142,7 +142,7 @@ async fn a_turn_streams_then_lands_as_rows() {
     assert_eq!(
         w.rows[1].item,
         TranscriptItem::Assistant {
-            text: "Tidying done.".into(),
+            answer: Markdown::parse("Tidying done."),
             commentary: false
         }
     );
