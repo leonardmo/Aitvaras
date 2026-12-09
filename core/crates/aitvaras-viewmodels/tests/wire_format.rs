@@ -27,9 +27,15 @@ async fn patches_as_json() {
     let _l = h
         .core
         .subscribe_activity(WindowRequest::Tail { rows: 10 }, log.clone());
+    // Every screen's Reset must arrive before the demo writes the card, or a
+    // slow first load puts the card in the Reset instead of an Insert.
     projects
         .deliveries
         .until(|| projects.deliveries.count() == 1)
+        .await;
+    cards
+        .deliveries
+        .until(|| cards.deliveries.count() == 1)
         .await;
     log.deliveries.until(|| log.deliveries.count() == 1).await;
 
