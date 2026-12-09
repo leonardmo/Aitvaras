@@ -4015,6 +4015,12 @@ public struct MoveOptions: Equatable, Hashable {
      * A linked folder differs: move anyway.
      */
     public var moveAnyway: Bool
+    /**
+     * Let the agent prepare the handover first: one turn in the chat asks
+     * it to leave its work so the target can continue (commit, push, notes).
+     * Absent from an older device's request, so off there.
+     */
+    public var prepare: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4024,9 +4030,15 @@ public struct MoveOptions: Equatable, Hashable {
          */folder: String?, 
         /**
          * A linked folder differs: move anyway.
-         */moveAnyway: Bool) {
+         */moveAnyway: Bool, 
+        /**
+         * Let the agent prepare the handover first: one turn in the chat asks
+         * it to leave its work so the target can continue (commit, push, notes).
+         * Absent from an older device's request, so off there.
+         */prepare: Bool) {
         self.folder = folder
         self.moveAnyway = moveAnyway
+        self.prepare = prepare
     }
 
     
@@ -4046,13 +4058,15 @@ public struct FfiConverterTypeMoveOptions: FfiConverterRustBuffer {
         return
             try MoveOptions(
                 folder: FfiConverterOptionString.read(from: &buf), 
-                moveAnyway: FfiConverterBool.read(from: &buf)
+                moveAnyway: FfiConverterBool.read(from: &buf), 
+                prepare: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: MoveOptions, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.folder, into: &buf)
         FfiConverterBool.write(value.moveAnyway, into: &buf)
+        FfiConverterBool.write(value.prepare, into: &buf)
     }
 }
 
@@ -6374,6 +6388,11 @@ public enum MoveStarted: Equatable, Hashable {
      * A turn runs: the Move starts when it ends.
      */
     case afterTurn
+    /**
+     * The agent prepares the handover: the Move starts when its turn
+     * ends well, and is called off if it fails or is stopped.
+     */
+    case preparing
 
 
 
@@ -6399,6 +6418,8 @@ public struct FfiConverterTypeMoveStarted: FfiConverterRustBuffer {
         
         case 2: return .afterTurn
         
+        case 3: return .preparing
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -6413,6 +6434,10 @@ public struct FfiConverterTypeMoveStarted: FfiConverterRustBuffer {
         
         case .afterTurn:
             writeInt(&buf, Int32(2))
+        
+        
+        case .preparing:
+            writeInt(&buf, Int32(3))
         
         }
     }

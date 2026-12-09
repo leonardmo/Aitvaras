@@ -106,6 +106,27 @@ Decisions: D1, D5, D7, D8, D9, D11.
   (`chat.move`, `reversibleWrite`), the target's policy checks taking it
   (`chat.receive`), and both sides log it. Only paired devices can ask, and
   only a paired device can be the target.
+  - **The agent prepares the handover** (a checkbox on the Move sheet, on
+    by default; a request from another device carries it too). Before
+    anything freezes, the source runs its policy check and asks the target,
+    so a Move that would be refused costs no turn. Then the chat gets one
+    turn with a note from Aitvaras, shown as a system row and built only
+    from facts: where the chat goes, how its files travel (storage mode),
+    and a request to leave the work so it can continue there (finish or
+    pause, commit and push if that's how the project works, stop
+    background processes) and to answer with a short handover. Nothing
+    project-specific is built in: the agent knows how its project works.
+    The turn runs in the chat's mode under the same policy as any other;
+    a card it raises must be answered as usual. When the turn ends well,
+    the Move below runs (the target is checked again, since the files may
+    have changed; in a linked folder it waits up to two minutes, or the
+    Move timeout if shorter, for the sync to deliver what the agent saved,
+    and the chat says it's waiting). When it fails, can't start, or is
+    stopped (even if the agent finished as the Stop arrived), the Move is
+    called off and the chat says so; the user can still move it as it is
+    by moving again without preparation. While a Move waits for a turn,
+    another Move of the chat is refused. In a git project the WIP commit
+    still carries whatever stayed uncommitted.
   - **Handover.** The source decides ownership while the devices are paired,
     including after a dropped connection or a restart:
     1. The source checks the target (folder, differences, a clone with

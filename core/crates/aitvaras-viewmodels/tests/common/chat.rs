@@ -20,6 +20,8 @@ use super::{Deliveries, Harness};
 #[derive(Debug, Default)]
 pub struct FakeLauncher {
     agents: Mutex<Vec<Arc<FakeAgent>>>,
+    /// Launches fail, as when the agent can't run on this device.
+    pub refuse: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -50,6 +52,9 @@ impl Launcher for FakeLauncher {
         _start: SessionStart,
         _mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
+        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(LaunchError::NotInstalled(AgentKind::Claude));
+        }
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)

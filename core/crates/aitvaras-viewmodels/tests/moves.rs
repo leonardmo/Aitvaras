@@ -473,6 +473,7 @@ async fn a_linked_folder_that_differs_asks_first_and_the_catch_up_lists_it() {
             MoveOptions {
                 folder: None,
                 move_anyway: true,
+                prepare: false,
             },
         )
         .await
@@ -1098,6 +1099,7 @@ async fn a_git_chat_moves_its_branch_and_uncommitted_work_to_a_new_folder() {
             MoveOptions {
                 folder: Some(target.to_string_lossy().into()),
                 move_anyway: false,
+                prepare: false,
             },
         )
         .await
@@ -1243,6 +1245,7 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
             MoveOptions {
                 folder: Some(target.to_string_lossy().into()),
                 move_anyway: false,
+                prepare: false,
             },
         )
         .await
@@ -1353,6 +1356,7 @@ async fn a_large_git_history_streams_to_disk_and_is_skipped_when_shared() {
             MoveOptions {
                 folder: Some(target.to_string_lossy().into()),
                 move_anyway: false,
+                prepare: false,
             },
         )
         .await
@@ -1777,4 +1781,453 @@ async fn the_device_directory_lists_this_device_and_paired_ones() {
     if weak.upgrade().is_none() {
         assert!(directory.devices().is_empty());
     }
+}
+
+// MARK: Preparing the handover
+
+fn prepare() -> MoveOptions {
+    MoveOptions {
+        prepare: true,
+        ..MoveOptions::default()
+    }
+}
+
+/// The notice rows of a chat's transcript.
+fn notices(peer: &Peer, chat: &str) -> Vec<String> {
+    peer.rows(chat)
+        .into_iter()
+        .filter_map(|json| {
+            let row: serde_json::Value = serde_json::from_str(&json).ok()?;
+            row["notice"].as_str().map(str::to_owned)
+        })
+        .collect()
+}
+
+/// The agent gets one turn to prepare: it is told where the chat goes,
+/// as a system row, and the chat moves once that turn ends, with the
+/// agent's handover in the transcript.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_prepares_the_handover_before_the_chat_moves() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Preparing);
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    eventually(|| agent.sent().len() == 2).await;
+    let asked = agent.sent().pop().unwrap();
+    assert!(
+        asked.contains("moving this chat from `Mac` to `Server`") && asked.contains("commit"),
+        "{asked}"
+    );
+    // Shown as a system row, never as the user's message.
+    let rows = mac.rows(&chat);
+    assert!(
+        notices(&mac, &chat).iter().any(|n| n == &asked),
+        "{rows:#?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.contains("\"row\":\"user\"") && r.contains("moving this chat"))
+    );
+    // A second Move waits for none of this: it's refused.
+    let again = mac
+        .core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap_err();
+    assert!(again.to_string().contains("already waiting"), "{again}");
+    let preview = mac
+        .core
+        .preview_move(&chat, &server.id(), None)
+        .await
+        .unwrap();
+    assert!(preview.refused.is_some());
+    assert!(mac.owns(&chat), "nothing moves while the agent prepares");
+
+    agent.emit(message("m2", "Handover: all saved."));
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat));
+    let rows = server.rows(&chat);
+    assert!(
+        rows.iter().any(|r| r.contains("Handover: all saved.")),
+        "{rows:#?}"
+    );
+    // The policy checked the Move once.
+    let p: aitvaras_model::ProjectId = project.parse().unwrap();
+    let logged: std::collections::HashSet<_> = mac
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, u64::MAX >> 1))
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.tool == "chat.move" && e.project == Some(p))
+        .map(|e| e.invocation)
+        .collect();
+    assert_eq!(logged.len(), 1);
+}
+
+/// In a git project, what the agent commits while preparing is what moves:
+/// the target gets the commit, and nothing is left uncommitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_made_while_preparing_moves_with_the_branch() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = mac_repo(&mac);
+    mac.core
+        .set_project_folder(&project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    let target = server.dir.path().join("checkout");
+    mac.core
+        .move_chat(
+            &chat,
+            &server.id(),
+            MoveOptions {
+                folder: Some(target.to_string_lossy().into()),
+                move_anyway: false,
+                prepare: true,
+            },
+        )
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    let asked = agent.sent().pop().unwrap();
+    assert!(asked.contains("git branch"), "{asked}");
+    // The agent commits its work, as its project does it.
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "wip: ready to move"]);
+    agent.end_turn();
+
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+    assert_eq!(git(&target, &["branch", "--show-current"]), "feature");
+    assert_eq!(
+        git(&target, &["log", "--format=%s"]),
+        "wip: ready to move\nfirst"
+    );
+    assert_eq!(git(&target, &["status", "--porcelain"]), "");
+}
+
+/// Stopping the preparation calls the Move off: the chat stays, says why,
+/// and can still be moved as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_the_preparation_cancels_the_move() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    mac.core.stop_chat(&chat).await.unwrap();
+    agent.emit(aitvaras_testkit::agent::turn_ended(
+        aitvaras_agents::TurnOutcome::Interrupted,
+    ));
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("preparation was stopped"))
+    })
+    .await;
+    assert!(mac.owns(&chat));
+    assert!(!server.arriving(&chat) && !server.owns(&chat));
+    assert!(mac.moves(Role::Source).is_empty(), "nothing was offered");
+
+    // Moving it as it is still works.
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::Moved);
+    eventually(|| server.owns(&chat)).await;
+}
+
+/// A preparation that fails (the CLI dies mid-turn) calls the Move off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_preparation_cancels_the_move() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    agent.emit(aitvaras_agents::AgentEvent::Exited {
+        failure: Some(aitvaras_agents::FailureKind::Crashed),
+    });
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("preparation didn't finish"))
+    })
+    .await;
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Failed));
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert!(mac.moves(Role::Source).is_empty());
+}
+
+/// An agent that can't run here (not installed, or not allowed) can't
+/// prepare: the Move is called off instead of going ahead unprepared.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_whose_agent_cannot_start_is_called_off() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    // The CLI ends between turns; the next one can't start it.
+    let agent = mac.launcher.latest().await;
+    agent.emit(aitvaras_agents::AgentEvent::Exited { failure: None });
+    mac.launcher
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("The Move didn't happen"))
+    })
+    .await;
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert!(mac.moves(Role::Source).is_empty());
+}
+
+/// A Move the target would refuse costs no turn: it's refused before the
+/// agent is asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_move_never_asks_the_agent() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    server
+        .core
+        .set_project_folder(&project, None)
+        .await
+        .unwrap();
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap_err();
+    assert_eq!(agent.sent().len(), 1, "the agent wasn't asked");
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+}
+
+/// During a turn, a prepared Move waits for it, then asks the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_move_during_a_turn_prepares_after_it() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Long job")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Running)).await;
+    let started = mac
+        .core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    assert_eq!(started, MoveStarted::AfterTurn);
+    assert_eq!(agent.sent().len(), 1);
+    agent.end_turn();
+    eventually(|| agent.sent().len() == 2).await;
+    assert!(mac.owns(&chat));
+    agent.end_turn();
+    eventually(|| server.owns(&chat)).await;
+}
+
+/// A paired device asks for a prepared Move: the source runs the
+/// preparation under its own policy, as for its own Moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_device_asks_for_a_prepared_move() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&server, &project).await;
+    let agent = server.launcher.latest().await;
+    let remote = mac.core.on(&server.id()).unwrap();
+    let started = remote.move_chat(&chat, &mac.id(), prepare()).await.unwrap();
+    assert_eq!(started, MoveStarted::Preparing);
+    eventually(|| agent.sent().len() == 2).await;
+    let asked = agent.sent()[1].clone();
+    assert!(asked.contains("from `Server` to `"), "{asked}");
+    agent.end_turn();
+    eventually(|| mac.owns(&chat)).await;
+    assert!(!server.owns(&chat));
+}
+
+/// Asking for a prepared Move is a Move request like any other: a stranger
+/// or a revoked device gets no turn started, and a garbled request is
+/// refused without asking the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
+    let (server, mac, net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    let request = |prepare: serde_json::Value| {
+        serde_json::json!({
+            "type": "action",
+            "action": {
+                "type": "moveChat", "chat": chat, "to": server.id(),
+                "options": {"folder": null, "moveAnyway": false, "prepare": prepare}
+            }
+        })
+    };
+
+    let (stranger, _inbox) = net.join(device(7));
+    let refused = stranger
+        .request(
+            device(2),
+            Envelope::new(Request::App {
+                body: request(serde_json::json!(true)),
+            })
+            .encode(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(MeshError::NotPaired(_))),
+        "{refused:?}"
+    );
+
+    let third = peer(&net, 3, "Phone", Duration::from_secs(2)).await;
+    third
+        .core
+        .pair(&mac.mesh.inner.open_pairing().encode())
+        .await
+        .unwrap();
+    // Refused as malformed; what counts is that no turn starts (below).
+    let garbled = third
+        .mesh
+        .inner
+        .request(
+            device(2),
+            Envelope::new(Request::App {
+                body: request(serde_json::json!("yes")),
+            })
+            .encode(),
+            Duration::from_secs(2),
+        )
+        .await
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    assert!(format!("{garbled:?}").contains("malformed"), "{garbled:?}");
+    mac.core.unpair(&third.id()).await.unwrap();
+    let revoked = third
+        .mesh
+        .inner
+        .request(
+            device(2),
+            Envelope::new(Request::App {
+                body: request(serde_json::json!(true)),
+            })
+            .encode(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(revoked.is_err(), "{revoked:?}");
+
+    assert_eq!(agent.sent().len(), 1, "no preparation turn ran");
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+}
+
+/// What the agent saves in a linked folder while preparing reaches the
+/// other device through the folder's sync: the Move waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_move_waits_for_the_linked_folder_to_sync() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    write(&folder(&mac, "site").join("HANDOVER.md"), "done\n");
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.starts_with("Waiting for the project's folder to sync"))
+    })
+    .await;
+    assert!(mac.owns(&chat));
+    // The sync delivers it.
+    write(&folder(&server, "site").join("HANDOVER.md"), "done\n");
+    eventually(|| server.owns(&chat)).await;
+    assert!(!mac.owns(&chat));
+}
+
+/// A sync that never comes calls the prepared Move off; nothing moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prepared_move_gives_up_when_the_folder_never_syncs() {
+    let (server, mac, _net, project) = pair_with(Duration::from_millis(500)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    write(&folder(&mac, "site").join("HANDOVER.md"), "done\n");
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("The Move didn't happen") && n.contains("differs"))
+    })
+    .await;
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert_eq!(mac.status(&chat), Some(chats::ChatStatus::Idle));
+    assert!(mac.moves(Role::Source).is_empty());
+}
+
+/// A Stop that arrives as the agent finishes still calls the Move off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_racing_the_end_of_the_preparation_still_cancels() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let agent = mac.launcher.latest().await;
+    mac.core
+        .move_chat(&chat, &server.id(), prepare())
+        .await
+        .unwrap();
+    eventually(|| agent.sent().len() == 2).await;
+    agent
+        .late_interrupt
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    mac.core.stop_chat(&chat).await.unwrap();
+    assert!(agent.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    // Too late to interrupt: the agent completes the turn anyway.
+    agent.end_turn();
+    eventually(|| {
+        notices(&mac, &chat)
+            .iter()
+            .any(|n| n.contains("preparation was stopped"))
+    })
+    .await;
+    assert!(mac.owns(&chat) && !server.owns(&chat));
+    assert!(mac.moves(Role::Source).is_empty());
 }

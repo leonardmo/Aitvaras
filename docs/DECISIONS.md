@@ -258,7 +258,11 @@ format (UUIDv7) and ownership and version fields from the start.
   where it was. The target starts a fresh native session with a catch-up;
   provider session files are never copied (they're specific to a provider
   and its version). The catch-up says where the chat came from and lists
-  what didn't move. If the source is permanently gone before answering a
+  what didn't move. Before the source freezes the chat, the agent can get
+  one turn to prepare the handover (commit, push, notes; on by default):
+  Aitvaras tells it only facts and leaves what to do to the agent, so
+  nothing project-specific is built in. If that turn fails or is stopped,
+  the Move is called off. If the source is permanently gone before answering a
   fully received Move, explicitly unpairing the source on the target
   recovers the received copy as a new chat.
 - **Continue from mirror** is for when the owner is offline. It starts a new,

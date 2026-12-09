@@ -348,6 +348,24 @@ impl ChatService {
     /// later); the user can stop the turn.
     pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<(), ChatError> {
         let text = validate(text)?;
+        self.start_turn(chat, text, false).await
+    }
+
+    /// Starts a turn with a note from Aitvaras itself instead of a user
+    /// message, such as the request to prepare a Move (D11). The transcript
+    /// shows the note as a system row; the turn runs like any other, in the
+    /// chat's mode and under the same policy.
+    pub async fn send_note(self: &Arc<Self>, chat: ChatId, note: &str) -> Result<(), ChatError> {
+        let note = validate(note)?;
+        self.start_turn(chat, note, true).await
+    }
+
+    async fn start_turn(
+        self: &Arc<Self>,
+        chat: ChatId,
+        text: String,
+        note: bool,
+    ) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let kind = parse_agent(&record.agent)?;
         let session = self.session(&record, kind);
@@ -369,7 +387,11 @@ impl ChatService {
         let turn = session.turn.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut state = session.state.lock().await;
-            state.transcript.user_sent(input, text.clone());
+            if note {
+                state.transcript.add_marker(Marker::Notice(text.clone()));
+            } else {
+                state.transcript.user_sent(input, text.clone());
+            }
             if let Err(error) = self
                 .begin_edits(
                     &session,
@@ -382,7 +404,12 @@ impl ChatService {
             {
                 // Both the row and the running status are rolled back.
                 let index = state.transcript.rows().len().saturating_sub(1);
-                if state.transcript.withdraw(input) {
+                let withdrawn = if note {
+                    state.transcript.withdraw_notice(&text)
+                } else {
+                    state.transcript.withdraw(input)
+                };
+                if withdrawn {
                     state.unsaved.remove(&index);
                 }
                 return Err(error);

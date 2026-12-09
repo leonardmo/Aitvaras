@@ -315,11 +315,15 @@ public final class AppSession {
     }
 
     /// Moves `chat` to `place`. Once it arrived there, it opens there.
-    func moveChat(_ chat: OpenChat, to place: Place, moveAnyway: Bool) async -> MoveStarted? {
+    /// With `prepare`, the agent first gets a turn to prepare the handover.
+    func moveChat(
+        _ chat: OpenChat, to place: Place, moveAnyway: Bool, prepare: Bool
+    ) async -> MoveStarted? {
         guard let to = deviceId(of: place) else { return nil }
         do {
             let started = try await chat.target.moveChat(
-                chat: chat.id, to: to, options: MoveOptions(folder: nil, moveAnyway: moveAnyway))
+                chat: chat.id, to: to,
+                options: MoveOptions(folder: nil, moveAnyway: moveAnyway, prepare: prepare))
             if started == .moved { follow(chat.id, to: place) }
             return started
         } catch {
