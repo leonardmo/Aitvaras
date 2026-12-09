@@ -41,6 +41,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0009_move_recovery",
         include_str!("../migrations/0009_move_recovery.sql"),
     ),
+    (
+        "0010_command_warnings",
+        include_str!("../migrations/0010_command_warnings.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

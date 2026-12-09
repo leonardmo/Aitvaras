@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 aitvaras-sandbox.workspace = true
+aitvaras-model.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 # Safe `openat`-style calls for copying an earlier session into a folder

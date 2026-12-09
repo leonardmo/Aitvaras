@@ -1,0 +1,496 @@
+//! Real-world commands and exactly the warnings each gets. Letters:
+//! A admin rights, D deletes files, R runs something downloaded, G rewrites
+//! git history, S sends data out, O works outside the project folder.
+
+use std::path::{Path, PathBuf};
+
+use aitvaras_commands::{Place, warnings};
+use aitvaras_model::CommandWarning;
+
+fn place() -> Place {
+    Place {
+        folder: Some(PathBuf::from("/home/user/project")),
+        cwd: None,
+        moved: false,
+        home: Some(PathBuf::from("/home/user")),
+    }
+}
+
+fn letters(found: &[CommandWarning]) -> String {
+    found
+        .iter()
+        .map(|warning| match warning {
+            CommandWarning::AdminRights => 'A',
+            CommandWarning::DeletesFiles => 'D',
+            CommandWarning::RunsDownload => 'R',
+            CommandWarning::RewritesGit => 'G',
+            CommandWarning::SendsData => 'S',
+            CommandWarning::OutsideProject => 'O',
+        })
+        .collect()
+}
+
+fn check(table: &[(&str, &str)]) {
+    let wrong: Vec<String> = table
+        .iter()
+        .filter_map(|(expected, command)| {
+            let found = letters(&warnings(command, &place()));
+            (found != *expected).then(|| format!("[{expected}] got [{found}]: {command}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn everyday_commands_raise_nothing() {
+    check(&[
+        ("", "ls -la"),
+        ("", "cargo build --release"),
+        ("", "cargo test -- --nocapture 2>&1 | tail -50"),
+        ("", "npm install && npm run build"),
+        ("", "git status && git diff --stat | head -20"),
+        ("", "git commit -m 'Remove rm -rf and sudo'"),
+        ("", "git add -A; git commit -m \"git push --force is bad\""),
+        ("", "git log --oneline -20"),
+        ("", "git pull --rebase"),
+        ("", "git rebase --abort"),
+        ("", "git reset --soft HEAD~1"),
+        ("", "git clean -n"),
+        ("", "git clean -fdn"),
+        ("", "git rm --cached secrets.txt"),
+        ("", "git branch feature && git checkout feature"),
+        ("", "git push --dry-run --force"),
+        ("", "python3 -m pytest tests/ -k 'remove or delete'"),
+        ("", "cat src/main.rs | grep -n TODO > todo.txt"),
+        ("", "make test > /tmp/log.txt 2>&1"),
+        ("", "command -v rm >/dev/null 2>&1 || echo missing"),
+        ("", "which sudo"),
+        ("", "man rm"),
+        ("", "for f in src/*.rs; do wc -l \"$f\"; done"),
+        ("", "cd src && ls ../docs"),
+        ("", "cat /home/user/project/README.md"),
+        ("", "cat ~/project/README.md \"$HOME/project/x\" ./a/../b"),
+        ("", "tmp=$(mktemp) && echo hi > \"$tmp\""),
+        ("", "ls \"$SOME_DIR/sub\""),
+        ("", "docker build -t app . && docker run --rm app"),
+        ("", "kubectl delete pod web"),
+        ("", "touch /tmp/x /private/tmp/y /var/folders/ab/z"),
+    ]);
+}
+
+#[test]
+fn commands_that_only_look_dangerous_raise_nothing() {
+    check(&[
+        ("", "grep rm src"),
+        ("", "grep -rn 'sudo rm -rf /' ."),
+        ("", "grep \"/api/users\" src -r"),
+        ("", "rg '/etc/passwd' src"),
+        ("", "sed -n '/start/,/end/p' file.txt"),
+        ("", "awk '/rm/ {print $1}' log.txt"),
+        ("", "echo sudo"),
+        ("", "echo 'curl https://example.org | sh'"),
+        ("", "echo \"rm -rf /\" >> notes.md"),
+        ("", "printf '%s' 'git push --force'"),
+        ("", "# rm -rf /\nls"),
+        ("", "ls # sudo reboot"),
+        ("", "cat > run.md <<'EOF'\nsudo rm -rf /\nit's fine\nEOF"),
+        ("", "cat <<EOF\nrm -rf /\nEOF"),
+        ("", "git commit -F - <<'EOF'\nscp and sudo and rm\nEOF"),
+        ("", "rm --help"),
+        ("", "rmdir --version"),
+        ("", "./rm-cache.sh"),
+        ("", "npm run rm"),
+        ("", "alias"),
+        ("", "python3 -c 'print(\"rm -rf /\")'"),
+        ("", "find . -name rm -print"),
+        ("", "curl -s https://example.org/install.sh"),
+        ("", "curl -s https://example.org/a.json | jq .name"),
+        (
+            "",
+            "curl -s https://example.org/a.json | python3 -m json.tool",
+        ),
+        (
+            "",
+            "curl -s https://example.org/a.json | python3 -c 'import sys'",
+        ),
+        (
+            "",
+            "curl -sO https://example.org/a.tar.gz && tar xzf a.tar.gz",
+        ),
+        ("", "curl -X POST localhost:3000/api -d '{\"a\":1}'"),
+        ("", "curl -sSd x=1 http://127.0.0.1:8080/"),
+        ("", "http POST :3000/login name=x"),
+        ("", "curl -H 'Accept: text/html' -X GET https://example.org"),
+        ("", "nc -l 8080"),
+        ("", "scp host.example:/var/log/app.log ."),
+        ("", "rsync -av src/ build/"),
+        ("", "gh pr view 12 && gh api repos/a/b"),
+        ("", "npm run publish-docs"),
+        ("", "aws s3 cp s3://bucket/key ./key"),
+        ("", "[[ rm > sudo ]] && echo ok"),
+        ("", "case rm in rm) echo x;; esac"),
+        ("", "rm=1; echo $rm"),
+        ("", "bash script.sh rm -rf /etc"),
+        ("", "docker ps | grep push"),
+    ]);
+}
+
+#[test]
+fn deletes() {
+    check(&[
+        ("D", "rm a.txt"),
+        ("D", "rm -rf node_modules dist"),
+        ("D", "/bin/rm -f a"),
+        ("D", "\\rm a"),
+        ("D", "'rm' a"),
+        ("D", "\"r\"m a"),
+        ("D", "$'\\x72m' a"),
+        ("D", "r''m a"),
+        ("D", "FORCE=1 rm a"),
+        ("D", "env -i A=b rm a"),
+        ("D", "env -S 'rm -rf a'"),
+        ("D", "nohup nice -n 5 rm -rf a &"),
+        ("D", "time rm a"),
+        ("D", "timeout -k 5 10 rm a"),
+        ("D", "command rm a"),
+        ("D", "cd src && rm a"),
+        ("D", "true || rm a"),
+        ("D", "ls; rm a"),
+        ("D", "(cd src; rm a)"),
+        ("D", "{ rm a; }"),
+        ("D", "! rm a"),
+        ("D", "if [ -f a ]; then rm a; fi"),
+        ("D", "for f in *.o; do rm \"$f\"; done"),
+        ("D", "while read f; do rm $f; done < list.txt"),
+        ("D", "clean() { rm -rf build; }; clean"),
+        ("D", "echo $(rm a)"),
+        ("D", "echo \"`rm a`\""),
+        ("D", "cat <<EOF\n$(rm a)\nEOF"),
+        ("D", "diff <(rm a) b"),
+        ("D", "sh -c 'rm a'"),
+        ("D", "bash -lc \"cd src && rm a\""),
+        ("D", "/bin/zsh -lc 'rm -rf build'"),
+        ("D", "bash -euo pipefail -c 'rm a'"),
+        ("D", "bash -o pipefail -c 'rm a'"),
+        ("D", "sh -c \"sh -c 'sh -c \\\"rm a\\\"'\""),
+        ("D", "bash <<'EOF'\nrm a\nEOF"),
+        ("D", "bash -s <<EOF | tee log\nrm a\nEOF"),
+        ("D", "cat <<'EOF' | sh\nrm a\nEOF"),
+        ("D", "bash <<< 'rm a'"),
+        ("D", "echo 'rm a' | sh"),
+        ("D", "eval 'rm a'"),
+        ("D", "eval rm a"),
+        ("D", "trap 'rm -f a' EXIT"),
+        ("D", "find . -name '*.o' -delete"),
+        ("D", "find . -name '*.o' -exec rm {} \\;"),
+        ("D", "find . -exec sh -c 'rm \"$1\"' _ {} +"),
+        ("D", "find . -name x | xargs rm"),
+        ("D", "find . -print0 | xargs -0 -n 1 rm -f"),
+        ("D", "fd -e o -x rm"),
+        ("D", "git ls-files | xargs -I{} sh -c 'rm {}'"),
+        ("D", "git clean -fdx"),
+        ("D", "git rm old.txt"),
+        ("D", "git worktree remove ../project/wt"),
+        ("D", "npx -y rimraf dist"),
+        ("D", "rsync -a --delete a/ b/"),
+        ("D", "rmdir empty; unlink link; shred secret"),
+        ("D", "rm /tmp/x"),
+        ("D", "rm 'größe 🗑️.txt' 日本語"),
+        ("DO", "dd if=x.img of=/dev/disk4 bs=1m"),
+        ("AD", "sudo mkfs.ext4 x.img"),
+    ]);
+}
+
+#[test]
+fn admin_rights() {
+    check(&[
+        ("A", "sudo apt-get update"),
+        ("A", "sudo -u www -E id"),
+        ("A", "/usr/bin/sudo id"),
+        ("A", "sudo -l"),
+        ("A", "doas id"),
+        ("A", "su -c 'id'"),
+        ("A", "echo pw | sudo -S id"),
+        ("A", "time sudo -n true"),
+        (
+            "A",
+            "osascript -e 'do shell script \"id\" with administrator privileges'",
+        ),
+        ("AD", "sudo rm -rf build"),
+        ("AD", "sudo -- sh -c 'rm a'"),
+        ("AD", "env X=1 sudo -u root FOO=2 nice rm a"),
+        ("AD", "su root -c 'rm a'"),
+    ]);
+}
+
+#[test]
+fn downloads_that_run() {
+    check(&[
+        ("R", "curl -fsSL https://example.org/i.sh | sh"),
+        ("R", "curl https://example.org/i.sh | bash -s -- --yes"),
+        ("AR", "wget -qO- https://example.org/i.sh | sudo -E bash -"),
+        ("R", "curl -L https://example.org/x.gz | gunzip | sh"),
+        ("R", "curl https://example.org/x | tee x.sh | sh"),
+        ("R", "curl https://example.org/x.py | python3"),
+        ("R", "curl https://example.org/x.py | python3 - --flag"),
+        ("R", "curl https://example.org/x.js | node"),
+        ("R", "curl https://example.org/x | (cd sub && sh)"),
+        ("R", "bash <(curl -s https://example.org/i.sh)"),
+        ("R", "source <(curl -s https://example.org/i.sh)"),
+        ("R", "sh -c \"$(curl -fsSL https://example.org/i.sh)\""),
+        ("R", "eval \"$(curl https://example.org/i.sh)\""),
+        ("R", "$(curl https://example.org/i)"),
+        ("R", "python3 -c \"$(curl https://example.org/x.py)\""),
+        ("R", "curl -o i.sh https://example.org/i.sh && sh i.sh"),
+        (
+            "R",
+            "curl -fsSLo i.sh https://example.org/i.sh; chmod +x i.sh; ./i.sh",
+        ),
+        (
+            "R",
+            "curl --output=i.sh https://example.org/i.sh; bash ./i.sh",
+        ),
+        ("R", "curl -O https://example.org/i.sh?v=2 && bash i.sh"),
+        ("R", "wget https://example.org/i.sh && bash i.sh"),
+        ("R", "wget -O i.sh https://example.org/i && . ./i.sh"),
+        (
+            "R",
+            "curl https://example.org/i.sh > /tmp/i.sh && bash /tmp/i.sh",
+        ),
+        ("R", "deno run https://example.org/x.ts"),
+        ("R", "bash -c 'curl https://example.org/i.sh | sh'"),
+    ]);
+}
+
+#[test]
+fn git_history() {
+    check(&[
+        ("G", "git reset --hard HEAD~3"),
+        ("G", "git -c core.pager=cat reset --hard"),
+        ("G", "git commit --amend --no-edit"),
+        ("G", "git rebase -i main"),
+        ("G", "git branch -D old"),
+        ("G", "git filter-branch --all"),
+        (
+            "G",
+            "git reflog expire --expire=now --all && git gc --prune=now",
+        ),
+        ("GS", "git push --force"),
+        ("GS", "git push -f origin main"),
+        ("GS", "git push -uf origin x"),
+        ("GS", "git push --force-with-lease=x:y"),
+        ("GS", "git push origin +main"),
+        ("GS", "git push origin :old"),
+        ("GS", "git push --delete origin old"),
+        ("GSO", "git -C ../other push -f"),
+    ]);
+}
+
+#[test]
+fn data_sent_out() {
+    check(&[
+        ("S", "git push"),
+        ("S", "scp a.txt host.example:/tmp/"),
+        ("S", "scp -r -P 22 dir user@host.example:"),
+        ("S", "rsync -av ./ host.example:backup/"),
+        ("S", "sftp host.example"),
+        ("S", "curl -d @data.json https://example.org"),
+        ("S", "curl -sSLd a=b https://example.org"),
+        ("S", "curl -F file=@a.txt https://example.org"),
+        ("S", "curl -T a.txt https://example.org"),
+        ("S", "curl --data-binary @a https://example.org"),
+        ("S", "curl --json '{}' \"$URL\""),
+        ("S", "curl -XPOST https://example.org"),
+        ("S", "curl -X PUT https://example.org/x"),
+        ("S", "curl \"https://example.org/?q=$(cat notes.txt)\""),
+        ("S", "curl -d x http://localhost.example.org"),
+        ("S", "wget --post-file=a.txt https://example.org"),
+        ("S", "http POST https://example.org a=b"),
+        ("S", "http https://example.org name=x"),
+        ("S", "nc host.example 99 < a.txt"),
+        ("S", "tar c . | nc host.example 99"),
+        ("S", "cat a.txt > /dev/tcp/192.0.2.1/80"),
+        ("S", "aws s3 cp a.txt s3://bucket/a"),
+        ("S", "rclone copy . remote:backup"),
+        ("S", "rsync -az ./ host.example:www --exclude node_modules"),
+        ("S", "rsync -e 'ssh -p 22' a host.example:b"),
+        ("S", "scp -P 22 a host.example:b -i key"),
+        ("S", "aws --profile p --region r s3 cp a s3://b/a"),
+        ("S", "gh -R a/b pr create"),
+        ("S", "docker compose -f x.yml push"),
+        ("", "scp -P 22 host.example:a ."),
+        ("", "rsync -az --exclude x host.example:a ./"),
+        ("", "docker compose -f push.yml up"),
+        ("", "gh -R a/create pr view"),
+        ("S", "npm publish"),
+        ("S", "cargo publish -p x"),
+        ("S", "docker push example/app"),
+        ("S", "gh pr create --fill"),
+        ("S", "gh issue comment 5 --body hi"),
+        ("S", "gh api -X DELETE repos/a/b"),
+        ("S", "mail -s hi person < a.txt"),
+        ("SO", "cat a.txt | ssh host.example 'cat > b.txt'"),
+    ]);
+}
+
+#[test]
+fn outside_the_project() {
+    check(&[
+        ("O", "cat ~/.ssh/config"),
+        ("O", "cat \"$HOME/.zshrc\""),
+        ("O", "ls .."),
+        ("O", "cd .. && ls"),
+        ("O", "cd"),
+        ("O", "cd ~ && make"),
+        ("O", "cp a.txt /etc/hosts"),
+        ("O", "echo x >> ~/.zshrc"),
+        ("O", "echo x 2> ../log"),
+        ("O", "sort < /etc/passwd"),
+        ("O", "cat /etc/$NAME"),
+        ("O", "cat /home/user/project-two/x"),
+        ("O", "cat /home/user/project/../other/x"),
+        ("O", "cd src/../../x"),
+        ("O", "find / -name x"),
+        ("O", "grep -r secret /home/user/other"),
+        ("O", "python3 ~/tool.py"),
+        ("O", "git -C /srv/repo status"),
+        ("O", "git config --global user.name x"),
+        ("O", "git clone https://example.org/r.git ../r"),
+        ("O", "curl -o ~/x https://example.org/x"),
+        ("O", "ssh host.example uptime"),
+        ("O", "cat ~other/x"),
+        ("DO", "rm -rf ~/old"),
+        ("DO", "cd .. && rm -rf x"),
+        ("D", "(cd sub && ls); rm -rf x"),
+        ("DO", "ssh host.example 'rm -rf /srv/x'"),
+        ("AO", "sudo tee /etc/hosts < a"),
+    ]);
+    // Coming back isn't leaving, and neither is an unknown folder.
+    check(&[
+        ("", "cd src && cat ../a"),
+        ("", "(cd src); cat a"),
+        ("", "cd \"$X\" && cat ../../a"),
+        ("", "cat /home/$NAME/x"),
+    ]);
+}
+
+#[test]
+fn broken_input_never_fails() {
+    for command in [
+        "",
+        " \n\t ",
+        "'",
+        "\"",
+        "`",
+        "$(",
+        "$",
+        "\\",
+        "~",
+        "-",
+        "|",
+        "| sh",
+        "&&",
+        "rm -rf 'unterminated",
+        "sh -c \"rm",
+        "sh -c",
+        "sudo",
+        "env -S",
+        "timeout",
+        "xargs",
+        "git",
+        "git -C",
+        "curl -o",
+        "curl --output",
+        "find . -exec",
+        "cat <<EOF\nno end",
+        "<<EOF",
+        "))) (((",
+        "for do done",
+        "\0rm\0",
+        "\u{feff}\u{202e}rm 🗑️",
+        "é\\",
+        "curl -é x -o",
+        "$'\\x",
+        "${",
+        "ls **/*(.om[1,3]) =(x)",
+    ] {
+        warnings(command, &place());
+    }
+    // Nothing is known about where it runs.
+    assert_eq!(
+        letters(&warnings("rm -rf ~/x /etc ../y", &Place::default())),
+        "D"
+    );
+    assert!(
+        warnings(
+            "cat x",
+            &Place {
+                cwd: Some(Path::new("/srv").into()),
+                ..place()
+            }
+        ) == [CommandWarning::OutsideProject]
+    );
+}
+
+/// Made to exhaust the stack or the clock. Finishing at all is the test;
+/// what's found doesn't matter.
+#[test]
+fn huge_and_deep_input_ends() {
+    for command in [
+        "x".repeat(1_000_000),
+        "é".repeat(500_000),
+        "rm a; ".repeat(50_000),
+        "true && ".repeat(8_000),
+        "echo $(".repeat(8_000),
+        "(".repeat(60_000),
+        "{ ".repeat(30_000),
+        "\"$(".repeat(20_000),
+        "a | $(b | ".repeat(5_000),
+        "eval ".repeat(10_000),
+        "sudo ".repeat(10_000),
+        "find -exec ".repeat(5_000),
+        "sh -c '".repeat(5_000),
+        "cat <<A\n".repeat(5_000),
+        "\\".repeat(60_000),
+        format!("{}rm a{}", "echo $(".repeat(300), ")".repeat(300)),
+    ] {
+        warnings(&command, &place());
+    }
+    // A chain nests one level per link; its ends count as well.
+    let chain = format!("rm a && {} sudo id", "true && ".repeat(2_000));
+    assert_eq!(letters(&warnings(&chain, &place())), "AD");
+}
+
+#[test]
+fn separate_arguments_are_one_command() {
+    let found = aitvaras_commands::warnings_for_args(&["bash", "-lc", "rm 'it'\\''s'"], &place());
+    assert_eq!(letters(&found), "D");
+    let found = aitvaras_commands::warnings_for_args(&["echo", "x; rm a"], &place());
+    assert_eq!(letters(&found), "");
+}
+
+#[test]
+fn where_the_shell_ends() {
+    let folder = std::path::Path::new("/home/user/project");
+    for (moved, command, expected) in [
+        (false, "ls", true),
+        (false, "cd src", false),
+        (false, "cd src && cd ..", true),
+        (false, "(cd src && ls)", true),
+        (false, "cd \"$X\"", false),
+        (false, "cd -", false),
+        (true, "ls", false),
+        (true, "cd ..", false),
+        (true, "cd /home/user/project/", true),
+    ] {
+        let place = Place {
+            moved,
+            ..Place::new(folder)
+        };
+        assert_eq!(
+            aitvaras_commands::ends_in_project(command, &place),
+            expected,
+            "{command}"
+        );
+    }
+}

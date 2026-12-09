@@ -623,3 +623,67 @@ async fn a_reused_request_id_gets_buttons_only_on_its_own_row() {
     assert!(first.answers().is_empty(), "the gone process gets nothing");
     core.shutdown().await;
 }
+
+/// D30: what a command deserves a second look for reaches the app on its
+/// row, its card in the transcript, the waiting cards and the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn warnings_reach_the_transcript_cards_and_log() {
+    use common::{ActivityMirror, ApprovalsMirror};
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Clean up")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let cards = ApprovalsMirror::new();
+    let log = ActivityMirror::new();
+    let _t = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let _c = core.subscribe_approvals(cards.clone());
+    let _l = core.subscribe_activity(TAIL, log.clone());
+
+    agent.emit(AgentEvent::Request {
+        id: aitvaras_agents::RequestId("r".into()),
+        call: Some("c".into()),
+        kind: aitvaras_agents::RequestKind::Approval {
+            tool: "Bash".into(),
+            input: serde_json::json!({ "command": "sudo rm -rf build" }),
+        },
+    });
+    let expected = ["Uses admin rights", "Deletes files"];
+    mirror
+        .deliveries
+        .until(|| {
+            let rows = mirror.window().rows;
+            let tool = rows.iter().any(
+                |row| matches!(&row.item, TranscriptItem::Tool { warnings, .. } if warnings == &expected),
+            );
+            let card = rows.iter().any(
+                |row| matches!(&row.item, TranscriptItem::Approval { warnings, .. } if warnings == &expected),
+            );
+            tool && card
+        })
+        .await;
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].clone();
+    assert_eq!(card.warnings, expected);
+    core.deny(&card.id, None).await.unwrap();
+    log.deliveries.until(|| log.window().total == 1).await;
+    assert_eq!(log.window().rows[0].warnings, expected);
+    core.shutdown().await;
+}
+
+/// A device on an older version sends rows without warnings.
+#[test]
+fn rows_from_older_devices_have_no_warnings() {
+    let item: TranscriptItem = serde_json::from_value(serde_json::json!({
+        "type": "tool", "name": "Bash", "summary": "rm a", "state": "succeeded",
+        "reason": null, "output": "", "outputCut": false,
+    }))
+    .unwrap();
+    assert!(matches!(item, TranscriptItem::Tool { warnings, .. } if warnings.is_empty()));
+}

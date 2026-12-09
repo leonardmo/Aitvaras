@@ -32,6 +32,7 @@ core/                     Rust workspace
     aitvaras-sync/        hybrid logical clock, operation merge, replication protocol
     aitvaras-mesh/        device identity, pairing, Mesh trait, quinn/rustls transport, in-memory mesh
     aitvaras-peer/        what peers say over the mesh: version exchange, op-log sync, remote calls
+    aitvaras-commands/    warnings about shell commands (D30)
     aitvaras-policy/      risk levels, grants, approvals, activity log, proposals
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
     aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, copilot, opencode, acp

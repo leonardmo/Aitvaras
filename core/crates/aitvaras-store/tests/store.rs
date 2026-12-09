@@ -3,8 +3,8 @@
 mod common;
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardId, CardState, DefinitionHash, Grant, IdSource, InvocationId,
-    ProjectId, Provenance, Risk,
+    ApprovalCard, ApprovalScope, CardId, CardState, CommandWarning, DefinitionHash, Grant,
+    IdSource, InvocationId, ProjectId, Provenance, Risk,
 };
 use aitvaras_store::activity::{self, search_terms};
 use aitvaras_store::approvals::{self, Decide};
@@ -23,6 +23,7 @@ fn card(ids: &dyn IdSource, summary: &str) -> ApprovalCard {
         risk: Risk::Confirmable,
         summary: summary.into(),
         detail: "{}".into(),
+        warnings: vec![CommandWarning::DeletesFiles],
         provenance: Provenance::default(),
         created_ms: 1,
         state: CardState::Pending,
@@ -184,7 +185,7 @@ fn the_activity_log_is_append_only() {
         "DELETE FROM activity",
         "INSERT OR REPLACE INTO activity
          SELECT seq, id, invocation, project, tool, risk, 'replacement',
-                detail, outcome, provenance, created_ms FROM activity",
+                detail, outcome, provenance, created_ms, warnings FROM activity",
     ] {
         let result = peer
             .store

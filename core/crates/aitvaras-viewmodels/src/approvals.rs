@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aitvaras_model::{ApprovalCard, ProjectId};
+use aitvaras_model::{ApprovalCard, CommandWarning, ProjectId};
 use aitvaras_store::{Change, Store, StoreError, approvals, ops};
 use serde::{Deserialize, Serialize};
 
@@ -21,10 +21,23 @@ pub struct ApprovalCardView {
     pub summary: String,
     /// The exact input, for the card's detail block.
     pub detail: String,
+    /// What the command deserves a second look for (D30), such as "Deletes
+    /// files". Information only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub warnings: Vec<String>,
     pub project_name: Option<String>,
     /// Whether "Always allow in this project" can be offered.
     pub can_allow_for_project: bool,
     pub created_ms: u64,
+}
+
+/// Warnings as the user reads them.
+pub(crate) fn labels(warnings: &[CommandWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|warning| warning.label().to_owned())
+        .collect()
 }
 
 impl ApprovalCardView {
@@ -34,6 +47,7 @@ impl ApprovalCardView {
             title: card.tool_title.clone(),
             summary: card.summary.clone(),
             detail: card.detail.clone(),
+            warnings: labels(&card.warnings),
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             can_allow_for_project: card.project.is_some(),
             created_ms: card.created_ms,

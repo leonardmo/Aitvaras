@@ -15,7 +15,7 @@ func tool(_ seq: UInt64, outputLines: Int) -> TranscriptRow {
         seq: seq,
         item: .tool(
             name: "Bash", summary: "make test", state: .running, reason: nil,
-            output: output, outputCut: false))
+            output: output, outputCut: false, warnings: []))
 }
 
 func messages(_ range: ClosedRange<UInt64>) -> [TranscriptRow] {
@@ -225,7 +225,7 @@ final class TranscriptScrollTests: XCTestCase {
             seq: 1,
             item: .approval(
                 request: "r1", cardId: "card-1", tool: "Bash", summary: "make test",
-                detail: "{}", canAllowForProject: true, answered: false, actionable: true))
+                detail: "{}", warnings: [], canAllowForProject: true, answered: false, actionable: true))
         h.apply([.reset(rows: [card], total: 1, newer: 0, live: idle)])
         let view = h.table.view(atColumn: 0, row: 0, makeIfNecessary: true)!
         let buttons = Self.buttons(in: view)

@@ -9,9 +9,11 @@ use std::time::Duration;
 use aitvaras_agents::transcript::{Marker, Row, Transcript};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, FailureKind, InputId, RequestId, RequestKind,
-    SessionStart, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
+    SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
-use aitvaras_model::{ChatId, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger};
+use aitvaras_model::{
+    ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
+};
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
@@ -19,7 +21,9 @@ use aitvaras_store::{Change, Store, StoreError, moves, ops};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
-use crate::bridge::{AgentApproval, ApprovalGate, agent_name, agent_title, definition};
+use crate::bridge::{
+    AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
+};
 use crate::edit_audit::{self, EditAudit};
 use crate::launcher::{LaunchMode, Launcher};
 use crate::title::placeholder_title;
@@ -112,6 +116,7 @@ struct Session {
     launched: Mutex<Option<LaunchMode>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    shell: Mutex<Shell>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -124,6 +129,14 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: tokio::sync::Mutex<()>,
+}
+
+/// Whether the agent's shell left the project folder, for the warnings.
+#[derive(Debug, Default)]
+struct Shell {
+    moved: bool,
+    /// Where each running call leaves it.
+    calls: HashMap<String, bool>,
 }
 
 #[derive(Debug, Default)]
@@ -154,7 +167,7 @@ struct SessionState {
 
 #[derive(Clone)]
 struct PendingEditLog {
-    entry: Option<NewActivity>,
+    entries: Vec<NewActivity>,
     status: Option<ChatStatus>,
 }
 
@@ -173,6 +186,29 @@ impl Session {
 
     fn is_current(&self, turn: u64) -> bool {
         self.turn.load(Ordering::SeqCst) == turn
+    }
+
+    /// The warnings for a tool call of this chat's agent (D30).
+    fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
+        let cwd = lock(&self.cwd).clone();
+        let moved = lock(&self.shell).moved;
+        command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
+    }
+
+    fn shell_started(&self, call: &str, tool: &str, input: &serde_json::Value) {
+        let cwd = lock(&self.cwd).clone();
+        let mut shell = lock(&self.shell);
+        if let Some(moved) = moves_shell(self.kind, tool, input, cwd.as_deref(), shell.moved) {
+            shell.calls.insert(call.to_owned(), moved);
+        }
+    }
+
+    fn shell_finished(&self, call: &str, status: &ToolStatus) {
+        let mut shell = lock(&self.shell);
+        if let Some(moved) = shell.calls.remove(call) {
+            // A `cd` back counts only if it ran.
+            shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+        }
     }
 
     /// Ends the current turn's claim: a starting turn sends nothing.
@@ -281,7 +317,7 @@ impl ChatService {
                         edit_audit::finish(
                             ctx,
                             chat,
-                            audit.entry(&rows, chat, record.project, kind, device.clone()),
+                            audit.entries(&rows, chat, record.project, kind, device.clone()),
                         )?;
                     }
                     chats::write_rows(ctx, chat, &[(record.rows + 1, marker.clone())])?;
@@ -851,6 +887,7 @@ impl ChatService {
         *lock(&session.agent) = Some(agent.clone());
         *lock(&session.launched) = Some(mode);
         *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
@@ -1031,9 +1068,14 @@ impl ChatService {
                 return true;
             }
             AgentEvent::Request { id, kind, .. } => {
+                let warnings = match kind {
+                    RequestKind::Approval { tool, input } => session.warnings(tool, input),
+                    _ => Vec::new(),
+                };
                 let seq = {
                     let mut state = session.state.lock().await;
                     state.transcript.apply(&event);
+                    state.transcript.warn(&event, &warnings);
                     let base = state.base;
                     state
                         .transcript
@@ -1084,6 +1126,7 @@ impl ChatService {
                         session.kind,
                         tool,
                         input,
+                        warnings,
                         agent.clone(),
                         request.clone(),
                         Arc::clone(&pending.gate),
@@ -1159,6 +1202,17 @@ impl ChatService {
                 }
                 self.store.announce(Change::Chat(chat));
                 return true;
+            }
+            AgentEvent::ToolStarted { call, name, input } => {
+                let warnings = session.warnings(name, input);
+                session.shell_started(call, name, input);
+                let mut state = session.state.lock().await;
+                state.transcript.apply(&event);
+                state.transcript.warn(&event, &warnings);
+                return true;
+            }
+            AgentEvent::ToolFinished { call, status, .. } => {
+                session.shell_finished(call, status);
             }
             _ => {}
         }
@@ -1254,9 +1308,9 @@ impl ChatService {
         if state.edit_turn.is_none() && (state.unsaved_activity.is_some() || status.is_none()) {
             return;
         }
-        let entry = state.edit_turn.take().and_then(|audit| {
+        let entries = state.edit_turn.take().map_or_else(Vec::new, |audit| {
             let first = (audit.first_seq - state.base - 1) as usize;
-            audit.entry(
+            audit.entries(
                 &state.transcript.rows()[first..],
                 session.chat,
                 session.project,
@@ -1264,7 +1318,7 @@ impl ChatService {
                 self.store.device_hex(),
             )
         });
-        state.unsaved_activity = Some(PendingEditLog { entry, status });
+        state.unsaved_activity = Some(PendingEditLog { entries, status });
     }
 
     async fn begin_edits(
@@ -1279,6 +1333,7 @@ impl ChatService {
         let audit = EditAudit {
             first_seq: state.base + state.transcript.rows().len() as u64,
             invocation,
+            commands: Some(InvocationId::new(self.store.ids().as_ref())),
             mode,
             input: input.map_or_else(|| invocation.to_string(), |input| input.0.to_string()),
             trigger,
@@ -1333,7 +1388,7 @@ impl ChatService {
                     chats::write_rows(ctx, chat, &rows)?;
                 }
                 if let Some(log) = activity {
-                    edit_audit::finish(ctx, chat, log.entry)?;
+                    edit_audit::finish(ctx, chat, log.entries)?;
                     if let Some(status) = log.status {
                         chats::set_status(ctx, chat, status, Some(true))?;
                     }
@@ -1414,6 +1469,7 @@ impl ChatService {
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
                     cwd: Mutex::new(None),
+                    shell: Mutex::default(),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),

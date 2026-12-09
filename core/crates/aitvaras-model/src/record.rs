@@ -6,6 +6,7 @@ use crate::id::{ActivityId, CardId, InvocationId, ProjectId};
 use crate::provenance::Provenance;
 use crate::risk::Risk;
 use crate::tool::DefinitionHash;
+use crate::warning::CommandWarning;
 
 /// A project (replicated through the op log, D8).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +81,9 @@ pub struct ApprovalCard {
     pub summary: String,
     /// The exact input, shown in the card's detail block.
     pub detail: String,
+    /// What the command deserves a second look for (D30). Information only.
+    #[serde(default, deserialize_with = "CommandWarning::read_list")]
+    pub warnings: Vec<CommandWarning>,
     pub provenance: Provenance,
     pub created_ms: u64,
     pub state: CardState,
@@ -172,6 +176,10 @@ pub struct ActivityEntry {
     pub risk: Risk,
     pub summary: String,
     pub detail: Option<String>,
+    /// Warnings as the user reads them (D30): "Deletes files" for one
+    /// command, "2 deleted files" for a turn's.
+    #[serde(default)]
+    pub warnings: Vec<String>,
     pub outcome: Outcome,
     pub provenance: Provenance,
     pub created_ms: u64,

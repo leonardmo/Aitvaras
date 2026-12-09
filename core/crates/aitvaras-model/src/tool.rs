@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::risk::Risk;
+use crate::warning::CommandWarning;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +95,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// A one-line description of what this call would do, for the approval
     /// card and the activity entry ("Write notes.md").
     fn describe(&self, input: &serde_json::Value) -> String;
+
+    /// Warnings about the command this call would run (D30), shown on the
+    /// card and the activity entry. They never change what the policy
+    /// decides.
+    fn warnings(&self, _input: &serde_json::Value) -> Vec<CommandWarning> {
+        Vec::new()
+    }
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;
 }

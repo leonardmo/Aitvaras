@@ -22,12 +22,15 @@ pub struct NewActivity {
     pub risk: Risk,
     pub summary: String,
     pub detail: Option<String>,
+    /// Warnings as the user reads them (D30).
+    pub warnings: Vec<String>,
     pub outcome: Outcome,
     pub provenance: Provenance,
 }
 
 const COLUMNS: &str =
-    "seq, id, invocation, project, tool, risk, summary, detail, outcome, provenance, created_ms";
+    "seq, id, invocation, project, tool, risk, summary, detail, outcome, provenance, created_ms,
+     warnings";
 
 /// Appends an entry. An invocation can have only one entry; a second one is
 /// refused by the database.
@@ -36,8 +39,8 @@ pub fn append(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<ActivityEntr
     let created_ms = ctx.now_ms();
     ctx.conn().execute(
         "INSERT INTO activity (id, invocation, project, tool, risk, summary, detail, outcome,
-             provenance, created_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             provenance, created_ms, warnings)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             id.as_bytes().as_slice(),
             entry.invocation.as_bytes().as_slice(),
@@ -50,6 +53,7 @@ pub fn append(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<ActivityEntr
             serde_json::to_string(&entry.provenance)?,
             i64::try_from(created_ms)
                 .map_err(|_| StoreError::Corrupt("time out of range".into()))?,
+            serde_json::to_string(&entry.warnings)?,
         ],
     )?;
     let seq = u64::try_from(ctx.conn().last_insert_rowid())
@@ -64,6 +68,7 @@ pub fn append(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<ActivityEntr
         risk: entry.risk,
         summary: entry.summary,
         detail: entry.detail,
+        warnings: entry.warnings,
         outcome: entry.outcome,
         provenance: entry.provenance,
         created_ms,
@@ -104,6 +109,7 @@ pub fn clear_older_than(
             risk: Risk::Confirmable,
             summary: format!("Cleared {removed} {noun} older than {days} {unit}"),
             detail: None,
+            warnings: Vec::new(),
             outcome: Outcome::Succeeded {
                 decided_by: DecidedBy::User {
                     scope: ApprovalScope::Once,
@@ -319,6 +325,7 @@ struct RawEntry {
     outcome: String,
     provenance: String,
     created_ms: i64,
+    warnings: String,
 }
 
 fn raw_entry(row: &Row<'_>) -> rusqlite::Result<RawEntry> {
@@ -334,6 +341,7 @@ fn raw_entry(row: &Row<'_>) -> rusqlite::Result<RawEntry> {
         outcome: row.get(8)?,
         provenance: row.get(9)?,
         created_ms: row.get(10)?,
+        warnings: row.get(11)?,
     })
 }
 
@@ -359,6 +367,7 @@ impl RawEntry {
                 })?,
             summary: self.summary,
             detail: self.detail,
+            warnings: serde_json::from_str(&self.warnings)?,
             outcome: serde_json::from_str(&self.outcome)?,
             provenance: serde_json::from_str(&self.provenance)?,
             created_ms: non_negative(self.created_ms)?,
