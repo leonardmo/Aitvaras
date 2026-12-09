@@ -10,12 +10,17 @@
 //! **Pulling.** Every device pulls from every paired device it reaches,
 //! whenever one says its chats changed (`MirrorsChanged`) and at least
 //! every minute. It keeps what the project's mirror setting allows it to
-//! keep. Because devices serve the mirrors they hold, the server passes
-//! chats on between devices that are never online at the same time.
+//! keep. Because devices serve the mirrors they hold, any device that is
+//! online (the server, an awake Mac) passes chats on between devices that
+//! are never online at the same time.
 //!
-//! The sender of every message is the key the mesh proved; an unpaired or
-//! revoked device never gets here. Heads and rows are data (D19): they are
-//! checked for shape and size, never followed.
+//! **Trust.** The owner signs its heads, rows and tombstones ([`proof`]),
+//! so a copy counts whoever relays it: no device is trusted to speak for
+//! another's chats. The sender of every message is the key the mesh
+//! proved; an unpaired or revoked device never gets here. Heads and rows
+//! are data (D19): checked for signature, shape and size, never followed.
+
+pub(crate) mod proof;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
@@ -57,7 +62,7 @@ const MAX_MIRRORED_TEXT: usize = 32 * 1024;
 pub const SHORTENED: &str = "[… shortened in this mirror]\n";
 
 /// Heads per `MirrorHeads` answer.
-const HEADS_PAGE: usize = 256;
+const HEADS_PAGE: usize = 128;
 /// Rows per `MirrorRows` answer, before the size budget.
 const ROWS_PAGE: usize = 512;
 /// Serialized rows per answer: escaped once more inside the answer, they
@@ -75,7 +80,6 @@ const HINT_DEADLINE: Duration = Duration::from_secs(5);
 /// Pull at least this often while nothing else asks.
 const PULL_EVERY: Duration = Duration::from_secs(60);
 /// Owners asked to confirm a chain of Moves, at most.
-const MAX_MOVE_CHAIN: u32 = 8;
 /// How long Continue from mirror waits for the owner to answer.
 const PING_DEADLINE: Duration = Duration::from_secs(3);
 /// How long a delete waits for its approval card to exist.
@@ -91,9 +95,6 @@ pub(crate) struct Mirrorer {
     client: Arc<RemoteClient>,
     /// This device's mesh ID (hex): the owner of its chats.
     me: String,
-    /// This device is the server, which keeps a copy of every mirror while
-    /// mirrors are on.
-    server: bool,
     name: Arc<OnceLock<(String, Vec<String>)>>,
     kick: Notify,
     /// Devices that asked this one about mirrors. The mesh proved each is
@@ -139,7 +140,6 @@ impl Mirrorer {
         mesh: Arc<dyn Mesh>,
         client: Arc<RemoteClient>,
         name: Arc<OnceLock<(String, Vec<String>)>>,
-        server: bool,
     ) -> Arc<Self> {
         Arc::new(Mirrorer {
             core: Arc::downgrade(core),
@@ -147,7 +147,6 @@ impl Mirrorer {
             me: mesh.local_id().to_hex(),
             mesh,
             client,
-            server,
             name,
             kick: Notify::new(),
             seen: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -293,14 +292,14 @@ impl Mirrorer {
     /// Drops mirrors of chats this device owns now, and of projects whose
     /// setting no longer includes it.
     async fn prune(&self) -> Result<(), CoreError> {
-        let (me, server) = (self.me.clone(), self.server);
+        let me = self.me.clone();
         let drop: Vec<ChatId> = self
             .read(move |conn| {
                 let mut out = Vec::new();
                 for mirror in stored::list(conn)? {
                     let keeps = ops::project_settings(conn, mirror.head.project)?
                         .mirrors
-                        .keeps(&me, server);
+                        .keeps(&me);
                     if !keeps || stored::owns(conn, mirror.head.chat)? {
                         out.push(mirror.head.chat);
                     }
@@ -347,13 +346,6 @@ impl Mirrorer {
                 self.kick.notify_one();
                 Ok(Reply::Done)
             }
-            AppMessage::MirrorMovedTo { chat } => {
-                let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
-                let to = self
-                    .read(move |conn| aitvaras_store::moves::moved_to(conn, chat))
-                    .await?;
-                Ok(Reply::MovedTo { to })
-            }
             _ => Err(invalid("not a mirror message")),
         }
     }
@@ -388,48 +380,65 @@ impl Mirrorer {
         };
         let branches = self.branches().await;
         let (me, name) = (self.me.clone(), self.my_name());
-        let (asker, asker_server) = (from.to_hex(), self.client.is_server(&from));
+        let asker = from.to_hex();
         let entries = self
             .read(move |conn| {
                 let branch = |project: ProjectId| branches.get(&project).cloned();
-                let may = |project| may_have(conn, project, &asker, asker_server);
-                let mut entries: Vec<(ChatId, MirrorEntry)> = Vec::new();
+                let may = |project| may_have(conn, project, &asker);
+                let mut entries: Vec<(ChatId, Entry)> = Vec::new();
                 for head in stored::own_heads(conn, &me, &name, &branch)? {
                     if may(head.project)? {
-                        entries.push((head.chat, MirrorEntry::Chat(Box::new(to_wire(&head)))));
+                        entries.push((head.chat, Entry::Own(head)));
                     }
                 }
                 for mirror in stored::list(conn)? {
-                    if !may(mirror.head.project)? {
-                        continue;
+                    if may(mirror.head.project)? {
+                        entries.push((mirror.head.chat, Entry::Held(mirror.head)));
                     }
-                    entries.push((
-                        mirror.head.chat,
-                        MirrorEntry::Chat(Box::new(to_wire(&mirror.head))),
-                    ));
                 }
-                for (chat, deleted_ms) in stored::tombstones(conn)? {
-                    entries.push((
-                        chat,
-                        MirrorEntry::Deleted {
-                            chat: chat.to_string(),
-                            deleted_ms,
-                        },
-                    ));
+                for tomb in stored::tombstones(conn)? {
+                    entries.push((tomb.chat, Entry::Deleted(tomb)));
                 }
                 entries.sort_by_key(|(chat, _)| chat.0);
                 Ok(entries)
             })
             .await?;
-        let mut heads: Vec<MirrorEntry> = entries
+        let mut page: Vec<Entry> = entries
             .into_iter()
             .filter(|(chat, _)| after.is_none_or(|after| chat.0 > after.0))
             .map(|(_, entry)| entry)
             .take(HEADS_PAGE + 1)
             .collect();
-        let more = heads.len() > HEADS_PAGE;
-        heads.truncate(HEADS_PAGE);
+        let more = page.len() > HEADS_PAGE;
+        page.truncate(HEADS_PAGE);
+        // This device's own entries are signed as they go out; held ones
+        // carry their owner's signature already.
+        let heads = page
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Own(head) => self
+                    .signed(head)
+                    .map(|h| MirrorEntry::Chat(Box::new(to_wire(&h)))),
+                Entry::Held(head) => Some(MirrorEntry::Chat(Box::new(to_wire(&head)))),
+                Entry::Deleted(mut tomb) => {
+                    if tomb.owner.is_none() {
+                        proof::sign_tombstone(self.mesh.as_ref(), &mut tomb, &self.me)?;
+                    }
+                    Some(tombstone_to_wire(&tomb))
+                }
+            })
+            .collect();
         Ok(Reply::Heads { heads, more })
+    }
+
+    /// A head of this device's own chat as it goes out: in the shape a
+    /// receiver reads it back in, then signed.
+    fn signed(&self, head: Head) -> Option<Head> {
+        let proof = head.proof.clone();
+        let mut head = from_wire(&to_wire(&head)).ok()?;
+        head.proof = proof;
+        proof::sign_head(self.mesh.as_ref(), &mut head)?;
+        Some(head)
     }
 
     async fn rows(
@@ -442,8 +451,8 @@ impl Mirrorer {
     ) -> Result<Reply, CoreError> {
         let branches = self.branches().await;
         let (me, name) = (self.me.clone(), self.my_name());
-        let (asker, asker_server) = (from.to_hex(), self.client.is_server(&from));
-        let (head, rows) = self
+        let asker = from.to_hex();
+        let (own, head, rows) = self
             .read(move |conn| {
                 let branch = |project: ProjectId| branches.get(&project).cloned();
                 let refused = StoreError::Refused("this project's chats aren't mirrored there");
@@ -454,30 +463,44 @@ impl Mirrorer {
                     else {
                         return Err(StoreError::NotFound("chat"));
                     };
-                    if !may_have(conn, head.project, &asker, asker_server)? {
+                    if !may_have(conn, head.project, &asker)? {
                         return Err(refused);
                     }
                     let since = if hops == head.hops { since } else { 0 };
                     let rows = stored::own_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
-                    return Ok((head, rows));
+                    return Ok((true, head, rows));
                 }
                 let Some(mirror) = stored::get(conn, chat)? else {
                     return Err(StoreError::NotFound("chat"));
                 };
-                if !may_have(conn, mirror.head.project, &asker, asker_server)? {
+                if !may_have(conn, mirror.head.project, &asker)? {
                     return Err(refused);
                 }
                 let since = if hops == mirror.head.hops { since } else { 0 };
                 let rows = stored::mirror_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
-                Ok((mirror.head, rows))
+                Ok((false, mirror.head, rows))
             })
             .await?;
+        let head = if own {
+            self.signed(head)
+                .ok_or_else(|| invalid("This device can't sign its chats."))?
+        } else {
+            head
+        };
         let page = rows.len();
         let mut wire = Vec::with_capacity(page);
         let mut size = 0;
         let mut more = page == ROWS_PAGE;
         for row in rows {
-            let json = shorten(&row.json);
+            // The owner shortens and signs; a relay passes the row on as
+            // signed.
+            let (json, sig) = if own {
+                let json = shorten(&row.json);
+                let sig = proof::sign_row(self.mesh.as_ref(), &head, row.seq, row.owner_rev, &json);
+                (json, sig)
+            } else {
+                (row.json, row.sig)
+            };
             size += json.len();
             // Always send at least one row, so a big one can't stall a pull.
             if size > ROWS_BYTES && !wire.is_empty() {
@@ -488,6 +511,7 @@ impl Mirrorer {
                 seq: row.seq,
                 rev: row.owner_rev,
                 row: json,
+                sig: proof::encode(&sig),
             });
         }
         Ok(Reply::Rows {
@@ -532,45 +556,37 @@ impl Mirrorer {
     }
 
     /// Applies one announced entry; true when something changed here.
+    /// Whoever sent it, it counts only with its owner's signature.
     async fn take(&self, device: DeviceId, entry: MirrorEntry) -> Result<bool, CoreError> {
-        // Only the server relays: any other device speaks only for its own
-        // chats, so it can't plant or bury another device's.
-        let relay = self.client.is_server(&device);
-        let sender = device.to_hex();
         let head = match entry {
-            MirrorEntry::Deleted { chat, deleted_ms } => {
-                let chat: ChatId = chat.parse().map_err(|_| invalid("malformed chat"))?;
-                return Ok(self
-                    .store
-                    .write(move |ctx| {
-                        let held_by_sender =
-                            stored::get(ctx.conn(), chat)?.is_some_and(|m| m.head.owner == sender);
-                        if !relay && !held_by_sender {
-                            return Ok(false);
-                        }
-                        stored::bury(ctx, chat, deleted_ms)
-                    })
-                    .await?);
+            MirrorEntry::Deleted { .. } => {
+                let tomb = tombstone_from_wire(&entry)?;
+                return self.bury(tomb).await;
             }
             MirrorEntry::Chat(head) => from_wire(&head)?,
         };
-        if head.owner != sender && !relay {
-            return Ok(false);
-        }
-        if !relay && !self.move_confirmed(&head).await {
-            return Ok(false);
-        }
         if head.owner == self.me {
             // This device's own chat (or one it gave away): never a mirror.
             return Ok(false);
         }
-        let (check, me, server) = (head.clone(), self.me.clone(), self.server);
+        let Some(line) = proof::checked_head(&head) else {
+            return Ok(false);
+        };
+        let (check, me) = (head.clone(), self.me.clone());
         let plan = self
             .read(move |conn| {
                 let keeps = ops::known_mirror_setting(conn, check.project)?
-                    .is_some_and(|setting| setting.keeps(&me, server));
-                if !keeps {
+                    .is_some_and(|setting| setting.keeps(&me));
+                if !keeps || buried(conn, check.chat, &line)? {
                     return Ok(Plan::Ignore);
+                }
+                // A copy replaces the held one only on the held copy's
+                // line of owners: a Move the held owner signed.
+                if let Some(held) = stored::get(conn, check.chat)? {
+                    let held_line = proof::checked_head(&held.head);
+                    if held_line.is_some_and(|held| !proof::continues(&held, &line)) {
+                        return Ok(Plan::Ignore);
+                    }
                 }
                 stored::plan(conn, &check)
             })
@@ -588,41 +604,25 @@ impl Mirrorer {
         }
     }
 
-    /// A device that isn't the server announcing a chat this device holds
-    /// under another owner claims it was moved there. Each owner in between
-    /// must confirm the Move it made (its own record of it), else the claim
-    /// is refused and asked again next round.
-    async fn move_confirmed(&self, head: &Head) -> bool {
-        let chat = head.chat;
-        let Ok(Some(held)) = self.read(move |conn| stored::get(conn, chat)).await else {
-            return true;
+    /// Keeps a tombstone that its owner signed, and removes the mirror it
+    /// buries: one on the tombstone's own line of owners.
+    async fn bury(&self, tomb: stored::Tombstone) -> Result<bool, CoreError> {
+        if tomb.owner.as_deref() == Some(self.me.as_str()) {
+            return Ok(false);
+        }
+        let Some(line) = proof::checked_tombstone(&tomb) else {
+            return Ok(false);
         };
-        if held.head.owner == head.owner || head.hops <= held.head.hops {
-            return true;
-        }
-        let steps = (head.hops - held.head.hops).min(MAX_MOVE_CHAIN);
-        let mut owner = held.head.owner;
-        for _ in 0..steps {
-            let Some(device) = DeviceId::from_hex(&owner) else {
-                return false;
-            };
-            let answer = self
-                .call(
-                    device,
-                    &AppMessage::MirrorMovedTo {
-                        chat: chat.to_string(),
-                    },
-                )
-                .await;
-            let Ok(Reply::MovedTo { to: Some(to) }) = answer else {
-                return false;
-            };
-            if to == head.owner {
-                return true;
-            }
-            owner = to;
-        }
-        false
+        Ok(self
+            .store
+            .write(move |ctx| {
+                let held = stored::get(ctx.conn(), tomb.chat)?;
+                let drop = held.is_some_and(|m| {
+                    proof::checked_head(&m.head).is_none_or(|held| proof::same_line(&held, &line))
+                });
+                stored::bury(ctx, &tomb, drop)
+            })
+            .await?)
     }
 
     /// Fetches the rows of `head` changed after `since` from `device`.
@@ -658,8 +658,14 @@ impl Mirrorer {
                 return Err(invalid("unexpected answer"));
             };
             let page_head = from_wire(&page_head)?;
-            if page_head.chat != head.chat || page_head.hops != head.hops {
+            if page_head.chat != head.chat
+                || page_head.hops != head.hops
+                || page_head.owner != head.owner
+            {
                 return Err(invalid("the chat changed owners during the pull"));
+            }
+            if proof::checked_head(&page_head).is_none() {
+                return Err(invalid("a mirror its owner didn't sign"));
             }
             let first_head = first.get_or_insert_with(|| page_head.clone()).clone();
             let mut checked = Vec::with_capacity(rows.len());
@@ -667,11 +673,16 @@ impl Mirrorer {
                 if row.seq <= after_seq || row.row.len() > MAX_ROW || row.rev <= since {
                     return Err(invalid("a mirror row out of order"));
                 }
+                let sig = proof::unb64(&row.sig).unwrap_or_default();
+                if !proof::row_checks(&page_head, row.seq, row.rev, &row.row, &sig) {
+                    return Err(invalid("a mirror row its owner didn't sign"));
+                }
                 after_seq = row.seq;
                 checked.push(MirrorRow {
                     seq: row.seq,
                     owner_rev: row.rev,
                     json: row.row,
+                    sig,
                 });
             }
             let rows_head = page_head.clone();
@@ -874,17 +885,30 @@ impl Mirrorer {
     }
 }
 
-/// Whether the project's mirror setting lets `asker` (the server when
-/// `asker_server`) have its chats' mirrors. An unknown project or setting
-/// lets no one.
+/// Whether the project's mirror setting lets `asker` have its chats'
+/// mirrors. An unknown project or setting lets no one.
 fn may_have(
     conn: &rusqlite::Connection,
     project: ProjectId,
     asker: &str,
-    asker_server: bool,
 ) -> Result<bool, StoreError> {
-    Ok(ops::known_mirror_setting(conn, project)?
-        .is_some_and(|setting| setting.keeps(asker, asker_server)))
+    Ok(ops::known_mirror_setting(conn, project)?.is_some_and(|setting| setting.keeps(asker)))
+}
+
+/// One entry of a `MirrorHeads` answer before it is signed.
+enum Entry {
+    Own(Head),
+    Held(Head),
+    Deleted(stored::Tombstone),
+}
+
+/// Whether a tombstone kept here buries a copy on `line`: one from the
+/// same line of owners. A tombstone this device wrote buries every copy.
+fn buried(conn: &rusqlite::Connection, chat: ChatId, line: &[String]) -> Result<bool, StoreError> {
+    Ok(stored::tombstones_of(conn, chat)?.iter().any(|tomb| {
+        tomb.owner.is_none()
+            || proof::checked_tombstone(tomb).is_some_and(|dead| proof::same_line(&dead, line))
+    }))
 }
 
 /// Deletes one of this device's chats after the user approves its card.
@@ -1116,7 +1140,51 @@ fn to_wire(head: &Head) -> WireHead {
         branch: head.branch.clone(),
         continued_from: head.continued_from.as_ref().map(|(c, _)| c.to_string()),
         continued_owner: head.continued_from.as_ref().map(|(_, o)| o.clone()),
+        cert: proof::encode(&head.proof.cert),
+        sig: proof::encode(&head.proof.sig),
+        handovers: serde_json::from_str(&head.proof.handovers).unwrap_or_default(),
     }
+}
+
+fn tombstone_to_wire(tomb: &stored::Tombstone) -> MirrorEntry {
+    let (cert, sig, handovers) = proof::wire_proof(&tomb.proof);
+    MirrorEntry::Deleted {
+        chat: tomb.chat.to_string(),
+        owner: tomb.owner.clone().unwrap_or_default(),
+        hops: tomb.hops,
+        deleted_ms: tomb.deleted_ms,
+        cert,
+        sig,
+        handovers,
+    }
+}
+
+/// Checks an announced tombstone's shape (its signature is checked when
+/// it is kept).
+fn tombstone_from_wire(entry: &MirrorEntry) -> Result<stored::Tombstone, CoreError> {
+    let bad = |what: &str| invalid(format!("a deletion with a malformed {what}"));
+    let MirrorEntry::Deleted {
+        chat,
+        owner,
+        hops,
+        deleted_ms,
+        cert,
+        sig,
+        handovers,
+    } = entry
+    else {
+        return Err(bad("entry"));
+    };
+    if !is_device_hex(owner) {
+        return Err(bad("owner"));
+    }
+    Ok(stored::Tombstone {
+        chat: chat.parse().map_err(|_| bad("chat"))?,
+        owner: Some(owner.to_ascii_lowercase()),
+        hops: *hops,
+        deleted_ms: *deleted_ms,
+        proof: proof::proof_from_wire(cert, sig, handovers).ok_or_else(|| bad("signature"))?,
+    })
 }
 
 /// Checks an announced head's shape and size (D19).
@@ -1157,6 +1225,8 @@ fn from_wire(wire: &WireHead) -> Result<Head, CoreError> {
         rows: wire.rows,
         branch: wire.branch.clone(),
         continued_from,
+        proof: proof::proof_from_wire(&wire.cert, &wire.sig, &wire.handovers)
+            .ok_or_else(|| bad("signature"))?,
     })
 }
 

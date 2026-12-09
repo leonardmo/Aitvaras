@@ -7054,7 +7054,8 @@ public enum ProjectMirrors: Equatable, Hashable {
     
     case allDevices
     /**
-     * These devices (mesh IDs, hex); the server keeps a copy all the same.
+     * These devices (mesh IDs, hex) and no others; copies pass on only
+     * through them, so the server is named too for it to relay.
      */
     case selected(devices: [String]
     )

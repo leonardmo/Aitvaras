@@ -15,21 +15,6 @@ pub struct Peers {
     pub pinned: Vec<String>,
     #[serde(default)]
     pub addrs: BTreeMap<String, Vec<SocketAddr>>,
-    /// What each paired device is, as it said in its first status report
-    /// after pairing. Recorded once and never changed by what a device
-    /// says later, so a device can't promote itself to the server.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub roles: BTreeMap<String, PeerRole>,
-}
-
-/// A paired device's role, recorded on this device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PeerRole {
-    /// The user's server: it relays other devices' chat mirrors.
-    Server,
-    /// Any other device: it speaks only for its own chats.
-    Device,
 }
 
 impl Peers {
@@ -62,11 +47,7 @@ impl Peers {
             .into_iter()
             .filter(|(id, _)| pinned.contains(id))
             .collect();
-        Peers {
-            pinned,
-            addrs,
-            roles: BTreeMap::new(),
-        }
+        Peers { pinned, addrs }
     }
 
     /// The pinned devices as ids, skipping entries that don't parse.

@@ -98,11 +98,6 @@ pub enum AppMessage {
     },
     /// Chats changed on the sender: pull its heads.
     MirrorsChanged,
-    /// Where this device moved `chat`, if it did: proof for a new owner's
-    /// claim before a device takes its head.
-    MirrorMovedTo {
-        chat: String,
-    },
 }
 
 /// One chat as devices announce it to each other (`crate::mirrors`).
@@ -114,10 +109,16 @@ pub enum AppMessage {
 )]
 pub enum MirrorEntry {
     Chat(Box<WireHead>),
-    /// The owner deleted it.
+    /// The owner deleted it, signed by the owner.
     Deleted {
         chat: String,
+        owner: String,
+        hops: u32,
         deleted_ms: u64,
+        cert: String,
+        sig: String,
+        #[serde(default)]
+        handovers: Vec<WireHandover>,
     },
 }
 
@@ -151,16 +152,35 @@ pub struct WireHead {
     pub branch: Option<String>,
     pub continued_from: Option<String>,
     pub continued_owner: Option<String>,
+    /// The owner's certificate and signature over the head (base64).
+    pub cert: String,
+    pub sig: String,
+    /// The chat's Moves, which prove the owner's claim.
+    #[serde(default)]
+    pub handovers: Vec<WireHandover>,
+}
+
+/// One Move of a chat, signed by the device that gave it away (`from`).
+/// `hops` is the chat's count of Moves after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHandover {
+    pub from: String,
+    pub to: String,
+    pub hops: u32,
+    pub cert: String,
+    pub sig: String,
 }
 
 /// One transcript row of a mirror, as the owner stored it (tool outputs
-/// shortened).
+/// shortened) and signed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireRow {
     pub seq: u64,
     pub rev: u64,
     pub row: String,
+    pub sig: String,
 }
 
 /// The parts of a Move the target fetches from the source.
@@ -236,6 +256,9 @@ pub struct MoveOffer {
     pub continued_from: Option<String>,
     #[serde(default)]
     pub continued_owner: Option<String>,
+    /// The chat's Moves, this one last, signed by this device (mirrors).
+    #[serde(default)]
+    pub handovers: Vec<WireHandover>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,10 +443,6 @@ pub enum Reply {
         head: Box<WireHead>,
         rows: Vec<WireRow>,
         more: bool,
-    },
-    /// The device a chat was moved to (`None`: never moved from here).
-    MovedTo {
-        to: Option<String>,
     },
     Failed {
         error: CoreError,

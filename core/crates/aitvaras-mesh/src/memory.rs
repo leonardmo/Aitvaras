@@ -43,6 +43,16 @@ impl MemoryNetwork {
         Self::default()
     }
 
+    /// Adds a device with a real key, so it can sign; its id is the key's.
+    pub fn join_identity(
+        &self,
+        identity: crate::DeviceIdentity,
+    ) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
+        let (mut mesh, rx) = self.join(identity.id());
+        mesh.identity = Some(Arc::new(identity));
+        (mesh, rx)
+    }
+
     /// Adds a device with an empty trust store.
     pub fn join(&self, id: DeviceId) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
         let (tx, rx) = mpsc::channel(INBOX);
@@ -65,6 +75,7 @@ impl MemoryNetwork {
             trust,
             pairing,
             offline: Arc::new(OfflineTracker::default()),
+            identity: None,
         };
         (mesh, rx)
     }
@@ -92,6 +103,8 @@ pub struct MemoryMesh {
     trust: TrustStore,
     pairing: PairingState,
     offline: Arc<OfflineTracker>,
+    /// A real key when joined with one ([`MemoryNetwork::join_identity`]).
+    identity: Option<Arc<crate::DeviceIdentity>>,
 }
 
 impl MemoryMesh {
@@ -179,6 +192,14 @@ impl MemoryMesh {
 impl Mesh for MemoryMesh {
     fn local_id(&self) -> DeviceId {
         self.id
+    }
+
+    fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
+        let identity = self.identity.as_ref()?;
+        Some(crate::Signature {
+            certificate: identity.certificate_der(),
+            signature: identity.sign(message)?,
+        })
     }
 
     async fn request(

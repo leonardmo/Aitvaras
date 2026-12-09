@@ -202,7 +202,7 @@ async fn chat_patches_as_json() {
 #[test]
 fn remote_messages_as_json() {
     use aitvaras_viewmodels::remote::wire::{
-        Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHead, WireRow,
+        Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
         ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
@@ -249,7 +249,6 @@ fn remote_messages_as_json() {
             after_seq: 10,
         },
         AppMessage::MirrorsChanged,
-        AppMessage::MirrorMovedTo { chat: "c".into() },
         AppMessage::Action {
             action: Action::DeleteChat { chat: "c".into() },
         },
@@ -302,6 +301,15 @@ fn remote_messages_as_json() {
         branch: Some("feature".into()),
         continued_from: Some("o".into()),
         continued_owner: Some("cd".repeat(32)),
+        cert: "Y2VydA==".into(),
+        sig: "c2ln".into(),
+        handovers: vec![WireHandover {
+            from: "cd".repeat(32),
+            to: "ab".repeat(32),
+            hops: 1,
+            cert: "Y2VydA==".into(),
+            sig: "c2ln".into(),
+        }],
     };
     let replies = vec![
         Reply::Done,
@@ -329,7 +337,12 @@ fn remote_messages_as_json() {
                 MirrorEntry::Chat(Box::new(head.clone())),
                 MirrorEntry::Deleted {
                     chat: "d".into(),
+                    owner: "ab".repeat(32),
+                    hops: 0,
                     deleted_ms: 1_700_000_000_000,
+                    cert: "Y2VydA==".into(),
+                    sig: "c2ln".into(),
+                    handovers: vec![],
                 },
             ],
             more: false,
@@ -340,11 +353,9 @@ fn remote_messages_as_json() {
                 seq: 1,
                 rev: 5,
                 row: "{}".into(),
+                sig: "c2ln".into(),
             }],
             more: true,
-        },
-        Reply::MovedTo {
-            to: Some("ab".repeat(32)),
         },
         Reply::Failed {
             error: CoreError::Unreachable {

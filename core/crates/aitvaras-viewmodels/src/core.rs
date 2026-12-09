@@ -422,13 +422,8 @@ impl Core {
             self.moves_dir.clone(),
             self.move_timeout,
         );
-        let mirrorer = crate::mirrors::Mirrorer::new(
-            self,
-            mesh.clone(),
-            client.clone(),
-            name.clone(),
-            setup.serve_screens,
-        );
+        let mirrorer =
+            crate::mirrors::Mirrorer::new(self, mesh.clone(), client.clone(), name.clone());
         let server = Arc::new(
             PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
                 Arc::new(AppRouter {
@@ -545,8 +540,6 @@ impl Core {
             .set_addrs(parsed.listener, parsed.addrs.clone());
         mesh.client
             .add_device(parsed.listener, parsed.addrs.clone())?;
-        // Whether it's the server decides whose chat mirrors it may relay.
-        mesh.client.learn_role_now(parsed.listener).await;
         mesh.mirrorer.kick();
         Ok(parsed.listener.to_hex())
     }

@@ -102,6 +102,8 @@ pub struct ArrivingChat {
     pub hops: u32,
     /// The chat it continues, with that chat's owner.
     pub continued_from: Option<(ChatId, String)>,
+    /// Its handovers (JSON), the one to this device last.
+    pub handovers: String,
 }
 
 fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
@@ -341,8 +343,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving, hops, continued_from, continued_owner) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         user_started, arriving, hops, continued_from, continued_owner, handovers) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -358,6 +360,7 @@ pub fn stage(
                 .as_ref()
                 .map(|(from, _)| from.as_bytes().to_vec()),
             chat.continued_from.as_ref().map(|(_, owner)| owner.clone()),
+            chat.handovers,
         ],
     )?;
     Ok(())
@@ -459,6 +462,11 @@ pub fn own(
         ctx.conn().execute(
             "UPDATE transcript SET chat = ?2 WHERE chat = ?1",
             params![original, key],
+        )?;
+        // A new chat: the original's Moves don't prove anything about it.
+        ctx.conn().execute(
+            "UPDATE chats SET hops = 0, handovers = NULL WHERE id = ?1",
+            params![key],
         )?;
     }
     set_state(ctx, id, MoveState::Owned)?;

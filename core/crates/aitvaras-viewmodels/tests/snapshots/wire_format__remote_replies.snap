@@ -54,12 +54,28 @@ expression: replies
         "rows": 2,
         "branch": "feature",
         "continuedFrom": "o",
-        "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "cert": "Y2VydA==",
+        "sig": "c2ln",
+        "handovers": [
+          {
+            "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "to": "abababababababababababababababababababababababababababababababab",
+            "hops": 1,
+            "cert": "Y2VydA==",
+            "sig": "c2ln"
+          }
+        ]
       },
       {
         "type": "deleted",
         "chat": "d",
-        "deletedMs": 1700000000000
+        "owner": "abababababababababababababababababababababababababababababababab",
+        "hops": 0,
+        "deletedMs": 1700000000000,
+        "cert": "Y2VydA==",
+        "sig": "c2ln",
+        "handovers": []
       }
     ],
     "more": false
@@ -82,20 +98,28 @@ expression: replies
       "rows": 2,
       "branch": "feature",
       "continuedFrom": "o",
-      "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "cert": "Y2VydA==",
+      "sig": "c2ln",
+      "handovers": [
+        {
+          "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "to": "abababababababababababababababababababababababababababababababab",
+          "hops": 1,
+          "cert": "Y2VydA==",
+          "sig": "c2ln"
+        }
+      ]
     },
     "rows": [
       {
         "seq": 1,
         "rev": 5,
-        "row": "{}"
+        "row": "{}",
+        "sig": "c2ln"
       }
     ],
     "more": true
-  },
-  {
-    "type": "movedTo",
-    "to": "abababababababababababababababababababababababababababababababab"
   },
   {
     "type": "failed",

@@ -41,7 +41,8 @@ pub struct ProjectRow {
 #[serde(tag = "on", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ProjectMirrors {
     AllDevices,
-    /// These devices (mesh IDs, hex); the server keeps a copy all the same.
+    /// These devices (mesh IDs, hex) and no others; copies pass on only
+    /// through them, so the server is named too for it to relay.
     Selected {
         devices: Vec<String>,
     },

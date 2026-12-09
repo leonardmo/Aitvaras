@@ -91,7 +91,6 @@ impl PeerHost for Host {
             schema_version: SCHEMA_VERSION,
             tools: probe::probe_here(),
             update: self.updater.status(),
-            server: true,
             ..StatusReport::default()
         }
     }

@@ -960,12 +960,28 @@ impl Mover {
             _ => digest_of(&[&transcript_info]),
         };
         let chat_id = frozen.id;
-        let (hops, continued) = self
-            .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat_id))
-            .await?
-            .unwrap_or_default();
+        let (hops, continued, held) = self
+            .read(move |conn| {
+                let (hops, continued) =
+                    aitvaras_store::mirrors::own_links(conn, chat_id)?.unwrap_or_default();
+                let held = aitvaras_store::mirrors::own_handovers(conn, chat_id)?;
+                Ok((hops, continued, held))
+            })
+            .await?;
+        // Signed here, so every device can check the target's claim to the
+        // chat whoever relays its mirror. A mesh that can't sign (tests)
+        // moves the chat all the same; its mirrors then don't check.
+        let handovers = crate::mirrors::proof::hand_over(
+            self.mesh.as_ref(),
+            chat_id,
+            &held,
+            &to.to_hex(),
+            hops,
+        )
+        .unwrap_or_default();
         let offer = MoveOffer {
             hops,
+            handovers,
             continued_from: continued.as_ref().map(|(chat, _)| chat.to_string()),
             continued_owner: continued.map(|(_, owner)| owner),
             id: id.to_string(),
@@ -1502,6 +1518,7 @@ impl Mover {
             user_started: offer.user_started,
             created_ms: offer.created_ms,
             hops: offer.hops.saturating_add(1),
+            handovers: serde_json::to_string(&offer.handovers).unwrap_or_else(|_| "[]".into()),
             continued_from: offer
                 .continued_from
                 .as_deref()

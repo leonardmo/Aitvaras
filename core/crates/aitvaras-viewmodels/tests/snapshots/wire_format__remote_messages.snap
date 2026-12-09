@@ -71,10 +71,6 @@ expression: messages
     "type": "mirrorsChanged"
   },
   {
-    "type": "mirrorMovedTo",
-    "chat": "c"
-  },
-  {
     "type": "action",
     "action": {
       "type": "deleteChat",

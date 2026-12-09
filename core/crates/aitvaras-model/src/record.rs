@@ -57,19 +57,21 @@ pub enum RunsOn {
 pub enum MirrorSetting {
     #[default]
     AllDevices,
-    /// These devices (mesh IDs, hex). The server keeps a copy all the same.
+    /// These devices (mesh IDs, hex) and no others. Mirrors pass on only
+    /// through them, so a device that should relay (the server) is named
+    /// too; the app suggests it.
     Selected { devices: Vec<String> },
     /// No mirrors: a chat shows only while its owner is online.
     Off,
 }
 
 impl MirrorSetting {
-    /// Whether `device` (mesh ID, hex) keeps mirrors; `server` says it is
-    /// the server, which always does while mirrors are on.
-    pub fn keeps(&self, device: &str, server: bool) -> bool {
+    /// Whether `device` (mesh ID, hex) keeps mirrors, and may be given
+    /// them.
+    pub fn keeps(&self, device: &str) -> bool {
         match self {
             MirrorSetting::AllDevices => true,
-            MirrorSetting::Selected { devices } => server || devices.iter().any(|d| d == device),
+            MirrorSetting::Selected { devices } => devices.iter().any(|d| d == device),
             MirrorSetting::Off => false,
         }
     }

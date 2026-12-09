@@ -14,8 +14,14 @@
 //! whatever order they arrive in.
 //!
 //! **Deletion.** The owner deletes its chat and keeps a tombstone; every
-//! device that hears of it deletes its mirror and keeps the tombstone too,
-//! and passes it on. A tombstone always wins.
+//! device that hears of it keeps the tombstone too and passes it on. Which
+//! copies a tombstone removes is decided by the caller, which checks the
+//! signatures (`aitvaras-viewmodels`, `mirrors`).
+//!
+//! **Proofs.** Heads, rows and tombstones carry their owner's signature
+//! and certificate, and a chat's Moves its handovers; this module stores
+//! them as they came and passes them on untouched. Checking them is the
+//! caller's job.
 
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -50,6 +56,29 @@ pub struct Head {
     pub branch: Option<String>,
     /// The chat this one continues, and the device that owned it.
     pub continued_from: Option<(ChatId, String)>,
+    /// The owner's signature and the chat's handovers (empty for this
+    /// device's own heads, which are signed when served).
+    pub proof: Proof,
+}
+
+/// What proves a head, a row set or a tombstone: the owner's certificate
+/// and signature, and the chat's handovers (JSON), as they arrived.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Proof {
+    pub cert: Vec<u8>,
+    pub sig: Vec<u8>,
+    pub handovers: String,
+}
+
+/// A deleted chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tombstone {
+    pub chat: ChatId,
+    /// The deleting owner (hex); `None` for this device.
+    pub owner: Option<String>,
+    pub hops: u32,
+    pub deleted_ms: u64,
+    pub proof: Proof,
 }
 
 impl Head {
@@ -109,10 +138,14 @@ pub struct MirrorRow {
     pub seq: u64,
     pub owner_rev: u64,
     pub json: String,
+    /// The owner's signature (empty for this device's own rows, signed
+    /// when served).
+    pub sig: Vec<u8>,
 }
 
 const MIRROR_COLUMNS: &str = "id, owner, owner_name, hops, project, agent, title, status, mode, \
-     created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner";
+     created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner, \
+     cert, sig, handovers";
 
 fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
     ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
@@ -146,6 +179,11 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
             rows: row.get::<_, i64>(12)? as u64,
             branch: row.get(14)?,
             continued_from: link(row.get(15)?, row.get(16)?),
+            proof: Proof {
+                cert: row.get(17)?,
+                sig: row.get(18)?,
+                handovers: row.get(19)?,
+            },
         },
         local_rev: row.get::<_, i64>(13)? as u64,
     })
@@ -185,8 +223,8 @@ pub fn own_heads(
     branch: &dyn Fn(ProjectId) -> Option<String>,
 ) -> Result<Vec<Head>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT {}, hops, continued_from, continued_owner FROM chats WHERE arriving IS NULL \
-         ORDER BY id",
+        "SELECT {}, hops, continued_from, continued_owner, handovers FROM chats \
+         WHERE arriving IS NULL ORDER BY id",
         chats::COLUMNS
     ))?;
     let mut rows = statement.query([])?;
@@ -209,26 +247,61 @@ pub fn own_heads(
             rows: record.rows,
             branch: branch(record.project),
             continued_from: link(row.get(14)?, row.get(15)?),
+            proof: Proof {
+                handovers: row
+                    .get::<_, Option<String>>(16)?
+                    .unwrap_or_else(|| "[]".into()),
+                ..Proof::default()
+            },
         });
     }
     Ok(heads)
 }
 
-/// Every tombstone: deleted chats and when.
-pub fn tombstones(conn: &Connection) -> Result<Vec<(ChatId, u64)>, StoreError> {
-    let mut statement =
-        conn.prepare_cached("SELECT id, deleted_ms FROM chat_tombstones ORDER BY id")?;
+const TOMBSTONE_COLUMNS: &str = "id, owner, hops, deleted_ms, cert, sig, handovers";
+
+fn tombstone(row: &rusqlite::Row<'_>) -> Result<Tombstone, StoreError> {
+    let owner: String = row.get(1)?;
+    Ok(Tombstone {
+        chat: chat_id(&row.get::<_, Vec<u8>>(0)?)?,
+        owner: (!owner.is_empty()).then_some(owner),
+        hops: row.get(2)?,
+        deleted_ms: row.get::<_, i64>(3)? as u64,
+        proof: Proof {
+            cert: row.get::<_, Option<Vec<u8>>>(4)?.unwrap_or_default(),
+            sig: row.get::<_, Option<Vec<u8>>>(5)?.unwrap_or_default(),
+            handovers: row.get(6)?,
+        },
+    })
+}
+
+/// Every tombstone, by chat.
+pub fn tombstones(conn: &Connection) -> Result<Vec<Tombstone>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {TOMBSTONE_COLUMNS} FROM chat_tombstones ORDER BY id, owner, hops"
+    ))?;
     let mut rows = statement.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push((
-            chat_id(&row.get::<_, Vec<u8>>(0)?)?,
-            row.get::<_, i64>(1)? as u64,
-        ));
+        out.push(tombstone(row)?);
     }
     Ok(out)
 }
 
+/// The tombstones of one chat.
+pub fn tombstones_of(conn: &Connection, chat: ChatId) -> Result<Vec<Tombstone>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {TOMBSTONE_COLUMNS} FROM chat_tombstones WHERE id = ?1"
+    ))?;
+    let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(tombstone(row)?);
+    }
+    Ok(out)
+}
+
+/// Whether any tombstone of `chat` is kept here.
 pub fn is_deleted(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
     Ok(conn
         .query_row(
@@ -252,16 +325,18 @@ pub fn owns(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
         .is_some())
 }
 
-/// What to do about `head`, announced by another device.
+/// What to do about `head`, announced by another device. The caller has
+/// checked its proof and that no tombstone buries it.
 pub fn plan(conn: &Connection, head: &Head) -> Result<Plan, StoreError> {
-    if owns(conn, head.chat)? || is_deleted(conn, head.chat)? {
+    if owns(conn, head.chat)? {
         return Ok(Plan::Ignore);
     }
     let Some(held) = get(conn, head.chat)? else {
         return Ok(Plan::Rows { since: 0 });
     };
     let held = held.head;
-    if head.key() <= held.key() {
+    // Another owner at the same hops is no Move: keep the copy held.
+    if head.key() <= held.key() || (head.hops == held.hops && head.owner != held.owner) {
         return Ok(Plan::Ignore);
     }
     if head.hops != held.hops {
@@ -283,7 +358,7 @@ pub fn apply(
     rows: &[MirrorRow],
     complete: bool,
 ) -> Result<bool, StoreError> {
-    if owns(ctx.conn(), head.chat)? || is_deleted(ctx.conn(), head.chat)? {
+    if owns(ctx.conn(), head.chat)? {
         return Ok(false);
     }
     let key = head.chat.as_bytes().as_slice().to_vec();
@@ -300,9 +375,11 @@ pub fn apply(
     let mut changed = replaced;
     {
         let mut upsert = ctx.conn().prepare_cached(
-            "INSERT INTO mirror_rows (chat, seq, owner_rev, rev, row) VALUES (?1, ?2, ?3, ?4, ?5) \
+            "INSERT INTO mirror_rows (chat, seq, owner_rev, rev, row, sig) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              ON CONFLICT (chat, seq) DO UPDATE SET owner_rev = excluded.owner_rev, \
-             rev = excluded.rev, row = excluded.row WHERE excluded.owner_rev > owner_rev",
+             rev = excluded.rev, row = excluded.row, sig = excluded.sig \
+             WHERE excluded.owner_rev > owner_rev",
         )?;
         for row in rows {
             if row.seq == 0 || row.seq > head.rows {
@@ -316,7 +393,8 @@ pub fn apply(
                 row.seq as i64,
                 row.owner_rev as i64,
                 local_rev as i64,
-                row.json
+                row.json,
+                row.sig
             ])? > 0;
         }
     }
@@ -351,7 +429,8 @@ pub fn apply(
         ctx.conn().execute(
             &format!(
                 "INSERT OR REPLACE INTO mirrors ({MIRROR_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+                 ?18, ?19, ?20)"
             ),
             params![
                 key,
@@ -371,6 +450,9 @@ pub fn apply(
                 head.branch,
                 from,
                 from_owner,
+                head.proof.cert,
+                head.proof.sig,
+                head.proof.handovers,
             ],
         )?;
         changed = true;
@@ -407,6 +489,7 @@ pub fn own_rows_since(
                 seq: row.get::<_, i64>(0)? as u64,
                 owner_rev: row.get::<_, i64>(1)? as u64,
                 json: row.get(2)?,
+                sig: Vec::new(),
             })
         },
     )?;
@@ -423,7 +506,8 @@ pub fn mirror_rows_since(
     limit: usize,
 ) -> Result<Vec<MirrorRow>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT r.seq, r.owner_rev, r.row FROM mirror_rows r JOIN mirrors m ON m.id = r.chat \
+        "SELECT r.seq, r.owner_rev, r.row, r.sig FROM mirror_rows r \
+         JOIN mirrors m ON m.id = r.chat \
          WHERE r.chat = ?1 AND r.owner_rev > ?2 AND r.seq > ?3 AND r.seq <= m.rows ORDER BY r.seq LIMIT ?4",
     )?;
     let rows = statement.query_map(
@@ -438,6 +522,7 @@ pub fn mirror_rows_since(
                 seq: row.get::<_, i64>(0)? as u64,
                 owner_rev: row.get::<_, i64>(1)? as u64,
                 json: row.get(2)?,
+                sig: row.get(3)?,
             })
         },
     )?;
@@ -494,19 +579,32 @@ fn stored(mut rows: rusqlite::Rows<'_>) -> Result<Vec<StoredRow>, StoreError> {
     Ok(out)
 }
 
-/// Records that `chat` was deleted and removes the mirror of it, if one is
-/// held. Never touches a chat of this device's own. Returns whether
-/// anything changed.
-pub fn bury(ctx: &mut WriteCtx<'_>, chat: ChatId, deleted_ms: u64) -> Result<bool, StoreError> {
-    if owns(ctx.conn(), chat)? {
+/// Keeps another device's tombstone, whose proof the caller checked, and
+/// with `drop_held` removes the mirror it buries. Never touches a chat of
+/// this device's own. Returns whether anything changed.
+pub fn bury(ctx: &mut WriteCtx<'_>, tomb: &Tombstone, drop_held: bool) -> Result<bool, StoreError> {
+    if owns(ctx.conn(), tomb.chat)? {
         return Ok(false);
     }
-    let key = chat.as_bytes().as_slice().to_vec();
+    let Some(owner) = tomb.owner.as_deref().filter(|o| !o.is_empty()) else {
+        return Ok(false);
+    };
     let added = ctx.conn().execute(
-        "INSERT OR IGNORE INTO chat_tombstones (id, deleted_ms) VALUES (?1, ?2)",
-        params![key, deleted_ms as i64],
+        &format!(
+            "INSERT OR IGNORE INTO chat_tombstones ({TOMBSTONE_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+        ),
+        params![
+            tomb.chat.as_bytes().as_slice(),
+            owner,
+            tomb.hops,
+            tomb.deleted_ms as i64,
+            tomb.proof.cert,
+            tomb.proof.sig,
+            tomb.proof.handovers,
+        ],
     )?;
-    let removed = drop_mirror(ctx, chat)?;
+    let removed = drop_held && drop_mirror(ctx, tomb.chat)?;
     Ok(added > 0 || removed)
 }
 
@@ -531,9 +629,10 @@ pub fn drop_mirror(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreEr
 /// Deletes this device's own chat and leaves a tombstone. The caller
 /// checks that no turn runs.
 pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
-    if chats::get(ctx.conn(), chat)?.is_none() {
+    let Some((hops, _)) = own_links(ctx.conn(), chat)? else {
         return Err(StoreError::NotFound("chat"));
-    }
+    };
+    let handovers = own_handovers(ctx.conn(), chat)?;
     let key = chat.as_bytes().as_slice().to_vec();
     let now = ctx.now_ms() as i64;
     ctx.conn()
@@ -541,8 +640,9 @@ pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError
     ctx.conn()
         .execute("DELETE FROM chats WHERE id = ?1", [&key])?;
     ctx.conn().execute(
-        "INSERT OR IGNORE INTO chat_tombstones (id, deleted_ms) VALUES (?1, ?2)",
-        params![key, now],
+        "INSERT OR IGNORE INTO chat_tombstones (id, owner, hops, deleted_ms, handovers) \
+         VALUES (?1, '', ?2, ?3, ?4)",
+        params![key, hops, now, handovers],
     )?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(chat));
@@ -579,6 +679,20 @@ pub fn own_links(
     .optional()?
     .map(|(hops, from, owner)| Ok((hops, link(from, owner))))
     .transpose()
+}
+
+/// The handovers (JSON) of a chat of this device's own: `[]` when it
+/// never moved.
+pub fn own_handovers(conn: &Connection, chat: ChatId) -> Result<String, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT handovers FROM chats WHERE id = ?1",
+            params![chat.as_bytes().as_slice()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .unwrap_or_else(|| "[]".into()))
 }
 
 /// Marks a chat of this device's own as continuing `from` (owned by

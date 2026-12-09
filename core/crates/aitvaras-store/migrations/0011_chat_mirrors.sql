@@ -9,6 +9,10 @@ ALTER TABLE chats ADD COLUMN hops INTEGER NOT NULL DEFAULT 0;
 -- and the mesh ID (hex) of the device that owned it.
 ALTER TABLE chats ADD COLUMN continued_from BLOB;
 ALTER TABLE chats ADD COLUMN continued_owner TEXT;
+-- The chat's Moves as JSON: each previous owner's signed handover, in
+-- order (NULL: never moved). Mirrors carry it, so any device can check a
+-- new owner's claim, whoever relays it.
+ALTER TABLE chats ADD COLUMN handovers TEXT;
 
 -- One row per chat this device mirrors. `owner_rev` is the owner's
 -- transcript revision through which every row is here; `rev` is this
@@ -31,7 +35,12 @@ CREATE TABLE mirrors (
     rev             INTEGER NOT NULL DEFAULT 0,
     branch          TEXT,
     continued_from  BLOB,
-    continued_owner TEXT
+    continued_owner TEXT,
+    -- The owner's certificate and its signature over the head, and the
+    -- handovers (JSON) that prove its ownership: relayed as they are.
+    cert            BLOB NOT NULL,
+    sig             BLOB NOT NULL,
+    handovers       TEXT NOT NULL DEFAULT '[]'
 ) WITHOUT ROWID;
 CREATE INDEX mirrors_by_project ON mirrors (project, updated_ms);
 
@@ -43,13 +52,25 @@ CREATE TABLE mirror_rows (
     owner_rev INTEGER NOT NULL,
     rev       INTEGER NOT NULL,
     row       TEXT NOT NULL,
+    -- The owner's signature over the row (with the head's certificate).
+    sig       BLOB NOT NULL,
     PRIMARY KEY (chat, seq)
 ) WITHOUT ROWID;
 CREATE INDEX mirror_rows_by_rev ON mirror_rows (chat, rev);
 
--- Chats deleted by their owner. Kept and passed on, so a deletion reaches
--- every device, also through the server.
+-- Chats deleted by their owner, signed by it. Kept and passed on, so a
+-- deletion reaches every device through any other. A tombstone removes
+-- only copies from its own line of owners (the same owner and hops, or an
+-- owner its handovers pass through), so a forged one buries nothing else.
 CREATE TABLE chat_tombstones (
-    id         BLOB PRIMARY KEY,
-    deleted_ms INTEGER NOT NULL
+    id         BLOB NOT NULL,
+    -- The deleting owner's mesh ID (hex); '' for this device, which signs
+    -- when it passes the tombstone on.
+    owner      TEXT NOT NULL,
+    hops       INTEGER NOT NULL,
+    deleted_ms INTEGER NOT NULL,
+    cert       BLOB,
+    sig        BLOB,
+    handovers  TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (id, owner, hops)
 ) WITHOUT ROWID;

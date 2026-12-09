@@ -94,49 +94,53 @@ Decisions: D1, D5, D7, D8, D9, D11.
   setting (default: all devices). An offline owner's chats stay readable
   everywhere.
   - A mirror is the chat's own append-only stream, pulled from the owner or
-    the server, not part of the replicated operation log. A device pulls
+    any device that holds a copy, not part of the replicated operation log. A device pulls
     when a peer hints that its chats changed, when project settings change
     and every minute: first the heads (title, status, row count, owner),
     then only the rows it lacks, in pages. A head is applied only once all
     its rows are there, rows never go back to an older revision, and a head
     from before a Move never replaces one from after it.
-  - Mirrors pass through the server: it pulls from every device that talks
-    to it and serves what it holds, so a phone reads a Mac's chats without
-    ever meeting the Mac. Only paired devices are pulled from or served (an
-    unpaired or revoked device's mirror requests are refused), and malformed
-    heads and rows are refused.
-  - **Only the server relays.** Each device records once, from a paired
-    device's first status report after pairing, whether it is the server
-    (`aitvarasd`); nothing it says later changes that. Any other device
-    speaks only for its own chats: its heads must name it as the owner,
-    and its deletions count only for chats it owns. A device announcing a
-    chat this device holds under another owner must be backed by that
-    owner's own record of the Move (asked directly, along a chain of Moves
-    if there were several); until it is, the old copy stays.
-    "Server" means the meeting point, not an OS: `aitvarasd` on any
-    machine says so today. A Mac that listens because no server is paired
-    (D9) must say so too, or chats can't pass through it; the role is
-    recorded at pairing, so a device stops relaying only when it's
-    unpaired and paired again.
+  - Mirrors pass through any device: each one pulls from every device that
+    talks to it and serves what it holds, so a phone reads a Mac's chats
+    without ever meeting the Mac, through the server or, with no server or
+    the server down, through another device that is awake (a Mac that
+    listens, D9). Only paired devices are pulled from or served (an
+    unpaired or revoked device's mirror requests are refused), and
+    malformed heads and rows are refused.
+  - **The owner signs.** Heads, rows and deletions carry the owner's
+    signature and certificate (its device key, D9), and a device takes a
+    copy only if they check, whoever relays it. A relay passes them on
+    untouched (shortened outputs are shortened and signed by the owner),
+    so it can hold a copy back or serve an old one, but never change one,
+    plant one in another device's name or delete another device's chat.
+    A Move adds a handover the old owner signs for the new one; a copy
+    from the new owner replaces the one held only along that chain of
+    handovers, even while the old owner is offline. A deletion removes
+    only copies on its own chain of owners. A paired device can still
+    announce a chat under its own name (it always could); a copy already
+    held is never replaced by one whose chain doesn't continue it.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as
     shortened; long tool inputs are cut too, and messages over 32 KB keep
     their beginning. Attachments will be references
     (chats have none yet).
   - A device keeps copies only under a setting it knows: none for a
     project it hasn't synced yet, or under a value from a newer version.
-  - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
-    chats stay readable on the phone. "Off" keeps no mirrors and the owner
-    serves none; "selected" keeps them on the named devices and the server,
-    and every holder serves them only to those.
+  - With "all devices" (the default) every device keeps a copy, so a
+    sleeping Mac's chats stay readable on the phone through the server or
+    any other device that is awake. "Off" keeps no mirrors and the owner
+    serves none; "selected" keeps them on the named devices only, and
+    every holder serves them only to those. Copies pass on only through
+    devices that keep them, so the device that should relay (usually the
+    server) is named too; the app suggests it.
   - A mirror opens read-only, with the same transcript as a local chat, and
     names its owner.
   - **Delete** is for the owner, on an idle chat, after an approval card
     (`chat.delete`, `confirmable`); another device can ask for it where it
     steers the owner's chats remotely (the server's), and the card still
     shows on the owner. It deletes the chat and its transcript
-    and leaves a tombstone that travels like a mirror head, so the mirrors
-    disappear everywhere, the server's included, and an older head can't
-    bring one back.
+    and leaves a tombstone, signed like a mirror head, that travels like
+    one, so the mirrors disappear everywhere, the server's included, and an
+    older head can't bring one back.
 - **Move.** Both devices online, the chat idle. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
   first. It can be started from any device; the source's policy checks it
