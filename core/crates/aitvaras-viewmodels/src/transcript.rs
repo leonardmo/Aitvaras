@@ -27,6 +27,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::WindowRequest;
+use crate::approvals::labels;
 use crate::chats::ChatState;
 use crate::metrics::Metrics;
 use crate::subscription::Screen;
@@ -125,6 +126,10 @@ pub enum TranscriptItem {
         output: String,
         /// Whether earlier output was cut off.
         output_cut: bool,
+        /// What a command deserves a second look for (D30), such as
+        /// "Deletes files".
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     /// A local command and its output.
     Command { command: String, output: String },
@@ -138,6 +143,9 @@ pub enum TranscriptItem {
         tool: String,
         summary: String,
         detail: String,
+        /// As on a tool row (D30). Information only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
         /// Whether "Always allow in this project" can be offered.
         can_allow_for_project: bool,
         answered: bool,
@@ -318,6 +326,7 @@ impl Context<'_> {
                 input,
                 state,
                 output,
+                warnings,
                 ..
             } => {
                 let (state, reason) = match state {
@@ -335,6 +344,7 @@ impl Context<'_> {
                     reason,
                     output,
                     output_cut,
+                    warnings: labels(warnings),
                 }
             }
             Row::Command {
@@ -347,6 +357,7 @@ impl Context<'_> {
                 request,
                 kind,
                 answered,
+                warnings,
                 ..
             } => {
                 let open = open.filter(|open| open.id == request.0);
@@ -366,6 +377,7 @@ impl Context<'_> {
                             tool: tool.clone(),
                             summary: one_line(tool, input),
                             detail: head(&detail, MAX_DETAIL),
+                            warnings: labels(warnings),
                             can_allow_for_project: card
                                 .as_ref()
                                 .is_some_and(|card| card.project.is_some()),

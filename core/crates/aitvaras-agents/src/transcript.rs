@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use aitvaras_model::CommandWarning;
+
 use crate::event::{
     AgentEvent, CompactTrigger, InputId, RequestId, RequestKind, Role, ToolStatus, TurnOrigin,
     TurnOutcome, WakeReason,
@@ -59,6 +61,13 @@ pub enum Row {
         input: Value,
         state: ToolState,
         output: String,
+        /// What a command deserves a second look for (D30).
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "CommandWarning::read_list"
+        )]
+        warnings: Vec<CommandWarning>,
     },
     /// A local command with its output attached (#43).
     Command {
@@ -71,6 +80,13 @@ pub enum Row {
         call: Option<String>,
         kind: RequestKind,
         answered: bool,
+        /// What the command it asks for deserves a second look for (D30).
+        #[serde(
+            default,
+            skip_serializing_if = "Vec::is_empty",
+            deserialize_with = "CommandWarning::read_list"
+        )]
+        warnings: Vec<CommandWarning>,
     },
     Marker(Marker),
 }
@@ -143,6 +159,38 @@ impl Transcript {
         self.push(Row::Marker(marker));
     }
 
+    /// Puts a command's warnings (D30) on the rows `event` just made.
+    pub fn warn(&mut self, event: &AgentEvent, found: &[CommandWarning]) {
+        let (id, for_call) = match event {
+            AgentEvent::ToolStarted { call, .. } => (None, Some(call)),
+            AgentEvent::Request { id, call, .. } => (Some(id), call.as_ref()),
+            _ => return,
+        };
+        if found.is_empty() {
+            return;
+        }
+        for (index, row) in self.rows.iter_mut().enumerate().rev() {
+            match row {
+                Row::Tool { call, warnings, .. } if Some(&*call) == for_call => {
+                    *warnings = found.to_vec();
+                    self.changed.insert(index);
+                    // The call's card, if any, comes after it.
+                    break;
+                }
+                Row::Card {
+                    request, warnings, ..
+                } if Some(&*request) == id => {
+                    *warnings = found.to_vec();
+                    self.changed.insert(index);
+                    if for_call.is_none() {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn apply(&mut self, event: &AgentEvent) {
         match event {
             AgentEvent::TurnStarted {
@@ -185,6 +233,7 @@ impl Transcript {
                         input: input.clone(),
                         state: ToolState::Running,
                         output: String::new(),
+                        warnings: Vec::new(),
                     });
                 }
             }
@@ -239,6 +288,7 @@ impl Transcript {
                             input: input.clone(),
                             state: ToolState::WaitingForApproval,
                             output: String::new(),
+                            warnings: Vec::new(),
                         }),
                     }
                 }
@@ -247,6 +297,7 @@ impl Transcript {
                     call: call.clone(),
                     kind: kind.clone(),
                     answered: false,
+                    warnings: Vec::new(),
                 });
             }
             AgentEvent::RequestResolved { id } => {

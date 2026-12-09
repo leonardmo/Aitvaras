@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardState, DecidedBy, IdSource, InvocationId, Mode,
-    NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
+    ApprovalCard, ApprovalScope, CardState, CommandWarning, DecidedBy, IdSource, InvocationId,
+    Mode, NotificationKind, Outcome, ProjectId, Provenance, Risk, Tool,
 };
 use aitvaras_policy::{CallResult, DecisionError, Engine, PolicyError, ToolCall, ToolRegistry};
 use aitvaras_store::activity;
@@ -830,4 +830,84 @@ async fn a_chats_reads_are_counted_not_logged() {
         ("tracker__search", 3)
     );
     assert_eq!(read.runs(), 4);
+}
+
+/// A tool whose every call has every warning (D30).
+#[derive(Debug)]
+struct Alarming(Arc<FakeTool>);
+
+#[async_trait::async_trait]
+impl Tool for Alarming {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        self.0.definition()
+    }
+
+    fn describe(&self, input: &serde_json::Value) -> String {
+        self.0.describe(input)
+    }
+
+    fn warnings(&self, _input: &serde_json::Value) -> Vec<CommandWarning> {
+        CommandWarning::ALL.to_vec()
+    }
+
+    async fn run(
+        &self,
+        input: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        self.0.run(input).await
+    }
+}
+
+/// Warnings inform and never decide: in every mode, at every risk level, a
+/// call with all of them asks or runs exactly as one with none.
+#[tokio::test(flavor = "multi_thread")]
+async fn warnings_never_change_the_decision() {
+    for mode in [Mode::Ask, Mode::Auto, Mode::FullAccess] {
+        for risk in [Risk::Read, Risk::ReversibleWrite, Risk::Confirmable] {
+            let mut asked = Vec::new();
+            for alarming in [false, true] {
+                let s = setup(&[]).await;
+                let tool = FakeTool::new("shell", risk);
+                let tool: Arc<dyn Tool> = if alarming {
+                    Arc::new(Alarming(tool))
+                } else {
+                    tool
+                };
+                let call = ToolCall {
+                    mode,
+                    ..s.call("shell")
+                };
+                let id = s.invocation();
+                let engine = s.engine.clone();
+                let mut running =
+                    tokio::spawn(async move { engine.invoke_tool(id, tool, call).await });
+                let card = tokio::select! {
+                    card = s.pending_card() => Some(card),
+                    done = &mut running => {
+                        assert!(matches!(done.unwrap().unwrap(), CallResult::Succeeded(_)));
+                        None
+                    }
+                };
+                asked.push(card.is_some());
+                if let Some(card) = card {
+                    let expected = if alarming {
+                        &CommandWarning::ALL[..]
+                    } else {
+                        &[]
+                    };
+                    assert_eq!(card.warnings, expected);
+                    s.engine.deny(card.id, None).await.unwrap();
+                    running.await.unwrap().unwrap();
+                }
+                if alarming && risk != Risk::Read {
+                    // Logged however it ended.
+                    let entries = s.entries();
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(entries[0].warnings.len(), CommandWarning::ALL.len());
+                    assert!(entries[0].warnings.contains(&"Deletes files".to_owned()));
+                }
+            }
+            assert_eq!(asked[0], asked[1], "{mode:?} {risk:?}");
+        }
+    }
 }

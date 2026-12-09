@@ -45,6 +45,8 @@ final class ActivityRowView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private var outcome: ActivityOutcome = .succeeded
+    private var warnings: String?
+    private var info = ""
 
     func show(_ row: ActivityRow, highlighted: Bool) {
         if details != row.detail { detailsPopover?.close() }
@@ -55,8 +57,9 @@ final class ActivityRowView: NSTableCellView {
         var parts = [row.outcomeText]
         if let project = row.projectName { parts.append(project) }
         parts.append(Self.time(row.createdMs))
-        subtitle.stringValue = parts.joined(separator: " · ")
-        toolTip = row.detail.map { "\(row.tool)\n\($0)" } ?? row.tool
+        info = parts.joined(separator: " · ")
+        warnings = CommandWarnings.line(row.warnings)
+        toolTip = [row.tool, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
         outcome = row.outcome
         isHighlighted = highlighted
         applyColors()
@@ -114,12 +117,30 @@ final class ActivityRowView: NSTableCellView {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             title.textColor = NSColor(AitvarasTokens.Color.Text.primary)
-            subtitle.textColor = NSColor(AitvarasTokens.Color.Text.secondary)
+            showSubtitle()
             dot.layer?.backgroundColor = NSColor(Self.color(outcome)).cgColor
             layer?.backgroundColor = isHighlighted
                 ? NSColor(AitvarasTokens.Color.Surface.selection).cgColor
                 : nil
         }
+    }
+
+    /// The warnings come first, so a narrow row never cuts them off.
+    private func showSubtitle() {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        func part(_ text: String, _ color: SwiftUI.Color) -> NSAttributedString {
+            NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: AitvarasTokens.Text.caption),
+                .foregroundColor: NSColor(color), .paragraphStyle: style,
+            ])
+        }
+        let text = NSMutableAttributedString()
+        if let warnings {
+            text.append(part(warnings + " · ", CommandWarnings.color))
+        }
+        text.append(part(info, AitvarasTokens.Color.Text.secondary))
+        subtitle.attributedStringValue = text
     }
 
     private static func color(_ outcome: ActivityOutcome) -> SwiftUI.Color {

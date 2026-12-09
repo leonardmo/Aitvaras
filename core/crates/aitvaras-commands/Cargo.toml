@@ -1,0 +1,19 @@
+[package]
+name = "aitvaras-commands"
+description = "Fixed local warnings for shell commands agents run (D30). Information only; never a policy input."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aitvaras-model.workspace = true
+tree-sitter = "0.27"
+tree-sitter-bash = "0.25"
+
+[dev-dependencies]
+proptest.workspace = true

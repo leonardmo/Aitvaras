@@ -3,8 +3,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
 use aitvaras_model::{
-    ApprovalCard, ApprovalScope, CardId, CardState, DecidedBy, Grant, InvocationId, Mode,
-    Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Tool, ToolOutput,
+    ApprovalCard, ApprovalScope, CardId, CardState, CommandWarning, DecidedBy, Grant, InvocationId,
+    Mode, Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Tool,
+    ToolOutput,
 };
 use aitvaras_store::activity::{self, NewActivity};
 use aitvaras_store::approvals::{self, Decide};
@@ -182,6 +183,8 @@ impl Engine {
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());
         let summary = tool.describe(&call.input);
+        // Only shown and logged; no decision below reads them (D30).
+        let warnings = tool.warnings(&call.input);
 
         if !definition.risk.is_effect() && !definition.always_asks {
             // Reads run and aren't logged as effects. A chat's reads are
@@ -214,6 +217,7 @@ impl Engine {
                 risk: definition.risk,
                 summary: summary.clone(),
                 detail: None,
+                warnings: labels(&warnings),
                 // Until the call ends otherwise, it counts as stopped.
                 outcome: Outcome::Cancelled,
                 provenance: provenance.clone(),
@@ -265,6 +269,7 @@ impl Engine {
                     risk: definition.risk,
                     summary: summary.clone(),
                     detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
+                    warnings,
                     provenance,
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
@@ -565,6 +570,14 @@ fn log_once(ctx: &mut WriteCtx<'_>, entry: NewActivity) -> Result<bool, StoreErr
     Ok(true)
 }
 
+/// Warnings as an entry shows them.
+fn labels(warnings: &[CommandWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|warning| warning.label().to_owned())
+        .collect()
+}
+
 fn entry_for_card(card: &ApprovalCard, outcome: Outcome) -> NewActivity {
     NewActivity {
         invocation: card.invocation,
@@ -573,6 +586,7 @@ fn entry_for_card(card: &ApprovalCard, outcome: Outcome) -> NewActivity {
         risk: card.risk,
         summary: card.summary.clone(),
         detail: None,
+        warnings: labels(&card.warnings),
         outcome,
         provenance: card.provenance.clone(),
     }

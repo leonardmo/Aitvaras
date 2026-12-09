@@ -39,6 +39,7 @@ pub fn entry(invocation: InvocationId, summary: &str) -> NewActivity {
         risk: Risk::ReversibleWrite,
         summary: summary.into(),
         detail: None,
+        warnings: Vec::new(),
         outcome: Outcome::Succeeded {
             decided_by: DecidedBy::Policy,
         },

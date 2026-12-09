@@ -1,0 +1,671 @@
+//! The fixed rules, one program at a time.
+
+use aitvaras_model::CommandWarning;
+
+use crate::scan::{Code, Scan, code, is_shell};
+use crate::words::{Word, takes_next};
+
+/// Programs whose arguments are the files they work on.
+const FILE_TOOLS: &[&str] = &[
+    "cat", "bat", "ls", "eza", "head", "tail", "less", "more", "cp", "gcp", "mv", "gmv", "ln",
+    "mkdir", "rmdir", "touch", "rm", "grm", "unlink", "shred", "srm", "trash", "rimraf", "chmod",
+    "chown", "chgrp", "tee", "stat", "du", "tree", "wc", "file", "source", ".", "open", "zip",
+    "unzip", "tar", "truncate", "install", "nano", "vim", "vi", "code", "sqlite3", "diff", "cmp",
+    "rsync", "scp", "cd", "pushd", "base64", "xxd", "strings", "md5", "shasum", "sort", "uniq",
+];
+
+/// Programs whose first argument is a pattern or a script, then files.
+const PATTERN_TOOLS: &[&str] = &[
+    "grep", "egrep", "fgrep", "rg", "ag", "sed", "gsed", "awk", "gawk", "jq",
+];
+
+impl Scan<'_> {
+    /// Applies the rules to `name` run with `args`. `fed`: more arguments
+    /// come from its input.
+    pub(crate) fn rules(&mut self, name: &str, args: &[Word], fed: bool) {
+        use CommandWarning::*;
+        let has = |wanted: &[&str]| args.iter().any(|arg| wanted.contains(&arg.text.as_str()));
+
+        if let Some(code) = code(name, args) {
+            self.interpreter(name, code);
+        }
+        if FILE_TOOLS.contains(&name) {
+            for arg in args {
+                self.argument(arg);
+            }
+        } else if PATTERN_TOOLS.contains(&name) {
+            for arg in positional(args).skip(1) {
+                self.path(arg);
+            }
+        }
+
+        match name {
+            // MARK: Deletes files
+            "rm" | "grm" | "unlink" | "rmdir" | "shred" | "srm" | "trash" | "rimraf" => {
+                if (fed || !args.is_empty()) && !has(&["--help", "--version"]) {
+                    self.warn(DeletesFiles);
+                }
+            }
+            "find" | "gfind" => {
+                for arg in args
+                    .iter()
+                    .take_while(|arg| !arg.text.starts_with(['-', '(', '!']))
+                {
+                    self.path(arg);
+                }
+                if has(&["-delete"]) {
+                    self.warn(DeletesFiles);
+                }
+                let mut rest = args;
+                while let Some(at) = rest.iter().position(|arg| {
+                    matches!(arg.text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")
+                }) {
+                    rest = &rest[at + 1..];
+                    let end = rest
+                        .iter()
+                        .position(|arg| matches!(arg.text.as_str(), ";" | "+"))
+                        .unwrap_or(rest.len());
+                    self.command(&rest[..end]);
+                    rest = &rest[end..];
+                }
+            }
+            "fd" | "fdfind" => {
+                if let Some(at) = args.iter().position(|arg| {
+                    matches!(arg.text.as_str(), "-x" | "-X" | "--exec" | "--exec-batch")
+                }) {
+                    // fd adds the file at the end.
+                    let mut command = args[at + 1..].to_vec();
+                    command.push(Word {
+                        text: "{}".into(),
+                        ..Word::default()
+                    });
+                    self.command(&command);
+                }
+            }
+            "dd" => {
+                for arg in args {
+                    if let Some((key @ ("of" | "if"), file)) = arg.text.split_once('=') {
+                        if key == "of" && file.starts_with("/dev/") && file != "/dev/null" {
+                            self.warn(DeletesFiles);
+                        }
+                        self.path(&Word {
+                            text: file.to_owned(),
+                            ..arg.clone()
+                        });
+                    }
+                }
+            }
+            "diskutil" => {
+                if args
+                    .first()
+                    .is_some_and(|arg| arg.text.to_lowercase().starts_with("erase"))
+                {
+                    self.warn(DeletesFiles);
+                }
+            }
+            _ if name.starts_with("mkfs") => self.warn(DeletesFiles),
+
+            // MARK: Admin rights
+            "su" => {
+                self.warn(AdminRights);
+                if let Some(at) = args
+                    .iter()
+                    .position(|a| matches!(a.text.as_str(), "-c" | "--command"))
+                    && let Some(script) = args.get(at + 1)
+                {
+                    self.script(&script.text);
+                }
+            }
+            "osascript"
+                if args
+                    .iter()
+                    .any(|a| a.text.contains("with administrator privileges")) =>
+            {
+                self.warn(AdminRights);
+            }
+
+            // MARK: Code in arguments
+            "eval" => self.joined(args),
+            "watch" => {
+                let start = args
+                    .iter()
+                    .position(|arg| !arg.text.starts_with('-') && arg.text.parse::<f32>().is_err())
+                    .unwrap_or(args.len());
+                self.joined(&args[start..]);
+            }
+            "trap" => {
+                if let Some(script) = args.first() {
+                    self.script(&script.text);
+                }
+            }
+            "source" | "." => {
+                if let Some(file) = args.first()
+                    && (file.downloaded || self.was_downloaded(file))
+                {
+                    self.warn(RunsDownload);
+                }
+            }
+            "open" | "installer" | "dpkg" | "rpm"
+                if args.iter().any(|arg| self.was_downloaded(arg)) =>
+            {
+                self.warn(RunsDownload);
+            }
+            "cd" | "pushd" => {
+                let target = args.iter().find(|arg| !arg.text.starts_with('-'));
+                self.cwd = match target {
+                    Some(target) => crate::Place::enter(target, self.cwd.as_deref()),
+                    // Plain `cd` goes home.
+                    None if name == "cd" && args.is_empty() => {
+                        let home = self.place.home.clone();
+                        if home
+                            .as_deref()
+                            .is_some_and(|home| self.place.is_outside(home))
+                        {
+                            self.warn(OutsideProject);
+                        }
+                        home
+                    }
+                    None => None,
+                };
+            }
+            "popd" => self.cwd = None,
+
+            // MARK: Git
+            "git" => self.git(args),
+
+            // MARK: Network
+            "curl" => self.curl(args),
+            "wget" => self.wget(args),
+            "http" | "https" | "xh" | "xhs" => self.httpie(args),
+            "scp" | "rsync" => {
+                if name == "rsync"
+                    && args.iter().any(|arg| {
+                        arg.text.starts_with("--del") || arg.text == "--remove-source-files"
+                    })
+                {
+                    self.warn(DeletesFiles);
+                }
+                if positional(args).last().is_some_and(is_remote) {
+                    self.warn(SendsData);
+                }
+            }
+            "ssh" => {
+                let rest = after_options(args, "BbcDEeFIiJLlmOopQRSWw");
+                if let Some((_host, command)) = rest.split_first() {
+                    if self.place.folder.is_some() {
+                        self.warn(OutsideProject);
+                    }
+                    // Its paths are the other machine's.
+                    let here = self.cwd.take();
+                    self.joined(command);
+                    self.cwd = here;
+                }
+            }
+            "sftp" | "ftp" | "lftp" | "mail" | "mailx" | "sendmail" | "msmtp" | "mutt"
+            | "swaks" | "telnet" | "socat" => self.warn(SendsData),
+            "nc" | "ncat" | "netcat" => {
+                // Listening and port scans send nothing.
+                let quiet = args.iter().any(|arg| {
+                    arg.text.starts_with('-')
+                        && !arg.text.starts_with("--")
+                        && arg.text.contains(['l', 'z'])
+                });
+                if !quiet && !args.is_empty() {
+                    self.warn(SendsData);
+                }
+            }
+            "aws" | "gsutil" | "gcloud" | "rclone" | "azcopy" => self.cloud_copy(args),
+            "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "poetry" | "uv" | "deno"
+                if positional(args).next().is_some_and(|a| a.text == "publish") =>
+            {
+                self.warn(SendsData);
+            }
+            "twine" if has(&["upload"]) => self.warn(SendsData),
+            "gem" if positional(args).next().is_some_and(|a| a.text == "push") => {
+                self.warn(SendsData);
+            }
+            "docker" | "podman" => {
+                let mut verbs = positional(args).map(|arg| arg.text.as_str());
+                let pushes = match verbs.next() {
+                    Some("push") => true,
+                    Some("image" | "compose" | "manifest") => verbs.next() == Some("push"),
+                    _ => has(&["--push"]),
+                };
+                if pushes {
+                    self.warn(SendsData);
+                }
+            }
+            "gh" | "glab" => self.forge(args),
+            _ => {}
+        }
+    }
+
+    /// A file tool's argument: a path, or an option with one (`--x=/path`).
+    fn argument(&mut self, arg: &Word) {
+        if let Some(option) = arg.text.strip_prefix('-') {
+            if let Some((_, value)) = option.split_once('=') {
+                self.path(&Word {
+                    text: value.to_owned(),
+                    ..arg.clone()
+                });
+            }
+        } else if !is_remote(arg) {
+            self.path(arg);
+        }
+    }
+
+    fn joined(&mut self, args: &[Word]) {
+        if args.iter().any(|arg| arg.downloaded) {
+            self.warn(CommandWarning::RunsDownload);
+        }
+        let text: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
+        self.script(&text.join(" "));
+    }
+
+    fn interpreter(&mut self, name: &str, code: Code<'_>) {
+        match code {
+            Code::Inline(script) => {
+                if script.downloaded {
+                    self.warn(CommandWarning::RunsDownload);
+                }
+                if is_shell(name) {
+                    // What it does to the folder stays in it.
+                    let here = self.cwd.clone();
+                    self.script(&script.text);
+                    self.cwd = here;
+                }
+            }
+            Code::File(file) => {
+                if file.downloaded
+                    || self.was_downloaded(file)
+                    || file.text.starts_with("https://")
+                    || file.text.starts_with("http://")
+                {
+                    self.warn(CommandWarning::RunsDownload);
+                }
+                self.path(file);
+            }
+            Code::Input => {}
+        }
+    }
+
+    fn git(&mut self, args: &[Word]) {
+        use CommandWarning::*;
+        let mut at = 0;
+        while let Some(arg) = args.get(at).filter(|arg| arg.text.starts_with('-')) {
+            let value = matches!(arg.text.as_str(), "-C" | "-c" | "--git-dir" | "--work-tree");
+            if value
+                && arg.text != "-c"
+                && let Some(folder) = args.get(at + 1)
+            {
+                self.path(folder);
+            }
+            at += 1 + usize::from(value);
+        }
+        let Some((sub, args)) = args.get(at..).and_then(<[Word]>::split_first) else {
+            return;
+        };
+        let has = |wanted: &[&str]| args.iter().any(|arg| wanted.contains(&arg.text.as_str()));
+        let first = positional(args).next().map(|arg| arg.text.as_str());
+        let dry = has(&["--dry-run"]);
+        match sub.text.as_str() {
+            "push" => {
+                if dry || flag(args, 'n', "o") {
+                    return;
+                }
+                self.warn(SendsData);
+                if flag(args, 'f', "o")
+                    || flag(args, 'd', "o")
+                    || args.iter().any(|arg| {
+                        arg.text.starts_with("--force")
+                            || matches!(arg.text.as_str(), "--mirror" | "--delete" | "--prune")
+                            || (arg.text.starts_with(['+', ':']) && arg.text.len() > 1)
+                    })
+                {
+                    self.warn(RewritesGit);
+                }
+            }
+            "reset" if has(&["--hard"]) => self.warn(RewritesGit),
+            "commit" if has(&["--amend"]) => self.warn(RewritesGit),
+            "rebase" if !has(&["--abort", "--quit", "--show-current-patch", "--edit-todo"]) => {
+                self.warn(RewritesGit);
+            }
+            "filter-branch" | "filter-repo" | "update-ref" | "replace" => self.warn(RewritesGit),
+            "reflog" if matches!(first, Some("expire" | "delete")) => self.warn(RewritesGit),
+            "gc" if args.iter().any(|arg| arg.text.starts_with("--prune")) => {
+                self.warn(RewritesGit);
+            }
+            "branch" if flag(args, 'D', "u") || flag(args, 'f', "u") || has(&["--force"]) => {
+                self.warn(RewritesGit);
+            }
+            "rm" if !has(&["--cached"]) && !dry && !flag(args, 'n', "") => {
+                self.warn(DeletesFiles);
+            }
+            "clean"
+                if (flag(args, 'f', "e") || has(&["--force"])) && !dry && !flag(args, 'n', "e") =>
+            {
+                self.warn(DeletesFiles);
+            }
+            "worktree" if first == Some("remove") => self.warn(DeletesFiles),
+            "config" if has(&["--global", "--system"]) && self.place.folder.is_some() => {
+                self.warn(OutsideProject);
+            }
+            "clone" => {
+                for target in positional(args).skip(1) {
+                    self.path(target);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn curl(&mut self, args: &[Word]) {
+        /// Short options with a value.
+        const SHORT: &str = "dFTXoHuAbcemwxryYzCDEKPQtU";
+        const LONG: &[&str] = &[
+            "--header",
+            "--user",
+            "--user-agent",
+            "--max-time",
+            "--connect-timeout",
+            "--retry",
+            "--retry-delay",
+            "--cookie",
+            "--cookie-jar",
+            "--cacert",
+            "--cert",
+            "--key",
+            "--proxy",
+            "--referer",
+            "--write-out",
+            "--range",
+            "--resolve",
+            "--config",
+            "--dump-header",
+        ];
+        let mut sends = false;
+        let mut remote_name = false;
+        let mut urls: Vec<&Word> = Vec::new();
+        let mut at = 0;
+        while let Some(arg) = args.get(at) {
+            at += 1;
+            let text = arg.text.as_str();
+            // The option, its value, and whether that was the next argument.
+            let (option, value, next): (String, Option<String>, bool) = if text.starts_with("--") {
+                match text.split_once('=') {
+                    Some((name, value)) => (name.into(), Some(value.into()), false),
+                    None => (text.into(), args.get(at).map(|w| w.text.clone()), true),
+                }
+            } else if text.len() > 1 && text.starts_with('-') {
+                let flags = &text[1..];
+                remote_name |= flags
+                    .split(|c| SHORT.contains(c))
+                    .next()
+                    .is_some_and(|flags| flags.contains('O'));
+                let Some(found) = flags.find(|c| SHORT.contains(c)) else {
+                    continue;
+                };
+                let rest = flags[found..].chars().skip(1).collect::<String>();
+                let letter: String = flags[found..].chars().take(1).collect();
+                if rest.is_empty() {
+                    let value = args.get(at).map(|w| w.text.clone());
+                    (format!("-{letter}"), value, true)
+                } else {
+                    (format!("-{letter}"), Some(rest), false)
+                }
+            } else {
+                urls.push(arg);
+                continue;
+            };
+            let takes = match option.as_str() {
+                "-d" | "-F" | "-T" | "--upload-file" | "--json" => {
+                    sends = true;
+                    true
+                }
+                o if o.starts_with("--data") || o.starts_with("--form") => {
+                    sends = true;
+                    o != "--form-escape"
+                }
+                "-X" | "--request" => {
+                    sends |= value.as_deref().is_some_and(is_sending_method);
+                    true
+                }
+                "-o" | "--output" => {
+                    if let Some(value) = &value {
+                        self.downloaded(value);
+                        let file = args.get(at).filter(|_| next).unwrap_or(arg);
+                        self.path(&Word {
+                            text: value.clone(),
+                            ..file.clone()
+                        });
+                    }
+                    true
+                }
+                "--url" => {
+                    urls.extend(args.get(at).filter(|_| next));
+                    true
+                }
+                "--remote-name" | "--remote-name-all" => {
+                    remote_name = true;
+                    false
+                }
+                o => !o.starts_with("--") || LONG.contains(&o),
+            };
+            at += usize::from(takes && next);
+        }
+        if remote_name {
+            for url in &urls {
+                self.downloaded(url_file(&url.text));
+            }
+        }
+        // `curl "https://…/$(cat secret)"`.
+        sends |= args.iter().any(|arg| arg.substitution);
+        if sends && !is_local(&urls) {
+            self.warn(CommandWarning::SendsData);
+        }
+    }
+
+    fn wget(&mut self, args: &[Word]) {
+        let mut named = false;
+        let mut sends = args.iter().any(|arg| arg.substitution);
+        for (at, arg) in args.iter().enumerate() {
+            let text = arg.text.as_str();
+            let next = args.get(at + 1);
+            if let Some(value) = text.strip_prefix("--output-document=") {
+                named = true;
+                self.downloaded(value);
+            } else if text == "--output-document"
+                || (text.starts_with('-')
+                    && !text.starts_with("--")
+                    && text.ends_with('O')
+                    && takes_next(text, "O"))
+            {
+                named = true;
+                if let Some(file) = next {
+                    self.downloaded(&file.text);
+                    self.path(file);
+                }
+            }
+            sends |= ["--post-", "--body-"]
+                .iter()
+                .any(|start| text.starts_with(start))
+                || text
+                    .strip_prefix("--method=")
+                    .is_some_and(is_sending_method);
+        }
+        let urls: Vec<&Word> = positional(args)
+            .filter(|arg| !named || arg.text.contains("://"))
+            .collect();
+        if !named {
+            for url in &urls {
+                self.downloaded(url_file(&url.text));
+            }
+        }
+        if sends && !is_local(&urls) {
+            self.warn(CommandWarning::SendsData);
+        }
+    }
+
+    fn httpie(&mut self, args: &[Word]) {
+        let args: Vec<&Word> = positional(args).collect();
+        let sends = args.iter().enumerate().any(|(at, arg)| {
+            (at == 0 && is_sending_method(&arg.text))
+                // `name=value`, but not a URL's query.
+                || (at > 0 && arg.text.contains('=') && !arg.text.contains(['/', '?']))
+                || arg.substitution
+        });
+        let urls: Vec<&Word> = args
+            .into_iter()
+            .find(|arg| !is_method(&arg.text))
+            .into_iter()
+            .collect();
+        if sends && !is_local(&urls) {
+            self.warn(CommandWarning::SendsData);
+        }
+    }
+
+    /// `aws s3 cp file s3://…`, `rclone copy folder remote:…`.
+    fn cloud_copy(&mut self, args: &[Word]) {
+        const COPIES: &[&str] = &[
+            "cp", "sync", "mv", "copy", "copyto", "move", "moveto", "rcat", "rsync",
+        ];
+        let Some(verb) = args
+            .iter()
+            .take(3)
+            .position(|arg| COPIES.contains(&arg.text.as_str()))
+        else {
+            return;
+        };
+        let remote = |arg: &Word| arg.text.contains(':') && !arg.text.starts_with("--");
+        let paths: Vec<&Word> = positional(&args[verb + 1..]).take(2).collect();
+        let sends = match paths.as_slice() {
+            [to] => remote(to),
+            [from, to] => !remote(from) && remote(to),
+            _ => false,
+        };
+        if sends {
+            self.warn(CommandWarning::SendsData);
+        }
+    }
+
+    fn forge(&mut self, args: &[Word]) {
+        let verbs: Vec<&str> = positional(args)
+            .take(2)
+            .map(|arg| arg.text.as_str())
+            .collect();
+        let sends = match verbs.as_slice() {
+            ["api", ..] => {
+                let mut method = None;
+                let mut fields = false;
+                for (at, arg) in args.iter().enumerate() {
+                    match arg.text.as_str() {
+                        "-X" | "--method" => method = args.get(at + 1).map(|m| m.text.as_str()),
+                        "-f" | "-F" | "--field" | "--raw-field" | "--input" => fields = true,
+                        other => method = other.strip_prefix("--method=").or(method),
+                    }
+                }
+                method.map_or(fields, |method| method != "GET")
+            }
+            [_, verb] => matches!(
+                *verb,
+                "create"
+                    | "edit"
+                    | "comment"
+                    | "note"
+                    | "review"
+                    | "merge"
+                    | "close"
+                    | "reopen"
+                    | "upload"
+                    | "set"
+                    | "delete"
+                    | "run"
+                    | "rerun"
+            ),
+            _ => false,
+        };
+        if sends {
+            self.warn(CommandWarning::SendsData);
+        }
+    }
+}
+
+fn positional(args: &[Word]) -> impl Iterator<Item = &Word> {
+    args.iter().filter(|arg| !arg.text.starts_with('-'))
+}
+
+/// What follows the options, of which `with_value` take one.
+fn after_options<'w>(args: &'w [Word], with_value: &str) -> &'w [Word] {
+    let mut at = 0;
+    while let Some(arg) = args.get(at)
+        && arg.text.len() > 1
+        && arg.text.starts_with('-')
+    {
+        at += 1 + usize::from(takes_next(&arg.text, with_value));
+    }
+    args.get(at..).unwrap_or_default()
+}
+
+/// Whether a short option is set, alone or in a cluster (`-fu`). Letters
+/// after one in `with_value` are its value.
+fn flag(args: &[Word], letter: char, with_value: &str) -> bool {
+    args.iter().take_while(|arg| arg.text != "--").any(|arg| {
+        arg.text.strip_prefix('-').is_some_and(|flags| {
+            !flags.starts_with('-')
+                && flags
+                    .chars()
+                    .take_while(|c| !with_value.contains(*c))
+                    .any(|c| c == letter)
+        })
+    })
+}
+
+/// `host:path`, as scp and rsync write it.
+fn is_remote(word: &Word) -> bool {
+    let text = word.text.as_str();
+    text.contains("://")
+        || text
+            .split_once(':')
+            .is_some_and(|(host, _)| !host.is_empty() && !host.contains('/'))
+}
+
+fn is_method(text: &str) -> bool {
+    matches!(text, "GET" | "HEAD" | "OPTIONS" | "DELETE") || is_sending_method(text)
+}
+
+fn is_sending_method(text: &str) -> bool {
+    ["POST", "PUT", "PATCH"]
+        .iter()
+        .any(|method| text.eq_ignore_ascii_case(method))
+}
+
+/// Whether every URL is this machine. No URL is unknown, so not.
+fn is_local(urls: &[&Word]) -> bool {
+    !urls.is_empty()
+        && urls.iter().all(|url| {
+            let rest = url
+                .text
+                .split_once("://")
+                .map_or(url.text.as_str(), |u| u.1);
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let host = host.rsplit('@').next().unwrap_or_default();
+            if host.starts_with("[::1]") {
+                return true;
+            }
+            let host = host.split(':').next().unwrap_or_default();
+            // httpie's `:3000/path`.
+            (host.is_empty() && rest.starts_with(':'))
+                || host == "localhost"
+                || host.ends_with(".localhost")
+                || host == "0.0.0.0"
+                || host
+                    .parse::<std::net::Ipv4Addr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
+}
+
+/// The file name a URL is saved under.
+fn url_file(url: &str) -> &str {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.rsplit('/').next().unwrap_or_default()
+}

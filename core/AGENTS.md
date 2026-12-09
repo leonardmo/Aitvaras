@@ -17,6 +17,9 @@ never depends on a higher one.
   is on `main` (`make rules` checks it), add the next number instead.
 - **policy:** every side effect passes `Engine::invoke` (D14). Decide by
   risk level and grants only, never by tool names or input text (#104).
+- **commands:** fixed warnings about the shell commands agents run (D30).
+  Information only: the policy records them but never decides by them. Add
+  a command to `tests/table.rs` with every rule you change.
 - **chat:** runs agent CLIs for chats. Every approval an agent asks for is
   a policy invocation (a card, a grant or a denial), never answered by the
   chat layer itself; the transcript is stored row by row and is the only

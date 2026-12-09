@@ -60,6 +60,12 @@ struct ApprovalCardBox: View {
                 .font(.system(size: AitvarasTokens.Text.body))
                 .foregroundStyle(AitvarasTokens.Color.Text.primary)
 
+            if let warnings = CommandWarnings.line(card.warnings) {
+                Text(warnings)
+                    .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
+                    .foregroundStyle(CommandWarnings.color)
+            }
+
             Text(card.detail)
                 .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
                 .foregroundStyle(AitvarasTokens.Color.Text.primary)
@@ -105,6 +111,8 @@ struct ApprovalCardBox: View {
                     x: AitvarasTokens.Shadow.card.x, y: AitvarasTokens.Shadow.card.y)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Needs you: \(card.title). \(card.summary)")
+        .accessibilityLabel([
+            "Needs you: \(card.title). \(card.summary)", CommandWarnings.line(card.warnings),
+        ].compactMap(\.self).joined(separator: " "))
     }
 }

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 aitvaras-agents.workspace = true
+aitvaras-commands.workspace = true
 aitvaras-model.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-sandbox.workspace = true

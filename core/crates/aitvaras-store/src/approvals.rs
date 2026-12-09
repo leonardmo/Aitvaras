@@ -2,7 +2,9 @@
 //! a compare-and-set from `pending`, so an approval racing a Stop or a second
 //! click has exactly one winner.
 
-use aitvaras_model::{ApprovalCard, CardId, CardState, DefinitionHash, InvocationId};
+use aitvaras_model::{
+    ApprovalCard, CardId, CardState, CommandWarning, DefinitionHash, InvocationId,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::StoreError;
@@ -20,13 +22,13 @@ pub enum Decide {
 }
 
 const COLUMNS: &str = "id, invocation, project, tool, tool_title, definition_hash, risk, summary,
-    detail, provenance, created_ms, state_json";
+    detail, provenance, created_ms, state_json, warnings";
 
 pub fn insert(ctx: &mut WriteCtx<'_>, card: &ApprovalCard) -> Result<(), StoreError> {
     ctx.conn().execute(
         "INSERT INTO approvals (id, invocation, project, tool, tool_title, definition_hash, risk,
-             summary, detail, provenance, created_ms, state, state_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             summary, detail, provenance, created_ms, state, state_json, warnings)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             card.id.as_bytes().as_slice(),
             card.invocation.as_bytes().as_slice(),
@@ -41,6 +43,7 @@ pub fn insert(ctx: &mut WriteCtx<'_>, card: &ApprovalCard) -> Result<(), StoreEr
             ms(card.created_ms)?,
             state_tag(&card.state),
             serde_json::to_string(&card.state)?,
+            serde_json::to_string(&card.warnings)?,
         ],
     )?;
     ctx.changed(Change::Approvals);
@@ -172,6 +175,7 @@ struct RawCard {
     provenance: String,
     created_ms: i64,
     state: String,
+    warnings: String,
 }
 
 fn raw_card(row: &Row<'_>) -> rusqlite::Result<RawCard> {
@@ -188,6 +192,7 @@ fn raw_card(row: &Row<'_>) -> rusqlite::Result<RawCard> {
         provenance: row.get(9)?,
         created_ms: row.get(10)?,
         state: row.get(11)?,
+        warnings: row.get(12)?,
     })
 }
 
@@ -211,6 +216,9 @@ impl RawCard {
                 })?,
             summary: self.summary,
             detail: self.detail,
+            warnings: CommandWarning::read_list(&mut serde_json::Deserializer::from_str(
+                &self.warnings,
+            ))?,
             provenance: serde_json::from_str(&self.provenance)?,
             created_ms: u64::try_from(self.created_ms)
                 .map_err(|_| StoreError::Corrupt("negative time".into()))?,

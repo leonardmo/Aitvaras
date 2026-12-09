@@ -193,10 +193,11 @@ enum TranscriptLayouts {
             return RowLayout(parts: [
                 .text(RowStyle.body(message, color: commentary ? text.secondary : text.primary))
             ])
-        case .tool(let name, let summary, let state, let reason, let output, let outputCut):
+        case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings):
             var parts: [RowLayout.Part] = [
                 .text(RowStyle.titled("\(glyph(state)) \(name)", summary, color: color(state)))
             ]
+            parts += warningParts(warnings)
             if let reason, !reason.isEmpty {
                 parts.append(.text(RowStyle.caption("Denied: \(reason)", color: AitvarasTokens.Color.State.failed)))
             }
@@ -210,10 +211,11 @@ enum TranscriptLayouts {
             let shown = lastLines(output, cut: false)
             if !shown.isEmpty { parts.append(.text(RowStyle.mono(shown, color: text.terminal))) }
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
-        case .approval(_, let cardId, let tool, let summary, _, let canAllowForProject, let answered, let actionable):
+        case .approval(_, let cardId, let tool, let summary, _, let warnings, let canAllowForProject, let answered, let actionable):
             var parts: [RowLayout.Part] = [
                 .text(RowStyle.titled("Run \(tool)?", summary, color: text.primary))
             ]
+            parts += warningParts(warnings)
             if actionable, let cardId {
                 var buttons = [
                     RowButton(title: "Allow once", kind: .primary) { actions.approve(cardId, false) }
@@ -270,6 +272,11 @@ enum TranscriptLayouts {
     /// Text streaming in after the last row.
     static func streaming(_ text: String) -> RowLayout {
         RowLayout(parts: [.text(RowStyle.body(text, color: AitvarasTokens.Color.Text.secondary))])
+    }
+
+    private static func warningParts(_ warnings: [String]) -> [RowLayout.Part] {
+        guard let line = CommandWarnings.line(warnings) else { return [] }
+        return [.text(RowStyle.caption(line, color: CommandWarnings.color))]
     }
 
     private static func card(_ parts: [RowLayout.Part], waiting: Bool) -> RowLayout {

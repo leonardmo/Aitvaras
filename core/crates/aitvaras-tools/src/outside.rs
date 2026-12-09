@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_commands::Place;
+use aitvaras_model::{CommandWarning, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_sandbox::spawn::{self, Command};
 use async_trait::async_trait;
 use rmcp::model::{Tool as McpTool, ToolAnnotations};
@@ -194,6 +195,10 @@ impl Tool for RunOutside {
             ""
         };
         format!("Outside the sandbox, with your full access: `{shown}{more}`")
+    }
+
+    fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
+        aitvaras_commands::warnings(&self.request.command, &Place::new(&self.cwd))
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
@@ -373,6 +378,27 @@ mod tests {
         let failed = tool(dir.path(), "exit 3", DEFAULT_TIMEOUT);
         assert!(failed.run(Value::Null).await.is_err());
         assert!(failed.take_result().unwrap().starts_with("exit code 3"));
+    }
+
+    /// The card for a command outside the sandbox carries its warnings
+    /// (D30, D31).
+    #[test]
+    fn its_card_has_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let risky = tool(dir.path(), "sudo rm /srv/x", DEFAULT_TIMEOUT);
+        assert_eq!(
+            risky.warnings(&Value::Null),
+            [
+                CommandWarning::AdminRights,
+                CommandWarning::DeletesFiles,
+                CommandWarning::OutsideProject
+            ]
+        );
+        assert!(
+            tool(dir.path(), "echo rm", DEFAULT_TIMEOUT)
+                .warnings(&Value::Null)
+                .is_empty()
+        );
     }
 
     #[tokio::test]

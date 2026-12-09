@@ -2556,6 +2556,11 @@ public struct ActivityRow: Equatable, Hashable {
     public var tool: String
     public var summary: String
     public var detail: String?
+    /**
+     * Warnings about commands (D30), such as "Deletes files", or "2
+     * deleted files" on a turn's entry.
+     */
+    public var warnings: [String]
     public var outcome: ActivityOutcome
     /**
      * One line on how it ended, such as "Ran after you allowed it once".
@@ -2569,7 +2574,11 @@ public struct ActivityRow: Equatable, Hashable {
     public init(
         /**
          * Stable sequence ID. Retention can leave gaps between IDs.
-         */seq: UInt64, id: String, tool: String, summary: String, detail: String?, outcome: ActivityOutcome, 
+         */seq: UInt64, id: String, tool: String, summary: String, detail: String?, 
+        /**
+         * Warnings about commands (D30), such as "Deletes files", or "2
+         * deleted files" on a turn's entry.
+         */warnings: [String] = [], outcome: ActivityOutcome, 
         /**
          * One line on how it ended, such as "Ran after you allowed it once".
          */outcomeText: String, projectName: String?, createdMs: UInt64) {
@@ -2578,6 +2587,7 @@ public struct ActivityRow: Equatable, Hashable {
         self.tool = tool
         self.summary = summary
         self.detail = detail
+        self.warnings = warnings
         self.outcome = outcome
         self.outcomeText = outcomeText
         self.projectName = projectName
@@ -2605,6 +2615,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
                 tool: FfiConverterString.read(from: &buf), 
                 summary: FfiConverterString.read(from: &buf), 
                 detail: FfiConverterOptionString.read(from: &buf), 
+                warnings: FfiConverterSequenceString.read(from: &buf), 
                 outcome: FfiConverterTypeActivityOutcome.read(from: &buf), 
                 outcomeText: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
@@ -2618,6 +2629,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.tool, into: &buf)
         FfiConverterString.write(value.summary, into: &buf)
         FfiConverterOptionString.write(value.detail, into: &buf)
+        FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterTypeActivityOutcome.write(value.outcome, into: &buf)
         FfiConverterString.write(value.outcomeText, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
@@ -2728,6 +2740,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * The exact input, for the card's detail block.
      */
     public var detail: String
+    /**
+     * What the command deserves a second look for (D30), such as "Deletes
+     * files". Information only.
+     */
+    public var warnings: [String]
     public var projectName: String?
     /**
      * Whether "Always allow in this project" can be offered.
@@ -2746,7 +2763,11 @@ public struct ApprovalCardView: Equatable, Hashable {
          */summary: String, 
         /**
          * The exact input, for the card's detail block.
-         */detail: String, projectName: String?, 
+         */detail: String, 
+        /**
+         * What the command deserves a second look for (D30), such as "Deletes
+         * files". Information only.
+         */warnings: [String] = [], projectName: String?, 
         /**
          * Whether "Always allow in this project" can be offered.
          */canAllowForProject: Bool, createdMs: UInt64) {
@@ -2754,6 +2775,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.title = title
         self.summary = summary
         self.detail = detail
+        self.warnings = warnings
         self.projectName = projectName
         self.canAllowForProject = canAllowForProject
         self.createdMs = createdMs
@@ -2779,6 +2801,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 summary: FfiConverterString.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf), 
+                warnings: FfiConverterSequenceString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf)
@@ -2790,6 +2813,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.summary, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
@@ -7179,7 +7203,11 @@ public enum TranscriptItem: Equatable, Hashable {
          */output: String, 
         /**
          * Whether earlier output was cut off.
-         */outputCut: Bool
+         */outputCut: Bool, 
+        /**
+         * What a command deserves a second look for (D30), such as
+         * "Deletes files".
+         */warnings: [String]
     )
     /**
      * A local command and its output.
@@ -7195,6 +7223,9 @@ public enum TranscriptItem: Equatable, Hashable {
          * The policy's card while it waits; missing for a moment while it's
          * created, and once the request is answered.
          */cardId: String?, tool: String, summary: String, detail: String, 
+        /**
+         * As on a tool row (D30). Information only.
+         */warnings: [String], 
         /**
          * Whether "Always allow in this project" can be offered.
          */canAllowForProject: Bool, answered: Bool, 
@@ -7241,13 +7272,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(text: try FfiConverterString.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf)
         )
         
         case 4: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
         case 6: return .plan(request: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -7279,7 +7310,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -7287,6 +7318,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionString.write(reason, into: &buf)
             FfiConverterString.write(output, into: &buf)
             FfiConverterBool.write(outputCut, into: &buf)
+            FfiConverterSequenceString.write(warnings, into: &buf)
             
         
         case let .command(command,output):
@@ -7295,13 +7327,14 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,canAllowForProject,answered,actionable):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable):
             writeInt(&buf, Int32(5))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
             FfiConverterString.write(tool, into: &buf)
             FfiConverterString.write(summary, into: &buf)
             FfiConverterString.write(detail, into: &buf)
+            FfiConverterSequenceString.write(warnings, into: &buf)
             FfiConverterBool.write(canAllowForProject, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)

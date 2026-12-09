@@ -98,6 +98,11 @@ pub struct ActivityRow {
     pub tool: String,
     pub summary: String,
     pub detail: Option<String>,
+    /// Warnings about commands (D30), such as "Deletes files", or "2
+    /// deleted files" on a turn's entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub warnings: Vec<String>,
     pub outcome: ActivityOutcome,
     /// One line on how it ended, such as "Ran after you allowed it once".
     pub outcome_text: String,
@@ -114,6 +119,7 @@ impl ActivityRow {
             tool: entry.tool.clone(),
             summary: entry.summary.clone(),
             detail: entry.detail.clone(),
+            warnings: entry.warnings.clone(),
             outcome,
             outcome_text,
             project_name: entry.project.and_then(|p| names.get(&p).cloned()),

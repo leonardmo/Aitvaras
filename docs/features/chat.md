@@ -168,6 +168,19 @@ issues from that app that are still wanted.
   tools, and narrower grants push people to full access or to clicking
   through without reading. Plain-language explanations and warnings on
   commands are what help people judge a request (D30, #126).
+- **Command warnings** (D30) come from fixed rules in the core
+  (`aitvaras-commands`) that parse the command as a shell would, so
+  `grep rm` raises nothing and `sh -c "rm …"` does. They're found when the
+  command arrives and stored with it, so past rows keep theirs.
+  - They show on approval cards, on command rows and in the activity log, in
+    every mode. Commands that ran without a card share one entry per turn
+    ("Ran 14 commands", "1 deleted files") that unfolds to the ones with a
+    warning; a command with a card has its own entry.
+  - Temporary folders don't count as outside the project. Uploads to this
+    machine itself don't count as sending data out. A script's contents, or
+    a command a program only builds while running, can't be seen.
+  - Today they only inform. Asking in Auto (D30) and the one-sentence
+    explanation (#126) aren't built.
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Searched knowledge (5 passages)". They expand to show details, and saves
   offer an undo.

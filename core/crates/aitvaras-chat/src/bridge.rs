@@ -6,12 +6,14 @@
 //! grants and writes the activity entry, exactly as for its own tools.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use aitvaras_agents::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
-use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use aitvaras_commands::Place;
+use aitvaras_model::{CommandWarning, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -43,10 +45,7 @@ pub(crate) fn definition(kind: AgentKind, tool: &str) -> ToolDefinition {
         risk: Risk::Confirmable,
         input_schema: Value::Object(Default::default()),
         annotations: None,
-        always_asks: tool
-            .strip_prefix("mcp__")
-            .and_then(|tool| tool.split_once("__"))
-            == Some((GATEWAY_SERVER, RUN_OUTSIDE_TOOL)),
+        always_asks: runs_outside(tool),
     }
 }
 
@@ -66,6 +65,46 @@ pub(crate) fn edited_paths<'a>(kind: AgentKind, tool: &str, input: &'a Value) ->
             .flatten()
             .filter_map(|change| change["path"].as_str())
             .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `tool` is the gateway's `run_outside_sandbox`.
+pub(crate) fn runs_outside(tool: &str) -> bool {
+    tool.strip_prefix("mcp__")
+        .and_then(|tool| tool.split_once("__"))
+        == Some((GATEWAY_SERVER, RUN_OUTSIDE_TOOL))
+}
+
+/// Whether a tool runs a shell command, and so can have warnings (D30).
+pub(crate) fn is_command(kind: AgentKind, tool: &str) -> bool {
+    matches!(
+        (kind, tool),
+        (AgentKind::Claude, "Bash" | "Monitor") | (AgentKind::Codex, "shell")
+    ) || runs_outside(tool)
+}
+
+/// The warnings for an agent's tool call (D30) in a chat that works in
+/// `folder`.
+pub(crate) fn command_warnings(
+    kind: AgentKind,
+    tool: &str,
+    input: &Value,
+    folder: Option<&Path>,
+) -> Vec<CommandWarning> {
+    if !is_command(kind, tool) {
+        return Vec::new();
+    }
+    let place = Place {
+        cwd: input["cwd"].as_str().map(PathBuf::from),
+        ..folder.map(Place::new).unwrap_or_default()
+    };
+    match &input["command"] {
+        Value::String(command) => aitvaras_commands::warnings(command, &place),
+        Value::Array(args) => {
+            let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
+            aitvaras_commands::warnings_for_args(&args, &place)
+        }
         _ => Vec::new(),
     }
 }
@@ -139,6 +178,7 @@ pub(crate) struct AgentApproval {
     agent: Arc<dyn Agent>,
     request: RequestId,
     summary: String,
+    warnings: Vec<CommandWarning>,
     gate: Arc<ApprovalGate>,
 }
 
@@ -147,6 +187,7 @@ impl AgentApproval {
         kind: AgentKind,
         tool: &str,
         input: &Value,
+        warnings: Vec<CommandWarning>,
         agent: Arc<dyn Agent>,
         request: RequestId,
         gate: Arc<ApprovalGate>,
@@ -157,6 +198,7 @@ impl AgentApproval {
             agent,
             request,
             summary: summarize(tool, input),
+            warnings,
             gate,
         }
     }
@@ -179,6 +221,10 @@ impl Tool for AgentApproval {
 
     fn describe(&self, _input: &Value) -> String {
         self.summary.clone()
+    }
+
+    fn warnings(&self, _input: &Value) -> Vec<CommandWarning> {
+        self.warnings.clone()
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
@@ -229,6 +275,39 @@ mod tests {
     }
 
     #[test]
+    fn only_commands_have_warnings() {
+        let folder = Some(Path::new("/home/user/project"));
+        let rm = json!({"command": "rm a"});
+        let deletes = vec![CommandWarning::DeletesFiles];
+        let outside = "mcp__aitvaras__run_outside_sandbox";
+        for (kind, tool) in [
+            (AgentKind::Claude, "Bash"),
+            (AgentKind::Claude, outside),
+            (AgentKind::Codex, "shell"),
+            (AgentKind::Codex, outside),
+        ] {
+            assert_eq!(command_warnings(kind, tool, &rm, folder), deletes, "{tool}");
+        }
+        assert!(command_warnings(AgentKind::Claude, "Write", &rm, folder).is_empty());
+        assert!(command_warnings(AgentKind::Claude, "mcp__x__Bash", &rm, folder).is_empty());
+        // Codex's arguments, and its own folder.
+        let args = json!({"command": ["bash", "-lc", "rm a"], "cwd": "/srv"});
+        assert_eq!(
+            command_warnings(AgentKind::Codex, "shell", &args, folder),
+            [CommandWarning::DeletesFiles, CommandWarning::OutsideProject]
+        );
+        for garbage in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"command": 5}),
+            json!({"command": [1, null], "cwd": {}}),
+        ] {
+            assert!(command_warnings(AgentKind::Codex, "shell", &garbage, None).is_empty());
+        }
+    }
+
+    #[test]
     fn a_grant_covers_one_agent_tool() {
         assert_eq!(
             definition(AgentKind::Claude, "Bash").hash(),
@@ -248,6 +327,7 @@ mod tests {
             AgentKind::Codex,
             "edit",
             &Value::Null,
+            Vec::new(),
             agent.clone(),
             RequestId("edit".into()),
             gate.clone(),

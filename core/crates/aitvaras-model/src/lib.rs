@@ -11,6 +11,7 @@
 //! - [`capability`]: what the app implements for the core, such as
 //!   notifications (D5).
 //! - [`record`]: projects, grants, approval cards and activity entries.
+//! - [`warning`]: fixed warnings about commands agents run (D30).
 //! - [`mcp`]: MCP server definitions the user set up (#123).
 
 pub mod capability;
@@ -21,6 +22,7 @@ pub mod provenance;
 pub mod record;
 pub mod risk;
 pub mod tool;
+pub mod warning;
 
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
 pub use id::{ActivityId, CardId, ChatId, IdSource, InvocationId, ProjectId, RandomIds};
@@ -33,3 +35,4 @@ pub use record::{
 };
 pub use risk::Risk;
 pub use tool::{DefinitionHash, Tool, ToolDefinition, ToolError, ToolOutput};
+pub use warning::CommandWarning;
