@@ -4,7 +4,7 @@ Milestones of the rewrite (D27). A milestone lists what must work, not every
 task. Tasks become GitHub issues that link back to a feature doc. Order
 changes only through a DECISIONS entry.
 
-The frozen Swift app gets bugfixes only until M1 replaces it.
+The frozen Swift app gets bugfixes only until M1.1 replaces it.
 
 ## M0: Foundation
 - Monorepo layout, Rust workspace, CI and test harness ([TESTING.md](TESTING.md)).
@@ -15,38 +15,51 @@ The frozen Swift app gets bugfixes only until M1 replaces it.
   (`apps/macos`, runs next to the Swift app as "Aitvaras Next").
 - Spike: `claude` and `codex app-server` adapters against recorded fixtures.
 
-## M1: First complete build (Mac + server)
-Replaces the Swift app. In scope:
-- **Core:** v2 store and sync log, policy, approvals, activity log,
-  proposals, settings registry, model router (MLX on the Mac, cloud models).
-- **Chats:** project-first, the built-in agent, Claude Code, Codex, Copilot,
-  opencode; approvals, permission policy, worktrees, git and forge, queue,
-  stop/continue, usage limits, wake-ups, compaction markers and the context
-  gauge, find and search, titles, readable answers and attachments, chats in
-  a project knowing about each other. After M1: split view and pop-out
-  windows, looping chats, PR Auto-fix. Editing sent messages is dropped.
+## M1: First build (Mac + server)
+Claude Code and Codex chats good enough for daily use, with regular updates.
+The Swift app stays installed for everything else. M1 skips features that
+are easy to add later, never architecture that would have to be redone. In
+scope:
+- **Chats with Claude Code and Codex:** turn flow (#202), readable answers
+  and attachments (#203), git and worktrees (#204), chats in a project
+  knowing about each other (#205), titles and archiving (#208), context
+  gauge, command warnings (#126, the fixed rules).
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
-  - Started in #122: Claude Code and Codex chats in the new Mac app, every
-    agent tool through the policy, stored windowed transcripts, sidebar
-    states, stop. Not yet: queue, worktrees, model titles, find, the
-    context gauge, compaction UI.
+- **MCP gateway in every chat launch,** so Aitvaras's own tools reach agents
+  (part of #123).
+- **Server and mesh:** `aitvarasd`, Move, mirrors (#161), and a mesh built
+  for any number of devices (#159).
+- **Memory and knowledge:** the new memory model and its sync
+  ([features/memory-and-knowledge.md](features/memory-and-knowledge.md)).
+- **Settings registry,** before more features add settings their own way.
+- **Safe daily use:** a database backup before the Mac app migrates, and
+  one-button updates on the Mac (#148).
+- Basic notifications when a chat needs the user.
+
+The first build has no local models, so it can't work in local-only mode.
+Nothing may be built in a way that prevents them (D4).
+
+## M1.1: Replace the Swift app
+Order decided as it starts, except that the design comes first:
+- **The design system in the Mac app** (#176).
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
-  delegation cards, project and settings proposals, the waiting count,
-  share sheet and overlay entry ([features/dispatcher.md](features/dispatcher.md)).
-- **Memory and knowledge:** the new model, search UI, chat cards, review
-  digest, markdown export.
+  delegation cards, proposals, the waiting count, share sheet and overlay
+  entry ([features/dispatcher.md](features/dispatcher.md)).
+- **Local models:** model router, built-in agent, MLX on the Mac; the
+  `inference` capability.
+- **Copilot and opencode.**
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.
-- **Server peer:** native `aitvarasd` with self-update, pairing, sign-in
-  from another device, Move to server, read-only mirrors, remote file
-  browsing, memory sync through the server. The Docker image is optional.
-- **Mac app:** design system, minimal overlay, notifications, voice
-  conversation and dictation.
+- **Mac app:** overlay, the rest of notifications, voice conversation and
+  dictation.
+- **Chats:** find and search (#206), Plan (#133), the rest of the MCP
+  gateway (#123), remote file browsing; split view and pop-out windows,
+  looping chats, PR Auto-fix.
 - **Data import:** a one-time script from the Swift app's database
-  (projects, chats, memory facts). Best effort.
+  (projects, chats, memory facts), best effort (#109).
 
-Not in M1: services, meeting mode, the companion character, focus coach,
-Android, web/desktop, iOS.
+Not in M1 or M1.1: services, meeting mode, the companion character, focus
+coach, Android, web/desktop, iOS. Editing sent messages is dropped.
 
 ## M2: Meeting mode on Mac
 Recording, live transcription, the live assistant, summaries into the

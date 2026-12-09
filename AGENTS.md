@@ -318,7 +318,8 @@ grade, and review ends when nothing graded Must fix is left:
 - At most 3 Should fix and 3 Questions per round. More than 5 Must fix means
   the change isn't ready for review; say so instead of listing them.
 - Problems in code the diff doesn't touch become an issue, never part of the
-  PR.
+  PR. Unless it is a realistic security hole, data loss or a crash, the issue
+  gets the `later` label and doesn't hold up the current milestone.
 - A review ends with `Reviewed up to <sha>`. The next round reviews only
   `git diff <sha>..HEAD`; from round three, Must fix only.
 
