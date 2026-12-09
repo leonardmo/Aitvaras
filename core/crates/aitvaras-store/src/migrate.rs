@@ -49,6 +49,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0011_chat_mirrors",
         include_str!("../migrations/0011_chat_mirrors.sql"),
     ),
+    (
+        "0012_chat_worktrees",
+        include_str!("../migrations/0012_chat_worktrees.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.
