@@ -17,14 +17,18 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Removing a device** revokes its key on this device and drops its open
   connections. Its owned chats stay on it, and their mirrors stay readable.
 - **The list of devices.** Pairing records both devices, and removing one
-  records when, in the replicated operation log, so every device knows the
-  user's devices, also those it never met. A device counts while it was
-  paired after it was last removed. Chat mirrors are taken only from
+  records it, in the replicated operation log, so every device knows the
+  user's devices, also those it never met. A removal is final: a removed
+  key never counts again, whatever is recorded after it, so a removed
+  device can't put itself back through a device that still trusts it.
+  Pairing that device again needs a new device key, and pairing its old
+  key is refused with that reason. Chat mirrors are taken only from
   devices that count (see "Mirrors"), so a removed device's new chats
-  reach no one, even through a device that still trusts its key. Devices
-  paired before this list existed record themselves and their paired
-  devices once, as paired at the start of time, so any recorded removal
-  wins.
+  reach no one. Devices paired before this list existed record
+  themselves and their paired devices once at startup; a recorded
+  removal still wins. Other synced data from a removed device is still
+  accepted through a device that trusts it, until every device removed
+  it.
 - **Addresses** come from the pairing link, a manual entry or the user's
   VPN, and paired devices tell each other new addresses over the mesh.
   Nothing announces Aitvaras on the network, there's no discovery, no relay

@@ -256,7 +256,8 @@ format (UUIDv7) and ownership and version fields from the start.
   Mac when there is none) and no device, the server included, is trusted
   to speak for another device's chats. Pairing and removing devices are
   recorded in the replicated log, and mirrors count only from devices that
-  are paired and weren't removed.
+  are paired and weren't removed. A removal is final for that key: pairing
+  the device again needs a new device key.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat

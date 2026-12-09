@@ -84,6 +84,8 @@ struct Faulty {
     moves_dir: PathBuf,
     /// Every request this device sent and every answer it got, as text.
     seen: Arc<Mutex<Vec<String>>>,
+    /// Breaks the signatures in answers this device gets.
+    forge: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Faulty {
@@ -147,7 +149,14 @@ impl Mesh for Faulty {
             .push(String::from_utf8_lossy(&body).into_owned());
         match self.hit(&body) {
             None => {
-                let reply = self.inner.request(to, body, deadline).await;
+                let mut reply = self.inner.request(to, body, deadline).await;
+                if self.forge.load(std::sync::atomic::Ordering::Relaxed)
+                    && let Ok(bytes) = &reply
+                {
+                    let text =
+                        String::from_utf8_lossy(bytes).replace("\"sig\":\"", "\"sig\":\"AAAA");
+                    reply = Ok(text.into_bytes());
+                }
                 if let Ok(reply) = &reply {
                     self.seen
                         .lock()
@@ -291,6 +300,7 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
         bundle_prefixes: Arc::default(),
         moves_dir: dir.path().join("moves"),
         seen: Arc::default(),
+        forge: Arc::default(),
     };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
@@ -2331,4 +2341,61 @@ async fn a_chat_that_moved_too_often_is_refused_with_a_reason() {
     assert!(error.to_string().contains("moved 32 times"), "{error}");
     assert!(mac.owns(&chat));
     assert!(!server.arriving(&chat));
+}
+
+/// The source's answer that the Move committed is lost: the target asks
+/// again and gets the handovers with that answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_commit_answer_still_brings_the_handover() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    server.mesh.fail("moveReady", true, 1);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    let id: ChatId = chat.parse().unwrap();
+    let kept = || {
+        server
+            .store()
+            .read(move |c| aitvaras_store::mirrors::own_handovers(c, id))
+            .unwrap()
+    };
+    eventually(|| kept().contains(&mac.id())).await;
+}
+
+/// Handovers that don't check are refused: the Move still completes, but
+/// the target keeps no claim it can't prove.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forged_handovers_are_refused_and_the_move_still_completes() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    server
+        .mesh
+        .forge
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| {
+        server
+            .mesh
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.contains("\"sig\":\"AAAA"))
+    })
+    .await;
+    let id: ChatId = chat.parse().unwrap();
+    let kept = server
+        .store()
+        .read(move |c| aitvaras_store::mirrors::own_handovers(c, id))
+        .unwrap();
+    assert_eq!(kept, "[]");
 }

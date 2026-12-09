@@ -50,6 +50,7 @@ struct Peer {
     core: Arc<Core>,
     mesh: MemoryMesh,
     dir: tempfile::TempDir,
+    clock: Arc<ManualClock>,
 }
 
 impl Peer {
@@ -143,7 +144,8 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
-    config.clock = Some(ManualClock::new());
+    let clock = ManualClock::new();
+    config.clock = Some(clock.clone());
     config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
     config.agents = AgentSource::Disabled;
     config.home = Some(dir.path().join("home"));
@@ -158,7 +160,12 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
         serve_screens: name == "Server",
     })
     .unwrap();
-    Peer { core, mesh, dir }
+    Peer {
+        core,
+        mesh,
+        dir,
+        clock,
+    }
 }
 
 /// Waits until `done` holds; 10 s at most.
@@ -1464,6 +1471,29 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         laptop.mirror(before).is_some(),
         "copies from before stay readable"
     );
+
+    // The Mac records itself as paired again; the laptop, which still
+    // trusts it, syncs that on. The removal still stands everywhere.
+    let mac_id = mac.id();
+    mac.clock.advance_ms(60_000);
+    mac.store()
+        .write(move |ctx| ctx.record_paired(&mac_id))
+        .await
+        .unwrap();
+    let again = mac.chat(&project, "Again", vec![user("Hi")]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(removed(&laptop) && removed(&phone) && removed(&server));
+    laptop.core.pull_mirrors().await.unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    assert!(laptop.mirror(again).is_none() && phone.mirror(again).is_none());
+
+    // Pairing its old key again is refused.
+    let refused = server
+        .core
+        .pair(&mac.mesh.open_pairing().encode())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("new device key"), "{refused}");
 
     // The phone forgets the laptop was ever recorded: its chats count for
     // nothing there.

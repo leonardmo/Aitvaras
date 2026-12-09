@@ -4,8 +4,13 @@
 //! chat mirror's owner is one of the user's devices that wasn't removed
 //! (devices-and-sync.md, "Mirrors").
 //!
-//! A device counts while it was paired after it was last removed.
-//! Pairing records both devices; removing one records when.
+//! A device counts once it was recorded as paired, and never again once
+//! any device recorded its removal: a removed key stays removed, whatever
+//! is recorded after, so a removed device can't put itself back through a
+//! device that still trusts it. Pairing it again takes a new device key.
+//! Pairing records both devices; removing one records it. A device
+//! recorded only at startup, from before this list existed, counts the
+//! same way.
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -38,18 +43,18 @@ fn entity(mesh_id: &str) -> Uuid {
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
-fn fields(conn: &Connection, mesh_id: &str) -> Result<(Option<u64>, Option<u64>), StoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT field, value FROM registers WHERE kind = 'device' AND entity = ?1",
-    )?;
+/// Whether the device was recorded as paired (or known at startup), and
+/// whether as removed.
+fn fields(conn: &Connection, mesh_id: &str) -> Result<(bool, bool), StoreError> {
+    let mut statement =
+        conn.prepare_cached("SELECT field FROM registers WHERE kind = 'device' AND entity = ?1")?;
     let mut rows = statement.query(params![entity(mesh_id).as_bytes().as_slice()])?;
-    let (mut paired, mut removed) = (None, None);
+    let (mut paired, mut removed) = (false, false);
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
-        let value: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
         match name.as_str() {
-            field::PAIRED_MS => paired = value.as_u64(),
-            field::REVOKED_MS => removed = value.as_u64(),
+            field::PAIRED_MS | field::KNOWN => paired = true,
+            field::REVOKED_MS => removed = true,
             _ => {}
         }
     }
@@ -59,11 +64,9 @@ fn fields(conn: &Connection, mesh_id: &str) -> Result<(Option<u64>, Option<u64>)
 /// Where the device with this mesh ID (hex) stands.
 pub fn standing(conn: &Connection, mesh_id: &str) -> Result<Standing, StoreError> {
     Ok(match fields(conn, mesh_id)? {
-        (None, None) => Standing::Unknown,
-        (Some(paired), removed) if removed.is_none_or(|removed| paired > removed) => {
-            Standing::Paired
-        }
-        _ => Standing::Removed,
+        (_, true) => Standing::Removed,
+        (true, false) => Standing::Paired,
+        (false, false) => Standing::Unknown,
     })
 }
 
@@ -99,16 +102,17 @@ impl WriteCtx<'_> {
     }
 
     /// Records a device paired before devices were recorded, unless any
-    /// record of it exists. It counts as paired at the start of time, so
-    /// any removal recorded anywhere wins. Returns whether it wrote.
+    /// record of it exists here. It's a field of its own, so it never
+    /// replaces a pairing or removal recorded anywhere, even one that
+    /// arrives later. Returns whether it wrote.
     pub fn record_known(&mut self, mesh_id: &str) -> Result<bool, StoreError> {
         let id = mesh_id.to_ascii_lowercase();
-        if fields(self.conn(), &id)? != (None, None) {
+        if fields(self.conn(), &id)? != (false, false) {
             return Ok(false);
         }
         let entity = entity(&id);
         self.local_op(EntityKind::Device, entity, field::MESH_ID, Value::from(id))?;
-        self.local_op(EntityKind::Device, entity, field::PAIRED_MS, Value::from(1))?;
+        self.local_op(EntityKind::Device, entity, field::KNOWN, Value::Bool(true))?;
         Ok(true)
     }
 }

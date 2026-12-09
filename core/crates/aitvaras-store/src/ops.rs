@@ -117,6 +117,7 @@ pub(crate) mod field {
     pub const MESH_ID: &str = "meshId";
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
+    pub const KNOWN: &str = "known";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that

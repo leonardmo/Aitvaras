@@ -1724,7 +1724,6 @@ impl Mover {
         Ok(())
     }
 
-    /// Finishes a ready arrival after commit or after the user unpairs its source.
     /// The handovers of a Move this device was the source of, once it
     /// committed, for the target.
     async fn handovers_for(&self, state: MoveAnswer, id: Uuid) -> Option<Vec<WireHandover>> {
@@ -1764,6 +1763,7 @@ impl Mover {
             .await;
     }
 
+    /// Finishes a ready arrival after commit or after the user unpairs its source.
     async fn finish(&self, id: Uuid, source_unpaired: bool) {
         let recovered_as = source_unpaired.then(|| ChatId::new(self.store.ids().as_ref()));
         let Some(arrival) = self.load(id).await else {

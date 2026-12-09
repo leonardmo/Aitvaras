@@ -14,7 +14,7 @@ use aitvaras_model::{
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
-use aitvaras_store::{SharedClock, Store, StoreConfig, activity};
+use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices};
 use aitvaras_sync::SystemClock;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -547,6 +547,34 @@ impl Core {
         let parsed = PairingLink::parse(link.trim()).map_err(|_| CoreError::Invalid {
             message: "That isn't a pairing link.".into(),
         })?;
+        // A removed device stays removed (D9): its key never counts again,
+        // so pairing it would look like it worked and mirror nothing.
+        let (listener, me) = (parsed.listener.to_hex(), mesh.network.local_id().to_hex());
+        let removed = {
+            let (listener, me) = (listener.clone(), me.clone());
+            self.store.read(move |conn| {
+                let gone =
+                    |id: &str| devices::standing(conn, id).map(|s| s == devices::Standing::Removed);
+                Ok((gone(&listener)?, gone(&me)?))
+            })?
+        };
+        match removed {
+            (true, _) => {
+                return Err(CoreError::Invalid {
+                    message: "That device was removed, so its key can't be paired again. \
+                              Give it a new device key first."
+                        .into(),
+                });
+            }
+            (_, true) => {
+                return Err(CoreError::Invalid {
+                    message: "This device was removed, so its key can't be paired again. \
+                              Give it a new device key first."
+                        .into(),
+                });
+            }
+            _ => {}
+        }
         mesh.network
             .pair(&parsed)
             .await
@@ -557,7 +585,6 @@ impl Core {
             .set_addrs(parsed.listener, parsed.addrs.clone());
         // Both devices join the user's replicated list of devices, so every
         // other device takes their chat mirrors.
-        let (listener, me) = (parsed.listener.to_hex(), mesh.network.local_id().to_hex());
         self.store
             .write(move |ctx| {
                 ctx.record_paired(&listener)?;
