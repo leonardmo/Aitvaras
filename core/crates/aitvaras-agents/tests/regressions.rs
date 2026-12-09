@@ -322,6 +322,46 @@ async fn codex_commands_with_a_pending_catch_up() {
     agent.shutdown().await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn context_additions_count_the_utf8_sent_to_each_cli() {
+    let instructions = "Use résumé.";
+    let facts = "Läuft hier.";
+    let catch_up = "Résumé.";
+    for kind in [Claude, Codex] {
+        let agent: Box<dyn Agent> = match kind {
+            Claude => Box::new(
+                ClaudeAdapter::new(claude_sink(), PROJECT, None)
+                    .with_instructions(Some(instructions)),
+            ),
+            Codex => {
+                let mut spec = codex_spec(PermissionPolicy::Auto);
+                spec.instructions = Some(instructions.into());
+                Box::new(CodexAdapter::new(codex_sink(), spec))
+            }
+        };
+        agent.start(SessionStart::New).await.unwrap();
+        let mut input = TurnInput::text(input_id(1), "Hello");
+        input.facts = Some(facts.into());
+        input.catch_up = Some(catch_up.into());
+        assert_eq!(agent.send(input).await.unwrap(), CatchUp::Sent);
+        agent.shutdown().await;
+        let mut additions = Vec::new();
+        while let Some(event) = agent.next_event().await {
+            if let AgentEvent::ContextAdded { bytes } = event {
+                additions.push(bytes);
+            }
+        }
+        assert_eq!(
+            additions,
+            [
+                instructions.len() as u64,
+                format!("{facts}\n\n{catch_up}\n\n").len() as u64
+            ],
+            "{kind:?}"
+        );
+    }
+}
+
 /// A usage-limit stop ends the turn as a usage limit with the reset time,
 /// so auto-continue can offer itself.
 #[tokio::test(start_paused = true)]

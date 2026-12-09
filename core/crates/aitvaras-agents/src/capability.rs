@@ -107,7 +107,7 @@ impl Feature {
             Feature::Approvals => {
                 Generic::Version("the MCP gateway's approval cards in front of Aitvaras tools")
             }
-            Feature::Usage => Generic::Version("token counts estimated from the transcript"),
+            Feature::Usage => Generic::None("the gauge stays empty"),
             Feature::WakeUps => Generic::Version(
                 "Aitvaras's trigger system starts the turn and marks it autonomous",
             ),

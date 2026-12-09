@@ -65,8 +65,8 @@ pub use remote::devices::{
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
-    MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem, TranscriptListener,
-    TranscriptLive, TranscriptPatch, TranscriptRow,
+    ContextGauge, MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem,
+    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 
 #[cfg(feature = "ffi")]

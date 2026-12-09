@@ -59,6 +59,10 @@ expression: snapshot(&run)
       "origin": "user"
     },
     {
+      "bytes": 155,
+      "event": "context_added"
+    },
+    {
       "event": "setup",
       "mcp_servers": [],
       "model": "claude-haiku-5-5"
@@ -114,7 +118,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 34014,
       "cache_write_tokens": 12279,
-      "context_tokens": 23388,
+      "context_tokens": 23394,
       "context_window": 1000000,
       "cost_usd": 0.0030078400000000003,
       "event": "usage",

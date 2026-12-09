@@ -14,6 +14,10 @@ expression: snapshot(&run)
       "model": "gpt-6-luna"
     },
     {
+      "bytes": 127,
+      "event": "context_added"
+    },
+    {
       "event": "turn_started",
       "origin": "user"
     },
@@ -76,6 +80,10 @@ expression: snapshot(&run)
     {
       "event": "request_resolved",
       "id": "plan:00000000-0000-4000-8000-000000000003"
+    },
+    {
+      "bytes": 28,
+      "event": "context_added"
     },
     {
       "event": "text_delta",

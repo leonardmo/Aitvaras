@@ -123,6 +123,15 @@ pub struct Usage {
     pub cost_usd: Option<f64>,
 }
 
+impl Usage {
+    /// A complete, plausible sample from one report. Never fill in missing values.
+    pub fn context(&self) -> Option<(u64, u64)> {
+        let used = self.context_tokens?;
+        let window = self.context_window?;
+        (window > 0 && used <= window).then_some((used, window))
+    }
+}
+
 /// Subscription usage window, as the CLI reports it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RateLimit {
@@ -257,6 +266,10 @@ pub enum AgentEvent {
         tokens_before: Option<u64>,
     },
     Usage(Usage),
+    /// UTF-8 bytes of Aitvaras-authored prompt text sent to the CLI.
+    ContextAdded {
+        bytes: u64,
+    },
     RateLimit(RateLimit),
     TurnEnded {
         /// Every input this turn answered. Claude can answer queued inputs

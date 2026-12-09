@@ -182,6 +182,13 @@ async fn chat_patches_as_json() {
             live: TranscriptLive {
                 state: ChatState::Running,
                 streaming: Some("Adding the".into()),
+                context: Some(aitvaras_viewmodels::ContextGauge {
+                    used_tokens: Some(71_000),
+                    window_tokens: Some(100_000),
+                    added_bytes: 52,
+                    can_compact: true,
+                    compact_queued: true,
+                }),
             },
         },
     ];

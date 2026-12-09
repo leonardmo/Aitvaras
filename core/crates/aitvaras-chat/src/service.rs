@@ -28,6 +28,9 @@ use crate::title::placeholder_title;
 /// often; everything else is stored at once.
 const FLUSH_EVERY: Duration = Duration::from_millis(100);
 
+// Both shipped adapters route this through their native compaction protocol.
+const COMPACT_COMMAND: &str = "/compact";
+
 /// Longest message, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
@@ -56,6 +59,12 @@ pub struct Live {
     pub streaming_after: u64,
     /// Requests (approvals, plans, questions) the agent waits on.
     pub open_requests: Vec<OpenRequest>,
+    /// Last completed turn's usable CLI report (tokens used, context window).
+    pub context: Option<(u64, u64)>,
+    /// Prompt text sent by Aitvaras since the last compaction, in UTF-8 bytes.
+    pub added_context_bytes: u64,
+    pub compact_queued: bool,
+    pub compacting: bool,
 }
 
 /// A request the agent waits on.
@@ -140,6 +149,7 @@ struct SessionState {
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
     unsaved_activity: Option<PendingEditLog>,
+    pending_context: Option<(u64, u64)>,
 }
 
 #[derive(Clone)]
@@ -344,8 +354,7 @@ impl ChatService {
         Ok(())
     }
 
-    /// Sends a message. While a turn runs, Send is refused (the queue comes
-    /// later); the user can stop the turn.
+    /// Sends a message. Native compaction can wait for the next turn boundary.
     pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<(), ChatError> {
         let text = validate(text)?;
         self.start_turn(chat, text, false).await
@@ -376,8 +385,27 @@ impl ChatService {
             return Err(ChatError::Moving);
         }
         if record.status.is_active() {
+            if !note && text == COMPACT_COMMAND {
+                let mut live = lock(&session.live);
+                if !live.compacting && !live.compact_queued {
+                    live.compact_queued = true;
+                    self.store.announce(Change::Chat(chat));
+                }
+                return Ok(());
+            }
             return Err(ChatError::Busy);
         }
+        self.start_idle_turn(session, record, text, note).await
+    }
+
+    /// The caller holds the session's sending lock.
+    async fn start_idle_turn(
+        self: &Arc<Self>,
+        session: Arc<Session>,
+        record: ChatRecord,
+        text: String,
+        note: bool,
+    ) -> Result<(), ChatError> {
         // The project may have become one device's after this chat began
         // here: its files are there now, so the agent doesn't run here.
         self.check_runs_here(record.project).await?;
@@ -392,6 +420,8 @@ impl ChatService {
             } else {
                 state.transcript.user_sent(input, text.clone());
             }
+            let compacting = !note && text == COMPACT_COMMAND;
+            lock(&session.live).compacting = compacting;
             if let Err(error) = self
                 .begin_edits(
                     &session,
@@ -403,6 +433,7 @@ impl ChatService {
                 .await
             {
                 // Both the row and the running status are rolled back.
+                lock(&session.live).compacting = false;
                 let index = state.transcript.rows().len().saturating_sub(1);
                 let withdrawn = if note {
                     state.transcript.withdraw_notice(&text)
@@ -415,11 +446,22 @@ impl ChatService {
                 return Err(error);
             }
         }
+        self.spawn_turn(session, record, input, text, turn);
+        Ok(())
+    }
+
+    fn spawn_turn(
+        self: &Arc<Self>,
+        session: Arc<Session>,
+        record: ChatRecord,
+        input: InputId,
+        text: String,
+        turn: u64,
+    ) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
             service.run_turn(session, record, input, text, turn).await;
         });
-        Ok(())
     }
 
     /// Stops the running turn: interrupts the agent and stops its pending
@@ -435,6 +477,9 @@ impl ChatService {
             return Ok(());
         };
         session.cancel_turn();
+        if std::mem::take(&mut lock(&session.live).compact_queued) {
+            self.store.announce(Change::Chat(chat));
+        }
         self.stop_approvals(&session, None).await;
         match session.agent() {
             Some(agent) => {
@@ -733,7 +778,9 @@ impl ChatService {
                 .write(move |ctx| moves::clear_catch_up(ctx, chat))
                 .await;
         }
-        if let Err(error) = sent {
+        if let Err(error) = sent
+            && session.is_current(turn)
+        {
             self.end_turn(
                 &session,
                 Some(Marker::Notice(format!(
@@ -923,9 +970,28 @@ impl ChatService {
                 self.update_live(session).await;
                 return false;
             }
+            AgentEvent::Usage(usage) => {
+                session.state.lock().await.pending_context = usage.context();
+                return false;
+            }
+            AgentEvent::ContextAdded { bytes } => {
+                let mut live = lock(&session.live);
+                live.added_context_bytes = live.added_context_bytes.saturating_add(*bytes);
+                drop(live);
+                self.store.announce(Change::Chat(chat));
+                return false;
+            }
+            AgentEvent::Compacted { .. } => {
+                let mut state = session.state.lock().await;
+                state.pending_context = None;
+                state.transcript.apply(&event);
+                let mut live = lock(&session.live);
+                live.context = None;
+                live.added_context_bytes = 0;
+                return true;
+            }
             AgentEvent::ToolOutput { .. }
             | AgentEvent::ThinkingDelta { .. }
-            | AgentEvent::Usage(_)
             | AgentEvent::RateLimit(_)
             | AgentEvent::PlanUpdated { .. }
             | AgentEvent::Setup(_) => {
@@ -1049,6 +1115,7 @@ impl ChatService {
                 }
             }
             AgentEvent::TurnEnded { outcome, .. } => {
+                let _sending = session.sending.lock().await;
                 self.stop_approvals(session, None).await;
                 lock(&session.live).open_requests.clear();
                 let status = match outcome {
@@ -1058,12 +1125,39 @@ impl ChatService {
                     }
                     TurnOutcome::Failed(_) => ChatStatus::Failed,
                 };
-                {
+                let queued = {
                     let mut state = session.state.lock().await;
+                    let queued = {
+                        let mut live = lock(&session.live);
+                        live.context = state.pending_context.take();
+                        live.compacting = false;
+                        std::mem::take(&mut live.compact_queued)
+                    };
                     state.transcript.apply(&event);
                     self.finish_edits(session, &mut state, Some(status));
                     let _ = self.flush(session, &mut state).await;
+                    queued
+                };
+                if queued && status == ChatStatus::Idle {
+                    let result = match self.record(chat).await {
+                        Ok(record) => {
+                            self.start_idle_turn(
+                                Arc::clone(session),
+                                record,
+                                COMPACT_COMMAND.into(),
+                                false,
+                            )
+                            .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = result {
+                        let _ = self
+                            .notice(chat, &format!("Couldn't compact context: {error}"))
+                            .await;
+                    }
                 }
+                self.store.announce(Change::Chat(chat));
                 return true;
             }
             _ => {}
@@ -1133,6 +1227,13 @@ impl ChatService {
         lock(&session.live).open_requests.clear();
         {
             let mut state = session.state.lock().await;
+            state.pending_context = None;
+            {
+                let mut live = lock(&session.live);
+                live.context = None;
+                live.compact_queued = false;
+                live.compacting = false;
+            }
             if let Some(marker) = marker {
                 state.transcript.add_marker(marker);
             }
@@ -1304,6 +1405,7 @@ impl ChatService {
                         unsaved: BTreeSet::new(),
                         edit_turn: None,
                         unsaved_activity: None,
+                        pending_context: None,
                     }),
                     live: Mutex::new(Live {
                         streaming_after: record.rows,

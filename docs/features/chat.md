@@ -205,28 +205,24 @@ issues from that app that are still wanted.
 
 ## Compaction and context
 
-- **Compaction.**
-  - **Agents with native compaction** compact themselves. Aitvaras shows a
-    "Context compacted" marker and resets the gauge.
-  - **Where Aitvaras owns the context** (built-in agent, agents without native
-    compaction): real compaction. A model summarizes the older part into a
-    structured summary, recent messages stay verbatim, and the same marker
-    shows.
-  - **Nothing is silently cut.**
-  - The gauge suggests "Compact now" at about 70%, which sends the CLI's own
-    compact command at the next turn boundary.
-  - Compaction Aitvaras starts by itself, earlier and on every agent, comes
-    after M1 (#201).
-- **Context use is measurable.** The gauge always shows the total the CLI
-  reports after each turn, as a share of the context window.
-  - The breakdown (setup, tools, history, tool output) appears only where a
-    CLI reports it without an extra turn; otherwise the gauge says
-    "breakdown not available for ‹agent›" and never guesses.
-  - Aitvaras's own additions (fact lines, catch-up, instructions) are counted
-    exactly, since Aitvaras writes them, and kept small. After a compaction
-    the gauge shows what Aitvaras sent again.
-  - Which numbers each CLI reports is recorded in
-    [agent-capabilities.md](agent-capabilities.md).
+- Claude Code and Codex report native compaction. The transcript adds a
+  "Context compacted" marker and clears the gauge until a fresh report.
+- At 70% of the reported context window, the composer offers "Compact now".
+  It runs the CLI's own compact command at the next turn boundary. A stopped
+  or failed turn cancels a queued compaction.
+- After each turn, the gauge displays the latest usable context total as a
+  share of the CLI's reported window. It stays empty when a turn provides no
+  usable report and after an app restart until the CLI reports again.
+- The breakdown (setup, tools, history, tool output) appears only where the
+  CLI reports it without another turn. For the shipped adapters the composer
+  says "Breakdown not available for ‹agent›". The specific fields are listed
+  in [agent-capabilities.md](agent-capabilities.md).
+- Aitvaras counts the exact UTF-8 bytes of facts, catch-up text and
+  instructions it sends. This separate count starts over at compaction and
+  includes additions sent after the marker.
+- Where Aitvaras owns context, a model will summarize older messages into a
+  structured summary, keep recent messages verbatim, and show the same marker.
+  Aitvaras-initiated compaction comes after M1 (#201).
 
 ## Find and search
 

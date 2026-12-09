@@ -73,6 +73,10 @@ expression: snapshot(&run)
       "without_answer": false
     },
     {
+      "bytes": 127,
+      "event": "context_added"
+    },
+    {
       "event": "turn_started",
       "origin": "user"
     },

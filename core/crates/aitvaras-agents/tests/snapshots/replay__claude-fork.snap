@@ -50,7 +50,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11107,
       "cache_write_tokens": 10821,
-      "context_tokens": 21930,
+      "context_tokens": 21934,
       "context_window": 1000000,
       "cost_usd": 0.00227747,
       "event": "usage",
@@ -102,7 +102,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 14372,
       "cache_write_tokens": 7602,
-      "context_tokens": 21976,
+      "context_tokens": 21980,
       "context_window": 1000000,
       "cost_usd": 0.00394379,
       "event": "usage",
@@ -164,7 +164,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 14372,
       "cache_write_tokens": 7608,
-      "context_tokens": 21982,
+      "context_tokens": 21986,
       "context_window": 1000000,
       "cost_usd": 0.00166752,
       "event": "usage",

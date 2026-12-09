@@ -170,6 +170,35 @@ pub struct TranscriptRow {
     pub item: TranscriptItem,
 }
 
+/// The context reported by the running CLI and the exact size of text
+/// Aitvaras added. Both counts travel with the transcript's live state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ContextGauge {
+    pub used_tokens: Option<u64>,
+    pub window_tokens: Option<u64>,
+    pub added_bytes: u64,
+    pub can_compact: bool,
+    pub compact_queued: bool,
+}
+
+impl ContextGauge {
+    fn from_live(live: &Live) -> Option<Self> {
+        (live.context.is_some() || live.added_context_bytes > 0 || live.compact_queued).then(|| {
+            Self {
+                used_tokens: live.context.map(|(used, _)| used),
+                window_tokens: live.context.map(|(_, window)| window),
+                added_bytes: live.added_context_bytes,
+                can_compact: live
+                    .context
+                    .is_some_and(|(used, window)| u128::from(used) * 10 >= u128::from(window) * 7),
+                compact_queued: live.compact_queued,
+            }
+        })
+    }
+}
+
 /// The chat besides its rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -178,6 +207,9 @@ pub struct TranscriptLive {
     pub state: ChatState,
     /// Text streaming in after the last row, before its message is stored.
     pub streaming: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub context: Option<ContextGauge>,
 }
 
 /// Applied in order. After each batch the app's rows equal the window.
@@ -423,10 +455,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
                 (format!("Started on its own, for {why}"), MarkerTone::Info)
             }
         }
-        Marker::Compacted(_) => (
-            "Earlier messages were summarized to save space".into(),
-            MarkerTone::Info,
-        ),
+        Marker::Compacted(_) => ("Context compacted".into(), MarkerTone::Info),
         Marker::Stopped(outcome) => match outcome {
             TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
             TurnOutcome::Interrupted => ("Stopped".into(), MarkerTone::Warning),
@@ -533,6 +562,7 @@ impl Screen for TranscriptScreen {
                 state: ChatState::new(status, unseen),
                 streaming: (!live.streaming.is_empty() && live.streaming_after == total)
                     .then(|| live.streaming.clone()),
+                context: ContextGauge::from_live(&live),
             };
 
             let steps = match previous {

@@ -267,6 +267,14 @@ public final class AppSession {
         }
     }
 
+    func compact(_ chat: OpenChat) async {
+        do {
+            try await chat.target.send(chat: chat.id, text: "/compact")
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     public func stopOpenChat() {
         guard let chat = openChat else { return }
         let id = chat.id

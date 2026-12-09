@@ -40,7 +40,9 @@ fn support(feature: Feature) -> Support {
         Feature::PlanMode => Support::Native("plan permission mode; ExitPlanMode is the plan card"),
         Feature::Questions => Support::Native("AskUserQuestion through can_use_tool"),
         Feature::Approvals => Support::Native("--permission-prompt-tool stdio (can_use_tool)"),
-        Feature::Usage => Support::Native("result usage, context per message, rate_limit_event"),
+        Feature::Usage => Support::Native(
+            "last assistant input, cache and output counts; matching result model window; no context breakdown; rate_limit_event",
+        ),
         Feature::WakeUps => {
             Support::Native("wake-ups, cron, Monitor and background tasks start turns")
         }
@@ -194,6 +196,7 @@ pub struct ClaudeAdapter {
     next_request: AtomicU64,
     is_file: FileProbe,
     reach: McpReach,
+    instruction_bytes: u64,
 }
 
 /// Decides whether a path is a file. Injected so replays don't depend on
@@ -224,6 +227,7 @@ impl ClaudeAdapter {
             next_request: AtomicU64::new(1),
             is_file: Arc::new(Path::is_file),
             reach: McpReach::default(),
+            instruction_bytes: 0,
         }
     }
 
@@ -231,6 +235,12 @@ impl ClaudeAdapter {
     /// ([`LaunchSpec::mcp_reach`]). Others are switched off at start.
     pub fn with_mcp_reach(mut self, reach: McpReach) -> Self {
         self.reach = reach;
+        self
+    }
+
+    /// The instructions passed through `--append-system-prompt` at launch.
+    pub fn with_instructions(mut self, instructions: Option<&str>) -> Self {
+        self.instruction_bytes = instructions.map_or(0, |text| text.len() as u64);
         self
     }
 
@@ -423,7 +433,13 @@ impl Agent for ClaudeAdapter {
             })
             .collect();
         self.link.with(|p| p.merge_commands(commands));
-        self.switch_off_servers().await
+        self.switch_off_servers().await?;
+        if self.instruction_bytes > 0 {
+            self.link.emit([AgentEvent::ContextAdded {
+                bytes: self.instruction_bytes,
+            }]);
+        }
+        Ok(())
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
@@ -439,11 +455,11 @@ impl Agent for ClaudeAdapter {
             leading,
             Some(Segment::Command { name, .. }) if CONTROL_COMMANDS.contains(&name.as_str())
         );
-        let (text_to_send, catch_up) = match (&input.catch_up, leading) {
-            (None, _) => (text.clone(), CatchUp::None),
+        let (text_to_send, catch_up, added) = match (&input.catch_up, leading) {
+            (None, _) => (text.clone(), CatchUp::None, 0),
             // Control commands never reach the model; the catch-up waits
             // for the next message (#86).
-            (Some(_), _) if control => (text.clone(), CatchUp::Deferred),
+            (Some(_), _) if control => (text.clone(), CatchUp::Deferred, 0),
             // Claude runs a command only when it starts its own message, and
             // every message is its own turn. So a prompt command with a
             // catch-up is sent as the catch-up plus the command's file, which
@@ -465,18 +481,27 @@ impl Agent for ClaudeAdapter {
                 } else {
                     format!("Follow the instructions in {path} with these arguments: {args}")
                 };
-                (format!("{catch_up}\n\n{line}"), CatchUp::Sent)
+                let text = format!("{catch_up}\n\n{line}");
+                let added = text.len() - args.len();
+                (text, CatchUp::Sent, added)
             }
             // A command without a file (built-in or plugin): send it as a
             // command and keep the catch-up for later, never wrap it.
-            (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred),
-            (Some(catch_up), None) => (format!("{catch_up}\n\n{text}"), CatchUp::Sent),
+            (Some(_), Some(_)) => (text.clone(), CatchUp::Deferred, 0),
+            (Some(catch_up), None) => (
+                format!("{catch_up}\n\n{text}"),
+                CatchUp::Sent,
+                catch_up.len() + 2,
+            ),
         };
         // The fact line goes only before a plain message: a command must
         // start its own message to run as a command.
-        let text_to_send = match (&input.facts, leading) {
-            (Some(facts), None) => format!("{facts}\n\n{text_to_send}"),
-            _ => text_to_send,
+        let (text_to_send, added) = match (&input.facts, leading) {
+            (Some(facts), None) => (
+                format!("{facts}\n\n{text_to_send}"),
+                added + facts.len() + 2,
+            ),
+            _ => (text_to_send, added),
         };
         let frame = self
             .user_frame(Some(input.id), &text_to_send, &input.attachments)
@@ -487,6 +512,11 @@ impl Agent for ClaudeAdapter {
         if started {
             self.link.emit([AgentEvent::TurnStarted {
                 origin: TurnOrigin::User,
+            }]);
+        }
+        if added > 0 {
+            self.link.emit([AgentEvent::ContextAdded {
+                bytes: added as u64,
             }]);
         }
         self.link.send(&frame).await?;
@@ -783,6 +813,9 @@ impl ClaudeProtocol {
                 }));
             }
             Some("compact_boundary") => {
+                if let Some(turn) = &mut self.turn {
+                    turn.context = None;
+                }
                 let metadata = &frame["compact_metadata"];
                 let trigger = if metadata["trigger"].as_str() == Some("manual") {
                     CompactTrigger::Manual
@@ -880,21 +913,22 @@ impl ClaudeProtocol {
             self.command_output(local_output_text(&text).unwrap_or(text), out);
             return;
         }
-        if let (Some(model), Some(turn)) = (message["model"].as_str(), &mut self.turn)
-            && model != "<synthetic>"
+        if let Some(turn) = &mut self.turn
+            && message["model"] != "<synthetic>"
+            && frame["parent_tool_use_id"].is_null()
         {
             let usage = &message["usage"];
+            // The input buckets are disjoint. Include the assistant's output
+            // and replace an earlier sample even if this one is unusable.
             let tokens = [
                 "input_tokens",
                 "cache_creation_input_tokens",
                 "cache_read_input_tokens",
+                "output_tokens",
             ]
-            .iter()
-            .filter_map(|key| usage[*key].as_u64())
-            .sum::<u64>();
-            if tokens > 0 {
-                turn.context = Some((model.to_owned(), tokens));
-            }
+            .into_iter()
+            .try_fold(0_u64, |sum, key| sum.checked_add(usage[key].as_u64()?));
+            turn.context = message["model"].as_str().map(str::to_owned).zip(tokens);
         }
         if let (Some(uuid), Some(turn)) = (frame["uuid"].as_str(), &mut self.turn)
             && message["model"] != "<synthetic>"
@@ -1169,10 +1203,10 @@ impl ClaudeProtocol {
         }
         self.local_command = None;
         let usage = &frame["usage"];
-        let context_window = turn.context.as_ref().and_then(|(model, _)| {
-            let models = frame["modelUsage"].as_object()?;
-            models.get(model).or_else(|| models.values().next())?["contextWindow"].as_u64()
-        });
+        let context_window = turn
+            .context
+            .as_ref()
+            .and_then(|(model, _)| frame["modelUsage"][model]["contextWindow"].as_u64());
         if usage.is_object() {
             out.events.push(AgentEvent::Usage(Usage {
                 input_tokens: usage["input_tokens"].as_u64(),
