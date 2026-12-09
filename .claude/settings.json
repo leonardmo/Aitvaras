@@ -62,6 +62,10 @@
           {
             "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && scripts/install-hooks.sh >/dev/null"
+          },
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && (nohup scripts/clean-worktrees.sh sweep --quiet >\"${TMPDIR:-/tmp}/aitvaras-disk-clean.log\" 2>&1 &)"
           }
         ]
       }

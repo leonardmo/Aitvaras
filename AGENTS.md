@@ -226,7 +226,10 @@ record.
    folder full of builds. A worktree you keep but leave idle gets
    `make clean`. `make disk` shows every worktree's size and state;
    `make disk-clean` removes merged worktrees and deletes idle ones'
-   builds, and is the one exception to "worktrees you didn't create" below.
+   builds. Every Claude Code session runs it in the background when it
+   starts, as a catch-up for sessions that never cleaned up (an end hook
+   misses crashes and closed windows). It is the one exception to
+   "worktrees you didn't create" below.
    Put a `.keep-builds` file in a worktree to exempt it.
 
 Small doc-only fixes may go straight to a PR without an issue.
