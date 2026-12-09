@@ -309,8 +309,9 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
         env.mirror(gone).is_none() && mirrors::is_deleted(&env.db(), gone).unwrap_or(false)
     })
     .await;
+    // Its app quits. The core itself is kept, as in a process that is
+    // slow to exit: it must stop answering anyway.
     mac.core.shutdown().await;
-    drop(mac);
 
     // The Phone pairs afterwards and gets the Mac's chat from the server.
     let phone = device("test phone").await;

@@ -230,8 +230,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   reach the owner itself (they meet only through the server), it asks
   every device it talks to whether that one reaches the owner, and refuses
   if any does. A device only says hello to the owner for that and passes
-  nothing on; one that answers wrongly can only stop a Continue, never
-  allow one. It creates a linked
+  nothing on; one that wrongly says
+  "offline" counts like one that can't be asked. That costs a second
+  chat at most: Continue never touches the original. It creates a linked
   new chat on this device, seeded from the mirror. The original stays
   untouched, both chats link to each other (the links travel with Moves and
   mirrors), and nothing merges automatically. The policy checks it

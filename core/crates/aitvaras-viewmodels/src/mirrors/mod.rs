@@ -349,14 +349,9 @@ impl Mirrorer {
             AppMessage::MirrorOwnerOnline { device } => {
                 // Only a hello, never passed on: no loops, and nothing
                 // the asker couldn't learn by asking itself.
-                let device = device.to_ascii_lowercase();
-                let online = if device == self.me {
-                    true
-                } else {
-                    match DeviceId::from_hex(&device) {
-                        Some(owner) if owner != from => self.answers(owner).await,
-                        _ => false,
-                    }
+                let online = match DeviceId::from_hex(&device) {
+                    Some(owner) if owner != from => self.answers(owner).await,
+                    _ => false,
                 };
                 Ok(Reply::Reaches { online })
             }
@@ -736,8 +731,9 @@ impl Mirrorer {
 
     /// Whether `owner` is online: it answers this device, or any device
     /// that talks to this one reaches it (a device met only through the
-    /// server). A device that says so wrongly can only stop a Continue,
-    /// never allow one.
+    /// server). It only spares the user a needless second chat: a device
+    /// that wrongly says "offline" counts like one that can't be asked,
+    /// and Continue never touches the original.
     async fn reached(&self, owner: DeviceId) -> bool {
         if self.answers(owner).await {
             return true;
