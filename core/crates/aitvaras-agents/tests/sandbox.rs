@@ -449,7 +449,16 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
         ] {
             let out = std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
                 .args(step)
+                // Not the user's own git config (signing, hooks, templates).
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .current_dir(&source)
                 .output()
                 .expect("git");
