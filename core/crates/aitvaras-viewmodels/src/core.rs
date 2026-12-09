@@ -1060,6 +1060,11 @@ impl Core {
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
         self.chats.shutdown().await;
+        // Other devices then see this one leave at once instead of
+        // after their connections time out.
+        if let Some(mesh) = self.link.get() {
+            mesh.network.close().await;
+        }
     }
 
     pub async fn create_project(&self, name: &str) -> Result<ProjectRow, CoreError> {

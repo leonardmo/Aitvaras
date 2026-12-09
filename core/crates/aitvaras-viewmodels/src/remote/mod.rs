@@ -32,6 +32,9 @@ pub trait Network: Mesh {
     fn revoke(&self, id: &DeviceId);
     /// Remembers where `id` can be reached.
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
+    /// Closes every connection and stops answering, so other devices see
+    /// this one leave at once.
+    async fn close(&self) {}
 }
 
 #[async_trait]
@@ -44,6 +47,9 @@ impl Network for QuicMesh {
     }
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
         self.set_peer_addrs(id, addrs);
+    }
+    async fn close(&self) {
+        QuicMesh::close(self).await;
     }
 }
 
