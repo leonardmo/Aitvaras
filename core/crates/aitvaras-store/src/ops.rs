@@ -37,6 +37,9 @@ pub enum EntityKind {
     McpServerProject,
     /// The user's mark for one MCP tool.
     ToolMark,
+    /// A device of the user's, by its mesh ID: when it was paired and
+    /// removed ([`crate::devices`]).
+    Device,
 }
 
 impl EntityKind {
@@ -47,6 +50,7 @@ impl EntityKind {
             EntityKind::McpServer => "mcpServer",
             EntityKind::McpServerProject => "mcpServerProject",
             EntityKind::ToolMark => "toolMark",
+            EntityKind::Device => "device",
         }
     }
 
@@ -63,6 +67,7 @@ impl EntityKind {
             "mcpServer" => Ok(EntityKind::McpServer),
             "mcpServerProject" => Ok(EntityKind::McpServerProject),
             "toolMark" => Ok(EntityKind::ToolMark),
+            "device" => Ok(EntityKind::Device),
             other => Err(StoreError::Corrupt(format!(
                 "unknown entity kind {other:?}"
             ))),
@@ -76,6 +81,7 @@ impl EntityKind {
             EntityKind::McpServer | EntityKind::McpServerProject | EntityKind::ToolMark => {
                 Change::McpServers
             }
+            EntityKind::Device => Change::Devices,
         }
     }
 }
@@ -108,6 +114,9 @@ pub(crate) mod field {
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
     pub const MIRRORS: &str = "mirrors";
+    pub const MESH_ID: &str = "meshId";
+    pub const PAIRED_MS: &str = "pairedMs";
+    pub const REVOKED_MS: &str = "revokedMs";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that

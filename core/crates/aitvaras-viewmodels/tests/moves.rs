@@ -25,6 +25,21 @@ use aitvaras_viewmodels::{
 use async_trait::async_trait;
 use common::chat::{FakeLauncher, message};
 
+/// Device `n`'s key, the same every time it's asked for.
+fn key(n: u8) -> aitvaras_mesh::DeviceIdentity {
+    static KEYS: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<u8, Arc<aitvaras_mesh::MemorySecretStore>>>,
+    > = std::sync::OnceLock::new();
+    let store = KEYS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap()
+        .entry(n)
+        .or_default()
+        .clone();
+    aitvaras_mesh::DeviceIdentity::load_or_create(store.as_ref()).unwrap()
+}
+
 fn device(n: u8) -> DeviceId {
     DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
 }
@@ -67,6 +82,8 @@ struct Faulty {
     bundle_offers: Arc<Mutex<Vec<u64>>>,
     bundle_prefixes: Arc<Mutex<Vec<BundlePrefix>>>,
     moves_dir: PathBuf,
+    /// Every request this device sent and every answer it got, as text.
+    seen: Arc<Mutex<Vec<String>>>,
 }
 
 impl Faulty {
@@ -124,8 +141,21 @@ impl Mesh for Faulty {
                 });
             }
         }
+        self.seen
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&body).into_owned());
         match self.hit(&body) {
-            None => self.inner.request(to, body, deadline).await,
+            None => {
+                let reply = self.inner.request(to, body, deadline).await;
+                if let Ok(reply) = &reply {
+                    self.seen
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(reply).into_owned());
+                }
+                reply
+            }
             Some(false) => Err(MeshError::Protocol("dropped before delivery".into())),
             Some(true) => {
                 let _ = self.inner.request(to, body, deadline).await;
@@ -135,6 +165,9 @@ impl Mesh for Faulty {
     }
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
         self.inner.send(to, body, deadline).await
+    }
+    fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
+        self.inner.sign(message)
     }
 }
 
@@ -248,13 +281,16 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
     config.move_timeout = timeout;
     config.move_retry = Duration::from_millis(50);
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
-    let (inner, inbox) = net.join(device(n));
+    // A real key, so Moves sign their handovers: the same one for the same
+    // number, as a device's key survives a wiped database.
+    let (inner, inbox) = net.join_identity(key(n));
     let mesh = Faulty {
         inner,
         rules: Arc::default(),
         bundle_offers: Arc::default(),
         bundle_prefixes: Arc::default(),
         moves_dir: dir.path().join("moves"),
+        seen: Arc::default(),
     };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
@@ -864,7 +900,7 @@ async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
     assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
 
     // Losing the pairing index alone must leave the arrival hidden.
-    server.mesh.inner.trust().revoke(&device(2));
+    server.mesh.inner.trust().revoke(&mac.mesh.local_id());
     server.mesh.rules.lock().unwrap().clear();
     server.mesh.fail("moveOutcome", false, 1);
     eventually(|| server.mesh.rules.lock().unwrap()[0].times == 0).await;
@@ -911,7 +947,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
     let offer = serde_json::json!({"type": "moveOutcome", "id": uuid::Uuid::new_v4()});
     let refused = stranger
         .request(
-            device(2),
+            mac.mesh.local_id(),
             Envelope::new(Request::App { body: offer }).encode(),
             Duration::from_secs(2),
         )
@@ -943,7 +979,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
         serde_json::json!({"type": "moveFetch", "id": id, "part": "transcript", "offset": 0}),
         serde_json::json!({"type": "moveReady", "id": id, "digest": "x"}),
     ] {
-        let reply = send_as(&third.mesh.inner, device(2), body).await;
+        let reply = send_as(&third.mesh.inner, mac.mesh.local_id(), body).await;
         let text = reply.to_string();
         assert!(
             text.contains("failed") || text.contains("aborted"),
@@ -952,7 +988,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
     }
     send_as(
         &third.mesh.inner,
-        device(2),
+        mac.mesh.local_id(),
         serde_json::json!({"type": "moveFailed", "id": id, "reason": "no"}),
     )
     .await;
@@ -967,7 +1003,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
     // A Ready replayed after the Move ended commits nothing.
     let reply = send_as(
         &server.mesh.inner,
-        device(2),
+        mac.mesh.local_id(),
         serde_json::json!({"type": "moveReady", "id": id, "digest": "x"}),
     )
     .await;
@@ -980,7 +1016,7 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
         .mesh
         .inner
         .request(
-            device(2),
+            mac.mesh.local_id(),
             Envelope::new(Request::App {
                 body: serde_json::json!({"type": "moveOutcome", "id": id}),
             })
@@ -1012,7 +1048,7 @@ async fn a_replayed_or_garbled_offer_is_refused() {
             "files": {"type": "linked", "differences": null}, "folder": null
         }
     });
-    let reply = send_as(&mac.mesh.inner, device(1), offer.clone()).await;
+    let reply = send_as(&mac.mesh.inner, server.mesh.local_id(), offer.clone()).await;
     assert!(
         reply.to_string().contains("already has the chat"),
         "{reply}"
@@ -1021,13 +1057,13 @@ async fn a_replayed_or_garbled_offer_is_refused() {
     let mut bad = offer.clone();
     bad["offer"]["chat"] = serde_json::json!(ChatId::new(&aitvaras_model::RandomIds).to_string());
     bad["offer"]["agent"] = serde_json::json!("rm -rf");
-    let reply = send_as(&mac.mesh.inner, device(1), bad).await;
+    let reply = send_as(&mac.mesh.inner, server.mesh.local_id(), bad).await;
     assert!(reply.to_string().contains("failed"), "{reply}");
     let mut unknown = offer;
     unknown["offer"]["chat"] =
         serde_json::json!(ChatId::new(&aitvaras_model::RandomIds).to_string());
     unknown["offer"]["project"] = serde_json::json!(uuid::Uuid::new_v4());
-    let reply = send_as(&mac.mesh.inner, device(1), unknown).await;
+    let reply = send_as(&mac.mesh.inner, server.mesh.local_id(), unknown).await;
     assert!(reply.to_string().contains("sync"), "{reply}");
 }
 
@@ -1551,7 +1587,7 @@ async fn fake_source(
             "folder": null
         }
     });
-    let reply = send_as(&fake, device(1), offer).await;
+    let reply = send_as(&fake, server.mesh.local_id(), offer).await;
     assert_eq!(reply, serde_json::json!({"type": "done"}));
     fake
 }
@@ -1699,6 +1735,7 @@ async fn a_ready_with_the_wrong_digest_commits_nothing() {
     let answers = Arc::new(Mutex::new(Vec::new()));
     let seen = answers.clone();
     let sender = fake.clone();
+    let mac_id = mac.mesh.local_id();
     tokio::spawn(async move {
         while let Some(incoming) = inbox.recv().await {
             let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
@@ -1716,7 +1753,7 @@ async fn a_ready_with_the_wrong_digest_commits_nothing() {
                 tokio::spawn(async move {
                     let answer = send_as(
                         &sender,
-                        device(2),
+                        mac_id,
                         serde_json::json!({"type": "moveReady", "id": id, "digest": "0".repeat(64)}),
                     )
                     .await;
@@ -2096,7 +2133,7 @@ async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
     let (stranger, _inbox) = net.join(device(7));
     let refused = stranger
         .request(
-            device(2),
+            mac.mesh.local_id(),
             Envelope::new(Request::App {
                 body: request(serde_json::json!(true)),
             })
@@ -2120,7 +2157,7 @@ async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
         .mesh
         .inner
         .request(
-            device(2),
+            mac.mesh.local_id(),
             Envelope::new(Request::App {
                 body: request(serde_json::json!("yes")),
             })
@@ -2135,7 +2172,7 @@ async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
         .mesh
         .inner
         .request(
-            device(2),
+            mac.mesh.local_id(),
             Envelope::new(Request::App {
                 body: request(serde_json::json!(true)),
             })
@@ -2230,4 +2267,68 @@ async fn a_stop_racing_the_end_of_the_preparation_still_cancels() {
     .await;
     assert!(mac.owns(&chat) && !server.owns(&chat));
     assert!(mac.moves(Role::Source).is_empty());
+}
+
+/// The source signs its handover when it offers, but the target gets it
+/// only in the answer that the Move committed: a Move that ends otherwise
+/// leaves the target nothing to claim the chat with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handover_reaches_the_target_only_when_the_move_commits() {
+    let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 1000);
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    server.mesh.rules.lock().unwrap().clear();
+    eventually(|| server.moves(Role::Target) == [MoveState::Dropped]).await;
+    let saw_handover = |peer: &Peer| {
+        peer.mesh
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|text| text.contains("\"handovers\":[{"))
+    };
+    assert!(!saw_handover(&server), "an aborted Move hands nothing over");
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    // The answer reaches the target just after the source returns.
+    eventually(|| saw_handover(&server)).await;
+    let id: ChatId = chat.parse().unwrap();
+    let kept = || {
+        server
+            .store()
+            .read(move |c| aitvaras_store::mirrors::own_handovers(c, id))
+            .unwrap()
+    };
+    eventually(|| kept().contains(&mac.id())).await;
+}
+
+/// Past the most Moves a chat's mirrors can prove, a Move is refused
+/// with a reason instead of leaving the chat's mirrors stuck.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_moved_too_often_is_refused_with_a_reason() {
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: ChatId = chat.parse().unwrap();
+    mac.store()
+        .write(move |ctx| aitvaras_store::mirrors::set_hops(ctx, id, 32))
+        .await
+        .unwrap();
+    let error = mac
+        .core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("moved 32 times"), "{error}");
+    assert!(mac.owns(&chat));
+    assert!(!server.arriving(&chat));
 }

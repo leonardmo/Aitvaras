@@ -254,7 +254,9 @@ format (UUIDv7) and ownership and version fields from the start.
   them. The owner signs its mirrors and the old owner signs each Move's
   handover, so any paired device can pass them on (the server, or an awake
   Mac when there is none) and no device, the server included, is trusted
-  to speak for another device's chats.
+  to speak for another device's chats. Pairing and removing devices are
+  recorded in the replicated log, and mirrors count only from devices that
+  are paired and weren't removed.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat

@@ -235,6 +235,41 @@ pub fn freeze(
     chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))
 }
 
+/// Keeps the signed handovers of a Move this device is the source of,
+/// sent to the target only once it commits.
+pub fn set_handovers(ctx: &mut WriteCtx<'_>, id: Uuid, handovers: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chat_moves SET handovers = ?2 WHERE id = ?1 AND role = 'source'",
+        params![id.as_bytes().as_slice(), handovers],
+    )?;
+    Ok(())
+}
+
+/// The chat arriving with Move `id` and how often it changed owners.
+pub fn arriving_chat(conn: &Connection, id: Uuid) -> Result<Option<(ChatId, u32)>, StoreError> {
+    let found: Option<(Vec<u8>, u32)> = conn
+        .query_row(
+            "SELECT id, hops FROM chats WHERE arriving = ?1",
+            [id.as_bytes().as_slice()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(found.and_then(|(chat, hops)| Some((ChatId::from_slice(&chat)?, hops))))
+}
+
+/// The handovers kept for a committed Move this device was the source of.
+pub fn committed_handovers(conn: &Connection, id: Uuid) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT handovers FROM chat_moves WHERE id = ?1 AND role = 'source' \
+             AND state = 'committed'",
+            [id.as_bytes().as_slice()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Ends an offered Move without handing the chat over: the chat is
 /// unfrozen and stays here. Returns false when the Move wasn't offered
 /// (already committed or aborted).

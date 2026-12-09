@@ -463,6 +463,23 @@ impl Core {
             });
         }
         {
+            // Devices paired before devices were recorded (D9): this one
+            // and the ones it trusts, unless a record of them exists.
+            let mut known: Vec<String> = client.paired().iter().map(|d| d.to_hex()).collect();
+            known.push(mesh.local_id().to_hex());
+            let store = self.store.clone();
+            self.runtime.spawn(async move {
+                let _ = store
+                    .write(move |ctx| {
+                        for device in &known {
+                            ctx.record_known(device)?;
+                        }
+                        Ok(())
+                    })
+                    .await;
+            });
+        }
+        {
             let _guard = self.runtime.enter();
             mover.start_background(self.move_retry);
             mirrorer.start_background();
@@ -538,6 +555,15 @@ impl Core {
             })?;
         mesh.network
             .set_addrs(parsed.listener, parsed.addrs.clone());
+        // Both devices join the user's replicated list of devices, so every
+        // other device takes their chat mirrors.
+        let (listener, me) = (parsed.listener.to_hex(), mesh.network.local_id().to_hex());
+        self.store
+            .write(move |ctx| {
+                ctx.record_paired(&listener)?;
+                ctx.record_paired(&me)
+            })
+            .await?;
         mesh.client
             .add_device(parsed.listener, parsed.addrs.clone())?;
         mesh.mirrorer.kick();
@@ -549,6 +575,11 @@ impl Core {
         let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         mesh.network.revoke(&id);
+        // Every device stops taking its chat mirrors (D9).
+        let hex = id.to_hex();
+        self.store
+            .write(move |ctx| ctx.record_removed(&hex))
+            .await?;
         mesh.mirrorer.forget(&id);
         let removed = mesh.client.remove_device(&id);
         self.forget_device(&id).await?;

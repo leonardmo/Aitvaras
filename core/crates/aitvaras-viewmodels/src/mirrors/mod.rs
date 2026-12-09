@@ -36,7 +36,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::mirrors::{self as stored, Head, MirrorRow, Plan};
-use aitvaras_store::{Change, Store, StoreError, approvals, ops};
+use aitvaras_store::{Change, Store, StoreError, approvals, devices, ops};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, broadcast};
@@ -227,7 +227,7 @@ impl Mirrorer {
                         () = &mut kick => break,
                         () = &mut wait => break,
                         change = changes.recv() => match change {
-                            Ok(Change::Projects) => break,
+                            Ok(Change::Projects | Change::Devices) => break,
                             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                             Err(broadcast::error::RecvError::Closed) => return,
                         },
@@ -585,7 +585,7 @@ impl Mirrorer {
             .read(move |conn| {
                 let keeps = ops::known_mirror_setting(conn, check.project)?
                     .is_some_and(|setting| setting.keeps(&me));
-                if !keeps || buried(conn, check.chat, &line)? {
+                if !keeps || !counts(conn, &line)? || buried(conn, check.chat, &line)? {
                     return Ok(Plan::Ignore);
                 }
                 // A copy replaces the held one only on the held copy's
@@ -624,6 +624,9 @@ impl Mirrorer {
         Ok(self
             .store
             .write(move |ctx| {
+                if !counts(ctx.conn(), &line)? {
+                    return Ok(false);
+                }
                 let held = stored::get(ctx.conn(), tomb.chat)?;
                 let drop = held.is_some_and(|m| {
                     proof::checked_head(&m.head).is_none_or(|held| proof::continues(&held, &line))
@@ -901,6 +904,25 @@ fn may_have(
     asker: &str,
 ) -> Result<bool, StoreError> {
     Ok(ops::known_mirror_setting(conn, project)?.is_some_and(|setting| setting.keeps(asker)))
+}
+
+/// Whether a line of owners counts here: its owner is one of the user's
+/// devices that wasn't removed, and every device that handed the chat on
+/// was one of them (it may have been removed since). A key no device of
+/// the user's recorded counts for nothing, whatever it signed.
+fn counts(conn: &rusqlite::Connection, line: &[String]) -> Result<bool, StoreError> {
+    let Some((owner, before)) = line.split_last() else {
+        return Ok(false);
+    };
+    if devices::standing(conn, owner)? != devices::Standing::Paired {
+        return Ok(false);
+    }
+    for device in before {
+        if devices::standing(conn, device)? == devices::Standing::Unknown {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// One entry of a `MirrorHeads` answer before it is signed.

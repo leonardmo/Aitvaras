@@ -256,9 +256,6 @@ pub struct MoveOffer {
     pub continued_from: Option<String>,
     #[serde(default)]
     pub continued_owner: Option<String>,
-    /// The chat's Moves, this one last, signed by this device (mirrors).
-    #[serde(default)]
-    pub handovers: Vec<WireHandover>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +431,10 @@ pub enum Reply {
     },
     MoveState {
         state: MoveAnswer,
+        /// With `Committed`: the chat's Moves, this one last, signed by
+        /// the source (mirrors). Never sent before the Move commits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handovers: Option<Vec<WireHandover>>,
     },
     Heads {
         heads: Vec<MirrorEntry>,

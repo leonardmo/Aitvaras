@@ -13,6 +13,9 @@ ALTER TABLE chats ADD COLUMN continued_owner TEXT;
 -- order (NULL: never moved). Mirrors carry it, so any device can check a
 -- new owner's claim, whoever relays it.
 ALTER TABLE chats ADD COLUMN handovers TEXT;
+-- On the source of a Move: its signed handover (with the earlier ones),
+-- sent to the target only once the Move commits.
+ALTER TABLE chat_moves ADD COLUMN handovers TEXT;
 
 -- One row per chat this device mirrors. `owner_rev` is the owner's
 -- transcript revision through which every row is here; `rev` is this

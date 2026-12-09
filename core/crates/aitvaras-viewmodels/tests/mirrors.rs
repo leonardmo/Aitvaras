@@ -1376,6 +1376,118 @@ async fn devices_follow_a_move_the_old_owner_signed_while_it_is_offline() {
             .is_some_and(|m| m.head.owner == laptop.id() && m.head.hops == 1)
     })
     .await;
+
+    // The Mac gave the chat away. A deletion it signs afterwards, for a
+    // chat of the same ID it made again, buries nothing of the laptop's.
+    net.set_online(mac.mesh.local_id(), true);
+    let p = project.parse().unwrap();
+    mac.store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(chat, p, "claude", "Again"))?;
+            mirrors::delete_own(ctx, chat)
+        })
+        .await
+        .unwrap();
+    // The Mac asks the server first, so the server knows it's back.
+    mac.core.pull_mirrors().await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !server.deleted(chat) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the Mac's deletion arrived"
+        );
+        let _ = server.core.pull_mirrors().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        server
+            .mirror(chat)
+            .is_some_and(|m| m.head.owner == laptop.id()),
+        "the laptop's chat stays"
+    );
+    laptop.add_rows(chat, vec![agent("Later")]).await;
+    laptop.core.pull_mirrors().await.unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some_and(|m| m.head.rows == 3)).await;
+}
+
+/// A device removed on the server is removed everywhere: a laptop that
+/// still trusts it doesn't take its new chats, and the phone doesn't take
+/// them through the laptop either. A key no device of the user's recorded
+/// counts for nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_and_unknown_devices_mirror_nothing() {
+    let (server, mac, phone, net, project) = three().await;
+    let laptop = peer(&net, 4, "Laptop").await;
+    laptop
+        .core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    mac.core
+        .pair(&laptop.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let p: ProjectId = project.parse().unwrap();
+    eventually(|| {
+        laptop
+            .store()
+            .read(|c| aitvaras_store::ops::get_project(c, p))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let before = mac.chat(&project, "Before", vec![user("Hi")]).await;
+    laptop.core.pull_mirrors().await.unwrap();
+    eventually(|| laptop.mirror(before).is_some()).await;
+
+    // The server removes the Mac; the laptop hears of it through sync.
+    server.core.unpair(&mac.id()).await.unwrap();
+    let removed = |peer: &Peer| {
+        let id = mac.id();
+        peer.store()
+            .read(move |c| aitvaras_store::devices::standing(c, &id))
+            .unwrap()
+            == aitvaras_store::devices::Standing::Removed
+    };
+    eventually(|| removed(&laptop) && removed(&phone)).await;
+    let after = mac.chat(&project, "After", vec![user("Hi")]).await;
+    laptop.core.pull_mirrors().await.unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    laptop.core.pull_mirrors().await.unwrap();
+    assert!(
+        laptop.mirror(after).is_none(),
+        "nothing new from a removed device"
+    );
+    assert!(phone.mirror(after).is_none());
+    assert!(
+        laptop.mirror(before).is_some(),
+        "copies from before stay readable"
+    );
+
+    // The phone forgets the laptop was ever recorded: its chats count for
+    // nothing there.
+    let chat = laptop.chat(&project, "Laptop's", vec![user("Hi")]).await;
+    let id = laptop.id();
+    phone
+        .store()
+        .write(move |ctx| {
+            ctx.conn().execute(
+                "DELETE FROM registers WHERE kind = 'device' AND entity IN \
+                 (SELECT entity FROM registers WHERE kind = 'device' AND value = ?1)",
+                [serde_json::to_string(&id).unwrap()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    phone.core.pull_mirrors().await.unwrap();
+    assert!(
+        phone.mirror(chat).is_none(),
+        "an unknown key counts for nothing"
+    );
 }
 
 /// A device claiming another device's chat as moved to it, without that

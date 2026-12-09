@@ -25,6 +25,9 @@ struct Node {
     trust: TrustStore,
     pairing: PairingState,
     online: bool,
+    /// The device's record of devices that just failed, cleared when one
+    /// of them reaches it (as the real mesh does).
+    offline: Arc<OfflineTracker>,
 }
 
 #[derive(Clone, Default)]
@@ -58,6 +61,7 @@ impl MemoryNetwork {
         let (tx, rx) = mpsc::channel(INBOX);
         let trust = TrustStore::new();
         let pairing = PairingState::default();
+        let offline = Arc::new(OfflineTracker::default());
         if let Ok(mut nodes) = self.nodes.lock() {
             nodes.insert(
                 id,
@@ -66,6 +70,7 @@ impl MemoryNetwork {
                     trust: trust.clone(),
                     pairing: pairing.clone(),
                     online: true,
+                    offline: offline.clone(),
                 },
             );
         }
@@ -74,7 +79,7 @@ impl MemoryNetwork {
             id,
             trust,
             pairing,
-            offline: Arc::new(OfflineTracker::default()),
+            offline,
             identity: None,
         };
         (mesh, rx)
@@ -93,6 +98,15 @@ impl MemoryNetwork {
         let nodes = self.nodes.lock().ok()?;
         let node = nodes.get(id).filter(|n| n.online)?;
         Some((node.inbox.clone(), node.trust.clone(), node.pairing.clone()))
+    }
+
+    /// `from` reached `to`: `to` stops treating it as offline.
+    fn reached(&self, from: &DeviceId, to: &DeviceId) {
+        if let Ok(nodes) = self.nodes.lock()
+            && let Some(node) = nodes.get(to)
+        {
+            node.offline.clear(from);
+        }
     }
 }
 
@@ -166,6 +180,7 @@ impl MemoryMesh {
         if !their_trust.is_pinned(&self.id) {
             return Err(MeshError::NotPaired(to));
         }
+        self.net.reached(&self.id, &to);
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {
             from: self.id,

@@ -53,7 +53,7 @@ use crate::error::CoreError;
 use crate::projects::ProjectStorage;
 use crate::remote::wire::{
     AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, OfferedFiles, PartInfo,
-    Reply,
+    Reply, WireHandover,
 };
 
 /// The policy's name for moving a chat away from this device.
@@ -443,9 +443,14 @@ impl Mover {
             match asked {
                 Ok(Reply::MoveState {
                     state: MoveAnswer::Committed,
-                }) => self.finish(record.id, false).await,
+                    handovers,
+                }) => {
+                    self.take_handovers(record.id, handovers).await;
+                    self.finish(record.id, false).await;
+                }
                 Ok(Reply::MoveState {
                     state: MoveAnswer::Aborted,
+                    ..
                 }) => self.drop_arrival(record.id, None).await,
                 _ => {}
             }
@@ -518,10 +523,26 @@ impl Mover {
             );
         }
         match record.status {
-            ChatStatus::NeedsYou => Some("Answer the waiting card first.".into()),
-            ChatStatus::Moving => Some("The chat is already moving.".into()),
-            _ => None,
+            ChatStatus::NeedsYou => return Some("Answer the waiting card first.".into()),
+            ChatStatus::Moving => return Some("The chat is already moving.".into()),
+            _ => {}
         }
+        // Every Move adds a handover that mirrors carry and check; past the
+        // limit they could no longer prove whose chat it is.
+        let chat = record.id;
+        let hops = self
+            .store
+            .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat))
+            .ok()
+            .flatten()
+            .map_or(0, |(hops, _)| hops);
+        (hops >= crate::mirrors::proof::MAX_HOPS).then(|| {
+            format!(
+                "This chat has moved {} times, the most a chat can. Continue it in a new chat \
+                 instead.",
+                crate::mirrors::proof::MAX_HOPS
+            )
+        })
     }
 
     /// The user stopped `chat`'s turn. A preparation it stops calls the
@@ -968,9 +989,14 @@ impl Mover {
                 Ok((hops, continued, held))
             })
             .await?;
-        // Signed here, so every device can check the target's claim to the
-        // chat whoever relays its mirror. A mesh that can't sign (tests)
-        // moves the chat all the same; its mirrors then don't check.
+        if hops >= crate::mirrors::proof::MAX_HOPS {
+            return Err(invalid("This chat has moved too often to move again."));
+        }
+        // Signed here so every device can check the target's claim to the
+        // chat whoever relays its mirror, but kept with this Move and sent
+        // only when it commits: a target of a Move that ends otherwise never
+        // holds it. A mesh that can't sign (tests) moves the chat all the
+        // same; its mirrors then don't check.
         let handovers = crate::mirrors::proof::hand_over(
             self.mesh.as_ref(),
             chat_id,
@@ -979,9 +1005,12 @@ impl Mover {
             hops,
         )
         .unwrap_or_default();
+        let handovers = serde_json::to_string(&handovers).map_err(|e| invalid(e.to_string()))?;
+        self.store
+            .write(move |ctx| stored::set_handovers(ctx, id, &handovers))
+            .await?;
         let offer = MoveOffer {
             hops,
-            handovers,
             continued_from: continued.as_ref().map(|(chat, _)| chat.to_string()),
             continued_owner: continued.map(|(_, owner)| owner),
             id: id.to_string(),
@@ -1518,7 +1547,9 @@ impl Mover {
             user_started: offer.user_started,
             created_ms: offer.created_ms,
             hops: offer.hops.saturating_add(1),
-            handovers: serde_json::to_string(&offer.handovers).unwrap_or_else(|_| "[]".into()),
+            // Its handovers come with the source's answer that the Move
+            // committed.
+            handovers: "[]".into(),
             continued_from: offer
                 .continued_from
                 .as_deref()
@@ -1614,9 +1645,14 @@ impl Mover {
         match answer {
             Ok(Reply::MoveState {
                 state: MoveAnswer::Committed,
-            }) => self.finish(id, false).await,
+                handovers,
+            }) => {
+                self.take_handovers(id, handovers).await;
+                self.finish(id, false).await;
+            }
             Ok(Reply::MoveState {
                 state: MoveAnswer::Aborted,
+                ..
             }) => self.drop_arrival(id, Some(arrival)).await,
             // No answer: the background task asks until there is one.
             _ => {}
@@ -1689,6 +1725,45 @@ impl Mover {
     }
 
     /// Finishes a ready arrival after commit or after the user unpairs its source.
+    /// The handovers of a Move this device was the source of, once it
+    /// committed, for the target.
+    async fn handovers_for(&self, state: MoveAnswer, id: Uuid) -> Option<Vec<WireHandover>> {
+        if state != MoveAnswer::Committed {
+            return None;
+        }
+        let json = self
+            .read(move |conn| stored::committed_handovers(conn, id))
+            .await
+            .ok()
+            .flatten()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Keeps the handovers the source sent with its answer that the Move
+    /// committed, if they prove this device's claim to the chat. Without
+    /// them the Move still completes; its mirrors then don't check.
+    async fn take_handovers(&self, id: Uuid, handovers: Option<Vec<WireHandover>>) {
+        let Some(handovers) = handovers else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&handovers) else {
+            return;
+        };
+        let me = self.mesh.local_id().to_hex();
+        let _ = self
+            .store
+            .write(move |ctx| {
+                let Some((chat, hops)) = stored::arriving_chat(ctx.conn(), id)? else {
+                    return Ok(());
+                };
+                if crate::mirrors::proof::line(chat, &me, hops, &json).is_some() {
+                    aitvaras_store::mirrors::set_own_handovers(ctx, chat, &json)?;
+                }
+                Ok(())
+            })
+            .await;
+    }
+
     async fn finish(&self, id: Uuid, source_unpaired: bool) {
         let recovered_as = source_unpaired.then(|| ChatId::new(self.store.ids().as_ref()));
         let Some(arrival) = self.load(id).await else {
@@ -1917,16 +1992,26 @@ impl Mover {
             AppMessage::MoveFetch { id, part, offset } => {
                 self.fetch(from, parse(&id)?, part, offset).await?
             }
-            AppMessage::MoveReady { id, digest } => Reply::MoveState {
-                state: self.ready(from, parse(&id)?, &digest).await?,
-            },
+            AppMessage::MoveReady { id, digest } => {
+                let id = parse(&id)?;
+                let state = self.ready(from, id, &digest).await?;
+                Reply::MoveState {
+                    handovers: self.handovers_for(state, id).await,
+                    state,
+                }
+            }
             AppMessage::MoveFailed { id, reason } => {
                 self.failed(from, parse(&id)?, &reason).await?;
                 Reply::Done
             }
-            AppMessage::MoveOutcome { id } => Reply::MoveState {
-                state: self.outcome(from, parse(&id)?).await?,
-            },
+            AppMessage::MoveOutcome { id } => {
+                let id = parse(&id)?;
+                let state = self.outcome(from, id).await?;
+                Reply::MoveState {
+                    handovers: self.handovers_for(state, id).await,
+                    state,
+                }
+            }
             _ => return Err(invalid("not a Move message")),
         })
     }

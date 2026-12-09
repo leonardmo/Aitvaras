@@ -695,6 +695,19 @@ pub fn own_handovers(conn: &Connection, chat: ChatId) -> Result<String, StoreErr
         .unwrap_or_else(|| "[]".into()))
 }
 
+/// Sets the handovers (JSON) of a chat of this device's own.
+pub fn set_own_handovers(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    handovers: &str,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET handovers = ?2 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), handovers],
+    )?;
+    Ok(())
+}
+
 /// Marks a chat of this device's own as continuing `from` (owned by
 /// `owner`).
 pub fn set_continued_from(

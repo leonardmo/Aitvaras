@@ -14,8 +14,17 @@ Decisions: D1, D5, D7, D8, D9, D11.
     by everyone.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
-- **Removing a device** revokes its key everywhere and drops its open
+- **Removing a device** revokes its key on this device and drops its open
   connections. Its owned chats stay on it, and their mirrors stay readable.
+- **The list of devices.** Pairing records both devices, and removing one
+  records when, in the replicated operation log, so every device knows the
+  user's devices, also those it never met. A device counts while it was
+  paired after it was last removed. Chat mirrors are taken only from
+  devices that count (see "Mirrors"), so a removed device's new chats
+  reach no one, even through a device that still trusts its key. Devices
+  paired before this list existed record themselves and their paired
+  devices once, as paired at the start of time, so any recorded removal
+  wins.
 - **Addresses** come from the pairing link, a manual entry or the user's
   VPN, and paired devices tell each other new addresses over the mesh.
   Nothing announces Aitvaras on the network, there's no discovery, no relay
@@ -113,12 +122,17 @@ Decisions: D1, D5, D7, D8, D9, D11.
     untouched (shortened outputs are shortened and signed by the owner),
     so it can hold a copy back or serve an old one, but never change one,
     plant one in another device's name or delete another device's chat.
-    A Move adds a handover the old owner signs for the new one; a copy
-    from the new owner replaces the one held only along that chain of
+    A Move adds a handover the old owner signs for the new one, sent to
+    the new owner only with the answer that the Move committed; a copy from
+    the new owner replaces the one held only along that chain of
     handovers, even while the old owner is offline. A deletion removes
-    only copies on its own chain of owners. A paired device can still
-    announce a chat under its own name (it always could); a copy already
-    held is never replaced by one whose chain doesn't continue it.
+    only copies its owner wrote at or after them on the same chain, never
+    those of a later owner the chat was moved to. The owner must be one of
+    the user's devices that wasn't removed, and every device that handed
+    the chat on must have been one ("The list of devices"); a key no device
+    recorded counts for nothing. A paired device can still announce a chat
+    under its own name (it always could); a copy already held is never
+    replaced by one whose chain doesn't continue it.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as
     shortened; long tool inputs are cut too, and messages over 32 KB keep
     their beginning. Attachments will be references
@@ -141,7 +155,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     and leaves a tombstone, signed like a mirror head, that travels like
     one, so the mirrors disappear everywhere, the server's included, and an
     older head can't bring one back.
-- **Move.** Both devices online, the chat idle. While a turn runs, the
+- **Move.** Both devices online, the chat idle. A chat moves at most 32
+  times, as many handovers as its mirrors carry; after that a Move is
+  refused with a reason. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
   first. It can be started from any device; the source's policy checks it
   (`chat.move`, `reversibleWrite`), the target's policy checks taking it
