@@ -422,6 +422,14 @@ impl Repo {
         Ok(state)
     }
 
+    /// Takes the last commit off HEAD in `dir` and keeps its changes in
+    /// the working tree: the work-in-progress commit a Move carried.
+    pub async fn uncommit_last(&self, dir: &Path) -> Result<(), GitError> {
+        self.read(dir, &["reset", "-q", "--mixed", "HEAD~1", "--"], "reset")
+            .await
+            .map(|_| ())
+    }
+
     /// Whether `ancestor` is an ancestor of (or the same as) `of`.
     pub async fn is_ancestor(&self, dir: &Path, ancestor: &str, of: &str) -> bool {
         !ancestor.starts_with('-')

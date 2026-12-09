@@ -945,14 +945,32 @@ impl Mover {
             _ if frozen.project == ProjectId::GENERAL => OfferedFiles::None,
             StorageMode::Git => {
                 let project = frozen.project;
-                let folder = self
-                    .read(move |conn| chats::folder(conn, project))
-                    .await?
-                    .ok_or_else(|| invalid("This project has no folder on this device."))?;
+                let chat = frozen.id;
+                // A chat with a worktree moves its own branch from there.
+                let (worktree, folder) = self
+                    .read(move |conn| {
+                        Ok((
+                            aitvaras_store::worktrees::get(conn, chat)?,
+                            chats::folder(conn, project)?,
+                        ))
+                    })
+                    .await?;
+                let folder = match worktree {
+                    Some(worktree) => worktree.path,
+                    None => folder
+                        .ok_or_else(|| invalid("This project has no folder on this device."))?,
+                };
                 let bundle = scratch.join("chat.bundle");
+                let locked = core
+                    .chats()
+                    .git()
+                    .open(Path::new(&folder))
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
                 let packed = git::pack(Path::new(&folder), &id, &bundle, &scratch, git_have)
                     .await
                     .map_err(|e| invalid(e.to_string()))?;
+                drop(locked);
                 let info = if packed.has_bundle {
                     let info = bundle_info(&bundle).await?;
                     parts.insert(MovePart::Bundle, Part::File(bundle, info.bytes));
@@ -1293,9 +1311,13 @@ impl Mover {
         match storage {
             StorageMode::Git => {
                 let layout = git::inspect(&folder).await;
+                // A checkout another chat works in takes the branch into a
+                // worktree, so its own changes don't matter.
+                let busy = !picked && self.checkout_busy(&check.project).await;
                 let refused = match layout {
                     git::Folder::Empty => None,
                     git::Folder::Repo { clean: true } => None,
+                    git::Folder::Repo { clean: false } if busy => None,
                     git::Folder::Repo { clean: false } => Some(
                         "The project's folder there has changes of its own. Commit or stash \
                          them first."
@@ -1308,11 +1330,12 @@ impl Mover {
                 };
                 // Only advertise refs from the checkout configured here,
                 // never a peer-picked path or an enclosing repository.
-                let git_have = if !picked && layout == (git::Folder::Repo { clean: true }) {
-                    git::have(&folder).await
-                } else {
-                    Vec::new()
-                };
+                let git_have =
+                    if !picked && matches!(layout, git::Folder::Repo { clean } if clean || busy) {
+                        git::have(&folder).await
+                    } else {
+                        Vec::new()
+                    };
                 Ok(MoveChecked {
                     refused,
                     folder: shown,
@@ -1704,7 +1727,8 @@ impl Mover {
                 if bundle.sha256 != sha256_hex(&[]) {
                     return Err(invalid("What arrived doesn't match what was offered."));
                 }
-                return git::receive_existing(Path::new(&folder), &id, tip)
+                let busy = self.checkout_busy(&offer.project).await;
+                return git::receive_existing(Path::new(&folder), &id, tip, busy)
                     .await
                     .map_err(|e| invalid(e.to_string()));
             }
@@ -1715,8 +1739,9 @@ impl Mover {
             self.download_into(from, id, MovePart::Bundle, bundle, MAX_BUNDLE, &mut file)
                 .await?;
             drop(file);
+            let busy = self.checkout_busy(&offer.project).await;
             let received =
-                git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref()).await;
+                git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref(), busy).await;
             let _ = tokio::fs::remove_file(&path).await;
             arrival.created_repo = received.map_err(|e| invalid(e.to_string()))?;
             self.save(id, arrival).await?;
@@ -1773,6 +1798,18 @@ impl Mover {
             .await;
     }
 
+    /// Whether a chat runs in the project's checkout here, so an arriving
+    /// git chat gets a worktree of its own.
+    async fn checkout_busy(&self, project: &str) -> bool {
+        let (Ok(core), Ok(project)) = (self.core(), project.parse::<ProjectId>()) else {
+            return false;
+        };
+        core.chats()
+            .suggests_worktree(project)
+            .await
+            .unwrap_or(false)
+    }
+
     /// Finishes a ready arrival after commit or after the user unpairs its source.
     async fn finish(&self, id: Uuid, source_unpaired: bool) {
         let recovered_as = source_unpaired.then(|| ChatId::new(self.store.ids().as_ref()));
@@ -1813,7 +1850,52 @@ impl Mover {
                 ..
             } => {
                 let folder = arrival.folder.clone().unwrap_or_default();
-                match git::apply(Path::new(&folder), &id, branch, *wip).await {
+                let chat = recovered_as.or_else(|| offer.chat.parse().ok());
+                // Another chat works in the checkout: this one gets a
+                // worktree of its own (the same rule as starting a chat).
+                let project = offer.project.parse::<ProjectId>().ok();
+                let busy = match (self.core(), project) {
+                    (Ok(core), Some(project)) => core
+                        .chats()
+                        .suggests_worktree(project)
+                        .await
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                let applied = match (busy, chat, project, self.core()) {
+                    (true, Some(chat), Some(project), Ok(core)) => {
+                        let named = {
+                            let _locked = core.chats().git().open(Path::new(&folder)).await;
+                            git::incoming_branch(Path::new(&folder), &id, branch).await
+                        };
+                        match named {
+                            Ok(name) => core
+                                .chats()
+                                .adopt_worktree(chat, project, &name, *wip)
+                                .await
+                                .map(|worktree| {
+                                    lines.push(format!(
+                                        "Another chat works in the project's checkout here, so \
+                                         this one works in a worktree of its own: `{}`.",
+                                        worktree.path
+                                    ));
+                                    name
+                                })
+                                .map_err(|e| git::GitError::Refused(e.to_string())),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    _ => {
+                        let locked = match self.core() {
+                            Ok(core) => core.chats().git().open(Path::new(&folder)).await.ok(),
+                            Err(_) => None,
+                        };
+                        let applied = git::apply(Path::new(&folder), &id, branch, *wip).await;
+                        drop(locked);
+                        applied
+                    }
+                };
+                match applied {
                     Ok(name) => {
                         lines.push(if *wip {
                             format!(

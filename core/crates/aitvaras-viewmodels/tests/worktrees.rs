@@ -92,10 +92,16 @@ async fn a_worktree_chat_shows_its_branch_and_its_changes() {
         .commit_changes(&chat, "Add new.txt", vec![])
         .await
         .unwrap();
-    assert_eq!(commit, sh(Path::new(&worktree.path), &["rev-parse", "HEAD"]));
+    assert_eq!(
+        commit,
+        sh(Path::new(&worktree.path), &["rev-parse", "HEAD"])
+    );
 
     // Switched by hand: the core says so in its own error kind.
-    sh(Path::new(&worktree.path), &["switch", "-q", "-c", "elsewhere"]);
+    sh(
+        Path::new(&worktree.path),
+        &["switch", "-q", "-c", "elsewhere"],
+    );
     std::fs::write(Path::new(&worktree.path).join("more.txt"), "more\n").unwrap();
     assert!(matches!(
         core.commit_changes(&chat, "More", vec![]).await,

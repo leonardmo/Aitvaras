@@ -373,16 +373,24 @@ pub(crate) async fn inspect(folder: &Path) -> Folder {
     }
 }
 
+/// Whether the checkout may take an incoming branch: a clean one, or with
+/// `busy` (another chat works in it, so the branch goes to a worktree of
+/// its own) any repository top. Fetching only adds a ref and objects.
+async fn takes_branch(folder: &Path, busy: bool) -> bool {
+    match inspect(folder).await {
+        Folder::Repo { clean } => clean || busy,
+        _ => false,
+    }
+}
+
 /// Stages a tip already present in the checkout, without any bundle.
 pub(crate) async fn receive_existing(
     folder: &Path,
     id: &uuid::Uuid,
     tip: &str,
+    busy: bool,
 ) -> Result<(), GitError> {
-    if !object_id(tip)
-        || inspect(folder).await != (Folder::Repo { clean: true })
-        || !has_full_history(folder).await
-    {
+    if !object_id(tip) || !takes_branch(folder, busy).await || !has_full_history(folder).await {
         return Err(GitError::Refused(
             "The advertised checkout changed during the Move.".into(),
         ));
@@ -420,6 +428,7 @@ pub(crate) async fn receive(
     bundle: &Path,
     tip: &str,
     remote: Option<&str>,
+    busy: bool,
 ) -> Result<bool, GitError> {
     // The bundle must carry exactly the ref and commit that were offered.
     let mut command = git(bundle.parent().unwrap_or(Path::new("/")));
@@ -433,6 +442,7 @@ pub(crate) async fn receive(
     }
     let created = match inspect(folder).await {
         Folder::Repo { clean: true } => false,
+        Folder::Repo { clean: false } if busy => false,
         Folder::Repo { clean: false } => {
             return Err(GitError::Refused(
                 "The project's folder here has changes of its own. Commit or stash them first."
@@ -558,6 +568,50 @@ pub(crate) async fn apply(
         command.args(["reset", "-q", "--mixed", "HEAD~1", "--"]);
         run(command, "reset").await?;
     }
+    let mut command = git(folder);
+    command.args(["update-ref", "-d", &incoming]);
+    let _ = ok(command).await;
+    Ok(name)
+}
+
+/// After the Move committed, into a checkout another chat works in: the
+/// incoming branch becomes a branch of its own for the chat's worktree,
+/// under a name no branch has yet (never moving an existing one, which
+/// may be checked out). Returns the name.
+pub(crate) async fn incoming_branch(
+    folder: &Path,
+    id: &uuid::Uuid,
+    branch: &str,
+) -> Result<String, GitError> {
+    let incoming = incoming_ref(id);
+    let mut command = git(folder);
+    command.args([
+        "rev-parse",
+        "--verify",
+        "-q",
+        &format!("{incoming}^{{commit}}"),
+    ]);
+    let tip = run(command, "rev-parse")
+        .await
+        .map_err(|_| GitError::Refused("The branch that arrived isn't there.".into()))?;
+    let first = if valid_branch(folder, branch).await {
+        branch.to_owned()
+    } else {
+        format!("aitvaras/moved-{}", &id.simple().to_string()[..8])
+    };
+    let mut name = first.clone();
+    for n in 2..100 {
+        let mut command = git(folder);
+        command.args(["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")]);
+        if !ok(command).await {
+            break;
+        }
+        name = format!("{first}-moved-{n}");
+    }
+    // An empty old value: only if no such branch exists.
+    let mut command = git(folder);
+    command.args(["update-ref", &format!("refs/heads/{name}"), &tip, ""]);
+    run(command, "update-ref").await?;
     let mut command = git(folder);
     command.args(["update-ref", "-d", &incoming]);
     let _ = ok(command).await;

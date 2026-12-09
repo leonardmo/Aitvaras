@@ -876,6 +876,9 @@ impl ChatService {
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
+            if let Some(chat) = chat {
+                self.release_moved_worktree(chat).await;
+            }
         }
         Ok(committed)
     }

@@ -508,6 +508,69 @@ impl ChatService {
         Ok(WorktreeRemoval::Removed)
     }
 
+    /// A chat arriving by Move into a checkout where another chat works:
+    /// it gets a worktree for its (already received) `branch`, the WIP
+    /// commit undone there when `wip`, and a registry entry.
+    pub async fn adopt_worktree(
+        &self,
+        chat: ChatId,
+        project: ProjectId,
+        branch: &str,
+        wip: bool,
+    ) -> Result<WorktreeRecord, ChatError> {
+        let checkout = self.checkout(project).await?;
+        let root = self.worktree_root(project).await?;
+        let repo = self.git.open_main(&checkout).await?;
+        let path = free_path(&root, &short_id(chat));
+        repo.add_worktree_for(&path, branch).await?;
+        if wip && let Err(error) = repo.uncommit_last(&path).await {
+            let _ = repo.remove_worktree(&path, true).await;
+            return Err(error.into());
+        }
+        let _ = repo.copy_included(&path).await;
+        let tip = repo
+            .commit_of(&path, "HEAD")
+            .await
+            .ok_or_else(|| ChatError::Invalid("The branch has no commit.".into()))?;
+        let base = match repo.commit_of(repo.top(), "HEAD").await {
+            Some(head) => repo.merge_base(&path, &tip, &head).await.unwrap_or(tip),
+            None => tip,
+        };
+        let worktree = WorktreeRecord {
+            chat,
+            repo: repo.top().to_string_lossy().into_owned(),
+            path: canonical(&path).to_string_lossy().into_owned(),
+            branch: branch.to_owned(),
+            base,
+            base_branch: repo.branch(repo.top()).await,
+            gone: false,
+            created_ms: 0,
+        };
+        drop(repo);
+        let stored = worktree.clone();
+        self.store
+            .write(move |ctx| worktrees::insert(ctx, &stored))
+            .await?;
+        Ok(worktree)
+    }
+
+    /// After a Move committed on this, its source: the chat's worktree is
+    /// removed (its work went along as the Move's WIP commit) and
+    /// forgotten. The branch stays.
+    pub(super) async fn release_moved_worktree(&self, chat: ChatId) {
+        let Ok(Some(worktree)) = self.worktree(chat).await else {
+            return;
+        };
+        if let Ok(repo) = self.git.open_main(Path::new(&worktree.repo)).await {
+            let path = Path::new(&worktree.path);
+            if path.is_dir() {
+                let _ = repo.remove_worktree(path, true).await;
+            }
+            repo.prune().await;
+        }
+        let _ = self.forget_worktree(chat).await;
+    }
+
     pub(super) async fn forget_worktree(&self, chat: ChatId) -> Result<(), StoreError> {
         self.store
             .write(move |ctx| worktrees::remove(ctx, chat).map(|_| ()))
