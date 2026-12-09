@@ -164,6 +164,10 @@ pub struct StatusReport {
     /// 1.3; filled in by the peer server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
+    /// This peer is the user's server (`aitvarasd`). Added in 1.4. A
+    /// device records it once, after pairing (`PeerRole`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server: bool,
     /// Agent CLIs found on this peer, and how to install missing ones.
     pub tools: Vec<ToolProbe>,
     pub update: UpdateStatus,

@@ -14,7 +14,7 @@ pub mod client;
 pub mod protocol;
 pub mod server;
 
-pub use book::{Peers, write_atomic};
+pub use book::{PeerRole, Peers, write_atomic};
 pub use client::{PeerClient, SyncSummary};
 pub use protocol::{
     Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolProbe, UpdateStatus,

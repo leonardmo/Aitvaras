@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh, MeshError};
-use aitvaras_peer::{Compatibility, PeerClient, Peers, ProtocolError};
+use aitvaras_peer::{Compatibility, PeerClient, PeerRole, Peers, ProtocolError};
 use aitvaras_store::{Change, Store};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -149,6 +149,41 @@ impl RemoteClient {
         self.peers().devices()
     }
 
+    /// Whether this device recorded `device` as the user's server.
+    pub(crate) fn is_server(&self, device: &DeviceId) -> bool {
+        self.peers.lock().is_ok_and(|peers| {
+            peers.pinned.contains(&device.to_hex())
+                && peers.roles.get(&device.to_hex()) == Some(&PeerRole::Server)
+        })
+    }
+
+    /// Asks a just-paired device what it is and records it.
+    pub(crate) async fn learn_role_now(&self, device: DeviceId) {
+        if let Ok(report) = PeerClient::new(self.mesh.clone(), device, CALL_DEADLINE)
+            .status()
+            .await
+        {
+            self.learn_role(&device, report.server);
+        }
+    }
+
+    /// Records what a paired device is, from its first status report after
+    /// pairing. Later reports never change it.
+    fn learn_role(&self, device: &DeviceId, server: bool) {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let hex = device.to_hex();
+        if !peers.pinned.contains(&hex) || peers.roles.contains_key(&hex) {
+            return;
+        }
+        let role = if server {
+            PeerRole::Server
+        } else {
+            PeerRole::Device
+        };
+        peers.roles.insert(hex, role);
+        let _ = peers.save(&self.peers_file);
+    }
+
     /// Records a newly paired device and where it was reached.
     pub(crate) fn add_device(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
@@ -184,6 +219,7 @@ impl RemoteClient {
         let hex = id.to_hex();
         peers.pinned.retain(|p| p != &hex);
         peers.addrs.remove(&hex);
+        peers.roles.remove(&hex);
         peers
             .save(&self.peers_file)
             .map_err(|e| CoreError::Storage {
@@ -411,6 +447,9 @@ impl RemoteClient {
             return;
         }
         let report = client.status().await;
+        if let Ok(report) = &report {
+            self.learn_role(&device, report.server);
+        }
         if let Ok(report) = &report
             && let Ok(mut reports) = self.reports.lock()
         {

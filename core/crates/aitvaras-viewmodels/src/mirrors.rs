@@ -74,6 +74,8 @@ const CALL_DEADLINE: Duration = Duration::from_secs(20);
 const HINT_DEADLINE: Duration = Duration::from_secs(5);
 /// Pull at least this often while nothing else asks.
 const PULL_EVERY: Duration = Duration::from_secs(60);
+/// Owners asked to confirm a chain of Moves, at most.
+const MAX_MOVE_CHAIN: u32 = 8;
 /// How long Continue from mirror waits for the owner to answer.
 const PING_DEADLINE: Duration = Duration::from_secs(3);
 /// How long a delete waits for its approval card to exist.
@@ -163,6 +165,11 @@ impl Mirrorer {
     }
 
     /// Forgets a device that was unpaired.
+    /// Starts a pull round soon.
+    pub(crate) fn kick(&self) {
+        self.kick.notify_one();
+    }
+
     pub(crate) fn forget(&self, device: &DeviceId) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.remove(device);
@@ -326,7 +333,7 @@ impl Mirrorer {
             seen.insert(from);
         }
         match message {
-            AppMessage::MirrorHeads { after } => self.heads(after).await,
+            AppMessage::MirrorHeads { after } => self.heads(from, after).await,
             AppMessage::MirrorRows {
                 chat,
                 hops,
@@ -334,11 +341,18 @@ impl Mirrorer {
                 after_seq,
             } => {
                 let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
-                self.rows(chat, hops, since, after_seq).await
+                self.rows(from, chat, hops, since, after_seq).await
             }
             AppMessage::MirrorsChanged => {
                 self.kick.notify_one();
                 Ok(Reply::Done)
+            }
+            AppMessage::MirrorMovedTo { chat } => {
+                let chat: ChatId = chat.parse().map_err(|_| CoreError::not_found("chat"))?;
+                let to = self
+                    .read(move |conn| aitvaras_store::moves::moved_to(conn, chat))
+                    .await?;
+                Ok(Reply::MovedTo { to })
             }
             _ => Err(invalid("not a mirror message")),
         }
@@ -367,26 +381,28 @@ impl Mirrorer {
         branches
     }
 
-    async fn heads(&self, after: Option<String>) -> Result<Reply, CoreError> {
+    async fn heads(&self, from: DeviceId, after: Option<String>) -> Result<Reply, CoreError> {
         let after: Option<ChatId> = match after {
             Some(after) => Some(after.parse().map_err(|_| invalid("malformed cursor"))?),
             None => None,
         };
         let branches = self.branches().await;
         let (me, name) = (self.me.clone(), self.my_name());
+        let (asker, asker_server) = (from.to_hex(), self.client.is_server(&from));
         let entries = self
             .read(move |conn| {
                 let branch = |project: ProjectId| branches.get(&project).cloned();
+                let may = |project| may_have(conn, project, &asker, asker_server);
                 let mut entries: Vec<(ChatId, MirrorEntry)> = Vec::new();
                 for head in stored::own_heads(conn, &me, &name, &branch)? {
-                    if !ops::known_mirror_setting(conn, head.project)?
-                        .is_some_and(|s| s != aitvaras_model::MirrorSetting::Off)
-                    {
-                        continue;
+                    if may(head.project)? {
+                        entries.push((head.chat, MirrorEntry::Chat(Box::new(to_wire(&head)))));
                     }
-                    entries.push((head.chat, MirrorEntry::Chat(Box::new(to_wire(&head)))));
                 }
                 for mirror in stored::list(conn)? {
+                    if !may(mirror.head.project)? {
+                        continue;
+                    }
                     entries.push((
                         mirror.head.chat,
                         MirrorEntry::Chat(Box::new(to_wire(&mirror.head))),
@@ -418,6 +434,7 @@ impl Mirrorer {
 
     async fn rows(
         &self,
+        from: DeviceId,
         chat: ChatId,
         hops: u32,
         since: u64,
@@ -425,9 +442,11 @@ impl Mirrorer {
     ) -> Result<Reply, CoreError> {
         let branches = self.branches().await;
         let (me, name) = (self.me.clone(), self.my_name());
+        let (asker, asker_server) = (from.to_hex(), self.client.is_server(&from));
         let (head, rows) = self
             .read(move |conn| {
                 let branch = |project: ProjectId| branches.get(&project).cloned();
+                let refused = StoreError::Refused("this project's chats aren't mirrored there");
                 if stored::owns(conn, chat)? {
                     let Some(head) = stored::own_heads(conn, &me, &name, &branch)?
                         .into_iter()
@@ -435,10 +454,8 @@ impl Mirrorer {
                     else {
                         return Err(StoreError::NotFound("chat"));
                     };
-                    if !ops::known_mirror_setting(conn, head.project)?
-                        .is_some_and(|s| s != aitvaras_model::MirrorSetting::Off)
-                    {
-                        return Err(StoreError::Refused("this project's chats aren't mirrored"));
+                    if !may_have(conn, head.project, &asker, asker_server)? {
+                        return Err(refused);
                     }
                     let since = if hops == head.hops { since } else { 0 };
                     let rows = stored::own_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
@@ -447,6 +464,9 @@ impl Mirrorer {
                 let Some(mirror) = stored::get(conn, chat)? else {
                     return Err(StoreError::NotFound("chat"));
                 };
+                if !may_have(conn, mirror.head.project, &asker, asker_server)? {
+                    return Err(refused);
+                }
                 let since = if hops == mirror.head.hops { since } else { 0 };
                 let rows = stored::mirror_rows_since(conn, chat, since, after_seq, ROWS_PAGE)?;
                 Ok((mirror.head, rows))
@@ -513,16 +533,33 @@ impl Mirrorer {
 
     /// Applies one announced entry; true when something changed here.
     async fn take(&self, device: DeviceId, entry: MirrorEntry) -> Result<bool, CoreError> {
+        // Only the server relays: any other device speaks only for its own
+        // chats, so it can't plant or bury another device's.
+        let relay = self.client.is_server(&device);
+        let sender = device.to_hex();
         let head = match entry {
             MirrorEntry::Deleted { chat, deleted_ms } => {
                 let chat: ChatId = chat.parse().map_err(|_| invalid("malformed chat"))?;
                 return Ok(self
                     .store
-                    .write(move |ctx| stored::bury(ctx, chat, deleted_ms))
+                    .write(move |ctx| {
+                        let held_by_sender =
+                            stored::get(ctx.conn(), chat)?.is_some_and(|m| m.head.owner == sender);
+                        if !relay && !held_by_sender {
+                            return Ok(false);
+                        }
+                        stored::bury(ctx, chat, deleted_ms)
+                    })
                     .await?);
             }
             MirrorEntry::Chat(head) => from_wire(&head)?,
         };
+        if head.owner != sender && !relay {
+            return Ok(false);
+        }
+        if !relay && !self.move_confirmed(&head).await {
+            return Ok(false);
+        }
         if head.owner == self.me {
             // This device's own chat (or one it gave away): never a mirror.
             return Ok(false);
@@ -549,6 +586,43 @@ impl Mirrorer {
             }
             Plan::Rows { since } => self.fetch(device, head, since).await,
         }
+    }
+
+    /// A device that isn't the server announcing a chat this device holds
+    /// under another owner claims it was moved there. Each owner in between
+    /// must confirm the Move it made (its own record of it), else the claim
+    /// is refused and asked again next round.
+    async fn move_confirmed(&self, head: &Head) -> bool {
+        let chat = head.chat;
+        let Ok(Some(held)) = self.read(move |conn| stored::get(conn, chat)).await else {
+            return true;
+        };
+        if held.head.owner == head.owner || head.hops <= held.head.hops {
+            return true;
+        }
+        let steps = (head.hops - held.head.hops).min(MAX_MOVE_CHAIN);
+        let mut owner = held.head.owner;
+        for _ in 0..steps {
+            let Some(device) = DeviceId::from_hex(&owner) else {
+                return false;
+            };
+            let answer = self
+                .call(
+                    device,
+                    &AppMessage::MirrorMovedTo {
+                        chat: chat.to_string(),
+                    },
+                )
+                .await;
+            let Ok(Reply::MovedTo { to: Some(to) }) = answer else {
+                return false;
+            };
+            if to == head.owner {
+                return true;
+            }
+            owner = to;
+        }
+        false
     }
 
     /// Fetches the rows of `head` changed after `since` from `device`.
@@ -798,6 +872,19 @@ impl Mirrorer {
         }
         Ok(new_chat.to_string())
     }
+}
+
+/// Whether the project's mirror setting lets `asker` (the server when
+/// `asker_server`) have its chats' mirrors. An unknown project or setting
+/// lets no one.
+fn may_have(
+    conn: &rusqlite::Connection,
+    project: ProjectId,
+    asker: &str,
+    asker_server: bool,
+) -> Result<bool, StoreError> {
+    Ok(ops::known_mirror_setting(conn, project)?
+        .is_some_and(|setting| setting.keeps(asker, asker_server)))
 }
 
 /// Deletes one of this device's chats after the user approves its card.

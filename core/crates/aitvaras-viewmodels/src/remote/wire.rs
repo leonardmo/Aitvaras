@@ -98,6 +98,11 @@ pub enum AppMessage {
     },
     /// Chats changed on the sender: pull its heads.
     MirrorsChanged,
+    /// Where this device moved `chat`, if it did: proof for a new owner's
+    /// claim before a device takes its head.
+    MirrorMovedTo {
+        chat: String,
+    },
 }
 
 /// One chat as devices announce it to each other (`crate::mirrors`).
@@ -415,6 +420,10 @@ pub enum Reply {
         head: Box<WireHead>,
         rows: Vec<WireRow>,
         more: bool,
+    },
+    /// The device a chat was moved to (`None`: never moved from here).
+    MovedTo {
+        to: Option<String>,
     },
     Failed {
         error: CoreError,

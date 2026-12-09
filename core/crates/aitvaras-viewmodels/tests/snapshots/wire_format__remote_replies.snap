@@ -94,6 +94,10 @@ expression: replies
     "more": true
   },
   {
+    "type": "movedTo",
+    "to": "abababababababababababababababababababababababababababababababab"
+  },
+  {
     "type": "failed",
     "error": {
       "kind": "unreachable",

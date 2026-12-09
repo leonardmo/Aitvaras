@@ -105,6 +105,14 @@ Decisions: D1, D5, D7, D8, D9, D11.
     ever meeting the Mac. Only paired devices are pulled from or served (an
     unpaired or revoked device's mirror requests are refused), and malformed
     heads and rows are refused.
+  - **Only the server relays.** Each device records once, from a paired
+    device's first status report after pairing, whether it is the server
+    (`aitvarasd`); nothing it says later changes that. Any other device
+    speaks only for its own chats: its heads must name it as the owner,
+    and its deletions count only for chats it owns. A device announcing a
+    chat this device holds under another owner must be backed by that
+    owner's own record of the Move (asked directly, along a chain of Moves
+    if there were several); until it is, the old copy stays.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as
     shortened; long tool inputs are cut too, and messages over 32 KB keep
     their beginning. Attachments will be references
@@ -113,7 +121,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     project it hasn't synced yet, or under a value from a newer version.
   - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
     chats stay readable on the phone. "Off" keeps no mirrors and the owner
-    serves none; "selected" keeps them on the named devices and the server.
+    serves none; "selected" keeps them on the named devices and the server,
+    and every holder serves them only to those.
   - A mirror opens read-only, with the same transcript as a local chat, and
     names its owner.
   - **Delete** is for the owner, on an idle chat, after an approval card

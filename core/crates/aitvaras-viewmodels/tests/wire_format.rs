@@ -249,6 +249,7 @@ fn remote_messages_as_json() {
             after_seq: 10,
         },
         AppMessage::MirrorsChanged,
+        AppMessage::MirrorMovedTo { chat: "c".into() },
         AppMessage::Action {
             action: Action::DeleteChat { chat: "c".into() },
         },
@@ -341,6 +342,9 @@ fn remote_messages_as_json() {
                 row: "{}".into(),
             }],
             more: true,
+        },
+        Reply::MovedTo {
+            to: Some("ab".repeat(32)),
         },
         Reply::Failed {
             error: CoreError::Unreachable {
