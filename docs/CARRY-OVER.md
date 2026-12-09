@@ -49,10 +49,10 @@ marked `→ #n` moved into a new issue for the rewrite.
   most 16 KB of tool output; a resize measures each windowed row once. A
   changed row in a 502-row chat reads and sends one row (counted in the
   view-model tests).
-- [ ] **Context use is measured and visible** (#87): a gauge breakdown
+- → #207 **Context use is measured and visible** (#87): a gauge breakdown
   (agent baseline, tools including gateway upstreams, history, tool output).
   Keep Aitvaras's own additions small.
-- [ ] **Real compaction where Aitvaras owns context** (#103): a structured
+- → #201 **Real compaction where Aitvaras owns context** (#103; after M1; native markers in #207): a structured
   model summary of the old part, recent messages verbatim, a "Context
   compacted" marker, gauge reset. Show native compaction events for every
   agent that sends them (including opencode's started/delta/ended/failed).
@@ -61,41 +61,40 @@ marked `→ #n` moved into a new issue for the rewrite.
   and "use only this project's config" work everywhere. A failed native
   version falls back with a quiet note ("Caught up from kept messages"). A
   kept `/compact` stays a marker, never replayed as text.
-- [ ] **Edit a sent message and continue in the same chat** (#76).
-- [ ] **Short automatic titles** (#100; the placeholder is done in #122,
+- → #208 **Short automatic titles** (#100; the placeholder is done in #122,
   the model title is open): an instant placeholder without
   filler words ("can you", "please", "bitte"), then a 2–4 word model title
   with a calm fade. Wait for real text if the first message is only a command
   or attachment. Manual rename stays.
-- [ ] **Find in chat and search across chats** (#84): search stored entries,
+- → #206 **Find in chat and search across chats** (#84): search stored entries,
   not views. Options for tool output, thinking and attachment names. Case and
   diacritic insensitive by default. Unfold a folded match while it's
   selected. Don't move the reading position until the user jumps, and don't
   fight auto-scroll while streaming.
-- [ ] **Chats in a project know about each other** (#85): running status,
+- → #205 **Chats in a project know about each other** (#85): running status,
   files being changed, explicit sharing of decisions. Warn before two agents
   edit the same file.
-- [ ] **Several chats visible at once** (#60): split view and/or pop-out
+- [ ] **Several chats visible at once** (#60; after M1): split view and/or pop-out
   compact windows. Explicitly not wanted: a second full main window, tabs
   alone.
 - [ ] **Less text-heavy turns** (#61): a live step list from plan/todo
   events (Codex `turn/plan/updated`, Claude `TodoWrite`), an inline terminal
   with streamed output where the agent provides it, result cards, a "files
   touched" pile, calm cues. Nothing jumps or steals focus.
-- [ ] **Readable answers and visuals** (#49): more line height and spacing
+- → #203 **Readable answers and visuals** (#49): more line height and spacing
   (text size unchanged), about 70–80 characters for prose, full width for
   tables, code and visuals. Images, diagrams and charts render. Agent
   instructions say what the chat can display.
-- [ ] **File previews with the platform previewer** (#62): Quick Look panel
+- → #203 **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
   Changes.
 - ✅ #106 (spec `design/components/composer.md`) **Composer controls friendlier** (#35): fewer, clearer controls in the
   control row. Follows the design system.
-- [ ] **Looping chats** (#26): a goal with a verifiable check judged by a
+- [ ] **Looping chats** (#26; after M1): a goal with a verifiable check judged by a
   separate evaluator, or self-paced watching with sleeps. Always a hard budget
   (turns, tokens, time), a visible loop state with the next wake-up, a kill
   switch. A goal must survive compaction.
-- [ ] **Wake for auto-continue** (#28): with a server peer, the better answer
+- → #199 **Wake for auto-continue** (#28; after M1; keep-awake is in #202): with a server peer, the better answer
   is "move it to the server". Keep an opt-in laptop wake only if still
   wanted (needs privileged scheduling on macOS).
 
@@ -264,3 +263,8 @@ so nothing looks lost:
 - **#40 Telegram/WhatsApp chat.** Replaced by Aitvaras's own phone app (D1);
   no messenger bot ships (D17). Two parts carry over to the phone app: voice
   notes and photos as chat input, and streaming replies.
+- **#76 Edit a sent message and continue in the same chat.** Dropped by the
+  maintainer in the chat-finish grilling: a wrong message is fixed by Stop
+  and sending the right one, and rewinding adds a second path through the
+  transcript, the op log and native forks for little gain. Queued messages
+  stay editable (#202).

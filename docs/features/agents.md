@@ -232,6 +232,15 @@ title generation, routine review, drafting a proposal, and the like.
   per-turn fact line names the devices without it. It is served by the
   gateway, which chat launches don't use yet (#123), so agents get it once
   that lands.
+- **`aitvaras_project_chats`** (read-only) lists the other running chats in
+  the project: title, device, checkout or worktree, branch and the files
+  they're changing ([chat.md](chat.md), "Chats in one project know about
+  each other").
+- **`aitvaras_share_to_chat`** sends text to another chat in the project.
+  It shows the user a card first; the other chat gets the text as quoted
+  data with its source (D19).
+- **`aitvaras_set_title`** sets the chat's title and glyph once, in the
+  first turn. It needs no card and changes only the chat's own label.
 - **New tools reach running sessions.** The gateway sends
   `tools/list_changed`. Where an agent doesn't refresh (Codex by default),
   two gateway tools, `find_tools` and `call_tool`, find and call any current

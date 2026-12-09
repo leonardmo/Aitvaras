@@ -60,9 +60,10 @@ Catalog: section "Chat glyphs". No emoji in the interface.
   Generated: `AitvarasGlyph` (Swift, with `sfSymbol`), the catalog data.
 - **Fallback:** `chat` (a plain chat bubble), shown before a glyph is picked
   and for any name outside the set.
-- **Picking** (`scripts/glyph-pick.mjs`, tested): after the first exchange the
-  agent picks one name from the list (`pickInstruction`: every name with its
-  use; it answers with the name only). Names outside the set become the
+- **Picking** (`scripts/glyph-pick.mjs`, tested): in its first turn the
+  chat's own agent calls `aitvaras_set_title` with a title and one name from
+  the list (`pickInstruction`: every name with its use), so title and glyph
+  come in one call and no separate model runs. Names outside the set become the
   fallback. **Once set, a glyph never changes on its own**, even when the
   topic drifts, so a chat stays recognizable. It changes only when the user
   picks another or asks the agent for one.

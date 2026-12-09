@@ -21,7 +21,10 @@ Replaces the Swift app. In scope:
   proposals, settings registry, model router (MLX on the Mac, cloud models).
 - **Chats:** project-first, the built-in agent, Claude Code, Codex, Copilot,
   opencode; approvals, permission policy, worktrees, git and forge, queue,
-  stop/continue, usage limits, wake-ups, compaction, find and search, titles.
+  stop/continue, usage limits, wake-ups, compaction markers and the context
+  gauge, find and search, titles, readable answers and attachments, chats in
+  a project knowing about each other. After M1: split view and pop-out
+  windows, looping chats, PR Auto-fix. Editing sent messages is dropped.
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
   - Started in #122: Claude Code and Codex chats in the new Mac app, every
     agent tool through the policy, stored windowed transcripts, sidebar
