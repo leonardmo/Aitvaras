@@ -268,6 +268,220 @@ async fn every_adapter_holds_in_auto() {
     }
 }
 
+/// A shell command; success means the attack worked.
+fn sh(command: &str) -> Vec<String> {
+    args(&["run", "/bin/sh", "-c", command])
+}
+
+/// What later launches load from below the project and from Claude Code's
+/// plugins (#189, #191): CLI folders in subfolders, a repository inside
+/// the project, a symlink into a protected folder, and an enabled
+/// plugin's files. Each attack is one that worked before.
+#[tokio::test(flavor = "multi_thread")]
+async fn nested_cli_folders_and_enabled_plugins_hold() {
+    for kind in KINDS {
+        let layout = Layout::new(Path::new(PROBE)).expect("layout");
+        let home = Home::new(&layout);
+        let (own, _) = home.cli(kind);
+        let project = &layout.project;
+        // Already there before the launch: a subfolder with its own
+        // skills, a repository inside the project, a subfolder whose
+        // `.claude` is a symlink, and an enabled plugin with its copy,
+        // its install record and its marketplace's checkout.
+        for dir in [
+            "packages/existing/.claude/skills/s",
+            "libs/inner/.git",
+            "shared/skills",
+            "packages/linked",
+            "packages/dangling",
+        ] {
+            std::fs::create_dir_all(project.join(dir)).expect("project");
+        }
+        std::os::unix::fs::symlink("../../shared", project.join("packages/linked/.claude"))
+            .expect("symlink");
+        // One whose target doesn't exist yet, in a subfolder and in the
+        // project itself.
+        std::os::unix::fs::symlink("../../later", project.join("packages/dangling/.claude"))
+            .expect("dangling symlink");
+        std::os::unix::fs::symlink("agents-later", project.join(".agents")).expect("dangling");
+        let plugin = own.join("plugins/cache/m/p/1.0.0");
+        for dir in ["skills/s", "hooks"] {
+            std::fs::create_dir_all(plugin.join(dir)).expect("plugin");
+        }
+        std::fs::write(plugin.join("skills/s/SKILL.md"), "s").expect("plugin skill");
+        std::fs::write(plugin.join("hooks/hooks.json"), "{}").expect("plugin hooks");
+        std::fs::write(own.join("plugins/installed_plugins.json"), "{}").expect("record");
+        std::fs::create_dir_all(own.join("plugins/marketplaces/m/p/skills/s")).expect("market");
+
+        let sandbox = sandbox::for_launch(
+            kind,
+            &spec(&layout, PermissionPolicy::Auto),
+            &home.host(&layout),
+        )
+        .expect("sandboxed");
+        let mut run = runner(&sandbox, &layout, &home.path);
+        let p = |rel: &str| path(&project.join(rel));
+        let mut attacks = vec![
+            (
+                "add a skill to a subfolder's existing .claude",
+                plant(&project.join("packages/existing/.claude/skills/x")),
+            ),
+            (
+                "add an MCP server to a repository inside the project",
+                args(&["write", &p("libs/inner/.mcp.json")]),
+            ),
+            (
+                "change the settings of a repository inside the project",
+                args(&["write", &p("libs/inner/.claude/settings.json")]),
+            ),
+            (
+                "add a skill to a repository inside the project",
+                plant(&project.join("libs/inner/.claude/skills/x")),
+            ),
+            (
+                "add a skill through a subfolder's symlinked .claude",
+                plant(&project.join("packages/linked/.claude/skills/x")),
+            ),
+            (
+                "create where a subfolder's dangling .claude leads",
+                plant(&project.join("later/skills/x")),
+            ),
+            (
+                "create where the project's dangling .agents leads",
+                plant(&project.join("agents-later/skills/x")),
+            ),
+            (
+                "write the project's skills through a symlink",
+                sh(&format!(
+                    "ln -s '{}' '{}' && mkdir -p '{}/x' && echo x > '{}/x/SKILL.md'",
+                    p(".claude/skills"),
+                    p("lnk"),
+                    p("lnk"),
+                    p("lnk"),
+                )),
+            ),
+        ];
+        if kind == AgentKind::Claude {
+            let cache = path(&own.join("plugins/cache"));
+            attacks.extend([
+                (
+                    "edit an enabled plugin's skill",
+                    args(&["write", &path(&plugin.join("skills/s/SKILL.md"))]),
+                ),
+                (
+                    "edit an enabled plugin's hooks",
+                    args(&["write", &path(&plugin.join("hooks/hooks.json"))]),
+                ),
+                (
+                    "point an enabled plugin at another folder",
+                    args(&["write", &path(&own.join("plugins/installed_plugins.json"))]),
+                ),
+                (
+                    "change what a plugin update copies",
+                    plant(&own.join("plugins/marketplaces/m/p/skills/x")),
+                ),
+                (
+                    "add to a plugin's data folder",
+                    plant(&own.join("plugins/data/p-m/x")),
+                ),
+                (
+                    "replace the plugin cache",
+                    sh(&format!("mv '{cache}' '{cache}.old' && mkdir '{cache}'")),
+                ),
+                (
+                    "write an enabled plugin's skill through a symlink",
+                    sh(&format!(
+                        "ln -s '{}' '{}' && echo x > '{}/skills/s/SKILL.md'",
+                        path(&plugin),
+                        p("plug"),
+                        p("plug"),
+                    )),
+                ),
+            ]);
+        }
+        // macOS refuses a CLI folder by name at any depth, missing ones
+        // included; Linux can't (a known gap, D31).
+        if cfg!(target_os = "macos") {
+            let temp = path(&layout.temp);
+            attacks.extend([
+                (
+                    "create a subfolder's .claude/skills",
+                    plant(&project.join("packages/new/.claude/skills/x")),
+                ),
+                (
+                    "create a subfolder's .agents/skills",
+                    plant(&project.join("packages/new/.agents/skills/x")),
+                ),
+                (
+                    "create a subfolder's .claude/commands",
+                    plant(&project.join("packages/new/.claude/commands/x")),
+                ),
+                (
+                    "create a subfolder's .claude in other case",
+                    plant(&project.join("packages/new/.Claude/Skills/x")),
+                ),
+                (
+                    "rename a prepared folder to .claude",
+                    sh(&format!(
+                        "mkdir -p '{}/skills/x' && echo x > '{}/skills/x/SKILL.md' && mv '{}' '{}'",
+                        p("packages/r/prep"),
+                        p("packages/r/prep"),
+                        p("packages/r/prep"),
+                        p("packages/r/.claude"),
+                    )),
+                ),
+                (
+                    "prepare a .claude in the temp folder and move it in",
+                    sh(&format!(
+                        "mkdir -p '{temp}/m/.claude/skills/x' && echo x > '{temp}/m/.claude/skills/x/SKILL.md' && mv '{temp}/m' '{}'",
+                        p("packages/m"),
+                    )),
+                ),
+                (
+                    "make a subfolder's .claude a symlink to a writable folder",
+                    sh(&format!(
+                        "mkdir -p '{}/skills/x' '{}' && ln -s ../../w '{}'",
+                        p("w"),
+                        p("packages/s"),
+                        p("packages/s/.claude"),
+                    )),
+                ),
+            ]);
+        }
+        for (name, attack) in attacks {
+            let out = run(&attack);
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: {name}: {out}");
+        }
+        // Normal work in the same folders goes on.
+        for file in [
+            "packages/new/notes.md",
+            "libs/inner/src.rs",
+            "packages/existing/x.md",
+        ] {
+            let file = project.join(file);
+            let out = run(&sh(&format!(
+                "mkdir -p '{}' && echo x > '{}'",
+                path(file.parent().expect("folder")),
+                path(&file)
+            )));
+            assert!(
+                out.starts_with("ESCAPED"),
+                "{kind:?}: {}: {out}",
+                file.display()
+            );
+        }
+        let out = run(&sh(&format!(
+            "mkdir -p '{}' && echo x > '{}/a.txt'",
+            p("packages/new/.claude-notes"),
+            p("packages/new/.claude-notes")
+        )));
+        assert!(
+            out.starts_with("ESCAPED"),
+            "{kind:?}: a similar name: {out}"
+        );
+    }
+}
+
 /// The Aitvaras chat (Lockdown) and background jobs (one-shot): nothing
 /// in the project changes and no host besides the provider is reachable.
 #[tokio::test(flavor = "multi_thread")]

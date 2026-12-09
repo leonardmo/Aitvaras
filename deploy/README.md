@@ -79,21 +79,24 @@ app), not with `claude` directly.
 
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `CLAUDE.md`, `commands/`,
-`agents/`, `skills/`; in `.codex`: `config.toml`,
+`agents/`, `skills/`, `plugins/`; in `.codex`: `config.toml`,
 `AGENTS.md`, `prompts/`, `rules/`, `skills/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
 otherwise, and probe names the file. To change a setting, edit it as
 root (`docker exec -u root aitvarasd ...`). **After updating from an image
-without root-owned `skills/` folders** (an existing volume keeps its own
+without root-owned `skills/` and `plugins/` folders** (an existing volume keeps its own
 contents), agents won't run until you prepare them as root:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'for d in /var/lib/aitvarasd/.aitvaras/claude/skills /var/lib/aitvarasd/.codex/skills; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done'
+docker exec -u root aitvarasd sh -c 'for d in /var/lib/aitvarasd/.aitvaras/claude/skills /var/lib/aitvarasd/.aitvaras/claude/plugins /var/lib/aitvarasd/.codex/skills; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done'
 ```
 
 Everything inside them must be root's too (a CLI may have created
-`skills/synced` or `skills/.system` as the server's user); probe checks
-it. The CLIs then don't sync or install skills there. For a bind-mounted home or an
+`skills/synced`, `skills/.system` or a plugin marketplace as the
+server's user); probe checks it. The CLIs then don't sync or install
+skills or plugins there; to add a plugin, install it as root. Probe
+refuses a locked folder that holds a symlink or more than 10,000
+entries, so a plugin that ships symlinks can't be used in the image. For a bind-mounted home or an
 account profile's home, prepare the same as the Dockerfile does; probe
 checks only the default homes. A project can't be the home folder itself
 in the image, because an agent there could swap a CLI's whole folder.

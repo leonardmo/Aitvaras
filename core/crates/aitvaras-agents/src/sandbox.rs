@@ -134,11 +134,41 @@ const NOT_SEARCHED: &[&str] = &[
     ".git",
 ];
 
-/// `dir` and the repositories inside it (a project folder that holds
-/// several), up to [`NESTED_REPO_DEPTH`] levels down, never through a
-/// symlink.
-pub fn repositories(dir: &Path) -> Vec<PathBuf> {
-    let mut found = vec![dir.to_path_buf()];
+/// What the CLIs discover in subfolders of their project by themselves,
+/// which stays read-only at any depth below every writable folder (#189):
+/// Claude Code loads a subfolder's skills (and commands, the same
+/// mechanism) once it works on a file there, in a later launch outside the
+/// sandbox too. Subagents and Codex's skills are found by walking up from
+/// the working folder, so a subfolder's load once it is a project of its
+/// own; they are here so that one can't be prepared in advance either.
+/// macOS refuses them by name, missing ones included
+/// ([`Policy::protect_everywhere`]); Linux protects the existing ones
+/// [`scan`] finds.
+pub const PROTECTED_EVERYWHERE: &[&str] = &[
+    ".claude/skills",
+    ".claude/commands",
+    ".claude/agents",
+    ".agents/skills",
+];
+
+/// What [`scan`] finds inside a project folder.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The folder itself and the repositories inside it.
+    pub repositories: Vec<PathBuf>,
+    /// Folders below it that hold one of [`PROTECTED_EVERYWHERE`]'s first
+    /// parts (`.claude`, `.agents`), as a folder or a symlink.
+    pub cli_folders: Vec<PathBuf>,
+}
+
+/// Looks through `dir` up to [`NESTED_REPO_DEPTH`] levels down, never
+/// through a symlink: the repositories inside it (a project folder that
+/// holds several) and the subfolders with CLI folders of their own.
+pub fn scan(dir: &Path) -> Found {
+    let mut found = Found {
+        repositories: vec![dir.to_path_buf()],
+        cli_folders: Vec::new(),
+    };
     let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), 0)]);
     let mut visited = 0;
     while let Some((folder, depth)) = queue.pop_front() {
@@ -159,12 +189,51 @@ pub fn repositories(dir: &Path) -> Vec<PathBuf> {
             }
             let path = entry.path();
             if std::fs::symlink_metadata(path.join(".git")).is_ok() {
-                found.push(path.clone());
+                found.repositories.push(path.clone());
+            }
+            if cli_parts(&path).next().is_some() {
+                found.cli_folders.push(path.clone());
             }
             queue.push_back((path, depth + 1));
         }
     }
     found
+}
+
+/// The entries of [`PROTECTED_EVERYWHERE`] whose first part exists in
+/// `folder` (as anything, a symlink included).
+fn cli_parts(folder: &Path) -> impl Iterator<Item = &'static str> + '_ {
+    PROTECTED_EVERYWHERE.iter().copied().filter(move |path| {
+        let first = path.split('/').next().unwrap_or(path);
+        std::fs::symlink_metadata(folder.join(first)).is_ok()
+    })
+}
+
+/// A CLI folder in `folder` that is a symlink to nothing yet
+/// (`.claude -> ../shared` before `shared` exists): its own protected
+/// paths can't be resolved, and a name doesn't cover where it leads, so
+/// the link is protected as a whole, which keeps its target from being
+/// created ([`Policy::protect`]). A link to an existing folder is covered
+/// by protecting the paths below it.
+fn protect_dangling_links(policy: &mut Policy, folder: &Path) {
+    let firsts = PROTECTED
+        .iter()
+        .map(|(path, _)| *path)
+        .chain(PROTECTED_EVERYWHERE.iter().copied())
+        .filter_map(|path| path.split('/').next());
+    for first in firsts {
+        let link = folder.join(first);
+        let dangling = std::fs::symlink_metadata(&link).is_ok_and(|m| m.is_symlink())
+            && link.canonicalize().is_err();
+        if dangling {
+            policy.protect(&link, Missing::Folder);
+        }
+    }
+}
+
+/// `dir` and the repositories inside it (see [`scan`]).
+pub fn repositories(dir: &Path) -> Vec<PathBuf> {
+    scan(dir).repositories
 }
 
 /// How deep submodules inside submodules are followed.
@@ -251,9 +320,14 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// both load whatever is there, so a skill an agent planted would load in
 /// every later launch. Inside the sandbox both CLIs start without writing
 /// there and use the skills already in place; they update them when they
-/// run outside it. Not Claude Code's `plugins` folder: the CLI syncs its
-/// plugin marketplaces there as it runs, and a plugin loads only once the
-/// read-only settings enable it.
+/// run outside it. Claude Code's `plugins` folder the same way (#191): an
+/// enabled plugin loads from the folder `plugins/installed_plugins.json`
+/// names (its copy in `plugins/cache`), an update copies it from the
+/// marketplace's checkout in `plugins/marketplaces`, account plugins sync
+/// into `plugins/synced`, and a plugin's hooks may run what it keeps in
+/// `plugins/data`. Each of them changes what a later launch runs, so
+/// there is no writable part; marketplaces and plugins update when the CLI
+/// runs outside the sandbox.
 fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -262,6 +336,7 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("commands", Missing::Folder),
             ("agents", Missing::Folder),
             ("skills", Missing::Folder),
+            ("plugins", Missing::Folder),
             ("CLAUDE.md", Missing::File("")),
         ],
         AgentKind::Codex => &[
@@ -393,12 +468,34 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             for (path, missing) in PROTECTED.iter().chain(home_paths) {
                 policy.protect(&dir.join(path), *missing);
             }
-            for repo in repositories(dir) {
-                for (path, missing) in git_protected(&repo) {
+            protect_dangling_links(&mut policy, dir);
+            let found = scan(dir);
+            for repo in &found.repositories {
+                // A repository inside is a project of its own in a later
+                // chat, which loads its settings, commands and skills.
+                if repo != dir {
+                    for (path, missing) in PROTECTED {
+                        policy.protect(&repo.join(path), *missing);
+                    }
+                    protect_dangling_links(&mut policy, repo);
+                }
+                for (path, missing) in git_protected(repo) {
                     policy.protect(&path, missing);
                 }
             }
+            // The CLI folders already in subfolders, for Linux, which can't
+            // refuse them by name, and for a symlinked one, whose target
+            // a name doesn't cover.
+            for folder in &found.cli_folders {
+                for path in cli_parts(folder) {
+                    policy.protect(&folder.join(path), Missing::Folder);
+                }
+                protect_dangling_links(&mut policy, folder);
+            }
         }
+    }
+    for path in PROTECTED_EVERYWHERE {
+        policy.protect_everywhere(Path::new(path));
     }
     for dir in cli_home(kind, spec, host.home.as_deref()) {
         policy.write_dir(&dir);
@@ -651,6 +748,7 @@ mod tests {
                 ".aitvaras/claude/commands",
                 ".aitvaras/claude/agents",
                 ".aitvaras/claude/skills",
+                ".aitvaras/claude/plugins",
                 ".aitvaras/claude/CLAUDE.md",
                 ".codex/config.toml",
                 ".codex/AGENTS.md",
@@ -803,7 +901,14 @@ mod tests {
                 policy == PermissionPolicy::Auto,
                 "{policy:?}"
             );
-            for path in ["settings.json", "CLAUDE.md", "commands", "agents"] {
+            for path in [
+                "settings.json",
+                "CLAUDE.md",
+                "commands",
+                "agents",
+                "skills",
+                "plugins",
+            ] {
                 assert!(
                     protected(&f.home.join(".aitvaras/claude").join(path)),
                     "{policy:?} {path}"
@@ -908,6 +1013,91 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn a_repository_inside_the_project_gets_the_cli_folders_protected() {
+        let f = fixture();
+        std::fs::create_dir_all(f.project.join("libs/inner/.git")).unwrap();
+        let sandbox = for_launch(
+            AgentKind::Claude,
+            &spec(&f, PermissionPolicy::Auto),
+            &host(&f),
+        )
+        .unwrap();
+        let inner = f.project.join("libs/inner");
+        for (path, _) in PROTECTED {
+            assert!(sandbox.policy.protect.contains(&inner.join(path)), "{path}");
+        }
+        assert!(sandbox.policy.protect.contains(&inner.join(".git/hooks")));
+    }
+
+    #[test]
+    fn cli_folders_in_subfolders_are_protected_by_name_and_where_they_exist() {
+        let f = fixture();
+        std::fs::create_dir_all(f.project.join("packages/a/.claude/skills")).unwrap();
+        std::fs::create_dir_all(f.project.join("packages/b/.agents")).unwrap();
+        // A symlinked one: a name doesn't cover where it leads.
+        std::fs::create_dir_all(f.project.join("shared")).unwrap();
+        std::fs::create_dir_all(f.project.join("packages/c")).unwrap();
+        std::os::unix::fs::symlink("../../shared", f.project.join("packages/c/.claude")).unwrap();
+        for policy in [PermissionPolicy::Auto, PermissionPolicy::Lockdown] {
+            let sandbox = for_launch(AgentKind::Claude, &spec(&f, policy), &host(&f)).unwrap();
+            let everywhere: Vec<&str> = sandbox
+                .policy
+                .protect_everywhere
+                .iter()
+                .filter_map(|p| p.to_str())
+                .collect();
+            assert_eq!(everywhere, PROTECTED_EVERYWHERE, "{policy:?}");
+        }
+        let sandbox = for_launch(
+            AgentKind::Claude,
+            &spec(&f, PermissionPolicy::Auto),
+            &host(&f),
+        )
+        .unwrap();
+        let protect = &sandbox.policy.protect;
+        for path in [
+            "packages/a/.claude/skills",
+            "packages/a/.claude/commands",
+            "packages/a/.claude/agents",
+            "packages/b/.agents/skills",
+            "shared/skills",
+            "shared/commands",
+        ] {
+            assert!(
+                protect.contains(&f.project.join(path)),
+                "{path}: {protect:?}"
+            );
+        }
+        // Only the CLI folders a subfolder has: no `.agents` placeholder
+        // next to a `.claude`.
+        assert!(!protect.contains(&f.project.join("packages/a/.agents/skills")));
+        assert!(!protect.contains(&f.project.join("packages/a/.mcp.json")));
+    }
+
+    #[test]
+    fn the_scan_finds_cli_folders_but_not_in_build_output_or_too_deep() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for folder in [
+            "a/.claude",
+            "b/c/.agents",
+            "node_modules/p/.claude",
+            "d/e/f/g/.claude",
+        ] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let found = scan(&root).cli_folders;
+        assert!(found.contains(&root.join("a")));
+        assert!(found.contains(&root.join("b/c")));
+        assert!(!found.contains(&root.join("node_modules/p")));
+        assert!(
+            !found.contains(&root.join("d/e/f/g")),
+            "deeper than the limit"
+        );
+        assert!(!found.contains(&root), "the folder itself has PROTECTED");
     }
 
     #[test]
