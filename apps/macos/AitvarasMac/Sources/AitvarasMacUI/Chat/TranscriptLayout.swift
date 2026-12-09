@@ -21,6 +21,8 @@ struct RowLayout {
         /// A question: its options as a pop-up, plus a field when typed
         /// answers are allowed.
         case question(QuestionView)
+        /// A Markdown block: text, code, math, a table, a picture, a rule.
+        case markdown(MarkdownPart)
     }
 
     var style: Style = .plain
@@ -59,6 +61,7 @@ struct RowLayout {
             TextMeasure.height(of: RowStyle.body(question.prompt), width: width)
                 + Self.partGap + Self.fieldHeight
                 + (question.freeText ? Self.partGap + Self.fieldHeight : 0)
+        case .markdown(let part): part.height(width: width)
         }
     }
 
@@ -96,6 +99,15 @@ enum TextMeasure {
         let size = field.cell?.cellSize(
             forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
         return ceil(size?.height ?? 0)
+    }
+
+    /// The width the field needs to draw `text` on one line.
+    static func width(of text: NSAttributedString) -> CGFloat {
+        guard text.length > 0 else { return 0 }
+        field.attributedStringValue = text
+        let size = field.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        return ceil(size?.width ?? 0)
     }
 }
 
@@ -189,10 +201,8 @@ enum TranscriptLayouts {
             return RowLayout(
                 style: .block(background: AitvarasTokens.Color.Surface.userBubble),
                 parts: [.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary))])
-        case .assistant(let message, let commentary):
-            return RowLayout(parts: [
-                .text(RowStyle.body(message, color: commentary ? text.secondary : text.primary))
-            ])
+        case .assistant(let answer, let commentary):
+            return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings):
             var parts: [RowLayout.Part] = [
                 .text(RowStyle.titled("\(glyph(state)) \(name)", summary, color: color(state)))
@@ -234,8 +244,7 @@ enum TranscriptLayouts {
         case .plan(let request, let plan, let answered, let actionable):
             var parts: [RowLayout.Part] = [
                 .text(RowStyle.body("Plan", font: .boldSystemFont(ofSize: AitvarasTokens.Chat.size))),
-                .text(RowStyle.body(plan)),
-            ]
+            ] + MarkdownLayouts.parts(plan, color: text.primary)
             if actionable {
                 parts.append(.buttons([
                     RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },
@@ -270,8 +279,8 @@ enum TranscriptLayouts {
     }
 
     /// Text streaming in after the last row.
-    static func streaming(_ text: String) -> RowLayout {
-        RowLayout(parts: [.text(RowStyle.body(text, color: AitvarasTokens.Color.Text.secondary))])
+    static func streaming(_ text: Markdown) -> RowLayout {
+        RowLayout(parts: MarkdownLayouts.parts(text, color: AitvarasTokens.Color.Text.secondary))
     }
 
     private static func warningParts(_ warnings: [String]) -> [RowLayout.Part] {

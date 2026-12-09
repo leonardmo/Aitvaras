@@ -100,5 +100,5 @@ public struct TranscriptWindow: Equatable, Sendable {
 
     /// The streaming text to show after the last row: only while the
     /// window reaches the end.
-    public var streaming: String? { reachesEnd ? live.streaming : nil }
+    public var streaming: Markdown? { reachesEnd ? live.streaming : nil }
 }

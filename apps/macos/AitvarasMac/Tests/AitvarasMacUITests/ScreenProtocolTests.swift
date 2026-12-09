@@ -95,9 +95,9 @@ struct ScreenProtocolTests {
         var window = TranscriptWindow()
         window.apply([.reset(
             rows: messages(1...3), total: 3, newer: 0,
-            live: TranscriptLive(state: .running, streaming: "Hel"))])
-        #expect(window.streaming == "Hel")
-        let change = window.apply([.counts(total: 3, newer: 0), .live(live: TranscriptLive(state: .running, streaming: "Hello"))])
+            live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Hel")))])
+        #expect(window.streaming?.text == "Hel")
+        let change = window.apply([.counts(total: 3, newer: 0), .live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Hello")))])
         #expect(change.liveChanged && !change.touchesRows)
         // Scrolled back to an older window: the text isn't after these rows.
         window.apply([.counts(total: 40, newer: 37)])

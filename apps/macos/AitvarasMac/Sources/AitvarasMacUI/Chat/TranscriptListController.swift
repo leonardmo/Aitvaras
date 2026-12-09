@@ -194,7 +194,7 @@ public final class TranscriptListController: NSObject {
             let entry = window.rows[row]
             return TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq))
         }
-        return TranscriptLayouts.streaming(window.streaming ?? "")
+        return TranscriptLayouts.streaming(window.streaming ?? Markdown(text: "", blocks: []))
     }
 
     private func inputs(for seq: UInt64) -> QuestionInputs {

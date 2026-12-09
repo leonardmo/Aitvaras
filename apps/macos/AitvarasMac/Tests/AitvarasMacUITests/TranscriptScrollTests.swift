@@ -6,7 +6,7 @@ import XCTest
 func message(_ seq: UInt64, lines: Int = 1) -> TranscriptRow {
     let text = (1...lines).map { "Line \($0) of message \(seq), long enough to wrap on narrow windows." }
         .joined(separator: "\n")
-    return TranscriptRow(seq: seq, item: .assistant(text: text, commentary: false))
+    return TranscriptRow(seq: seq, item: .assistant(answer: parseMarkdown(text: text), commentary: false))
 }
 
 func tool(_ seq: UInt64, outputLines: Int) -> TranscriptRow {
@@ -110,13 +110,13 @@ final class TranscriptScrollTests: XCTestCase {
         var text = ""
         for word in 0..<200 {
             text += "word\(word) "
-            h.apply([.live(live: TranscriptLive(state: .running, streaming: text))])
+            h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: text)))])
             XCTAssertTrue(h.lastRowFullyVisible, "word \(word)")
         }
         XCTAssertEqual(h.table.numberOfRows, 31)
         // The message lands as a row in the same batch the text goes away.
         h.apply([
-            .append(rows: [TranscriptRow(seq: 31, item: .assistant(text: text, commentary: false))]),
+            .append(rows: [TranscriptRow(seq: 31, item: .assistant(answer: parseMarkdown(text: text), commentary: false))]),
             .counts(total: 31, newer: 0),
             .live(live: TranscriptLive(state: .finished, streaming: nil)),
         ])
@@ -141,7 +141,7 @@ final class TranscriptScrollTests: XCTestCase {
             XCTAssertEqual(h.position(of: anchor), position, "\(lines) lines")
         }
         // Streaming and new rows at the end move nothing either.
-        h.apply([.live(live: TranscriptLive(state: .running, streaming: "Thinking about it"))])
+        h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Thinking about it")))])
         h.apply([.append(rows: messages(61...70)), .counts(total: 70, newer: 0)])
         XCTAssertEqual(h.position(of: anchor), position)
         // Rows trimmed and added above (the window moving) don't either.
