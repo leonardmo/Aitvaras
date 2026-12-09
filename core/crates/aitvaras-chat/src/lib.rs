@@ -22,6 +22,7 @@
 mod bridge;
 mod edit_audit;
 mod gateway;
+pub mod git;
 mod launcher;
 mod service;
 mod title;
