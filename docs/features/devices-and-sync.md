@@ -226,7 +226,12 @@ Decisions: D1, D5, D7, D8, D9, D11.
     whether they're online. The `aitvaras_devices` tool ([agents.md](agents.md))
     gives the details.
 - **Continue from mirror.** Owner offline: the device asks the owner first
-  and refuses if it answers (Move or steer it instead). It creates a linked
+  and refuses if it answers (Move or steer it instead). When it can't
+  reach the owner itself (they meet only through the server), it asks
+  every device it talks to whether that one reaches the owner, and refuses
+  if any does. A device only says hello to the owner for that and passes
+  nothing on; one that answers wrongly can only stop a Continue, never
+  allow one. It creates a linked
   new chat on this device, seeded from the mirror. The original stays
   untouched, both chats link to each other (the links travel with Moves and
   mirrors), and nothing merges automatically. The policy checks it

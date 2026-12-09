@@ -1609,3 +1609,38 @@ async fn a_forged_move_claim_is_refused() {
     assert_eq!(held.head.owner, mac.id(), "still the Mac's after the Move");
     assert_eq!(held.head.hops, 0);
 }
+
+/// The phone meets the Mac only through the server. While the server
+/// reaches the Mac, the phone doesn't continue the Mac's chat; once
+/// neither does, it can. A relay that's offline counts for nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continuing_asks_the_devices_in_between_whether_the_owner_is_online() {
+    let (server, mac, phone, net, project) = three().await;
+    let chat = mac
+        .chat(&project, "Garden", vec![user("Plant tomatoes")])
+        .await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    let refused = phone
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("online"), "{refused}");
+
+    // The server is away too: nobody the phone can ask reaches the Mac,
+    // so it continues here.
+    net.set_online(server.mesh.local_id(), false);
+    let alone = phone.core.continue_from_mirror(&chat.to_string()).await;
+    assert!(alone.is_ok(), "{alone:?}");
+
+    // The server is back and the Mac gone: the server says so, and the
+    // phone continues again.
+    net.set_online(server.mesh.local_id(), true);
+    net.set_online(mac.mesh.local_id(), false);
+    let again = phone.core.continue_from_mirror(&chat.to_string()).await;
+    assert!(again.is_ok(), "{again:?}");
+}

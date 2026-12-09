@@ -122,6 +122,10 @@ expression: replies
     "more": true
   },
   {
+    "type": "reaches",
+    "online": true
+  },
+  {
     "type": "failed",
     "error": {
       "kind": "unreachable",

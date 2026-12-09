@@ -71,6 +71,10 @@ expression: messages
     "type": "mirrorsChanged"
   },
   {
+    "type": "mirrorOwnerOnline",
+    "device": "abababababababababababababababababababababababababababababababab"
+  },
+  {
     "type": "action",
     "action": {
       "type": "deleteChat",

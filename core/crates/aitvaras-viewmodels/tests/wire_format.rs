@@ -249,6 +249,9 @@ fn remote_messages_as_json() {
             after_seq: 10,
         },
         AppMessage::MirrorsChanged,
+        AppMessage::MirrorOwnerOnline {
+            device: "ab".repeat(32),
+        },
         AppMessage::Action {
             action: Action::DeleteChat { chat: "c".into() },
         },
@@ -357,6 +360,7 @@ fn remote_messages_as_json() {
             }],
             more: true,
         },
+        Reply::Reaches { online: true },
         Reply::Failed {
             error: CoreError::Unreachable {
                 message: "Server is offline.".into(),

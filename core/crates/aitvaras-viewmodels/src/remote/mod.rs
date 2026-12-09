@@ -92,7 +92,8 @@ impl AppHandler for AppRouter {
             },
             m @ (AppMessage::MirrorHeads { .. }
             | AppMessage::MirrorRows { .. }
-            | AppMessage::MirrorsChanged) => match self.mirrorer.handle(from, m).await {
+            | AppMessage::MirrorsChanged
+            | AppMessage::MirrorOwnerOnline { .. }) => match self.mirrorer.handle(from, m).await {
                 Ok(reply) => reply,
                 Err(error) => Reply::Failed { error },
             },

@@ -98,6 +98,11 @@ pub enum AppMessage {
     },
     /// Chats changed on the sender: pull its heads.
     MirrorsChanged,
+    /// Does this device reach `device` right now? Asked before continuing
+    /// a chat whose owner the asker can't reach itself.
+    MirrorOwnerOnline {
+        device: String,
+    },
 }
 
 /// One chat as devices announce it to each other (`crate::mirrors`).
@@ -444,6 +449,10 @@ pub enum Reply {
         head: Box<WireHead>,
         rows: Vec<WireRow>,
         more: bool,
+    },
+    /// Whether this device reaches the device asked about.
+    Reaches {
+        online: bool,
     },
     Failed {
         error: CoreError,

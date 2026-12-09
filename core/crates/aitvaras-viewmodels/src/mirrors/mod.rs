@@ -346,6 +346,20 @@ impl Mirrorer {
                 self.kick.notify_one();
                 Ok(Reply::Done)
             }
+            AppMessage::MirrorOwnerOnline { device } => {
+                // Only a hello, never passed on: no loops, and nothing
+                // the asker couldn't learn by asking itself.
+                let device = device.to_ascii_lowercase();
+                let online = if device == self.me {
+                    true
+                } else {
+                    match DeviceId::from_hex(&device) {
+                        Some(owner) if owner != from => self.answers(owner).await,
+                        _ => false,
+                    }
+                };
+                Ok(Reply::Reaches { online })
+            }
             _ => Err(invalid("not a mirror message")),
         }
     }
@@ -712,6 +726,52 @@ impl Mirrorer {
 
     // MARK: Continue from mirror
 
+    /// Whether `device` answers a hello from this device now.
+    async fn answers(&self, device: DeviceId) -> bool {
+        PeerClient::new(self.mesh.clone(), device, PING_DEADLINE)
+            .hello(env!("CARGO_PKG_VERSION"))
+            .await
+            .is_ok()
+    }
+
+    /// Whether `owner` is online: it answers this device, or any device
+    /// that talks to this one reaches it (a device met only through the
+    /// server). A device that says so wrongly can only stop a Continue,
+    /// never allow one.
+    async fn reached(&self, owner: DeviceId) -> bool {
+        if self.answers(owner).await {
+            return true;
+        }
+        let Ok(body) = serde_json::to_value(AppMessage::MirrorOwnerOnline {
+            device: owner.to_hex(),
+        }) else {
+            return false;
+        };
+        let mut asks = tokio::task::JoinSet::new();
+        for relay in self.peers().into_iter().filter(|d| *d != owner) {
+            let (mesh, body) = (self.mesh.clone(), body.clone());
+            asks.spawn(async move {
+                // The relay's own hello takes up to PING_DEADLINE.
+                let answer = PeerClient::new(mesh, relay, PING_DEADLINE * 2)
+                    .app(body)
+                    .await
+                    .ok()?;
+                matches!(
+                    serde_json::from_value(answer),
+                    Ok(Reply::Reaches { online: true })
+                )
+                .then_some(())
+            });
+        }
+        while let Some(done) = asks.join_next().await {
+            if let Ok(Some(())) = done {
+                asks.abort_all();
+                return true;
+            }
+        }
+        false
+    }
+
     /// Starts a new chat here that continues the mirror of `chat`, whose
     /// owner is offline (D11). Returns the new chat's ID.
     pub(crate) async fn continue_from(&self, chat: ChatId) -> Result<String, CoreError> {
@@ -726,10 +786,7 @@ impl Mirrorer {
         let head = mirror.head.clone();
         // Asked, not taken from the Devices list, which can lag behind.
         let owner_online = match DeviceId::from_hex(&head.owner) {
-            Some(owner) => PeerClient::new(self.mesh.clone(), owner, PING_DEADLINE)
-                .hello(env!("CARGO_PKG_VERSION"))
-                .await
-                .is_ok(),
+            Some(owner) => self.reached(owner).await,
             None => false,
         };
         if owner_online {
