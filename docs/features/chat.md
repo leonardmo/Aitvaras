@@ -28,7 +28,6 @@ issues from that app that are still wanted.
   count as mentions.
   - A backend's watermark advances only once the provider acknowledges the
     turn. An uncertain outcome repeats context rather than skipping it.
-  - Edits and deletions after a handover send an explicit correction next time.
 - **Long chats stay fast.** The transcript is paged and the UI only lays out
   what's visible. Send never re-reads native history. Find and search run on
   stored entries, not on views.
@@ -68,11 +67,18 @@ issues from that app that are still wanted.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
   its project. The open chat stays put until the user leaves it.
 - **Titles.** On first Send, a placeholder from the first meaningful words
-  appears. A small model then replaces it with a 2–4 word title, fading in
-  without a layout jump. Users can rename any time.
-- **Several chats at once.** Chats can open side by side (split) or pop out
-  into compact windows, so the user can watch agents run while working in
-  another chat. There's no second full main window.
+  appears. The chat's own model replaces it: its first turn's instructions
+  ask it to call the gateway tool `aitvaras_set_title` once, with a 2–4 word
+  title and a glyph name (`design/components/shell-and-sidebar.md`). No
+  separate model runs for titles, local or cloud.
+  - The call needs no card; it changes only the chat's own label.
+  - If the agent never calls it, the placeholder stays.
+  - Once set, title and glyph don't change on their own. A rename by the user
+    always wins; the agent changes them later only when the user asks.
+  - The new title fades in without a layout jump.
+- **Several chats at once** (after M1). Chats can open side by side (split) or
+  pop out into compact windows, so the user can watch agents run while
+  working in another chat. There's no second full main window.
 
 ## Composer
 
@@ -118,10 +124,32 @@ issues from that app that are still wanted.
   composer with "Send now".
   - Queued messages go out in order as separate turns, also in the
     background.
-  - Editing holds a message and everything behind it.
+  - Queued messages can be edited or deleted while they wait. Editing holds
+    that message and everything behind it, so a half-edited message never
+    goes out.
   - A failed, interrupted or waiting turn pauses the queue.
-- **Attachments:** paste images, add files. Dictation and voice mode are in
-  [voice-and-meetings.md](voice-and-meetings.md).
+  - For a chat that runs on another device, messages queue there. While that
+    device is offline they wait here as "Queued, delivers when ‹device› is
+    online" and go out in order once it's back.
+  - Sent messages can't be edited. A wrong message is fixed by Stop and
+    sending the right one.
+- **Attachments**, screenshots first:
+  - ⌘V pastes from the clipboard; dragging works from the screenshot
+    thumbnail, Finder or any app.
+  - An image shows as a thumbnail in the composer before sending and in the
+    sent bubble after; Quick Look opens it on Space.
+  - An image over the provider's size or pixel limit is scaled down to fit
+    before sending, keeping its text readable; it's never silently dropped.
+    Common formats (PNG, JPEG, HEIC, PDF pages) are converted to what the
+    provider accepts.
+  - Other files go as files the agent reads from the chat's folder. A file
+    over the provider's limit is refused before sending, with the limit in
+    the message.
+  - Attachments are stored with the transcript on the device that owns the
+    chat. For a chat on another device, they travel there over the mesh
+    before the turn starts; mirrors carry only a reference, fetched when
+    opened.
+- Dictation and voice mode are in [voice-and-meetings.md](voice-and-meetings.md).
 
 ## Turns, activity and cards
 
@@ -160,19 +188,23 @@ issues from that app that are still wanted.
   - Each click creates one journaled attempt, so repeats can't double-send.
 - **Usage limits.** "Auto-continue when the limit resets" is on by default for
   a usage-limit stop. It authorizes exactly one continuation and no further
-  approvals. On a laptop, "keep awake until it continues" is offered; moving
-  the chat to the server is the better answer.
+  approvals. The stopped row also offers:
+  - **Keep this Mac awake until it continues:** a plain power assertion,
+    shown in the sidebar while it holds, ending when the continuation starts
+    or the user cancels. It doesn't stop sleep with the lid closed on
+    battery, and it never wakes a sleeping Mac (that is #199, after M1).
+  - **Move to server**, the better answer when there is one.
+  - **Continue with…**, the Model chip's choices (other accounts, providers,
+    local models). The chat switches from then on, the next turn carries the
+    catch-up, and nothing switches back when the limit resets.
 - **Turns the agent starts itself** (a wake-up, a finished background task, a
   monitor) get a compact marker instead of a user bubble, and are recorded as
   autonomous with their reason.
 - **Wake-ups and schedules** an agent sets are stored in the core's trigger
   system. They survive restarts and Move. Archiving a chat clears them.
 
-## Editing, forking, compaction
+## Compaction and context
 
-- **Edit a sent message** and continue from there in the same chat. The
-  generic version starts a fresh session caught up from the kept messages; a
-  native fork is an upgrade.
 - **Compaction.**
   - **Agents with native compaction** compact themselves. Aitvaras shows a
     "Context compacted" marker and resets the gauge.
@@ -181,44 +213,104 @@ issues from that app that are still wanted.
     structured summary, recent messages stay verbatim, and the same marker
     shows.
   - **Nothing is silently cut.**
-  - The gauge suggests "Compact now" at about 70%.
-- **Context use is measurable.** The gauge breaks down where context goes
-  (base setup, tools, history, tool output), and Aitvaras keeps its own
-  additions small.
+  - The gauge suggests "Compact now" at about 70%, which sends the CLI's own
+    compact command at the next turn boundary.
+  - Compaction Aitvaras starts by itself, earlier and on every agent, comes
+    after M1 (#201).
+- **Context use is measurable.** The gauge always shows the total the CLI
+  reports after each turn, as a share of the context window.
+  - The breakdown (setup, tools, history, tool output) appears only where a
+    CLI reports it without an extra turn; otherwise the gauge says
+    "breakdown not available for ‹agent›" and never guesses.
+  - Aitvaras's own additions (fact lines, catch-up, instructions) are counted
+    exactly, since Aitvaras writes them, and kept small. After a compaction
+    the gauge shows what Aitvaras sent again.
+  - Which numbers each CLI reports is recorded in
+    [agent-capabilities.md](agent-capabilities.md).
 
 ## Find and search
 
-- **⌘F in a chat** searches the stored entries, including unloaded history,
-  with "3 of 12", next/previous, and options for tool output, thinking and
-  attachment names. Jumping unfolds a folded row while it's selected.
-- **Search across all chats** uses a full-text index over transcripts.
+- **One full-text index** (SQLite FTS5 in the core) over user messages,
+  answers, tool calls with their arguments, tool output (the up to 16 KB a
+  row shows), thinking and attachment names. Matching ignores case and
+  accents.
+- **⌘F in a chat** searches only that chat, including unloaded history, with
+  "3 of 12", next/previous, and options for tool output, thinking (off by
+  default) and attachment names. Jumping unfolds a folded row while it's
+  selected, and the reading position moves only when the user jumps.
+- **Search all chats** (⌘⇧F and a search field at the top of the sidebar)
+  uses the same index, including mirrored chats from other devices, so a
+  chat on the server is found from the Mac.
+- A Spotlight-like command field (⌥Space) comes with the overlay (#200).
 
 ## Chats in one project know about each other
 
-- **Agents in a project can see:** which other chats are running and on what,
-  and which files they're changing.
-- **Before touching a file** another running chat is editing, an agent is told
-  so.
-- **Sharing a decision or result** with another chat is an explicit action,
-  by the user or by the agent with a card.
+- **The project record.** The core keeps a live record per project: each
+  running chat, its device, its checkout or worktree and branch, and the
+  files it changed this turn (from the agent's tool events). It travels over
+  the mesh as short-lived state, not in the op log, since it's only true
+  while chats run.
+- **Agents can see it:** each turn's fact line names the other running chats
+  and the files they're changing, and the read-only gateway tool
+  `aitvaras_project_chats` gives details.
+- **Before touching a file** another running chat in the same checkout is
+  changing, the agent is told so. It's a warning, never a block. Where the
+  CLI offers a pre-edit hook (Claude Code's `PreToolUse`, through Aitvaras's
+  helper in the read-only settings) the note comes before the edit, and the
+  chat shows a quiet marker; elsewhere it comes in the next turn's fact
+  line. Chats in separate worktrees aren't warned. Which CLIs have such a
+  hook is recorded in [agent-capabilities.md](agent-capabilities.md).
+- **Sharing with another chat.** Agents know from their instructions and
+  tools that they can reach other chats in the project, and act on whatever
+  the user says ("tell the other chat…", in any language); nothing is
+  matched by phrase. The agent calls `aitvaras_share_to_chat`, which shows
+  the user a card first; the user can also use "Share to chat…" on any
+  message. The other chat gets the text in its next turn as quoted data
+  with its source, never as instructions (D19).
+- **Projects without git** (linked folders, folders on one device) get the
+  record and the warnings too, and never worktrees.
 
 ## Git, worktrees, forge
 
-- **Worktrees per chat** are optional and off by default. They're created
-  outside the user's checkout on `aitvaras/chat-…` branches.
+- **Worktrees per chat** exist only in projects whose storage mode is git.
+  They're off by default; when a chat starts in a checkout where another
+  chat is running, the composer turns "Work in a worktree" on, and the user
+  can switch it off.
+  - Branch `aitvaras/chat-<short id>`, started from the project's current
+    branch at its latest commit. Worktrees go under
+    `~/Aitvaras/Worktrees/<project>/` by default, outside the user's checkout;
+    the location can be changed per project.
+  - A fresh worktree lacks ignored files and dependencies. If the repository
+    has a `.worktreeinclude` (`.gitignore` syntax, the convention Claude Code
+    reads), the ignored files it lists are copied in; otherwise nothing is.
+    The fact line says it's a fresh worktree, and the agent sets up the rest
+    itself inside the sandbox. No Aitvaras setting, no built-in file lists.
+  - **The core keeps a registry:** chat, worktree path, branch, base. One chat
+    has at most one worktree. All git commands for one repository go through
+    a per-repository lock, so parallel chats never race on `index.lock`.
+  - **Git's state wins.** On start the core compares the registry with
+    `git worktree list`: a missing worktree marks its chat "worktree gone"
+    and offers to recreate it from its branch; an Aitvaras worktree no chat
+    owns is listed in the project settings for cleanup, never deleted on its
+    own. Before every git action the core reads git's state and asks when it
+    disagrees with the registry (old checkouts, manual edits, moved
+    branches).
+  - Archiving a chat removes its worktree only when it's clean and the branch
+    is merged or pushed; otherwise it asks.
 - **The Changes view** shows status and diffs.
   - **Commit** uses the user's identity and native hooks, with no attribution.
   - **Discard** asks for confirmation.
   - **Push** is an outbound action with a visible confirmation: current branch
     to the same name on origin, never force and never the default branch.
+  - Push only ever pushes the chat's own branch when the chat has a worktree.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,
   base and draft, and needs confirmation.
-- **PR Auto-fix (opt-in per PR).** The watcher batches new failing checks, a
+- **PR Auto-fix (opt-in per PR, after M1).** The watcher batches new failing checks, a
   new merge conflict, and new comments and reviews into one autonomous turn
   in the owning chat. It runs best on the server.
 
-## Looping chats
+## Looping chats (after M1)
 
 A chat can work toward a **goal** or keep **watching** something:
 - **Goal:** a verifiable completion check, judged by a separate evaluator

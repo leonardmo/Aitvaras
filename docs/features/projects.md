@@ -5,7 +5,10 @@ Decisions: D2, D11, D22.
 - **A project** is a named workspace. It has:
   - one or more folders
   - instructions (sent to agents with every chat)
-  - defaults: agent, model, effort, permission policy, worktree on/off
+  - defaults: agent, model, effort, permission policy
+  - for git projects, where chat worktrees go (default
+    `~/Aitvaras/Worktrees/<project>/`; see [chat.md](chat.md), "Git,
+    worktrees, forge")
   - mirror setting (D11): all devices / selected / off
   - a device selector: where chats may run and whose capabilities they may
     use
@@ -56,8 +59,11 @@ Decisions: D2, D11, D22.
     A branch of the same name that isn't an ancestor of the incoming one
     is never overwritten: the chat continues on `<branch>-moved-2` (or the
     next free number) and the note says so.
-  - The source keeps its branch. Chats don't have worktrees of their own
-    yet, so there's none to remove.
+  - The source keeps its branch. A chat with a worktree moves its own
+    branch; the target gives it a worktree only if another chat is already
+    working in its checkout (the same rule as starting a chat), otherwise
+    the chat continues in the target's checkout on its branch. The source
+    removes the chat's worktree once the Move commits.
 - **Moving a linked-folder chat.** A fingerprint of paths, sizes and
   modification times is compared, with no built-in list of files to skip.
   Differences don't block: the card shows a summary ("14 files differ, 3
