@@ -602,27 +602,28 @@ impl Core {
         let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         mesh.network.revoke(&id);
-        // Every device stops taking its chat mirrors (D9).
-        let hex = id.to_hex();
-        self.store
-            .write(move |ctx| ctx.record_removed(&hex))
-            .await?;
-        mesh.mirrorer.forget(&id);
         let removed = mesh.client.remove_device(&id);
         self.forget_device(&id).await?;
         removed
     }
 
-    /// Drops the device's screens and records the explicit unpair for
+    /// Drops the device's screens, records its removal for every device
+    /// (they stop taking its chat mirrors, D9) and the explicit unpair for
     /// ready Move recovery. Called after mesh revocation so a storage
     /// failure cannot keep the device trusted.
     pub async fn forget_device(&self, device: &DeviceId) -> Result<(), CoreError> {
-        if let Some(host) = self.link.get().and_then(|l| l.host.as_ref()) {
-            host.forget(device);
+        if let Some(link) = self.link.get() {
+            link.mirrorer.forget(device);
+            if let Some(host) = &link.host {
+                host.forget(device);
+            }
         }
         let peer = device.to_hex();
         self.store
-            .write(move |ctx| aitvaras_store::moves::request_recovery(ctx, &peer))
+            .write(move |ctx| {
+                ctx.record_removed(&peer)?;
+                aitvaras_store::moves::request_recovery(ctx, &peer)
+            })
             .await?;
         Ok(())
     }
@@ -920,7 +921,17 @@ impl Core {
     ) -> Result<(), CoreError> {
         let project = project_id(project)?;
         if let crate::projects::ProjectMirrors::Selected { devices } = &mirrors {
-            for device in devices {
+            // A device already named stays allowed, so the list can still be
+            // changed after it was unpaired here.
+            let named = match self
+                .store
+                .read(move |conn| aitvaras_store::ops::project_settings(conn, project))?
+                .mirrors
+            {
+                aitvaras_model::MirrorSetting::Selected { devices } => devices,
+                _ => Vec::new(),
+            };
+            for device in devices.iter().filter(|d| !named.contains(d)) {
                 self.known_device(device)?;
             }
         }

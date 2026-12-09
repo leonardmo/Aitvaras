@@ -748,6 +748,24 @@ async fn continue_from_mirror_branches_from_the_newest_copy_of_the_branch() {
         .unwrap();
     assert_eq!(continued, [(new_id, None)]);
     assert_eq!(server.mirror_rows(chat).len(), 2);
+    // A second continuation right after gets a branch of its own.
+    git(&repo, &["checkout", "-q", "main"]);
+    let second = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap();
+    let other = git(&repo, &["symbolic-ref", "--short", "HEAD"]);
+    assert!(
+        other.starts_with("aitvaras/chat-") && other != branch,
+        "{other}"
+    );
+    let second: ChatId = second.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| mirrors::delete_own(ctx, second))
+        .await
+        .unwrap();
     let first = server
         .store()
         .read(|conn| chats::range(conn, new_id, 1, 1))
@@ -1472,6 +1490,20 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         "copies from before stay readable"
     );
 
+    // The laptop still trusts the Mac, but gives it no one's chats.
+    let body = Envelope::new(Request::App {
+        body: serde_json::json!({"type": "mirrorRows", "chat": before.to_string(),
+            "hops": 0, "since": 0, "afterSeq": 0}),
+    })
+    .encode();
+    let reply = mac
+        .mesh
+        .request(laptop.mesh.local_id(), body, Duration::from_secs(2))
+        .await
+        .unwrap();
+    let reply = String::from_utf8(reply).unwrap();
+    assert!(reply.contains("this device was removed"), "{reply}");
+
     // The Mac records itself as paired again; the laptop, which still
     // trusts it, syncs that on. The removal still stands everywhere.
     let mac_id = mac.id();
@@ -1503,8 +1535,8 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         .store()
         .write(move |ctx| {
             ctx.conn().execute(
-                "DELETE FROM registers WHERE kind = 'device' AND entity IN \
-                 (SELECT entity FROM registers WHERE kind = 'device' AND value = ?1)",
+                "DELETE FROM registers WHERE kind = 'toolMark' AND entity IN \
+                 (SELECT entity FROM registers WHERE kind = 'toolMark' AND value = ?1)",
                 [serde_json::to_string(&id).unwrap()],
             )?;
             Ok(())
@@ -1643,4 +1675,200 @@ async fn continuing_asks_the_devices_in_between_whether_the_owner_is_online() {
     net.set_online(mac.mesh.local_id(), false);
     let again = phone.core.continue_from_mirror(&chat.to_string()).await;
     assert!(again.is_ok(), "{again:?}");
+}
+
+/// A pull that breaks off after a Move leaves the copy from before the
+/// Move readable, whether the connection drops or a relay changes rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pull_that_fails_after_a_move_keeps_the_copy_held_before() {
+    let (server, mac, phone, net, project) = three().await;
+    mac.core
+        .pair(&phone.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    mac.core
+        .set_project_storage(&project, ProjectStorage::LinkedFolder)
+        .await
+        .unwrap();
+    for peer in [&mac, &server] {
+        let dir = peer.dir.path().join("site");
+        std::fs::create_dir_all(&dir).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let chat = mac.chat(&project, "Travels", vec![user("Hi")]).await;
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+
+    net.set_online(phone.mesh.local_id(), false);
+    mac.core
+        .move_chat(&chat.to_string(), &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    eventually(|| mac.store().read(|c| chats::get(c, chat)).unwrap().is_none()).await;
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| mac.mirror(chat).is_some()).await;
+
+    // The server is away; the Mac passes on its genuine head, with rows
+    // the server didn't sign that way.
+    net.set_online(server.mesh.local_id(), false);
+    mac.store()
+        .write(move |ctx| {
+            ctx.conn()
+                .execute("UPDATE mirror_rows SET sig = x'00'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    net.set_online(phone.mesh.local_id(), true);
+    phone.core.pull_mirrors().await.unwrap();
+    let held = phone.mirror(chat).expect("the copy from before the Move");
+    assert_eq!(held.head.owner, mac.id());
+    assert!(phone.mirror_rows(chat)[0].contains("Hi"));
+
+    // Once the server is back, the new owner's copy replaces it.
+    net.set_online(server.mesh.local_id(), true);
+    eventually_async(async || {
+        let _ = phone.core.pull_mirrors().await;
+        phone
+            .mirror(chat)
+            .is_some_and(|m| m.head.owner == server.id())
+    })
+    .await;
+    assert!(phone.mirror_rows(chat).last().unwrap().contains("moved"));
+}
+
+async fn eventually_async(mut done: impl AsyncFnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done().await {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A paired device whose answers never end doesn't hold up the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_never_finishes_answering_holds_nothing_up() {
+    let (server, mac, phone, net, project) = three().await;
+    let (evil, mut inbox) = net.join_identity(DeviceIdentity::generate().unwrap());
+    tokio::spawn(async move {
+        let mut n = 0u8;
+        while let Some(incoming) = inbox.recv().await {
+            if String::from_utf8_lossy(&incoming.body).contains("mirrorHeads") {
+                n = (n + 1) % 2;
+            }
+            let chat = ChatId(uuid::Uuid::from_u128(u128::from(n) + 1));
+            incoming.reply(
+                Envelope::new(Response::App {
+                    body: serde_json::json!({"type": "heads", "more": true, "heads": [{
+                        "type": "deleted", "chat": chat.to_string(), "owner": "ab",
+                        "hops": 0, "deletedMs": 0, "cert": "", "sig": ""}]}),
+                })
+                .encode(),
+            );
+        }
+    });
+    phone
+        .core
+        .pair(&evil.open_pairing().encode())
+        .await
+        .unwrap();
+    // Long enough for a round to be stuck with it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let chat = mac.chat(&project, "Notes", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), phone.core.pull_mirrors())
+        .await
+        .expect("the round ends")
+        .unwrap();
+    eventually(|| phone.mirror(chat).is_some()).await;
+}
+
+/// "Only On" can still be changed after a device it names was unpaired.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mirror_setting_can_be_changed_after_a_named_device_is_unpaired() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let only = |devices: Vec<String>| ProjectMirrors::Selected { devices };
+    mac.core
+        .set_project_mirrors(&project, only(vec![server.id()]))
+        .await
+        .unwrap();
+    mac.core.unpair(&server.id()).await.unwrap();
+    mac.core
+        .set_project_mirrors(&project, only(vec![server.id(), mac.id()]))
+        .await
+        .unwrap();
+    mac.core
+        .set_project_mirrors(&project, only(vec![mac.id()]))
+        .await
+        .unwrap();
+    // Once it's off the list, it can't be named again.
+    assert!(
+        mac.core
+            .set_project_mirrors(&project, only(vec![server.id()]))
+            .await
+            .is_err()
+    );
+}
+
+/// A source on protocol 1.3 sends no handovers: the chat's owners start
+/// with the device that got it, and it's mirrored from there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_moved_from_an_older_version_is_mirrored() {
+    let (server, mac, phone, net, project) = three().await;
+    mac.core
+        .set_project_storage(&project, ProjectStorage::LinkedFolder)
+        .await
+        .unwrap();
+    for peer in [&mac, &server] {
+        let dir = peer.dir.path().join("site");
+        std::fs::create_dir_all(&dir).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    mac.store()
+        .write(|ctx| {
+            ctx.conn().execute_batch(
+                "CREATE TRIGGER old_version AFTER UPDATE OF handovers ON chat_moves \
+                 WHEN NEW.handovers IS NOT NULL \
+                 BEGIN UPDATE chat_moves SET handovers = NULL WHERE id = NEW.id; END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    net.set_online(phone.mesh.local_id(), false);
+    let chat = mac.chat(&project, "Travels", vec![user("Hi")]).await;
+    mac.core
+        .move_chat(&chat.to_string(), &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    net.set_online(phone.mesh.local_id(), true);
+    eventually_async(async || {
+        let _ = phone.core.pull_mirrors().await;
+        phone
+            .mirror(chat)
+            .is_some_and(|m| m.head.owner == server.id() && m.head.hops == 0)
+    })
+    .await;
 }

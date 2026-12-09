@@ -314,6 +314,16 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     assert!(ok, "{out}");
     let err = b_to_server.start_update().await.expect_err("revoked");
     assert!(matches!(err, ProtocolError::Mesh(_)), "{err}");
+    // Its removal is recorded, so every other device hears of it.
+    let db = rusqlite::Connection::open_with_flags(
+        env.state.join("aitvaras.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("db");
+    assert_eq!(
+        aitvaras_store::devices::standing(&db, &b_id).expect("standing"),
+        aitvaras_store::devices::Standing::Removed
+    );
 
     // Attack: an older signed release (a downgrade or a replayed
     // manifest) is refused after approval; nothing changes.

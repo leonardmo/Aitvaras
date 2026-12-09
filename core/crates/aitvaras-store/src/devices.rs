@@ -11,6 +11,10 @@
 //! Pairing records both devices; removing one records it. A device
 //! recorded only at startup, from before this list existed, counts the
 //! same way.
+//!
+//! The records travel as [`EntityKind::ToolMark`] ops, told apart by their
+//! fields: devices on protocol 1.3 refuse a batch with a kind they don't
+//! know, and keep and pass on fields they don't know.
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -47,7 +51,7 @@ fn entity(mesh_id: &str) -> Uuid {
 /// whether as removed.
 fn fields(conn: &Connection, mesh_id: &str) -> Result<(bool, bool), StoreError> {
     let mut statement =
-        conn.prepare_cached("SELECT field FROM registers WHERE kind = 'device' AND entity = ?1")?;
+        conn.prepare_cached("SELECT field FROM registers WHERE kind = 'toolMark' AND entity = ?1")?;
     let mut rows = statement.query(params![entity(mesh_id).as_bytes().as_slice()])?;
     let (mut paired, mut removed) = (false, false);
     while let Some(row) = rows.next()? {
@@ -76,9 +80,14 @@ impl WriteCtx<'_> {
         let id = mesh_id.to_ascii_lowercase();
         let entity = entity(&id);
         let now = self.now_ms();
-        self.local_op(EntityKind::Device, entity, field::MESH_ID, Value::from(id))?;
         self.local_op(
-            EntityKind::Device,
+            EntityKind::ToolMark,
+            entity,
+            field::MESH_ID,
+            Value::from(id),
+        )?;
+        self.local_op(
+            EntityKind::ToolMark,
             entity,
             field::PAIRED_MS,
             Value::from(now),
@@ -91,9 +100,14 @@ impl WriteCtx<'_> {
         let id = mesh_id.to_ascii_lowercase();
         let entity = entity(&id);
         let now = self.now_ms();
-        self.local_op(EntityKind::Device, entity, field::MESH_ID, Value::from(id))?;
         self.local_op(
-            EntityKind::Device,
+            EntityKind::ToolMark,
+            entity,
+            field::MESH_ID,
+            Value::from(id),
+        )?;
+        self.local_op(
+            EntityKind::ToolMark,
             entity,
             field::REVOKED_MS,
             Value::from(now),
@@ -111,8 +125,18 @@ impl WriteCtx<'_> {
             return Ok(false);
         }
         let entity = entity(&id);
-        self.local_op(EntityKind::Device, entity, field::MESH_ID, Value::from(id))?;
-        self.local_op(EntityKind::Device, entity, field::KNOWN, Value::Bool(true))?;
+        self.local_op(
+            EntityKind::ToolMark,
+            entity,
+            field::MESH_ID,
+            Value::from(id),
+        )?;
+        self.local_op(
+            EntityKind::ToolMark,
+            entity,
+            field::KNOWN,
+            Value::Bool(true),
+        )?;
         Ok(true)
     }
 }

@@ -63,3 +63,39 @@ fn the_startup_record_never_hides_a_removal() {
     // It's written only once, never over a record already here.
     assert!(!d.store.write_blocking(|ctx| ctx.record_known(Y)).unwrap());
 }
+
+/// Protocol 1.3 refuses a whole batch that holds a kind it doesn't know,
+/// so device records use one it does.
+#[test]
+fn an_older_device_can_read_every_op_the_device_list_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 5);
+    peer.store
+        .write_blocking(|ctx| {
+            ctx.record_known(Y)?;
+            ctx.record_paired(Y)?;
+            ctx.record_removed(Y)
+        })
+        .unwrap();
+    let ops = peer.store.read(all_ops).unwrap();
+    assert!(!ops.is_empty());
+    for op in ops {
+        assert!(
+            [
+                "project",
+                "grant",
+                "mcpServer",
+                "mcpServerProject",
+                "toolMark"
+            ]
+            .contains(&op.kind.as_str()),
+            "{op:?}"
+        );
+    }
+    // And they are no tool marks.
+    let marks = peer
+        .store
+        .read(|c| aitvaras_store::mcp::tool_marks(c, uuid::Uuid::nil()))
+        .unwrap();
+    assert!(marks.is_empty());
+}

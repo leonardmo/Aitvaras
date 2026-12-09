@@ -1739,10 +1739,20 @@ impl Mover {
     }
 
     /// Keeps the handovers the source sent with its answer that the Move
-    /// committed, if they prove this device's claim to the chat. Without
-    /// them the Move still completes; its mirrors then don't check.
+    /// committed, if they prove this device's claim to the chat. A source
+    /// on protocol 1.3 sends none: it made no mirrors, so the chat's line
+    /// of owners starts here.
     async fn take_handovers(&self, id: Uuid, handovers: Option<Vec<WireHandover>>) {
         let Some(handovers) = handovers else {
+            let _ = self
+                .store
+                .write(move |ctx| {
+                    if let Some((chat, _)) = stored::arriving_chat(ctx.conn(), id)? {
+                        aitvaras_store::mirrors::set_hops(ctx, chat, 0)?;
+                    }
+                    Ok(())
+                })
+                .await;
             return;
         };
         let Ok(json) = serde_json::to_string(&handovers) else {

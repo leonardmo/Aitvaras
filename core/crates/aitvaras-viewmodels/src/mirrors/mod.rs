@@ -79,7 +79,11 @@ const CALL_DEADLINE: Duration = Duration::from_secs(20);
 const HINT_DEADLINE: Duration = Duration::from_secs(5);
 /// Pull at least this often while nothing else asks.
 const PULL_EVERY: Duration = Duration::from_secs(60);
-/// Owners asked to confirm a chain of Moves, at most.
+/// One round with one device, so one that never finishes answering can't
+/// hold up the others. Chats fetched by then are kept.
+const PULL_DEADLINE: Duration = Duration::from_secs(300);
+/// Rows of one chat held in memory until the last one is here.
+const MAX_FETCH: usize = 256 * 1024 * 1024;
 /// How long Continue from mirror waits for the owner to answer.
 const PING_DEADLINE: Duration = Duration::from_secs(3);
 /// How long a delete waits for its approval card to exist.
@@ -285,7 +289,7 @@ impl Mirrorer {
         let _ = self.prune().await;
         for device in self.peers() {
             // An offline or older device is tried again next round.
-            let _ = self.pull_from(device).await;
+            let _ = tokio::time::timeout(PULL_DEADLINE, self.pull_from(device)).await;
         }
     }
 
@@ -328,6 +332,16 @@ impl Mirrorer {
         from: DeviceId,
         message: AppMessage,
     ) -> Result<Reply, CoreError> {
+        // A device that still trusts a removed one gives it nothing: the
+        // removal holds wherever it's known.
+        let asker = from.to_hex();
+        if self
+            .read(move |conn| devices::standing(conn, &asker))
+            .await?
+            == devices::Standing::Removed
+        {
+            return Err(invalid("this device was removed"));
+        }
         if let Ok(mut seen) = self.seen.lock() {
             seen.insert(from);
         }
@@ -549,14 +563,14 @@ impl Mirrorer {
                 .call(
                     device,
                     &AppMessage::MirrorHeads {
-                        after: after.clone(),
+                        after: after.map(|chat: ChatId| chat.to_string()),
                     },
                 )
                 .await?
             else {
                 return Err(invalid("unexpected answer"));
             };
-            let last = heads.last().map(|h| h.chat().to_owned());
+            let last = heads.last().and_then(|h| h.chat().parse::<ChatId>().ok());
             for entry in heads {
                 // A malformed or refused entry is skipped; the rest still
                 // arrive.
@@ -565,7 +579,9 @@ impl Mirrorer {
                 }
             }
             match (more, last) {
-                (true, Some(last)) if Some(&last) != after.as_ref() => after = Some(last),
+                (true, Some(last)) if after.is_none_or(|after| last.0 > after.0) => {
+                    after = Some(last);
+                }
                 _ => break,
             }
         }
@@ -646,17 +662,14 @@ impl Mirrorer {
     }
 
     /// Fetches the rows of `head` changed after `since` from `device`.
+    /// A first copy, or one from a new owner after a Move (`since` 0), is
+    /// stored only once every row is here, so a pull that breaks off
+    /// leaves the copy held before readable.
     async fn fetch(&self, device: DeviceId, head: Head, since: u64) -> Result<bool, CoreError> {
-        if since == 0 {
-            // A new owner (after a Move) or a first copy: start clean.
-            let chat = head.chat;
-            self.store
-                .write(move |ctx| stored::drop_mirror(ctx, chat))
-                .await?;
-        }
         let chat = head.chat.to_string();
         let mut after_seq = 0;
         let mut first: Option<Head> = None;
+        let (mut whole, mut size) = (Vec::new(), 0);
         loop {
             let reply = self
                 .call(
@@ -705,14 +718,27 @@ impl Mirrorer {
                     sig,
                 });
             }
-            let rows_head = page_head.clone();
-            self.store
-                .write(move |ctx| stored::apply(ctx, &rows_head, &checked, false))
-                .await?;
+            if more && checked.is_empty() {
+                return Err(invalid("a page without rows"));
+            }
+            if since == 0 {
+                size += checked.iter().map(|r| r.json.len()).sum::<usize>();
+                if size > MAX_FETCH {
+                    return Err(invalid("this chat is too long to mirror"));
+                }
+                whole.extend(checked);
+            } else {
+                let rows_head = page_head.clone();
+                self.store
+                    .write(move |ctx| stored::apply(ctx, &rows_head, &checked, false))
+                    .await?;
+            }
             if !more {
+                // Rows past the first page's head come with the next round.
+                whole.retain(|r| r.seq <= first_head.rows);
                 let changed = self
                     .store
-                    .write(move |ctx| stored::apply(ctx, &first_head, &[], true))
+                    .write(move |ctx| stored::apply(ctx, &first_head, &whole, true))
                     .await?;
                 return Ok(changed);
             }
@@ -877,7 +903,9 @@ impl Mirrorer {
             let start = git::start_point(&folder, head.branch.as_deref())
                 .await
                 .map_err(|e| invalid(e.to_string()))?;
-            let name = format!("aitvaras/chat-{}", &new_chat.0.simple().to_string()[..8]);
+            // The random end of the ID: its start is the clock, the same for
+            // a minute.
+            let name = format!("aitvaras/chat-{}", &new_chat.0.simple().to_string()[24..]);
             let from = match &start {
                 StartPoint::Original(r) | StartPoint::Default(r) => r.clone(),
             };

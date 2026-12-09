@@ -35,11 +35,11 @@ pub enum EntityKind {
     McpServer,
     /// One server's switch in one project.
     McpServerProject,
-    /// The user's mark for one MCP tool.
+    /// The user's mark for one MCP tool. Device records
+    /// ([`crate::devices`]) use this kind too, told apart by their fields:
+    /// a version that doesn't know a kind refuses the whole batch it is
+    /// in, so a new kind would stop sync with every older device.
     ToolMark,
-    /// A device of the user's, by its mesh ID: when it was paired and
-    /// removed ([`crate::devices`]).
-    Device,
 }
 
 impl EntityKind {
@@ -50,7 +50,6 @@ impl EntityKind {
             EntityKind::McpServer => "mcpServer",
             EntityKind::McpServerProject => "mcpServerProject",
             EntityKind::ToolMark => "toolMark",
-            EntityKind::Device => "device",
         }
     }
 
@@ -67,7 +66,6 @@ impl EntityKind {
             "mcpServer" => Ok(EntityKind::McpServer),
             "mcpServerProject" => Ok(EntityKind::McpServerProject),
             "toolMark" => Ok(EntityKind::ToolMark),
-            "device" => Ok(EntityKind::Device),
             other => Err(StoreError::Corrupt(format!(
                 "unknown entity kind {other:?}"
             ))),
@@ -81,7 +79,6 @@ impl EntityKind {
             EntityKind::McpServer | EntityKind::McpServerProject | EntityKind::ToolMark => {
                 Change::McpServers
             }
-            EntityKind::Device => Change::Devices,
         }
     }
 }
@@ -95,6 +92,18 @@ pub struct Op {
     pub entity: Uuid,
     pub field: String,
     pub value: Value,
+}
+
+impl Op {
+    fn change(&self) -> Change {
+        match (self.kind, self.field.as_str()) {
+            (
+                EntityKind::ToolMark,
+                field::MESH_ID | field::PAIRED_MS | field::REVOKED_MS | field::KNOWN,
+            ) => Change::Devices,
+            (kind, _) => kind.change(),
+        }
+    }
 }
 
 /// Field names. Kept in one place so a typo can't create a second field.
@@ -203,7 +212,7 @@ impl WriteCtx<'_> {
             value,
         };
         if apply_op(self.conn(), &op)? {
-            self.changed(kind.change());
+            self.changed(op.change());
         }
         Ok(op)
     }
@@ -284,7 +293,7 @@ impl WriteCtx<'_> {
     fn apply_received(&mut self, op: &Op) -> Result<bool, StoreError> {
         let changed = apply_op(self.conn(), op)?;
         if changed {
-            self.changed(op.kind.change());
+            self.changed(op.change());
         }
         Ok(changed)
     }
