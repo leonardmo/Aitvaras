@@ -97,6 +97,11 @@ pub struct ArrivingChat {
     pub mode: Mode,
     pub user_started: bool,
     pub created_ms: u64,
+    /// How often the chat changed owners, this Move included (mirrors
+    /// order their copies by it).
+    pub hops: u32,
+    /// The chat it continues, with that chat's owner.
+    pub continued_from: Option<(ChatId, String)>,
 }
 
 fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
@@ -336,7 +341,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving) VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9)",
+         user_started, arriving, hops, continued_from, continued_owner) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -347,6 +353,11 @@ pub fn stage(
             chat.mode.as_str(),
             i64::from(chat.user_started),
             id.as_bytes().as_slice(),
+            chat.hops,
+            chat.continued_from
+                .as_ref()
+                .map(|(from, _)| from.as_bytes().to_vec()),
+            chat.continued_from.as_ref().map(|(_, owner)| owner.clone()),
         ],
     )?;
     Ok(())
@@ -451,6 +462,8 @@ pub fn own(
         )?;
     }
     set_state(ctx, id, MoveState::Owned)?;
+    // The mirror this device had of the chat is its own chat now.
+    crate::mirrors::drop_mirror(ctx, record.chat)?;
     let length = chats::get(ctx.conn(), chat)?
         .ok_or(StoreError::NotFound("chat"))?
         .rows;

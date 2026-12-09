@@ -558,6 +558,29 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
     Ok(settings)
 }
 
+/// The project's mirror setting, or `None` when this device doesn't know
+/// the project yet or can't read its setting (one from a newer version):
+/// then it keeps no copies rather than guess.
+pub fn known_mirror_setting(
+    conn: &Connection,
+    id: ProjectId,
+) -> Result<Option<aitvaras_model::MirrorSetting>, StoreError> {
+    if get_project(conn, id)?.is_none() {
+        return Ok(None);
+    }
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'project' AND entity = ?1 AND field = ?2",
+            params![id.0.as_bytes().as_slice(), field::MIRRORS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match value {
+        None => Some(aitvaras_model::MirrorSetting::default()),
+        Some(value) => serde_json::from_str(&value).ok(),
+    })
+}
+
 /// All stored ops in timestamp order (for sync and tests).
 pub fn all_ops(conn: &Connection) -> Result<Vec<Op>, StoreError> {
     read_ops(

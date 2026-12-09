@@ -379,8 +379,8 @@ impl Mirrorer {
                 let branch = |project: ProjectId| branches.get(&project).cloned();
                 let mut entries: Vec<(ChatId, MirrorEntry)> = Vec::new();
                 for head in stored::own_heads(conn, &me, &name, &branch)? {
-                    if ops::project_settings(conn, head.project)?.mirrors
-                        == aitvaras_model::MirrorSetting::Off
+                    if !ops::known_mirror_setting(conn, head.project)?
+                        .is_some_and(|s| s != aitvaras_model::MirrorSetting::Off)
                     {
                         continue;
                     }
@@ -435,8 +435,8 @@ impl Mirrorer {
                     else {
                         return Err(StoreError::NotFound("chat"));
                     };
-                    if ops::project_settings(conn, head.project)?.mirrors
-                        == aitvaras_model::MirrorSetting::Off
+                    if !ops::known_mirror_setting(conn, head.project)?
+                        .is_some_and(|s| s != aitvaras_model::MirrorSetting::Off)
                     {
                         return Err(StoreError::Refused("this project's chats aren't mirrored"));
                     }
@@ -530,9 +530,8 @@ impl Mirrorer {
         let (check, me, server) = (head.clone(), self.me.clone(), self.server);
         let plan = self
             .read(move |conn| {
-                let keeps = ops::project_settings(conn, check.project)?
-                    .mirrors
-                    .keeps(&me, server);
+                let keeps = ops::known_mirror_setting(conn, check.project)?
+                    .is_some_and(|setting| setting.keeps(&me, server));
                 if !keeps {
                     return Ok(Plan::Ignore);
                 }
@@ -672,6 +671,22 @@ impl Mirrorer {
                 }
                 _ => return Err(invalid("The project's folder here isn't a git clone.")),
             }
+            // The new branch is checked out in the project's one clone: not
+            // under a chat running in it, nor a Move checking out its own.
+            let busy = self
+                .read(move |conn| {
+                    let running = chats::list(conn)?
+                        .iter()
+                        .any(|c| c.project == project && c.status.is_active());
+                    Ok(running || aitvaras_store::moves::arriving_in(conn, project)?)
+                })
+                .await?;
+            if busy {
+                return Err(invalid(
+                    "A chat in this project is running or arriving here. Continue once it's \
+                     done, so its branch doesn't change under it.",
+                ));
+            }
             Some(folder)
         } else {
             None
@@ -707,6 +722,8 @@ impl Mirrorer {
             clean(&head.owner_name, MAX_NAME),
             clean(&self.my_name(), MAX_NAME),
         )];
+        // The branch made below, undone if the chat can't be created.
+        let mut made: Option<(std::path::PathBuf, String, Option<String>)> = None;
         if let Some(folder) = git_folder {
             let start = git::start_point(&folder, head.branch.as_deref())
                 .await
@@ -715,9 +732,11 @@ impl Mirrorer {
             let from = match &start {
                 StartPoint::Original(r) | StartPoint::Default(r) => r.clone(),
             };
+            let previous = git::current_branch(&folder).await;
             git::branch_off(&folder, &name, &from)
                 .await
                 .map_err(|e| invalid(e.to_string()))?;
+            made = Some((folder.clone(), name.clone(), previous));
             lines.push(match (&start, &head.branch) {
                 (StartPoint::Original(r), _) => format!(
                     "It works on the new branch `{name}`, started from `{r}`, the newest copy \
@@ -761,7 +780,8 @@ impl Mirrorer {
             }),
             user_started: true,
         };
-        self.store
+        let created = self
+            .store
             .write(move |ctx| {
                 chats::create(ctx, &record)?;
                 stored::set_continued_from(ctx, new_chat, Some((chat, &owner)))?;
@@ -769,7 +789,13 @@ impl Mirrorer {
                 chats::write_rows(ctx, new_chat, &[(1, row)])?;
                 Ok(())
             })
-            .await?;
+            .await;
+        if let Err(error) = created {
+            if let Some((folder, name, previous)) = made {
+                git::undo_branch_off(&folder, &name, previous.as_deref()).await;
+            }
+            return Err(error.into());
+        }
         Ok(new_chat.to_string())
     }
 }

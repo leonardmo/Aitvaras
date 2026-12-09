@@ -109,13 +109,17 @@ Decisions: D1, D5, D7, D8, D9, D11.
     shortened; long tool inputs are cut too, and messages over 32 KB keep
     their beginning. Attachments will be references
     (chats have none yet).
+  - A device keeps copies only under a setting it knows: none for a
+    project it hasn't synced yet, or under a value from a newer version.
   - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
     chats stay readable on the phone. "Off" keeps no mirrors and the owner
     serves none; "selected" keeps them on the named devices and the server.
   - A mirror opens read-only, with the same transcript as a local chat, and
     names its owner.
   - **Delete** is for the owner, on an idle chat, after an approval card
-    (`chat.delete`, `confirmable`). It deletes the chat and its transcript
+    (`chat.delete`, `confirmable`); another device can ask for it where it
+    steers the owner's chats remotely (the server's), and the card still
+    shows on the owner. It deletes the chat and its transcript
     and leaves a tombstone that travels like a mirror head, so the mirrors
     disappear everywhere, the server's included, and an older head can't
     bring one back.
@@ -198,8 +202,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     `aitvaras/chat-<id>`, checked out in this device's clone. It starts
     from the newest copy of the original chat's branch this device has
     (from an earlier Move or a push), otherwise from the default branch,
-    and its first message says which. A clone with uncommitted changes is
-    refused before anything is created.
+    and its first message says which. A clone with uncommitted changes, or
+    one a chat of the project is running in or a Move is arriving into, is
+    refused before anything is created; if the chat can't be created after
+    all, the clone goes back to its branch.
 - **Where chats run.** Each project's "New chats run on" setting (the
   device you start them on, or a named device) is replicated and
   preselects the composer's device picker, so long-running work starts on

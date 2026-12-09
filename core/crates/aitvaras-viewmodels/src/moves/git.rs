@@ -656,6 +656,23 @@ pub(crate) async fn branch_off(folder: &Path, name: &str, start: &str) -> Result
     Ok(())
 }
 
+/// Undoes [`branch_off`] when the continued chat couldn't be created: back
+/// on the branch the clone had, and the new branch, still without commits
+/// of its own, deleted.
+pub(crate) async fn undo_branch_off(folder: &Path, name: &str, previous: Option<&str>) {
+    let Some(previous) = previous else {
+        return;
+    };
+    let mut command = git(folder);
+    command.args(["checkout", "-q", previous, "--"]);
+    if !ok(command).await {
+        return;
+    }
+    let mut command = git(folder);
+    command.args(["branch", "-q", "-D", "--", name]);
+    let _ = ok(command).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,5 +723,25 @@ mod tests {
             start_point(repo, Some("other")).await.unwrap(),
             StartPoint::Original("other".into())
         );
+    }
+
+    #[tokio::test]
+    async fn an_undone_branch_off_leaves_the_clone_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        sh(repo, &["init", "-q", "-b", "main"]);
+        sh(repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        branch_off(repo, "aitvaras/chat-1234abcd", "main")
+            .await
+            .unwrap();
+        assert_eq!(
+            current_branch(repo).await.as_deref(),
+            Some("aitvaras/chat-1234abcd")
+        );
+        undo_branch_off(repo, "aitvaras/chat-1234abcd", Some("main")).await;
+        assert_eq!(current_branch(repo).await.as_deref(), Some("main"));
+        let mut command = git(repo);
+        command.args(["branch", "--list", "aitvaras/*"]);
+        assert_eq!(run(command, "branch").await.unwrap(), "");
     }
 }

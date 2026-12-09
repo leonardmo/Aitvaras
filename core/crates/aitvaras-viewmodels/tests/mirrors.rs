@@ -807,6 +807,29 @@ async fn continue_from_mirror_refuses_a_clone_with_changes_of_its_own() {
     assert!(missing.to_string().contains("not found"), "{missing}");
 }
 
+/// A chat running in the project's clone here keeps its branch: Continue
+/// waits until it's done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn continue_from_mirror_waits_for_a_chat_running_in_the_clone() {
+    let (server, mac, net, project, chat) = git_setup(true).await;
+    net.set_online(mac.mesh.local_id(), false);
+    let busy = server.chat(&project, "Busy", vec![user("Hi")]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, busy, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let error = server
+        .core
+        .continue_from_mirror(&chat.to_string())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("running"), "{error}");
+    let repo = server.dir.path().join("repo");
+    assert_eq!(git(&repo, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(server.store().read(chats::list).unwrap().len(), 1);
+}
+
 /// The mirrors list as an app builds it from patches.
 #[derive(Default)]
 struct MirrorsList {
@@ -985,4 +1008,93 @@ async fn a_continued_full_access_chat_starts_in_auto() {
         .unwrap()
         .unwrap();
     assert_eq!(record.mode, Mode::Auto);
+}
+
+/// A tombstone relayed for a chat this device owns never marks it deleted
+/// here, so its own heads keep going out as live chats.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tombstone_for_a_chat_owned_here_is_ignored() {
+    let (_server, mac, _phone, _net, project) = three().await;
+    let chat = mac.chat(&project, "Mine", vec![user("Hi")]).await;
+    let buried = mac
+        .store()
+        .write(move |ctx| mirrors::bury(ctx, chat, 1))
+        .await
+        .unwrap();
+    assert!(!buried);
+    assert!(!mac.deleted(chat));
+    assert!(mac.store().read(|c| chats::get(c, chat)).unwrap().is_some());
+}
+
+/// With mirrors off, the owner serves none of the project's rows, even to
+/// a paired device that asks for them directly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_mirrors_off_the_owner_serves_no_rows() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let chat = mac
+        .chat(&project, "Private", vec![user("secret plan")])
+        .await;
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let body = Envelope::new(Request::App {
+        body: serde_json::json!({
+            "type": "mirrorRows", "chat": chat.to_string(), "hops": 0, "since": 0, "afterSeq": 0
+        }),
+    })
+    .encode();
+    let reply = server
+        .mesh
+        .request(mac.mesh.local_id(), body, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+    let Response::App { body } = reply.body else {
+        panic!("{reply:?}");
+    };
+    assert_eq!(body["type"], "failed", "{body}");
+    assert!(!body.to_string().contains("secret plan"));
+}
+
+/// A row the owner rewrites in place (a tool finishing) reaches an open
+/// mirror transcript, as it does a local one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_row_changed_in_place_reaches_an_open_mirror_transcript() {
+    let (server, mac, _phone, _net, project) = three().await;
+    let tool = |state: ToolState, output: &str| Row::Tool {
+        call: "c1".into(),
+        name: "Bash".into(),
+        input: serde_json::json!({"command": "make"}),
+        state,
+        output: output.into(),
+    };
+    let chat = mac
+        .chat(
+            &project,
+            "Build",
+            vec![user("Build it"), tool(ToolState::Running, "")],
+        )
+        .await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    let transcript = common::chat::TranscriptMirror::new();
+    let _t = server
+        .core
+        .subscribe_mirror_transcript(
+            &chat.to_string(),
+            aitvaras_viewmodels::WindowRequest::Tail { rows: 50 },
+            transcript.clone(),
+        )
+        .unwrap();
+    eventually(|| transcript.window().seqs() == [1, 2]).await;
+
+    let done = serde_json::to_string(&tool(ToolState::Succeeded, "BUILD DONE")).unwrap();
+    mac.store()
+        .write(move |ctx| chats::write_rows(ctx, chat, &[(2, done)]))
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror_rows(chat)[1].contains("BUILD DONE")).await;
+    eventually(|| format!("{:?}", transcript.window().rows[1]).contains("BUILD DONE")).await;
 }

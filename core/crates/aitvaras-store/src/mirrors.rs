@@ -335,6 +335,15 @@ pub fn apply(
                 head.rows
             )));
         }
+        // Rows stored by earlier, incomplete pages carry a newer local
+        // revision than the held head: the head covers them now, so open
+        // screens see them.
+        let newest_row: i64 = ctx.conn().query_row(
+            "SELECT COALESCE(MAX(rev), 0) FROM mirror_rows WHERE chat = ?1",
+            [&key],
+            |row| row.get(0),
+        )?;
+        let rev = (newest_row as u64).max(if changed { local_rev } else { local_rev - 1 });
         let (from, from_owner) = match &head.continued_from {
             Some((chat, owner)) => (Some(chat.as_bytes().to_vec()), Some(owner.clone())),
             None => (None, None),
@@ -358,7 +367,7 @@ pub fn apply(
                 head.updated_ms as i64,
                 head.rev as i64,
                 head.rows as i64,
-                if changed { local_rev } else { local_rev - 1 } as i64,
+                rev as i64,
                 head.branch,
                 from,
                 from_owner,
