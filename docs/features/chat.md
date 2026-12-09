@@ -326,10 +326,24 @@ issues from that app that are still wanted.
     disagrees with the registry (old checkouts, manual edits, moved
     branches).
   - Archiving a chat removes its worktree only when it's clean and the branch
-    is merged or pushed; otherwise it asks.
+    is merged or pushed; otherwise it asks. Removing a worktree keeps its
+    branch. A squash-merged branch doesn't count as merged, so it asks then
+    too.
+  - A worktree's git folder lives inside the main checkout's `.git`, which
+    the sandbox keeps read-only (D31, unchanged). So an agent
+    edits files in its worktree but can't commit there; commits and pushes
+    go through the Changes view.
+  - **Move** carries the chat's own branch from its worktree. The target
+    gives it a worktree only when another chat runs in its checkout (and
+    then the checkout may have changes of its own, since the branch only
+    adds a ref there); otherwise the chat continues in the checkout. The
+    source removes the worktree after the Move commits and keeps the branch.
 - **The Changes view** shows status and diffs.
   - **Commit** uses the user's identity and native hooks, with no attribution.
   - **Discard** asks for confirmation.
+  - Commit, Discard, Push and opening a pull request are policy invocations
+    (`git.commit` is a reversible write; the other three show a card every
+    time). Each re-checks git's state against the registry when it runs.
   - **Push** is an outbound action with a visible confirmation: current branch
     to the same name on origin, never force and never the default branch.
   - Push only ever pushes the chat's own branch when the chat has a worktree.
