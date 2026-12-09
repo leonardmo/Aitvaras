@@ -407,10 +407,18 @@ impl Mirrorer {
             .into_iter()
             .filter(|(chat, _)| after.is_none_or(|after| chat.0 > after.0))
             .map(|(_, entry)| entry)
-            .take(HEADS_PAGE + 1)
             .collect();
+        // A page ends between chats, never inside one: a chat can have a
+        // head and tombstones, and the next page starts after its ID.
         let more = page.len() > HEADS_PAGE;
-        page.truncate(HEADS_PAGE);
+        if more {
+            let last = page[HEADS_PAGE - 1].chat();
+            let end = page
+                .iter()
+                .position(|e| e.chat().0 > last.0)
+                .unwrap_or(page.len());
+            page.truncate(end);
+        }
         // This device's own entries are signed as they go out; held ones
         // carry their owner's signature already.
         let heads = page
@@ -618,7 +626,7 @@ impl Mirrorer {
             .write(move |ctx| {
                 let held = stored::get(ctx.conn(), tomb.chat)?;
                 let drop = held.is_some_and(|m| {
-                    proof::checked_head(&m.head).is_none_or(|held| proof::same_line(&held, &line))
+                    proof::checked_head(&m.head).is_none_or(|held| proof::continues(&held, &line))
                 });
                 stored::bury(ctx, &tomb, drop)
             })
@@ -902,12 +910,22 @@ enum Entry {
     Deleted(stored::Tombstone),
 }
 
-/// Whether a tombstone kept here buries a copy on `line`: one from the
-/// same line of owners. A tombstone this device wrote buries every copy.
+impl Entry {
+    fn chat(&self) -> ChatId {
+        match self {
+            Entry::Own(head) | Entry::Held(head) => head.chat,
+            Entry::Deleted(tomb) => tomb.chat,
+        }
+    }
+}
+
+/// Whether a tombstone kept here buries a copy on `line`: one its owner
+/// wrote at or after that copy on the same line of owners, never one from
+/// an earlier owner that gave the chat away. A tombstone this device wrote buries every copy.
 fn buried(conn: &rusqlite::Connection, chat: ChatId, line: &[String]) -> Result<bool, StoreError> {
     Ok(stored::tombstones_of(conn, chat)?.iter().any(|tomb| {
         tomb.owner.is_none()
-            || proof::checked_tombstone(tomb).is_some_and(|dead| proof::same_line(&dead, line))
+            || proof::checked_tombstone(tomb).is_some_and(|dead| proof::continues(line, &dead))
     }))
 }
 

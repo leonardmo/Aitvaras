@@ -261,6 +261,7 @@ pub(crate) fn continues(a: &[String], b: &[String]) -> bool {
 }
 
 /// Whether two lines are one: either continues the other.
+#[cfg(test)]
 pub(crate) fn same_line(a: &[String], b: &[String]) -> bool {
     continues(a, b) || continues(b, a)
 }
