@@ -18,6 +18,8 @@ mod rules;
 mod scan;
 mod words;
 
+use std::path::PathBuf;
+
 use aitvaras_model::CommandWarning;
 pub use place::Place;
 
@@ -26,6 +28,16 @@ pub const MAX_COMMAND: usize = 64 * 1024;
 
 /// What to warn about in `command`, without duplicates.
 pub fn warnings(command: &str, place: &Place) -> Vec<CommandWarning> {
+    run(command, place).0
+}
+
+/// Whether a shell that ran `command` is certainly in the project folder
+/// afterwards. For shells that keep their folder between commands.
+pub fn ends_in_project(command: &str, place: &Place) -> bool {
+    run(command, place).1 == place.folder.as_deref().map(place::normal)
+}
+
+fn run(command: &str, place: &Place) -> (Vec<CommandWarning>, Option<PathBuf>) {
     let mut end = command.len().min(MAX_COMMAND);
     while !command.is_char_boundary(end) {
         end -= 1;

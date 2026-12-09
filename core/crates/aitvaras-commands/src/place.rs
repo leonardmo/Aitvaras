@@ -12,6 +12,9 @@ pub struct Place {
     pub folder: Option<PathBuf>,
     /// The folder the command starts in, when it isn't the project's.
     pub cwd: Option<PathBuf>,
+    /// The shell went somewhere else before this command, so where it
+    /// starts isn't known. Only absolute paths can be outside then.
+    pub moved: bool,
     /// The user's home folder, for `~` and `$HOME`.
     pub home: Option<PathBuf>,
 }
@@ -22,11 +25,15 @@ impl Place {
         Place {
             folder: Some(folder.to_owned()),
             cwd: None,
+            moved: false,
             home: std::env::var_os("HOME").map(PathBuf::from),
         }
     }
 
     pub(crate) fn start(&self) -> Option<PathBuf> {
+        if self.moved {
+            return None;
+        }
         self.cwd.as_deref().or(self.folder.as_deref()).map(normal)
     }
 

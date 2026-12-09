@@ -19,6 +19,68 @@ const PATTERN_TOOLS: &[&str] = &[
     "grep", "egrep", "fgrep", "rg", "ag", "sed", "gsed", "awk", "gawk", "jq",
 ];
 
+// Long options whose value is the next argument, so it isn't taken for a
+// path or a subcommand.
+const RSYNC_LONG: &[&str] = &[
+    "--exclude",
+    "--include",
+    "--rsh",
+    "--filter",
+    "--files-from",
+    "--exclude-from",
+    "--include-from",
+    "--rsync-path",
+    "--port",
+    "--bwlimit",
+    "--backup-dir",
+    "--compare-dest",
+    "--copy-dest",
+    "--link-dest",
+    "--out-format",
+    "--log-file",
+    "--chmod",
+    "--max-size",
+    "--min-size",
+    "--partial-dir",
+    "--temp-dir",
+    "--timeout",
+    "--password-file",
+];
+const CLOUD_LONG: &[&str] = &[
+    "--profile",
+    "--region",
+    "--endpoint-url",
+    "--output",
+    "--project",
+    "--account",
+    "--config",
+    "--transfers",
+    "--exclude",
+    "--include",
+    "--acl",
+    "--storage-class",
+];
+const DOCKER_LONG: &[&str] = &[
+    "--file",
+    "--profile",
+    "--project-name",
+    "--project-directory",
+    "--env-file",
+    "--context",
+    "--host",
+    "--config",
+    "--log-level",
+];
+const PACKAGE_LONG: &[&str] = &[
+    "--workspace",
+    "--filter",
+    "--prefix",
+    "--dir",
+    "--directory",
+    "--manifest-path",
+    "--cwd",
+];
+
 impl Scan<'_> {
     /// Applies the rules to `name` run with `args`. `fed`: more arguments
     /// come from its input.
@@ -178,6 +240,7 @@ impl Scan<'_> {
             "wget" => self.wget(args),
             "http" | "https" | "xh" | "xhs" => self.httpie(args),
             "scp" | "rsync" => {
+                let short = if name == "scp" { "cDFiJloPSX" } else { "efBMT" };
                 if name == "rsync"
                     && args.iter().any(|arg| {
                         arg.text.starts_with("--del") || arg.text == "--remove-source-files"
@@ -185,7 +248,10 @@ impl Scan<'_> {
                 {
                     self.warn(DeletesFiles);
                 }
-                if positional(args).last().is_some_and(is_remote) {
+                if operands(args, short, RSYNC_LONG)
+                    .last()
+                    .is_some_and(is_remote)
+                {
                     self.warn(SendsData);
                 }
             }
@@ -216,7 +282,9 @@ impl Scan<'_> {
             }
             "aws" | "gsutil" | "gcloud" | "rclone" | "azcopy" => self.cloud_copy(args),
             "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "poetry" | "uv" | "deno"
-                if positional(args).next().is_some_and(|a| a.text == "publish") =>
+                if operands(args, "CF", PACKAGE_LONG)
+                    .next()
+                    .is_some_and(|a| a.text == "publish") =>
             {
                 self.warn(SendsData);
             }
@@ -225,7 +293,7 @@ impl Scan<'_> {
                 self.warn(SendsData);
             }
             "docker" | "podman" => {
-                let mut verbs = positional(args).map(|arg| arg.text.as_str());
+                let mut verbs = operands(args, "cfHlp", DOCKER_LONG).map(|arg| arg.text.as_str());
                 let pushes = match verbs.next() {
                     Some("push") => true,
                     Some("image" | "compose" | "manifest") => verbs.next() == Some("push"),
@@ -529,15 +597,16 @@ impl Scan<'_> {
         const COPIES: &[&str] = &[
             "cp", "sync", "mv", "copy", "copyto", "move", "moveto", "rcat", "rsync",
         ];
-        let Some(verb) = args
+        let words: Vec<&Word> = operands(args, "", CLOUD_LONG).collect();
+        let Some(verb) = words
             .iter()
             .take(3)
             .position(|arg| COPIES.contains(&arg.text.as_str()))
         else {
             return;
         };
-        let remote = |arg: &Word| arg.text.contains(':') && !arg.text.starts_with("--");
-        let paths: Vec<&Word> = positional(&args[verb + 1..]).take(2).collect();
+        let remote = |arg: &Word| arg.text.contains(':');
+        let paths: Vec<&Word> = words.into_iter().skip(verb + 1).take(2).collect();
         let sends = match paths.as_slice() {
             [to] => remote(to),
             [from, to] => !remote(from) && remote(to),
@@ -549,7 +618,7 @@ impl Scan<'_> {
     }
 
     fn forge(&mut self, args: &[Word]) {
-        let verbs: Vec<&str> = positional(args)
+        let verbs: Vec<&str> = operands(args, "R", &["--repo"])
             .take(2)
             .map(|arg| arg.text.as_str())
             .collect();
@@ -592,6 +661,26 @@ impl Scan<'_> {
 
 fn positional(args: &[Word]) -> impl Iterator<Item = &Word> {
     args.iter().filter(|arg| !arg.text.starts_with('-'))
+}
+
+/// The arguments that are neither options nor the values of those options
+/// that take one (`short` letters, `long` names).
+fn operands<'w>(
+    args: &'w [Word],
+    short: &'w str,
+    long: &'w [&'w str],
+) -> impl Iterator<Item = &'w Word> {
+    let mut value = false;
+    let mut rest = false;
+    args.iter().filter(move |arg| {
+        let text = arg.text.as_str();
+        if rest || std::mem::take(&mut value) {
+            return rest;
+        }
+        rest = text == "--";
+        value = long.contains(&text) || (!text.starts_with("--") && takes_next(text, short));
+        !text.starts_with('-')
+    })
 }
 
 /// What follows the options, of which `with_value` take one.

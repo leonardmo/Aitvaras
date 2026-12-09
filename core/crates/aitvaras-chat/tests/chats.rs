@@ -1496,6 +1496,63 @@ async fn commands_carry_warnings_and_are_counted_once_per_turn() {
     }
 }
 
+/// Claude Code's shell stays in the folder a command went to, so a later
+/// `..` may well be inside the project. Codex says where each one starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_shell_does_not_look_outside() {
+    use aitvaras_agents::ToolStatus;
+    use aitvaras_model::CommandWarning::{self, OutsideProject};
+    use serde_json::json;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "go")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    let root = s.dir.path().join("workspace/general");
+    let back = format!("cd {}", root.display());
+    // Out of the temporary folder the test runs in, which is free to use.
+    let up = "cat ../../../../../../../../../../../../../../../../../../../../etc/x";
+    let table: [(&str, &[CommandWarning]); 7] = [
+        (up, &[OutsideProject]),
+        ("cd src && ls", &[]),
+        (up, &[]),
+        ("ls", &[]),
+        ("cat /etc/hosts", &[OutsideProject]),
+        (&back, &[]),
+        (up, &[OutsideProject]),
+    ];
+    for (i, (command, _)) in table.iter().enumerate() {
+        agent.emit(AgentEvent::ToolStarted {
+            call: i.to_string(),
+            name: "Bash".into(),
+            input: json!({ "command": command }),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: i.to_string(),
+            status: ToolStatus::Succeeded,
+            output: json!(""),
+        });
+    }
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    let found: Vec<Vec<CommandWarning>> = s
+        .rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Tool { warnings, .. } => Some(warnings),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<Vec<CommandWarning>> = table.iter().map(|(_, w)| w.to_vec()).collect();
+    assert_eq!(found, expected);
+}
+
 /// A command with a card has an entry of its own, with its warnings; the
 /// turn's entry doesn't count it again.
 #[tokio::test(flavor = "multi_thread")]

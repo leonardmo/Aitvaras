@@ -9,7 +9,7 @@ use std::time::Duration;
 use aitvaras_agents::transcript::{Marker, Row, Transcript};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, FailureKind, InputId, RequestId, RequestKind,
-    SessionStart, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
+    SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
 use aitvaras_model::{
     ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
@@ -22,7 +22,7 @@ use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use crate::bridge::{
-    AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition,
+    AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::launcher::{LaunchMode, Launcher};
@@ -116,6 +116,7 @@ struct Session {
     launched: Mutex<Option<LaunchMode>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    shell: Mutex<Shell>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -128,6 +129,14 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: tokio::sync::Mutex<()>,
+}
+
+/// Whether the agent's shell left the project folder, for the warnings.
+#[derive(Debug, Default)]
+struct Shell {
+    moved: bool,
+    /// Where each running call leaves it.
+    calls: HashMap<String, bool>,
 }
 
 #[derive(Debug, Default)]
@@ -182,7 +191,24 @@ impl Session {
     /// The warnings for a tool call of this chat's agent (D30).
     fn warnings(&self, tool: &str, input: &serde_json::Value) -> Vec<CommandWarning> {
         let cwd = lock(&self.cwd).clone();
-        command_warnings(self.kind, tool, input, cwd.as_deref())
+        let moved = lock(&self.shell).moved;
+        command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
+    }
+
+    fn shell_started(&self, call: &str, tool: &str, input: &serde_json::Value) {
+        let cwd = lock(&self.cwd).clone();
+        let mut shell = lock(&self.shell);
+        if let Some(moved) = moves_shell(self.kind, tool, input, cwd.as_deref(), shell.moved) {
+            shell.calls.insert(call.to_owned(), moved);
+        }
+    }
+
+    fn shell_finished(&self, call: &str, status: &ToolStatus) {
+        let mut shell = lock(&self.shell);
+        if let Some(moved) = shell.calls.remove(call) {
+            // A `cd` back counts only if it ran.
+            shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+        }
     }
 
     /// Ends the current turn's claim: a starting turn sends nothing.
@@ -861,6 +887,7 @@ impl ChatService {
         *lock(&session.agent) = Some(agent.clone());
         *lock(&session.launched) = Some(mode);
         *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
         let events_agent = agent.clone();
@@ -1176,12 +1203,16 @@ impl ChatService {
                 self.store.announce(Change::Chat(chat));
                 return true;
             }
-            AgentEvent::ToolStarted { name, input, .. } => {
+            AgentEvent::ToolStarted { call, name, input } => {
                 let warnings = session.warnings(name, input);
+                session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
                 state.transcript.warn(&event, &warnings);
                 return true;
+            }
+            AgentEvent::ToolFinished { call, status, .. } => {
+                session.shell_finished(call, status);
             }
             _ => {}
         }
@@ -1438,6 +1469,7 @@ impl ChatService {
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
                     cwd: Mutex::new(None),
+                    shell: Mutex::default(),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),

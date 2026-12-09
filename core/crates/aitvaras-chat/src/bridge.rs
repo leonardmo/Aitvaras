@@ -85,18 +85,22 @@ pub(crate) fn is_command(kind: AgentKind, tool: &str) -> bool {
 }
 
 /// The warnings for an agent's tool call (D30) in a chat that works in
-/// `folder`.
+/// `folder`. `moved`: its shell may be in another folder by now.
 pub(crate) fn command_warnings(
     kind: AgentKind,
     tool: &str,
     input: &Value,
     folder: Option<&Path>,
+    moved: bool,
 ) -> Vec<CommandWarning> {
     if !is_command(kind, tool) {
         return Vec::new();
     }
+    let cwd = input["cwd"].as_str().map(PathBuf::from);
     let place = Place {
-        cwd: input["cwd"].as_str().map(PathBuf::from),
+        // Outside the sandbox, every command gets a new shell.
+        moved: moved && cwd.is_none() && !runs_outside(tool),
+        cwd,
         ..folder.map(Place::new).unwrap_or_default()
     };
     match &input["command"] {
@@ -107,6 +111,27 @@ pub(crate) fn command_warnings(
         }
         _ => Vec::new(),
     }
+}
+
+/// Whether the agent's shell is elsewhere than `folder` after this call;
+/// `None` if the call doesn't move it. Claude Code's Bash keeps its folder
+/// from call to call; Codex says where each command runs.
+pub(crate) fn moves_shell(
+    kind: AgentKind,
+    tool: &str,
+    input: &Value,
+    folder: Option<&Path>,
+    moved: bool,
+) -> Option<bool> {
+    if (kind, tool) != (AgentKind::Claude, "Bash") {
+        return None;
+    }
+    let place = Place {
+        moved,
+        ..Place::new(folder?)
+    };
+    let command = input["command"].as_str()?;
+    Some(!aitvaras_commands::ends_in_project(command, &place))
 }
 
 /// One line for the card and the activity entry: the command or path when
@@ -286,14 +311,18 @@ mod tests {
             (AgentKind::Codex, "shell"),
             (AgentKind::Codex, outside),
         ] {
-            assert_eq!(command_warnings(kind, tool, &rm, folder), deletes, "{tool}");
+            assert_eq!(
+                command_warnings(kind, tool, &rm, folder, false),
+                deletes,
+                "{tool}"
+            );
         }
-        assert!(command_warnings(AgentKind::Claude, "Write", &rm, folder).is_empty());
-        assert!(command_warnings(AgentKind::Claude, "mcp__x__Bash", &rm, folder).is_empty());
+        assert!(command_warnings(AgentKind::Claude, "Write", &rm, folder, false).is_empty());
+        assert!(command_warnings(AgentKind::Claude, "mcp__x__Bash", &rm, folder, false).is_empty());
         // Codex's arguments, and its own folder.
         let args = json!({"command": ["bash", "-lc", "rm a"], "cwd": "/srv"});
         assert_eq!(
-            command_warnings(AgentKind::Codex, "shell", &args, folder),
+            command_warnings(AgentKind::Codex, "shell", &args, folder, false),
             [CommandWarning::DeletesFiles, CommandWarning::OutsideProject]
         );
         for garbage in [
@@ -303,7 +332,7 @@ mod tests {
             json!({"command": 5}),
             json!({"command": [1, null], "cwd": {}}),
         ] {
-            assert!(command_warnings(AgentKind::Codex, "shell", &garbage, None).is_empty());
+            assert!(command_warnings(AgentKind::Codex, "shell", &garbage, None, false).is_empty());
         }
     }
 

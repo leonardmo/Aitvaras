@@ -55,7 +55,8 @@ impl<'a> Scan<'a> {
         }
     }
 
-    pub(crate) fn run(mut self, command: &str) -> Vec<CommandWarning> {
+    /// The warnings, and the folder the shell is in afterwards.
+    pub(crate) fn run(mut self, command: &str) -> (Vec<CommandWarning>, Option<PathBuf>) {
         if !command.trim().is_empty()
             && let Some(cwd) = self.cwd.clone()
             && self.place.is_outside(&cwd)
@@ -63,7 +64,7 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
-        self.found.into_iter().collect()
+        (self.found.into_iter().collect(), self.cwd)
     }
 
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
