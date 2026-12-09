@@ -113,6 +113,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     chat this device holds under another owner must be backed by that
     owner's own record of the Move (asked directly, along a chain of Moves
     if there were several); until it is, the old copy stays.
+    "Server" means the meeting point, not an OS: `aitvarasd` on any
+    machine says so today. A Mac that listens because no server is paired
+    (D9) must say so too, or chats can't pass through it; the role is
+    recorded at pairing, so a device stops relaying only when it's
+    unpaired and paired again.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as
     shortened; long tool inputs are cut too, and messages over 32 KB keep
     their beginning. Attachments will be references
