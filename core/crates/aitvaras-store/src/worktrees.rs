@@ -164,3 +164,22 @@ pub fn set_root(
     ctx.changed(Change::Projects);
     Ok(())
 }
+
+/// The user accepted git's state after a branch was switched or rebased
+/// by hand: the registry follows it.
+pub fn update_branch(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    branch: &str,
+    base: &str,
+) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_worktrees SET branch = ?2, base = ?3 WHERE chat = ?1",
+        params![chat.as_bytes().as_slice(), branch, base],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound("worktree"));
+    }
+    ctx.changed(Change::Chats);
+    Ok(())
+}

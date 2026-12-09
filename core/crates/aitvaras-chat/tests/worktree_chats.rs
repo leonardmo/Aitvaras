@@ -1,0 +1,604 @@
+//! Chats in worktrees and the Changes view, through the chat service
+//! (#204, chat.md "Git, worktrees, forge").
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use aitvaras_agents::AgentKind;
+use aitvaras_chat::git::{Forge, PullRequest};
+use aitvaras_chat::{ChatError, Disagreement, PUSH_TOOL, StartOptions, WorktreeRemoval, short_id};
+use aitvaras_model::{ApprovalScope, ChatId, ProjectId, StorageMode};
+use aitvaras_store::{approvals, chats, worktrees};
+use common::{FakeLauncher, Setup, setup};
+
+fn sh(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+struct Git {
+    repo: PathBuf,
+    remote: PathBuf,
+    root: PathBuf,
+    project: ProjectId,
+}
+
+/// A git project whose folder is a repository on `main` with a bare
+/// `origin`; worktrees go under the test's folder.
+async fn git_project(s: &Setup) -> Git {
+    let root = s.dir.path().canonicalize().unwrap();
+    let repo = root.join("repo");
+    let remote = root.join("remote.git");
+    std::fs::create_dir(&repo).unwrap();
+    sh(&root, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    sh(&repo, &["init", "-q", "-b", "main"]);
+    sh(&repo, &["config", "user.name", "Alex"]);
+    sh(&repo, &["config", "user.email", "alex@example.org"]);
+    sh(&repo, &["config", "commit.gpgSign", "false"]);
+    std::fs::write(repo.join("README.md"), "hello\n").unwrap();
+    sh(&repo, &["add", "."]);
+    sh(&repo, &["commit", "-q", "-m", "First"]);
+    sh(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    sh(&repo, &["push", "-q", "-u", "origin", "main"]);
+    let folder = repo.to_string_lossy().into_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Site")?;
+            ctx.set_project_storage(project.id, &StorageMode::Git)?;
+            chats::set_folder(ctx, project.id, Some(&folder))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    s.service.set_worktree_home(root.join("Worktrees"));
+    Git {
+        repo,
+        remote,
+        root,
+        project,
+    }
+}
+
+async fn start(s: &Setup, g: &Git, worktree: bool) -> ChatId {
+    s.service
+        .start_chat_with(
+            g.project,
+            AgentKind::Claude,
+            "Fix the header",
+            StartOptions {
+                mode: None,
+                worktree,
+            },
+        )
+        .await
+        .unwrap()
+}
+
+/// Starts a chat and ends its first turn.
+async fn started(s: &Setup, fake: &FakeLauncher, g: &Git, worktree: bool) -> ChatId {
+    let before = fake.launched();
+    let chat = start(s, g, worktree).await;
+    s.wait_until("the agent", |_| (fake.launched() > before).then_some(()))
+        .await;
+    fake.latest().end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    chat
+}
+
+fn worktree_of(s: &Setup, chat: ChatId) -> worktrees::WorktreeRecord {
+    s.store.read(|c| worktrees::get(c, chat)).unwrap().unwrap()
+}
+
+/// Approves the next card and returns its summary.
+async fn approve_next(s: &Setup) -> String {
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    card.summary
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_in_a_worktree_works_on_its_own_branch() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+
+    let worktree = worktree_of(&s, chat);
+    let branch = format!("aitvaras/chat-{}", short_id(chat));
+    assert_eq!(worktree.branch, branch);
+    assert_eq!(worktree.repo, g.repo.to_string_lossy());
+    assert_eq!(worktree.base, sh(&g.repo, &["rev-parse", "main"]));
+    assert_eq!(worktree.base_branch.as_deref(), Some("main"));
+    let path = PathBuf::from(&worktree.path);
+    assert!(path.starts_with(g.root.join("Worktrees/Site")), "{path:?}");
+    assert_eq!(fake.cwds.lock().unwrap()[0], path);
+    assert_eq!(sh(&path, &["branch", "--show-current"]), branch);
+    let facts = fake.latest().catch_ups()[0].clone().unwrap();
+    assert!(
+        facts.contains("fresh git worktree") && facts.contains(&branch),
+        "{facts}"
+    );
+
+    // The checkout itself is untouched.
+    assert_eq!(sh(&g.repo, &["branch", "--show-current"]), "main");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_composer_suggests_a_worktree_while_a_chat_runs_in_the_checkout() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    assert!(!s.service.suggests_worktree(g.project).await.unwrap());
+
+    let first = start(&s, &g, false).await;
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    assert!(s.service.suggests_worktree(g.project).await.unwrap());
+    let running = s.service.running_chats(g.project).await.unwrap();
+    assert_eq!(running.len(), 1);
+    assert_eq!((running[0].chat, &running[0].worktree), (first, &None));
+    fake.latest().end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(first).status.is_active()).then_some(())
+    })
+    .await;
+    assert!(!s.service.suggests_worktree(g.project).await.unwrap());
+
+    // A chat in a worktree leaves the checkout free.
+    let second = start(&s, &g, true).await;
+    s.wait_until("the agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    assert!(!s.service.suggests_worktree(g.project).await.unwrap());
+    let running = s.service.running_chats(g.project).await.unwrap();
+    assert_eq!(running[0].chat, second);
+    assert!(running[0].worktree.is_some());
+
+    // General isn't a git project: never a worktree.
+    assert!(
+        !s.service
+            .suggests_worktree(ProjectId::GENERAL)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        s.service
+            .start_chat_with(
+                ProjectId::GENERAL,
+                AgentKind::Claude,
+                "hi",
+                StartOptions {
+                    mode: None,
+                    worktree: true
+                }
+            )
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_chats_start_worktrees_at_once() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = Arc::new(setup(fake.clone()).await);
+    let g = Arc::new(git_project(&s).await);
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let s = Arc::clone(&s);
+            let g = Arc::clone(&g);
+            tokio::spawn(async move { start(&s, &g, true).await })
+        })
+        .collect();
+    let mut chats = Vec::new();
+    for handle in handles {
+        chats.push(handle.await.unwrap());
+    }
+    let registered = s.store.read(worktrees::list).unwrap();
+    assert_eq!(registered.len(), 4);
+    let mut paths: Vec<&str> = registered.iter().map(|w| w.path.as_str()).collect();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 4);
+    let listed = sh(&g.repo, &["worktree", "list"]);
+    assert_eq!(listed.lines().count(), 5, "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_deleted_by_hand_is_gone_until_recreated_from_its_branch() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, chat);
+    let path = PathBuf::from(&worktree.path);
+    std::fs::write(path.join("work.txt"), "kept\n").unwrap();
+    s.service.commit(chat, "Work", vec![]).await.unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    s.service.reconcile_worktrees().await.unwrap();
+    assert!(worktree_of(&s, chat).gone);
+    assert_eq!(
+        s.service.disagreement(chat).await.unwrap(),
+        Some(Disagreement::Gone)
+    );
+    assert!(matches!(
+        s.service.commit(chat, "More", vec![]).await,
+        Err(ChatError::GitState(_))
+    ));
+    // A turn says so instead of running somewhere else.
+    let Err(ChatError::GitState(message)) = s.service.send(chat, "go on").await else {
+        panic!("a turn started without its worktree");
+    };
+    assert!(message.contains("Recreate it from its branch"), "{message}");
+    assert_eq!(s.chat(chat).status, chats::ChatStatus::Idle);
+    assert_eq!(fake.launched(), 1);
+
+    s.service.recreate_worktree(chat).await.unwrap();
+    let back = worktree_of(&s, chat);
+    assert!(!back.gone);
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&back.path).join("work.txt")).unwrap(),
+        "kept\n"
+    );
+    s.service.reconcile_worktrees().await.unwrap();
+    assert!(!worktree_of(&s, chat).gone);
+    assert_eq!(s.service.disagreement(chat).await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_switched_or_rebased_by_hand_asks_before_any_git_action() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, chat);
+    let path = PathBuf::from(&worktree.path);
+
+    // Switched by hand.
+    sh(&path, &["switch", "-q", "-c", "by-hand"]);
+    let changes = s.service.changes(chat).await.unwrap();
+    assert!(changes.disagreement.unwrap().contains("by-hand"));
+    std::fs::write(path.join("a.txt"), "a\n").unwrap();
+    assert!(matches!(
+        s.service.commit(chat, "A", vec![]).await,
+        Err(ChatError::GitState(_))
+    ));
+    assert!(matches!(
+        s.service.push(chat).await,
+        Err(ChatError::GitState(_))
+    ));
+    s.service.accept_git_state(chat).await.unwrap();
+    assert_eq!(worktree_of(&s, chat).branch, "by-hand");
+    s.service.commit(chat, "A", vec![]).await.unwrap();
+
+    // Rebased by hand onto a commit that doesn't contain its base.
+    sh(
+        &g.repo,
+        &["commit", "-q", "--allow-empty", "-m", "Main moves"],
+    );
+    let orphan = sh(&path, &["commit-tree", "-m", "Orphan", "HEAD^{tree}"]);
+    sh(&path, &["reset", "-q", "--hard", &orphan]);
+    assert!(matches!(
+        s.service.disagreement(chat).await.unwrap(),
+        Some(Disagreement::Rebased { .. })
+    ));
+    s.service.accept_git_state(chat).await.unwrap();
+    assert_eq!(s.service.disagreement(chat).await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unowned_aitvaras_worktree_is_listed_never_removed() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let owned = started(&s, &fake, &g, true).await;
+    let stray = g.root.join("Worktrees/Site/stray");
+    sh(
+        &g.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "aitvaras/chat-00000000",
+            stray.to_str().unwrap(),
+        ],
+    );
+    let other = g.root.join("elsewhere");
+    sh(
+        &g.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            other.to_str().unwrap(),
+        ],
+    );
+    s.service.reconcile_worktrees().await.unwrap();
+    let unowned = s.service.unowned_worktrees(g.project).await.unwrap();
+    assert_eq!(unowned, [stray.canonicalize().unwrap()]);
+    assert!(stray.is_dir());
+    assert!(!worktree_of(&s, owned).gone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_removes_only_clean_merged_or_pushed_worktrees_without_asking() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+
+    // Dirty: asks; confirmed, it goes and the branch stays.
+    let dirty = started(&s, &fake, &g, true).await;
+    let path = PathBuf::from(worktree_of(&s, dirty).path);
+    std::fs::write(path.join("draft.txt"), "x\n").unwrap();
+    let WorktreeRemoval::NeedsConfirmation(reason) =
+        s.service.remove_worktree(dirty, false).await.unwrap()
+    else {
+        panic!("removed a dirty worktree without asking");
+    };
+    assert!(reason.contains("uncommitted"), "{reason}");
+    assert!(path.is_dir());
+    assert_eq!(
+        s.service.remove_worktree(dirty, true).await.unwrap(),
+        WorktreeRemoval::Removed
+    );
+    assert!(!path.exists());
+    assert!(
+        s.store
+            .read(|c| worktrees::get(c, dirty))
+            .unwrap()
+            .is_none()
+    );
+    let branch = format!("aitvaras/chat-{}", short_id(dirty));
+    sh(&g.repo, &["rev-parse", "--verify", &branch]);
+
+    // Clean but unmerged and unpushed: asks.
+    let unmerged = started(&s, &fake, &g, true).await;
+    let path = PathBuf::from(worktree_of(&s, unmerged).path);
+    std::fs::write(path.join("feature.txt"), "x\n").unwrap();
+    s.service.commit(unmerged, "Feature", vec![]).await.unwrap();
+    let WorktreeRemoval::NeedsConfirmation(reason) =
+        s.service.remove_worktree(unmerged, false).await.unwrap()
+    else {
+        panic!("removed an unmerged worktree without asking");
+    };
+    assert!(reason.contains("isn't merged or pushed"), "{reason}");
+
+    // Pushed: goes without asking.
+    let pushing = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.push(unmerged).await })
+    };
+    approve_next(&s).await;
+    pushing.await.unwrap().unwrap();
+    assert_eq!(
+        s.service.remove_worktree(unmerged, false).await.unwrap(),
+        WorktreeRemoval::Removed
+    );
+
+    // Merged into main: goes without asking.
+    let merged = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, merged);
+    std::fs::write(Path::new(&worktree.path).join("m.txt"), "m\n").unwrap();
+    s.service
+        .commit(merged, "Merged work", vec![])
+        .await
+        .unwrap();
+    sh(&g.repo, &["merge", "-q", "--ff-only", &worktree.branch]);
+    assert_eq!(
+        s.service.remove_worktree(merged, false).await.unwrap(),
+        WorktreeRemoval::Removed
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commit_discard_and_push_go_through_the_policy() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, chat);
+    let path = PathBuf::from(&worktree.path);
+    std::fs::write(path.join("README.md"), "changed\n").unwrap();
+    std::fs::write(path.join("scratch.txt"), "scratch\n").unwrap();
+
+    let changes = s.service.changes(chat).await.unwrap();
+    assert!(changes.in_worktree);
+    assert_eq!(changes.status.files.len(), 2);
+    assert_eq!(changes.push_refusal, None);
+    assert!(
+        s.service
+            .diff(chat, "README.md")
+            .await
+            .unwrap()
+            .contains("+changed")
+    );
+
+    // Discard always asks.
+    let discarding = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.discard(chat, vec!["scratch.txt".into()]).await })
+    };
+    let summary = approve_next(&s).await;
+    assert!(summary.contains("Discard 1 file"), "{summary}");
+    discarding.await.unwrap().unwrap();
+    assert!(!path.join("scratch.txt").exists());
+
+    // Commit is a reversible write: no card, but logged.
+    let commit = s
+        .service
+        .commit(chat, "Change the readme", vec![])
+        .await
+        .unwrap();
+    assert_eq!(commit, sh(&path, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        sh(&path, &["log", "-1", "--format=%an %s"]),
+        "Alex Change the readme"
+    );
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+
+    // Push asks; denied, nothing goes out.
+    let pushing = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.push(chat).await })
+    };
+    let card = s.pending_card().await;
+    assert!(card.summary.contains(&worktree.branch), "{}", card.summary);
+    s.engine
+        .deny(card.id, Some("not yet".into()))
+        .await
+        .unwrap();
+    assert!(pushing.await.unwrap().is_err());
+    assert!(
+        Command::new("git")
+            .current_dir(&g.remote)
+            .args(["rev-parse", "--verify", "-q", &worktree.branch])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+
+    // Approved, the chat's own branch goes to origin.
+    let pushing = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.push(chat).await })
+    };
+    approve_next(&s).await;
+    pushing.await.unwrap().unwrap();
+    assert_eq!(sh(&g.remote, &["rev-parse", &worktree.branch]), commit);
+    let tools: Vec<String> = s.entries().iter().map(|e| e.tool.clone()).collect();
+    assert!(tools.iter().any(|t| t == PUSH_TOOL), "{tools:?}");
+    assert!(
+        tools.iter().any(|t| t == aitvaras_chat::COMMIT_TOOL),
+        "{tools:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_in_the_checkout_never_pushes_the_default_branch() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, false).await;
+    std::fs::write(g.repo.join("README.md"), "on main\n").unwrap();
+    s.service.commit(chat, "On main", vec![]).await.unwrap();
+    let changes = s.service.changes(chat).await.unwrap();
+    assert!(!changes.in_worktree);
+    assert!(changes.push_refusal.unwrap().contains("default branch"));
+    let pushing = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.push(chat).await })
+    };
+    // Even approved, the tool refuses: the remote's main stays.
+    approve_next(&s).await;
+    assert!(pushing.await.unwrap().is_err());
+    assert_ne!(
+        sh(&g.remote, &["rev-parse", "main"]),
+        sh(&g.repo, &["rev-parse", "main"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_pull_request_from_the_preview_after_its_card() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let bin = g.root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\necho https://forge.invalid/o/r/pull/1\n",
+            bin.join("args").display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    s.service.set_forge(Forge {
+        gh,
+        glab: bin.join("glab"),
+    });
+
+    let chat = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, chat);
+    std::fs::write(Path::new(&worktree.path).join("h.txt"), "h\n").unwrap();
+    s.service
+        .commit(chat, "Fix the header", vec![])
+        .await
+        .unwrap();
+    // origin isn't a forge yet: no request.
+    let preview = s.service.pull_request_preview(chat).await.unwrap();
+    assert_eq!(
+        preview,
+        PullRequest {
+            title: "Fix the header".into(),
+            description: "- Fix the header".into(),
+            base: "main".into(),
+            head: worktree.branch.clone(),
+            draft: true,
+        }
+    );
+    assert!(s.service.changes(chat).await.unwrap().forge.is_none());
+    assert!(
+        s.service
+            .open_pull_request(chat, preview.clone())
+            .await
+            .is_err()
+    );
+
+    sh(
+        &g.repo,
+        &["remote", "set-url", "origin", "https://github.com/o/r.git"],
+    );
+    let mut edited = preview.clone();
+    edited.title = "Fix the header on small screens".into();
+    let mut wrong = edited.clone();
+    wrong.head = "main".into();
+    assert!(s.service.open_pull_request(chat, wrong).await.is_err());
+    let opening = {
+        let service = Arc::clone(&s.service);
+        tokio::spawn(async move { service.open_pull_request(chat, edited).await })
+    };
+    let summary = approve_next(&s).await;
+    assert!(
+        summary.contains("draft") && summary.contains("Fix the header on small screens"),
+        "{summary}"
+    );
+    assert_eq!(
+        opening.await.unwrap().unwrap(),
+        "https://forge.invalid/o/r/pull/1"
+    );
+    let args = std::fs::read_to_string(bin.join("args")).unwrap();
+    assert!(args.contains("--title=Fix the header on small screens"));
+    assert!(args.contains(&format!("--head={}", worktree.branch)));
+    assert!(args.contains("--draft"));
+}

@@ -422,6 +422,26 @@ impl Repo {
         Ok(state)
     }
 
+    /// Whether `ancestor` is an ancestor of (or the same as) `of`.
+    pub async fn is_ancestor(&self, dir: &Path, ancestor: &str, of: &str) -> bool {
+        !ancestor.starts_with('-')
+            && !of.starts_with('-')
+            && self
+                .succeeds(dir, &["merge-base", "--is-ancestor", ancestor, of])
+                .await
+    }
+
+    /// The best common ancestor of two commits.
+    pub async fn merge_base(&self, dir: &Path, a: &str, b: &str) -> Option<String> {
+        if a.starts_with('-') || b.starts_with('-') {
+            return None;
+        }
+        self.read(dir, &["merge-base", a, b], "merge-base")
+            .await
+            .ok()
+            .filter(|oid| super::object_id(oid))
+    }
+
     /// Subjects of the commits on HEAD in `dir` that `base` lacks, newest
     /// first, at most `max`.
     pub async fn subjects_since(

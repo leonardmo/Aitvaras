@@ -151,12 +151,28 @@ impl Repo {
         Ok(())
     }
 
-    /// Removes the worktree at `path`. git refuses a worktree with changes
-    /// or untracked files; the caller asks the user first.
-    pub async fn remove_worktree(&self, path: &Path) -> Result<(), GitError> {
+    /// Removes the worktree at `path`; its branch stays. Without `force`
+    /// git refuses a worktree with changes or untracked files; the caller
+    /// asks the user before forcing.
+    pub async fn remove_worktree(&self, path: &Path, force: bool) -> Result<(), GitError> {
         let mut command = self.command(self.main_checkout());
-        command.args(["worktree", "remove"]).arg(path);
+        command.args(["worktree", "remove"]);
+        if force {
+            command.arg("--force");
+        }
+        command.arg(path);
         run(command, "worktree remove").await?;
+        Ok(())
+    }
+
+    /// Deletes a branch Aitvaras just made, only while it still points at
+    /// `base` (so no commit on it is ever lost).
+    pub async fn delete_new_branch(&self, branch: &str, base: &str) -> Result<(), GitError> {
+        super::check_branch_name(self, branch).await?;
+        let name = format!("refs/heads/{branch}");
+        let mut command = self.command(self.main_checkout());
+        command.args(["update-ref", "-d", &name, base]);
+        run(command, "update-ref").await?;
         Ok(())
     }
 

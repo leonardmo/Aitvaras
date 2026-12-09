@@ -1415,6 +1415,7 @@ impl From<ChatError> for CoreError {
                 message: "This chat is moving to another device.".into(),
             },
             ChatError::Invalid(message) => CoreError::Invalid { message },
+            ChatError::GitState(message) => CoreError::GitStateChanged { message },
             ChatError::Store(error) => error.into(),
         }
     }
