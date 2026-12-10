@@ -7349,7 +7349,11 @@ public enum MdBlockKind: Equatable, Hashable {
          * Each row has as many cells as `header`.
          */rows: [[[MdSpan]]]
     )
-    case image(alt: String, source: ImageSource
+    case image(alt: String, source: ImageSource, 
+        /**
+         * Where a click goes when the picture sits inside a link (a
+         * badge): an `http`, `https` or `mailto` target.
+         */link: String?
     )
     case rule
 
@@ -7388,7 +7392,7 @@ public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
         case 5: return .table(alignments: try FfiConverterSequenceTypeColumnAlignment.read(from: &buf), header: try FfiConverterSequenceSequenceTypeMdSpan.read(from: &buf), rows: try FfiConverterSequenceSequenceSequenceTypeMdSpan.read(from: &buf)
         )
         
-        case 6: return .image(alt: try FfiConverterString.read(from: &buf), source: try FfiConverterTypeImageSource.read(from: &buf)
+        case 6: return .image(alt: try FfiConverterString.read(from: &buf), source: try FfiConverterTypeImageSource.read(from: &buf), link: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .rule
@@ -7431,10 +7435,11 @@ public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
             FfiConverterSequenceSequenceSequenceTypeMdSpan.write(rows, into: &buf)
             
         
-        case let .image(alt,source):
+        case let .image(alt,source,link):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(alt, into: &buf)
             FfiConverterTypeImageSource.write(source, into: &buf)
+            FfiConverterOptionString.write(link, into: &buf)
             
         
         case .rule:

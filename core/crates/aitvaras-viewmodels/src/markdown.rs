@@ -101,6 +101,9 @@ pub enum MdBlockKind {
     Image {
         alt: String,
         source: ImageSource,
+        /// Where a click goes when the picture sits inside a link (a
+        /// badge): an `http`, `https` or `mailto` target.
+        link: Option<String>,
     },
     Rule,
 }
@@ -199,7 +202,12 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
 #[derive(Debug)]
 enum Inline {
     Span(MdSpan),
-    Image { alt: String, url: String },
+    Image {
+        alt: String,
+        url: String,
+        /// The link around it, if any.
+        link: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -469,7 +477,12 @@ impl Builder {
                 if let Some((alt, url)) = self.images.pop() {
                     match self.images.last_mut() {
                         Some((outer, _)) => outer.push_str(&alt),
-                        None => self.inlines.push(Inline::Image { alt, url }),
+                        None => {
+                            // Only the innermost link: an outer target that
+                            // can't be opened is `None` and stays dropped.
+                            let link = self.links.last().cloned().flatten();
+                            self.inlines.push(Inline::Image { alt, url, link });
+                        }
                     }
                 }
             }
@@ -551,7 +564,7 @@ impl Builder {
         for inline in self.inlines.drain(..) {
             let span = match inline {
                 Inline::Span(span) => span,
-                Inline::Image { alt, url } => image_link(alt, url),
+                Inline::Image { alt, url, link } => image_link(alt, url, link),
             };
             match spans.last_mut() {
                 Some(last) if span.kind == SpanKind::Text && last.same_style(&span) => {
@@ -573,17 +586,17 @@ impl Builder {
                 .inlines
                 .drain(..)
                 .filter_map(|inline| match inline {
-                    Inline::Image { alt, url } => Some((alt, url)),
+                    Inline::Image { alt, url, link } => Some((alt, url, link)),
                     Inline::Span(_) => None,
                 })
                 .collect();
-            for (alt, url) in images {
+            for (alt, url, link) in images {
                 let source = if is_remote(&url) {
                     ImageSource::Remote { url }
                 } else {
                     ImageSource::Unavailable { reference: url }
                 };
-                self.push(MdBlockKind::Image { alt, source });
+                self.push(MdBlockKind::Image { alt, source, link });
             }
             return;
         }
@@ -638,7 +651,9 @@ impl Builder {
     }
 }
 
-fn image_link(alt: String, url: String) -> MdSpan {
+/// A picture inside text: its alt text, linking to the link around it, or
+/// else to the picture itself.
+fn image_link(alt: String, url: String, link: Option<String>) -> MdSpan {
     let text = if alt.trim().is_empty() {
         url.clone()
     } else {
@@ -646,7 +661,7 @@ fn image_link(alt: String, url: String) -> MdSpan {
     };
     MdSpan {
         text,
-        link: is_openable(&url).then_some(url),
+        link: link.or_else(|| is_openable(&url).then_some(url)),
         ..MdSpan::default()
     }
 }

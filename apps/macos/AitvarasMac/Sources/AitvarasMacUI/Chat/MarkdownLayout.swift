@@ -22,6 +22,8 @@ struct MarkdownPart {
     struct ImageFile {
         let path: String
         let pixels: CGSize
+        /// Opened on click: the link around the picture (a badge).
+        var link: URL? = nil
     }
 
     var content: Content
@@ -132,12 +134,15 @@ enum MarkdownLayouts {
             .math(tex: tex, rendered: MathImage.render(tex, size: RowStyle.bodyFont.pointSize * 1.1, display: true, color: color))
         case .table(let alignments, let header, let rows):
             .table(TableModel(alignments: alignments, header: header, rows: rows, color: color))
-        case .image(let alt, let source):
+        case .image(let alt, let source, let link):
             switch source {
             case .file(let path, let width, let height):
-                .image(alt: alt, file: .init(path: path, pixels: CGSize(width: Int(width), height: Int(height))))
+                .image(alt: alt, file: .init(
+                    path: path, pixels: CGSize(width: Int(width), height: Int(height)),
+                    link: link.flatMap(URL.init(string:))))
             case .remote(let url):
-                .text(imageNote(alt: alt, detail: url, link: url))
+                // A badge goes where its link goes, not to the picture.
+                .text(imageNote(alt: alt, detail: link ?? url, link: link ?? url))
             case .unavailable(let reference):
                 .text(imageNote(alt: alt, detail: "\(reference) isn't in this chat's folder or can't be read", link: nil))
             }

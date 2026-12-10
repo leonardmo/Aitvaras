@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
-use crate::markdown::{Markdown, resolve_images};
+use crate::markdown::{ImageSource, Markdown, MdBlockKind, resolve_images};
 use crate::metrics::Metrics;
 use crate::subscription::Screen;
 use crate::window::{self, Range, WindowPlan};
@@ -285,8 +285,9 @@ pub(crate) struct TranscriptState {
     /// The chat's revision the rows were read at.
     rev: u64,
     live: TranscriptLive,
-    /// Unanswered cards in the window: whether their buttons work depends
-    /// on the agent and the policy, not only on the row.
+    /// Rows in the window whose view depends on more than the row
+    /// ([`depends_on_context`]): unanswered cards, whose buttons depend on
+    /// the agent and the policy, and answers with a missing picture.
     cards: BTreeMap<u64, (Row, TranscriptItem)>,
 }
 
@@ -424,15 +425,34 @@ impl Context<'_> {
     }
 }
 
-/// Whether a row's view can change without the row changing.
-fn depends_on_context(row: &Row) -> bool {
+/// Whether a row's view can change without the row changing: an
+/// unanswered card, or an answer with a local picture that isn't there
+/// (yet): agents often write the answer before the file.
+fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
     matches!(
         row,
         Row::Card {
             answered: false,
             ..
         }
-    )
+    ) || missing_picture(item)
+}
+
+fn missing_picture(item: &TranscriptItem) -> bool {
+    let markdown = match item {
+        TranscriptItem::Assistant { answer, .. } => answer,
+        TranscriptItem::Plan { plan, .. } => plan,
+        _ => return false,
+    };
+    markdown.blocks.iter().any(|block| {
+        matches!(
+            &block.kind,
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { .. },
+                ..
+            }
+        )
+    })
 }
 
 /// The command or path in one line, without the tool's name in front.
@@ -555,7 +575,7 @@ impl TranscriptScreen {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
                     let item = context.item(stored.seq, &row)?;
-                    if depends_on_context(&row) {
+                    if depends_on_context(&row, &item) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
                         cards.remove(&stored.seq);
@@ -702,11 +722,15 @@ impl Screen for TranscriptScreen {
                     updated = self.rows(&context, stored, &mut cards)?;
                 }
                 let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
+                let mut settled = Vec::new();
                 for (seq, (row, item)) in cards.iter_mut() {
                     if done.contains(seq) {
                         continue;
                     }
                     let fresh = context.item(*seq, row)?;
+                    if !depends_on_context(row, &fresh) {
+                        settled.push(*seq);
+                    }
                     if fresh != *item {
                         *item = fresh.clone();
                         updated.push(TranscriptRow {
@@ -714,6 +738,9 @@ impl Screen for TranscriptScreen {
                             item: fresh,
                         });
                     }
+                }
+                for seq in settled {
+                    cards.remove(&seq);
                 }
                 updated.sort_by_key(|row| row.seq);
             }

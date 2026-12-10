@@ -773,3 +773,63 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
         })
         .await;
 }
+
+/// A picture the agent creates after its answer was stored shows once the
+/// chat changes again, without reloading the window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_picture_created_after_its_answer_shows_up() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let folder = tempfile::tempdir().unwrap();
+    core.set_project_folder(
+        &general(),
+        Some(folder.path().to_string_lossy().into_owned()),
+    )
+    .await
+    .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Plot it")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    let picture = |window: &common::chat::Transcript| -> Option<ImageSource> {
+        window.rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Assistant { answer, .. } => {
+                answer.blocks.iter().find_map(|block| match &block.kind {
+                    MdBlockKind::Image { source, .. } => Some(source.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+    };
+
+    agent.emit(message("m1", "Here it is:\n\n![chart](chart.png)"));
+    mirror
+        .deliveries
+        .until(|| picture(&mirror.window()).is_some())
+        .await;
+    assert!(matches!(
+        picture(&mirror.window()),
+        Some(ImageSource::Unavailable { .. })
+    ));
+
+    // The agent writes the file afterwards; the next change in the chat
+    // (here the end of the turn) checks the picture again.
+    std::fs::write(folder.path().join("chart.png"), png(320, 200)).unwrap();
+    agent.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(
+                picture(&mirror.window()),
+                Some(ImageSource::File { width: 320, .. })
+            )
+        })
+        .await;
+}

@@ -232,7 +232,7 @@ final class MarkdownLayoutTests: XCTestCase {
 
         let block = MdBlock(
             quote: 0, depth: 0, marker: nil,
-            kind: .image(alt: "chart", source: .file(path: "/nonexistent/chart.png", width: 800, height: 400)))
+            kind: .image(alt: "chart", source: .file(path: "/nonexistent/chart.png", width: 800, height: 400), link: nil))
         let part = MarkdownLayouts.part(block, color: .primary)
         XCTAssertEqual(part.height(width: 400), 200)
         let view = ImageBlockView(alt: "chart", file: .init(path: "/nonexistent/chart.png", pixels: CGSize(width: 800, height: 400)))
@@ -255,6 +255,35 @@ final class MarkdownLayoutTests: XCTestCase {
         XCTAssertEqual(max(decoded.width, decoded.height), ImageBlockView.maxDecodedSide)
         XCTAssertNotNil(ImageBlockView.thumbnail(path: url.path))
         XCTAssertNil(ImageBlockView.thumbnail(path: "/nonexistent/picture.png"))
+    }
+
+    func testABadgeLinksToItsTarget() throws {
+        let parts = markdownParts(layout(
+            "[![build](https://ci.example.org/badge.svg)](https://ci.example.org/job/42)"))
+        guard case .text(let note) = parts[0].content else { return XCTFail("\(parts[0].content)") }
+        var links: [URL] = []
+        note.enumerateAttribute(.link, in: NSRange(location: 0, length: note.length)) { value, _, _ in
+            if let url = value as? URL { links.append(url) }
+        }
+        XCTAssertEqual(links, [URL(string: "https://ci.example.org/job/42")!])
+
+        let block = MdBlock(
+            quote: 0, depth: 0, marker: nil,
+            kind: .image(alt: "chart", source: .file(path: "/nonexistent/c.png", width: 100, height: 50),
+                         link: "https://ci.example.org/job/42"))
+        guard case .image(_, let file) = MarkdownLayouts.part(block, color: .primary).content else { return XCTFail() }
+        let view = ImageBlockView(alt: "chart", file: file)
+        var opened: [URL] = []
+        view.open = { opened.append($0) }
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 50)
+        view.layoutSubtreeIfNeeded()
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 10, y: 10), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        view.mouseUp(with: click)
+        XCTAssertEqual(opened, [URL(string: "https://ci.example.org/job/42")!])
     }
 
     func testRemoteAndMissingPicturesAreNotes() {
