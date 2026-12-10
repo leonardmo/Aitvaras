@@ -23,45 +23,39 @@ const FIND_LIMIT: usize = 50;
 
 /// What an agent knows about these tools before it looks at one. Codex
 /// shows its model only the first 250 or so characters until it searches
-/// its tool list, so how to call a tool comes first.
+/// its tool list, so how to call a tool comes first. Each agent shows tools
+/// under names of its own, so this never says what they look like there.
 fn instructions(tools: &[&str]) -> String {
     format!(
-        "Aitvaras (the app you run in) and the user's MCP servers. Search your tool list for \
-         the exact name (mcp__aitvaras__...) before the first call; never guess it. Tools: {}, \
-         and the servers'. Use {FIND_TOOLS} and {CALL_TOOL} only for a tool added after this \
-         session started. Aitvaras's policy decides every call; a blocked call says so.",
+        "Your tool list shows these tools under longer names: search it and copy the exact \
+         name before the first call, never guess it. Tools of Aitvaras, the app you run in: \
+         {}; and those of the user's MCP servers. Use {FIND_TOOLS} and {CALL_TOOL} only for a \
+         tool added after this session started. Aitvaras's policy decides every call; a \
+         blocked call says so.",
         tools.join(", ")
     )
 }
 
-/// The tool a `call_tool` request means: its `name`, also in the ways
-/// models write it, with the agent's own prefix or split into `server` and
-/// `tool`. `taken`: one of the user's servers has the gateway's name, which
-/// then means that server.
-fn target(arguments: &Map<String, Value>, taken: bool) -> Option<String> {
+/// The tool name in a `call_tool` request, as the model wrote it: `name` or
+/// `tool`, after its `server` if it gave one.
+fn wanted(arguments: &Map<String, Value>) -> Option<String> {
     let word = |key: &str| arguments.get(key).and_then(Value::as_str);
-    let own = format!("{SERVER}__");
     let name = word("name").or(word("tool"))?;
-    let (name, prefixed) = match name
-        .strip_prefix("mcp__")
-        .and_then(|name| name.strip_prefix(&own))
-    {
-        Some(bare) => (bare, true),
-        None => (name, false),
-    };
     Some(match word("server") {
-        Some(server)
-            if (server != SERVER || taken) && !name.starts_with(&format!("{server}__")) =>
-        {
-            format!("{server}__{name}")
-        }
-        _ if prefixed || taken => name.to_owned(),
-        _ => name.strip_prefix(&own).unwrap_or(name).to_owned(),
+        Some(server) => format!("{server}__{name}"),
+        None => name.to_owned(),
     })
 }
 
-/// The gateway's name in the agents' configuration.
-const SERVER: &str = "aitvaras";
+/// Whether `written` is `name` with something in front, as agents do to
+/// show which server a tool comes from.
+fn ends_with_name(written: &str, name: &str) -> bool {
+    written.strip_suffix(name).is_some_and(|front| {
+        front.is_empty()
+            || front.ends_with("__")
+            || front.ends_with(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+    })
+}
 
 pub(crate) struct Session {
     gateway: Arc<Inner>,
@@ -71,6 +65,31 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>) -> Self {
         Self { gateway, launch }
+    }
+
+    /// The current tool a `call_tool` request means, found among the tools
+    /// that exist rather than from any agent's naming. Only finds its name:
+    /// the call still goes through the policy.
+    async fn resolve(&self, written: &str) -> Option<String> {
+        if self.gateway.entry(&self.launch, written).await.is_ok() {
+            return Some(written.to_owned());
+        }
+        let found = self
+            .gateway
+            .catalog(&self.launch)
+            .await
+            .into_iter()
+            .map(|entry| entry.definition.name.to_string())
+            .filter(|name| ends_with_name(written, name))
+            .max_by_key(String::len)?;
+        // Naming one of the user's servers never reaches another one.
+        let first = written.split_once("__").map_or("", |(first, _)| first);
+        if found.split_once("__").map(|(server, _)| server) != Some(first)
+            && self.gateway.has_server(&self.launch, first).await
+        {
+            return None;
+        }
+        Some(found)
     }
 
     async fn find(&self, arguments: Option<&Map<String, Value>>) -> CallToolResult {
@@ -173,7 +192,7 @@ fn gateway_tools() -> [McpTool; 2] {
     call.name = CALL_TOOL.into();
     call.description = Some(
         "Calls a tool that isn't in your tool list, because it was added after this session \
-         started. Takes `name` (<server>__<tool>) and `arguments`. The same policy applies as for a direct call."
+         started. Takes `name`, as find_tools lists it, and `arguments`. The same policy applies as for a direct call."
             .into(),
     );
     call.input_schema = schema(json!({
@@ -181,7 +200,7 @@ fn gateway_tools() -> [McpTool; 2] {
         "properties": {
             "name": {
                 "type": "string",
-                "description": "<server>__<tool>, as find_tools lists it"
+                "description": "The tool's full name, as find_tools lists it"
             },
             "arguments": { "type": "object" }
         },
@@ -248,11 +267,14 @@ impl ServerHandler for Session {
             }
             CALL_TOOL => {
                 let arguments = request.arguments.unwrap_or_default();
-                let taken = self.gateway.has_server(&self.launch, SERVER).await;
-                match target(&arguments, taken).as_deref() {
-                    // No calling the gateway's own tools through itself.
-                    // (Aitvaras's own have no `__`, so they aren't found.)
-                    Some(name) if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE].contains(&name) => {
+                let Some(written) = wanted(&arguments) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "`name` must be the full name of a tool, as find_tools lists it.",
+                    )])
+                    .into());
+                };
+                match self.resolve(&written).await {
+                    Some(name) => {
                         let inner = match arguments.get("arguments") {
                             None | Some(Value::Null) => None,
                             Some(Value::Object(map)) => Some(map.clone()),
@@ -264,14 +286,14 @@ impl ServerHandler for Session {
                             }
                         };
                         self.gateway
-                            .call(&self.launch, name, inner, context.ct.clone())
+                            .call(&self.launch, &name, inner, context.ct.clone())
                             .await
                     }
-                    _ => CallToolResult::error(vec![ContentBlock::text(
-                        "`name` must be the full name of a tool of one of the user's MCP servers, \
-                         like {\"name\": \"server__tool\", \"arguments\": {}}. Call Aitvaras's \
-                         own tools directly instead.",
-                    )]),
+                    // Aitvaras's own tools aren't found either.
+                    None => CallToolResult::error(vec![ContentBlock::text(format!(
+                        "No tool of the user's MCP servers is named {written:?}. Use \
+                         {FIND_TOOLS} to see them. Call Aitvaras's own tools directly."
+                    ))]),
                 }
             }
             name => {

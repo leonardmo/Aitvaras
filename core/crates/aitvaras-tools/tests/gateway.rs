@@ -597,6 +597,9 @@ async fn call_tool_takes_a_name_in_the_ways_agents_write_it() {
         json!({"name": "fake__note"}),
         json!({"name": "aitvaras__fake__note"}),
         json!({"name": "mcp__aitvaras__fake__note"}),
+        // No agent's naming is built in, so a new one works too.
+        json!({"name": "connector__new_name__fake__note"}),
+        json!({"name": "tools.aitvaras.fake__note"}),
         json!({"server": "aitvaras", "tool": "fake__note"}),
         json!({"server": "fake", "tool": "note"}),
         json!({"server": "fake", "name": "fake__note"}),
@@ -611,6 +614,10 @@ async fn call_tool_takes_a_name_in_the_ways_agents_write_it() {
         json!({"name": "mcp__aitvaras__run_outside_sandbox"}),
         json!({"server": "aitvaras", "tool": "run_outside_sandbox"}),
         json!({"server": "aitvaras", "tool": "call_tool"}),
+        // Not a whole name.
+        json!({"name": "note"}),
+        json!({"name": "myfake__note"}),
+        json!({"name": "my_fake__note"}),
         json!({"tool": 1}),
         json!({}),
     ] {
@@ -648,6 +655,14 @@ async fn call_tool_reaches_a_server_with_the_gateways_name() {
         assert_eq!(text(&result), "noted hi", "{named}");
         assert_eq!(s.entries().last().unwrap().tool, tool, "{named}");
     }
+    // Naming that server never reaches another one's tool.
+    let other = call(
+        &agent.client,
+        "call_tool",
+        json!({"name": "aitvaras__fake__note", "arguments": {"text": "hi"}}),
+    )
+    .await;
+    assert_eq!(other.is_error, Some(true));
 }
 
 /// In Ask, a call that comes through `call_tool` still needs its card.
@@ -679,10 +694,15 @@ async fn the_instructions_name_the_tools_and_how_to_call_them() {
     let words = info.instructions.clone().unwrap();
     // What Codex shows its model of them.
     let words: String = words.chars().take(240).collect();
-    for word in ["aitvaras_devices", "run_outside_sandbox", "mcp__aitvaras__"] {
+    for word in [
+        "aitvaras_devices",
+        "run_outside_sandbox",
+        "copy the exact name",
+    ] {
         assert!(words.contains(word), "{words}");
     }
-    assert!(!words.contains("<server>__"), "{words}");
+    // No agent's naming, which changes without us.
+    assert!(!info.instructions.clone().unwrap().contains("__"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

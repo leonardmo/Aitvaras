@@ -2,17 +2,10 @@
 //! the real launcher in Aitvaras's sandbox, use Aitvaras's tools through
 //! the MCP gateway.
 //!
-//! Spends a little usage, so it's ignored by default. It runs the CLIs on
-//! `PATH` with the user's own logins and default models; put wrappers
-//! that pick the cheapest model in front (`exec claude --model haiku "$@"`).
-//! `AITVARAS_LIVE_HELPER` is the helper: `target/debug/aitvaras-mcp`, or
-//! `target/debug/aitvarasd mcp` for the server's.
-//! `AITVARAS_LIVE_FAKE` is `target/debug/aitvaras-mcp-fake`, the user's
-//! MCP server here.
-//!
-//! ```sh
-//! cargo test -p aitvaras-viewmodels --test live_gateway -- --ignored --nocapture --test-threads 1
-//! ```
+//! Spends a little usage, so it's ignored by default. `make live-gateway`
+//! runs it: it puts wrappers that pick the cheapest models in front of the
+//! CLIs and sets `AITVARAS_LIVE_HELPER` (the gateway's helper) and
+//! `AITVARAS_LIVE_FAKE` (`aitvaras-mcp-fake`, the user's MCP server here).
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::collections::HashSet;
