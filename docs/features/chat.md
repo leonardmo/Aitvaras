@@ -349,7 +349,13 @@ issues from that app that are still wanted.
     Hooks run only from where agents can't write them: the git folder or a
     folder outside every working tree. Hooks inside a working tree (a
     relative `core.hooksPath`, such as Husky's) are skipped, and the result
-    says so; run that commit from a terminal to use them.
+    says so; run that commit from a terminal to use them. A turn that
+    creates or changes a file in such a hooks folder ends with a notice
+    naming the files (up to five), even when the folder is gitignored,
+    since a hook there runs with the user's rights the next time they
+    commit or push outside Aitvaras (#227). Removed files aren't named.
+    Up to 1,000 files, four levels deep, are compared; links are compared
+    by target and never followed.
   - **Discard** asks for confirmation.
   - Commit, Discard, Push and opening a pull request are policy invocations
     (`git.commit` is a reversible write; the other three show a card every

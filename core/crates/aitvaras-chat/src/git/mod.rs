@@ -15,6 +15,7 @@
 
 mod changes;
 mod forge;
+mod hooks;
 mod worktree;
 
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ pub use changes::{
     BranchState, ChangedFile, FileChange, MAX_DIFF_BYTES, Status, check_branch_name,
 };
 pub use forge::{Forge, ForgeKind, PullRequest};
+pub use hooks::HooksSnapshot;
 pub use worktree::{Included, MAX_INCLUDED_FILES, WorktreeEntry};
 
 #[derive(Debug, thiserror::Error)]
