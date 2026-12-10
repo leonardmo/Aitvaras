@@ -871,6 +871,38 @@ async fn a_chat_in_a_worktree_planting_a_hook_in_the_checkout_is_named() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_autonomous_turn_watches_the_hooks_folder_git_uses_now() {
+    use aitvaras_agents::{AgentEvent, TurnOrigin, WakeReason};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    std::fs::create_dir(g.repo.join(".githooks")).unwrap();
+    sh(&g.repo, &["config", "core.hooksPath", ".githooks"]);
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {}).await;
+
+    // Between turns the user moves the repository to Husky.
+    use_husky(&g.repo);
+    let agent = fake.latest();
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    s.wait_until("the autonomous turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    std::fs::write(g.repo.join(".husky/_/pre-push"), "#!/bin/sh\n").unwrap();
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-push"), "{notices:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hook_planted_between_turns_is_named_at_the_next_turns_end() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;

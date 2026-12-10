@@ -401,8 +401,10 @@ issues from that app that are still wanted.
     turn's end also catches writes between turns, such as a background
     shell. The chat's own folder and the project checkout are both
     watched, since a chat in a worktree may write the checkout too.
-    Removed files aren't named. Each folder's own files are compared
-    first, then up to 1,000 entries four levels deep; files by mode,
+    Removed files aren't named. Git's own hook names (`pre-commit`,
+    `pre-push` and the rest of githooks(5)) are always compared; other
+    entries up to 1,000 (folders count), a folder's own before its
+    subfolders, four levels deep; files by mode,
     length and content (one over 1 MiB by its first MiB and its
     status-change time), links by target, never followed.
   - **Discard** asks for confirmation.

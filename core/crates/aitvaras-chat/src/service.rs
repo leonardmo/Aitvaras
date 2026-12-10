@@ -1059,29 +1059,31 @@ impl ChatService {
         {
             folders.push(checkout);
         }
-        let mut fresh: Vec<crate::git::HooksSnapshot> = Vec::new();
+        let mut dirs: Vec<PathBuf> = Vec::new();
         for folder in folders {
             let Ok(repo) = self.git.open(&folder).await else {
                 continue;
             };
-            if let Some(snapshot) = repo.hooks_snapshot(&folder).await
-                && !fresh.iter().any(|s| s.dir() == snapshot.dir())
+            if let Some(dir) = repo.hooks_skipped(&folder).await
+                && !dirs.contains(&dir)
             {
-                fresh.push(snapshot);
+                dirs.push(dir);
             }
         }
-        let mut hooks = lock(&session.hooks);
-        let kept = fresh
-            .into_iter()
-            .map(|snapshot| {
-                hooks
-                    .iter()
-                    .find(|before| before.dir() == snapshot.dir())
-                    .cloned()
-                    .unwrap_or(snapshot)
-            })
-            .collect();
-        *hooks = kept;
+        // Only a folder without a baseline is read now.
+        let before = lock(&session.hooks).clone();
+        let mut next = Vec::new();
+        for dir in dirs {
+            match before.iter().find(|snapshot| snapshot.dir() == dir) {
+                Some(kept) => next.push(kept.clone()),
+                None => {
+                    if let Some(snapshot) = crate::git::HooksSnapshot::take(dir).await {
+                        next.push(snapshot);
+                    }
+                }
+            }
+        }
+        *lock(&session.hooks) = next;
     }
 
     /// The notices for hook files created or changed since the baseline,
@@ -1462,11 +1464,10 @@ impl ChatService {
                 if let Ok(record) = self.record(chat).await {
                     session.set_tool_mode(record.mode);
                 }
-                // Normally the previous turn's end left a baseline.
-                if lock(&session.hooks).is_empty() {
-                    self.note_hooks(session, session.chat, session.project)
-                        .await;
-                }
+                // The previous turn's end left a baseline; this adds one for
+                // a hooks folder git uses now (core.hooksPath changed).
+                self.note_hooks(session, session.chat, session.project)
+                    .await;
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
                 let trigger = if *reason == WakeReason::Scheduled {
