@@ -1,10 +1,12 @@
 //! Worktrees: list, add, remove, and the `.worktreeinclude` copy.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use tokio::io::AsyncWriteExt;
 
-use super::{GitError, Repo, canonical, failed, run};
+use super::{GitError, Repo, canonical, failed, output, run};
 
 /// One entry of `git worktree list`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,36 +33,40 @@ pub struct Included {
     pub skipped: Vec<String>,
 }
 
-fn parse_list(text: &str) -> Vec<WorktreeEntry> {
+fn parse_list(text: &[u8]) -> Vec<WorktreeEntry> {
     let mut entries = Vec::new();
     let mut current: Option<WorktreeEntry> = None;
-    for field in text.split('\0') {
+    for field in text.split(|byte| *byte == 0) {
         if field.is_empty() {
             entries.extend(current.take());
             continue;
         }
-        let (key, value) = field.split_once(' ').unwrap_or((field, ""));
+        let mut parts = field.splitn(2, |byte| *byte == b' ');
+        let key = parts.next().unwrap_or_default();
+        let value = parts.next().unwrap_or_default();
         match key {
-            "worktree" => {
+            b"worktree" => {
                 entries.extend(current.take());
                 current = Some(WorktreeEntry {
-                    path: canonical(Path::new(value)),
+                    path: canonical(Path::new(OsStr::from_bytes(value))),
                     head: None,
                     branch: None,
                     prunable: false,
                 });
             }
-            "HEAD" => {
+            b"HEAD" => {
                 if let Some(entry) = current.as_mut() {
-                    entry.head = Some(value.to_owned()).filter(|h| !h.bytes().all(|b| b == b'0'));
+                    entry.head = Some(String::from_utf8_lossy(value).into_owned())
+                        .filter(|h| !h.bytes().all(|b| b == b'0'));
                 }
             }
-            "branch" => {
+            b"branch" => {
                 if let Some(entry) = current.as_mut() {
-                    entry.branch = Some(value.strip_prefix("refs/heads/").unwrap_or(value).into());
+                    let name = value.strip_prefix(b"refs/heads/").unwrap_or(value);
+                    entry.branch = Some(String::from_utf8_lossy(name).into_owned());
                 }
             }
-            "prunable" => {
+            b"prunable" => {
                 if let Some(entry) = current.as_mut() {
                     entry.prunable = true;
                 }
@@ -75,15 +81,13 @@ fn parse_list(text: &str) -> Vec<WorktreeEntry> {
 impl Repo {
     /// Every worktree of the repository, the main checkout first.
     pub async fn worktrees(&self) -> Result<Vec<WorktreeEntry>, GitError> {
-        let mut entries = parse_list(
-            &self
-                .read(
-                    self.main_checkout(),
-                    &["worktree", "list", "--porcelain", "-z"],
-                    "worktree list",
-                )
-                .await?,
-        );
+        let mut command = self.command(self.top());
+        command.args(["worktree", "list", "--porcelain", "-z"]);
+        let out = output(command, "worktree list").await?;
+        if !out.status.success() {
+            return Err(failed("worktree list", &out));
+        }
+        let mut entries = parse_list(&out.stdout);
         // A folder deleted by hand is gone even before git notices.
         for entry in &mut entries {
             if !entry.prunable && !entry.path.is_dir() {
@@ -423,7 +427,7 @@ mod tests {
     fn worktree_list_porcelain_parses() {
         let text = "worktree /nonexistent/a\0HEAD 1111111111111111111111111111111111111111\0branch refs/heads/main\0\0\
                     worktree /nonexistent/b\0HEAD 2222222222222222222222222222222222222222\0detached\0prunable gitdir file points to non-existent location\0\0";
-        let entries = parse_list(text);
+        let entries = parse_list(text.as_bytes());
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].branch.as_deref(), Some("main"));
         assert!(!entries[0].prunable);

@@ -2,9 +2,9 @@
 //! branch state Archive and Push check.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{GitError, Repo, failed, git_with_hooks, literal, output, run};
+use super::{GitError, HookPolicy, Repo, failed, literal, output, run};
 
 /// Longest diff returned, in bytes; a longer one is cut and says so.
 pub const MAX_DIFF_BYTES: usize = 512 * 1024;
@@ -216,13 +216,14 @@ impl Repo {
 
     /// Commits in `dir` with the user's own identity and hooks, and nothing
     /// added to the message. `paths` empty commits every change. Returns
-    /// the new commit.
+    /// the new commit and whether Git ran with hooks enabled.
     pub async fn commit(
         &self,
         dir: &Path,
         message: &str,
         paths: &[String],
-    ) -> Result<String, GitError> {
+        registered: Option<&[PathBuf]>,
+    ) -> Result<(String, HookPolicy), GitError> {
         let message = message.trim();
         if message.is_empty() {
             return Err(GitError::Refused("Write a commit message first.".into()));
@@ -242,15 +243,18 @@ impl Repo {
             command.args(&specs);
         }
         run(command, "add").await?;
-        let mut command = self.hooked(dir).await;
+        let hooks = self.hooks_policy(registered).await;
+        let mut command = hooks.command(self, dir);
         command.args(["commit", "-q", "--cleanup=strip", "-m", message]);
         if !specs.is_empty() {
             command.arg("--").args(&specs);
         }
         run(command, "commit").await?;
-        self.commit_of(dir, "HEAD")
+        let commit = self
+            .commit_of(dir, "HEAD")
             .await
-            .ok_or_else(|| GitError::Refused("The commit didn't happen.".into()))
+            .ok_or_else(|| GitError::Refused("The commit didn't happen.".into()))?;
+        Ok((commit, hooks))
     }
 
     /// Throws away changes in `dir`: tracked files go back to HEAD,
@@ -332,7 +336,12 @@ impl Repo {
     /// Pushes `branch`, which must be checked out in `dir`, to the same
     /// name on `origin`: never with force, never a protected branch, never
     /// tags. Runs the user's pre-push hook. Returns git's report.
-    pub async fn push(&self, dir: &Path, branch: &str) -> Result<String, GitError> {
+    pub async fn push(
+        &self,
+        dir: &Path,
+        branch: &str,
+        registered: Option<&[PathBuf]>,
+    ) -> Result<(String, HookPolicy), GitError> {
         super::check_branch_name(self, branch).await?;
         match self.branch(dir).await {
             Some(current) if current == branch => {}
@@ -387,7 +396,8 @@ impl Repo {
             }
         }
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let mut command = self.hooked(dir).await;
+        let hooks = self.hooks_policy(registered).await;
+        let mut command = hooks.command(self, dir);
         command
             .args([
                 "-c",
@@ -407,7 +417,8 @@ impl Repo {
         if !out.status.success() {
             return Err(failed("push", &out));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+        let report = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
+        Ok((report, hooks))
     }
 
     /// The branch `origin`'s HEAD points at, asked from the remote; `None`
@@ -464,43 +475,6 @@ impl Repo {
             }
         }
         Ok(state)
-    }
-
-    /// Where the hooks Commit and Push would run come from, when that is
-    /// inside a working tree; `None` when they run.
-    ///
-    /// Agents can write every working tree (their sandbox), so hooks from
-    /// there (a relative `core.hooksPath` such as `.husky/_`) would run
-    /// their code outside the sandbox. Hooks in the repository's own git
-    /// folder, or in a folder the user configured outside the working
-    /// trees, run as `git` would run them.
-    pub async fn hooks_skipped(&self, dir: &Path) -> Option<std::path::PathBuf> {
-        let mut command = git_with_hooks(dir);
-        command.args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
-        let Ok(hooks) = run(command, "rev-parse").await else {
-            // Unknown: don't run them.
-            return Some(dir.join(".git/hooks"));
-        };
-        let hooks = std::path::PathBuf::from(hooks);
-        let resolved = super::canonical(&hooks);
-        let common = self.common();
-        let in_git_folder = hooks.starts_with(common) && resolved.starts_with(common);
-        if in_git_folder {
-            return None;
-        }
-        let trees = [self.top().to_path_buf(), super::canonical(dir)];
-        let inside = |path: &Path| trees.iter().any(|tree| path.starts_with(tree));
-        (inside(&hooks) || inside(&resolved)).then_some(hooks)
-    }
-
-    /// `git` for Commit and Push: with the repository's hooks, unless
-    /// [`Self::hooks_skipped`].
-    async fn hooked(&self, dir: &Path) -> tokio::process::Command {
-        if self.hooks_skipped(dir).await.is_some() {
-            self.command(dir)
-        } else {
-            git_with_hooks(dir)
-        }
     }
 
     /// Takes the last commit off HEAD in `dir` and keeps its changes in
