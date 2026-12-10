@@ -292,6 +292,10 @@ impl Session {
     }
 }
 
+/// Folders granted to chat launches during this app run. Removing or
+/// changing a project's folder does not revoke a running sandbox's access.
+type LaunchFolders = Arc<tokio::sync::RwLock<BTreeSet<PathBuf>>>;
+
 /// Every chat this device owns. One per core.
 pub struct ChatService {
     store: Store,
@@ -302,6 +306,7 @@ pub struct ChatService {
     input_ids: Arc<dyn IdSource>,
     runtime: Handle,
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
+    launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
     git: Arc<crate::git::Git>,
@@ -331,7 +336,8 @@ impl ChatService {
     ) -> Arc<Self> {
         let git = crate::git::Git::new();
         let forge = Arc::new(Mutex::new(crate::git::Forge::default()));
-        for tool in changes::tools(&store, &git, &forge) {
+        let launch_folders = LaunchFolders::default();
+        for tool in changes::tools(&store, &git, &forge, &launch_folders) {
             engine.register_tool(tool);
         }
         Arc::new(ChatService {
@@ -342,6 +348,7 @@ impl ChatService {
             input_ids,
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
+            launch_folders,
             context: std::sync::OnceLock::new(),
             git,
             worktree_home: std::sync::OnceLock::new(),
@@ -1041,14 +1048,9 @@ impl ChatService {
         }
     }
 
-    /// Makes sure the session has a baseline of each hooks folder inside a
-    /// working tree the agent can write (#227): the chat's folder's and the
-    /// project checkout's (a chat in a worktree may write the checkout
-    /// too, D31), before a turn shows as running. The baseline is
-    /// otherwise the state at the previous turn's end, so writes between
-    /// turns (a background shell) and autonomous turns are compared too. A
-    /// folder no longer used (a removed worktree) is dropped and a new one
-    /// starts its own baseline. Hooks in the git folder aren't watched.
+    /// Watches the hooks the chat worktree and checkout use when those
+    /// hooks are in agent-writable folders (#227, #242). Existing baselines
+    /// come from the previous turn's end, including for autonomous turns.
     async fn note_hooks(&self, session: &Session, chat: ChatId, project: ProjectId) {
         let mut folders = Vec::new();
         if let Ok(folder) = self.chat_folder(chat, project).await {
@@ -1059,19 +1061,32 @@ impl ChatService {
         {
             folders.push(checkout);
         }
+        let launch_folders = self.launch_folders.read().await.clone();
+        let Some(roots) = changes::hook_roots(&self.store, &launch_folders).await else {
+            return;
+        };
         let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut unverified = false;
         for folder in folders {
             let Ok(repo) = self.git.open(&folder).await else {
                 continue;
             };
-            if let Some(dir) = repo.hooks_skipped(&folder).await
-                && !dirs.contains(&dir)
-            {
-                dirs.push(dir);
+            match repo.hooks_policy(Some(&roots)).await {
+                crate::git::HookPolicy::Skip(dir) if !dirs.contains(&dir) => dirs.push(dir),
+                crate::git::HookPolicy::Unknown => unverified = true,
+                _ => {}
             }
         }
         // Only a folder without a baseline is read now.
         let before = lock(&session.hooks).clone();
+        // A lookup failure supplies no new identity for this folder.
+        if unverified {
+            for snapshot in &before {
+                if !dirs.iter().any(|dir| dir == snapshot.dir()) {
+                    dirs.push(snapshot.dir().to_path_buf());
+                }
+            }
+        }
         let mut next = Vec::new();
         for dir in dirs {
             match before.iter().find(|snapshot| snapshot.dir() == dir) {
@@ -1193,13 +1208,19 @@ impl ChatService {
             project: session.project,
             state,
         };
+        let launch_cwd = tokio::fs::canonicalize(&cwd)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !self.launch_folders.read().await.contains(&launch_cwd) {
+            self.launch_folders.write().await.insert(launch_cwd.clone());
+        }
         let Launched {
             agent,
             connection,
             missing_tools,
         } = self
             .launcher
-            .launch_chat(session.kind, &cwd, start, mode, &launch)
+            .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
             .await
             .map_err(|error| error.to_string())?;
         if let Some(connection) = connection {

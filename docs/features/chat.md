@@ -389,18 +389,22 @@ issues from that app that are still wanted.
     worktrees no chat owns.
 - **The Changes view** shows status and diffs.
   - **Commit** uses the user's identity and native hooks, with no attribution.
-    Hooks run only from where agents can't write them: the git folder or a
-    folder outside every working tree. Hooks inside a working tree (a
-    relative `core.hooksPath`, such as Husky's) are skipped, and the result
-    says so; run that commit from a terminal to use them. Every turn's
-    end, autonomous ones included, compares such hooks folders with the
+    The protected default Git hooks can run. For custom hooks, Commit and
+    Push check the repository's worktrees, all registered chat worktrees,
+    all project folders on this device, and folders granted to chat
+    launches during this app run. Both relative and absolute
+    `core.hooksPath` values are checked. Hooks are skipped when the folder
+    is writable by agents or its location can't be verified. Executable
+    hook paths that are symlinks are treated as unverified. The result
+    reports skipped hooks (#242). At each turn's end, including an
+    autonomous turn's, the core compares writable hooks folders with the
     previous turn's end (or the first turn's start) and names files
     created or changed since, up to five per folder, even when the folder
     is gitignored: a hook there runs with the user's rights the next time
     they commit or push outside Aitvaras (#227). Comparing from the last
     turn's end also catches writes between turns, such as a background
-    shell. The chat's own folder and the project checkout are both
-    watched, since a chat in a worktree may write the checkout too.
+    shell. The core checks the hooks used by both the chat's own folder
+    and the project checkout against the same set of writable folders.
     Removed files aren't named. Git's own hook names (`pre-commit`,
     `pre-push` and the rest of githooks(5)) are always compared; other
     entries up to 1,000 (folders count), a folder's own before its

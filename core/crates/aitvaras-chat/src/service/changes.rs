@@ -10,6 +10,7 @@
 //!   accepts git's state ([`ChatService::accept_git_state`]); the tool
 //!   checks the branch once more when it runs, after the card.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,8 +23,8 @@ use aitvaras_store::{Store, chats, ops, worktrees};
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use super::{ChatError, ChatService};
-use crate::git::{ChangedFile, Forge, ForgeKind, Git, GitError, PullRequest, Status};
+use super::{ChatError, ChatService, LaunchFolders};
+use crate::git::{ChangedFile, Forge, ForgeKind, Git, GitError, HookPolicy, PullRequest, Status};
 
 pub const COMMIT_TOOL: &str = "git.commit";
 pub const DISCARD_TOOL: &str = "git.discard";
@@ -99,15 +100,37 @@ async fn target(store: &Store, chat: ChatId) -> Result<Target, String> {
     })
 }
 
-/// What a result says when the hooks didn't run (agents can write them).
-fn hooks_note(skipped: Option<&Path>) -> String {
-    skipped.map_or_else(String::new, |hooks| {
-        format!(
-            " without the hooks in {}: they're inside a working tree, which agents can \
-             change",
-            hooks.display()
-        )
+/// Writable project folders and worktrees, including earlier chat launches.
+pub(super) async fn hook_roots(
+    store: &Store,
+    launch_folders: &BTreeSet<PathBuf>,
+) -> Option<Vec<PathBuf>> {
+    let store = store.clone();
+    let mut roots: Vec<PathBuf> = tokio::task::spawn_blocking(move || {
+        store.read(|conn| {
+            let projects = chats::folders(conn)?.into_iter().map(|(_, path)| path);
+            let trees = worktrees::list(conn)?.into_iter().map(|tree| tree.path);
+            Ok(projects.chain(trees).map(PathBuf::from).collect())
+        })
     })
+    .await
+    .ok()?
+    .ok()?;
+    roots.extend(launch_folders.iter().cloned());
+    Some(roots)
+}
+
+fn hooks_note(policy: &HookPolicy) -> String {
+    match policy {
+        HookPolicy::Run(_) => String::new(),
+        HookPolicy::Skip(path) => format!(
+            " without the hooks in {}, which agents can change",
+            path.display()
+        ),
+        HookPolicy::Unknown | HookPolicy::Unverified => {
+            " without hooks because their location couldn't be verified".into()
+        }
+    }
 }
 
 fn chat_of(input: &serde_json::Value) -> Result<ChatId, ToolError> {
@@ -140,6 +163,7 @@ pub(super) struct ChangesTool {
     store: Store,
     git: Arc<Git>,
     forge: Arc<Mutex<Forge>>,
+    launch_folders: LaunchFolders,
 }
 
 fn definition(name: &str, title: &str, description: &str, risk: Risk) -> ToolDefinition {
@@ -160,6 +184,7 @@ pub(super) fn tools(
     store: &Store,
     git: &Arc<Git>,
     forge: &Arc<Mutex<Forge>>,
+    launch_folders: &LaunchFolders,
 ) -> Vec<Arc<dyn Tool>> {
     [
         definition(
@@ -195,6 +220,7 @@ pub(super) fn tools(
             store: store.clone(),
             git: Arc::clone(git),
             forge: Arc::clone(forge),
+            launch_folders: Arc::clone(launch_folders),
         }) as Arc<dyn Tool>
     })
     .collect()
@@ -303,16 +329,20 @@ impl Tool for ChangesTool {
                     .map_err(|e| ToolError::InvalidInput(e.to_string()))?;
                 self.check_branch(&repo, dir, input.branch.as_deref())
                     .await?;
-                let skipped = repo.hooks_skipped(dir).await;
-                let commit = repo
-                    .commit(dir, &input.message, &input.paths)
+                // A new launch must not gain write access before Git
+                // finishes running hooks checked against these paths.
+                let launch_folders = self.launch_folders.read().await;
+                let roots = hook_roots(&self.store, &launch_folders).await;
+                let (commit, hooks) = repo
+                    .commit(dir, &input.message, &input.paths, roots.as_deref())
                     .await
                     .map_err(failed)?;
+                drop(launch_folders);
                 Ok(ToolOutput {
                     summary: format!(
                         "Committed {}{}",
                         &commit[..commit.len().min(12)],
-                        hooks_note(skipped.as_deref())
+                        hooks_note(&hooks)
                     ),
                     detail: Some(commit),
                 })
@@ -336,10 +366,15 @@ impl Tool for ChangesTool {
                         "This chat only pushes its own branch {own}."
                     )));
                 }
-                let skipped = repo.hooks_skipped(dir).await;
-                let report = repo.push(dir, &input.branch).await.map_err(failed)?;
+                let launch_folders = self.launch_folders.read().await;
+                let roots = hook_roots(&self.store, &launch_folders).await;
+                let (report, hooks) = repo
+                    .push(dir, &input.branch, roots.as_deref())
+                    .await
+                    .map_err(failed)?;
+                drop(launch_folders);
                 Ok(ToolOutput {
-                    summary: format!("Pushed {}{}", input.branch, hooks_note(skipped.as_deref())),
+                    summary: format!("Pushed {}{}", input.branch, hooks_note(&hooks)),
                     detail: Some(report),
                 })
             }
