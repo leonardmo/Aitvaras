@@ -339,15 +339,17 @@ impl CodexAdapter {
                 _ => {}
             }
         }
+        // Images go inline; everything else, PDFs included, as a file
+        // Codex reads itself.
         for attachment in &input.attachments {
-            if attachment.media_type.starts_with("image/") {
+            let image = attachment.media_type.starts_with("image/");
+            items.push(json!({ "type": "text", "text": attachment.note(image) }));
+            if image {
                 let bytes = tokio::fs::read(&attachment.path)
                     .await
                     .map_err(|_| AgentError::InvalidState("an attachment can't be read"))?;
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                 items.push(json!({ "type": "image", "url": format!("data:{};base64,{data}", attachment.media_type) }));
-            } else {
-                items.push(json!({ "type": "text", "text": format!("Attached file: {}", attachment.path.display()) }));
             }
         }
         Ok(items)

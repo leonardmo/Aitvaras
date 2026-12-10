@@ -395,6 +395,9 @@ pub struct Host {
     /// More paths no agent may read: Aitvaras's state folder, the homes of
     /// the other account profiles.
     pub deny: Vec<PathBuf>,
+    /// Folders inside a denied one that this launch may read, never
+    /// write: its chat's attachments (`Policy::read_dirs`).
+    pub read: Vec<PathBuf>,
 }
 
 /// A launch's sandbox: the policy (its network is set when the proxy
@@ -515,6 +518,9 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
     for path in &host.deny {
         policy.deny_read(path);
     }
+    for path in &host.read {
+        policy.read_dir(path);
+    }
     // Every deny stays. The launch's own folders inside a denied one (a
     // project in General sits inside Aitvaras's state folder) are carved
     // out of it, and a denied path inside them (`.ssh` when the project is
@@ -535,6 +541,81 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         hosts,
         gateway,
     })
+}
+
+/// Opens a file the user attaches. It is judged by the file that was
+/// opened, not by the path it was reached through. The copy lands in a
+/// folder the chat's agent reads (D31), so a file no agent may read
+/// (keys, mail, Aitvaras's state, a CLI's home, `host.deny`) is refused,
+/// with `host.read` as the exceptions. A link an agent planted, a linked
+/// folder on the way, or a second hard link can't bring one in either.
+/// The error is the reason, worded for the user.
+pub fn open_for_attaching(
+    host: &Host,
+    path: &Path,
+) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    // Without blocking: opening a named pipe an agent planted would
+    // otherwise wait for a writer forever. Reading a file is unaffected.
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let meta = file.metadata().map_err(|error| error.to_string())?;
+    if !meta.is_file() {
+        return Err("it isn't a file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return Err("it has more than one name (a hard link); attach a copy of it".into());
+        }
+    }
+    let real = real_path(&file).map_err(|error| error.to_string())?;
+    let mut denied = Policy::new();
+    if let Some(home) = &host.home {
+        for path in DENIED.iter().chain(USER_CLAUDE) {
+            denied.deny_read(&home.join(path));
+        }
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            denied.deny_read(&default_home(kind, home));
+        }
+    }
+    for path in &host.deny {
+        denied.deny_read(path);
+    }
+    for path in &host.read {
+        denied.read_dir(path);
+    }
+    if denied.is_read_denied(&real) {
+        return Err("it's in a folder agents may not read".into());
+    }
+    Ok((file, meta))
+}
+
+/// The path of the file `file` has open, with every link resolved.
+#[cfg(target_vendor = "apple")]
+fn real_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = rustix::fs::getpath(file)?;
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(path.as_bytes())))
+}
+
+#[cfg(target_os = "linux")]
+fn real_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+fn real_path(_file: &std::fs::File) -> std::io::Result<PathBuf> {
+    Err(std::io::Error::other(
+        "attaching files isn't supported on this system",
+    ))
 }
 
 /// Where the CLI keeps its login, sessions, settings and caches: it
@@ -652,6 +733,7 @@ mod tests {
         Host {
             home: Some(f.home.clone()),
             deny: vec![f.home.join("state")],
+            read: Vec::new(),
         }
     }
 
@@ -670,6 +752,34 @@ mod tests {
         assert!(!leaves(PermissionPolicy::Lockdown, |s| s.unsandboxed = true));
         assert!(!leaves(PermissionPolicy::Auto, |s| s.one_shot = true));
         assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
+    }
+
+    /// A chat's own attachments inside the denied state folder are
+    /// readable, never writable; the rest of the folder stays denied.
+    #[test]
+    fn a_chats_attachments_are_readable_in_the_denied_state_folder() {
+        let f = fixture();
+        let own = f.home.join("state/attachments/chat-a");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(f.home.join("state/attachments/chat-b")).unwrap();
+        let mut host = host(&f);
+        host.read = vec![own.clone()];
+        let sandbox = for_launch(
+            AgentKind::Claude,
+            &spec(&f, PermissionPolicy::FullAccess),
+            &host,
+        )
+        .unwrap();
+        let own = own.canonicalize().unwrap();
+        let state = f.home.join("state").canonicalize().unwrap();
+        assert!(!sandbox.policy.is_read_denied(&own.join("shot.png")));
+        assert!(
+            sandbox
+                .policy
+                .is_read_denied(&state.join("attachments/chat-b/x"))
+        );
+        assert!(sandbox.policy.is_read_denied(&state.join("core.sqlite")));
+        assert_eq!(sandbox.policy.writable_root(&own.join("x")), None);
     }
 
     /// The user's own Claude Code folder stays out of reach entirely (its

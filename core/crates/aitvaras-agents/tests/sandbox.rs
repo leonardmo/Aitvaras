@@ -47,6 +47,7 @@ impl Home {
         Host {
             home: Some(self.path.clone()),
             deny: vec![layout.denied.clone()],
+            read: vec![layout.readable.clone()],
         }
     }
 

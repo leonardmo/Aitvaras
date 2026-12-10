@@ -37,7 +37,7 @@ pub use event::{
     Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
-pub use input::{Attachment, CatchUp, TurnInput};
+pub use input::{Attachment, AttachmentRef, CatchUp, MAX_INLINE_PDF, SentCopy, TurnInput};
 pub use launch::{McpOrigin, McpReach};
 pub use transport::{
     MAX_LINE_BYTES, Prepared, ProcessSpec, ProcessTransport, Transport, TransportError,

@@ -145,6 +145,7 @@ fn user(text: &str) -> Row {
         input: InputId(uuid::Uuid::nil()),
         text: text.into(),
         accepted: true,
+        attachments: Vec::new(),
     }
 }
 

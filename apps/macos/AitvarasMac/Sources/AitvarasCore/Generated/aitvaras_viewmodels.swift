@@ -3052,6 +3052,115 @@ public func FfiConverterTypeApprovalCardView_lift(_ buf: RustBuffer) throws -> A
 }
 
 
+/**
+ * An attachment, staged in the composer or sent with a message.
+ */
+public struct AttachmentView: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var kind: AttachmentKind
+    public var mediaType: String
+    public var bytes: UInt64
+    /**
+     * An image's size in pixels, upright.
+     */
+    public var width: UInt32?
+    public var height: UInt32?
+    /**
+     * The file on this device, for a thumbnail and Quick Look. `None` for
+     * a mirrored chat's attachment, which stays on its own device.
+     */
+    public var path: String?
+    /**
+     * The size the agent got, when an image was scaled down.
+     */
+    public var sentWidth: UInt32?
+    public var sentHeight: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, kind: AttachmentKind, mediaType: String, bytes: UInt64, 
+        /**
+         * An image's size in pixels, upright.
+         */width: UInt32?, height: UInt32?, 
+        /**
+         * The file on this device, for a thumbnail and Quick Look. `None` for
+         * a mirrored chat's attachment, which stays on its own device.
+         */path: String?, 
+        /**
+         * The size the agent got, when an image was scaled down.
+         */sentWidth: UInt32?, sentHeight: UInt32?) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.mediaType = mediaType
+        self.bytes = bytes
+        self.width = width
+        self.height = height
+        self.path = path
+        self.sentWidth = sentWidth
+        self.sentHeight = sentHeight
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AttachmentView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAttachmentView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AttachmentView {
+        return
+            try AttachmentView(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterTypeAttachmentKind.read(from: &buf), 
+                mediaType: FfiConverterString.read(from: &buf), 
+                bytes: FfiConverterUInt64.read(from: &buf), 
+                width: FfiConverterOptionUInt32.read(from: &buf), 
+                height: FfiConverterOptionUInt32.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf), 
+                sentWidth: FfiConverterOptionUInt32.read(from: &buf), 
+                sentHeight: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AttachmentView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeAttachmentKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.mediaType, into: &buf)
+        FfiConverterUInt64.write(value.bytes, into: &buf)
+        FfiConverterOptionUInt32.write(value.width, into: &buf)
+        FfiConverterOptionUInt32.write(value.height, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
+        FfiConverterOptionUInt32.write(value.sentWidth, into: &buf)
+        FfiConverterOptionUInt32.write(value.sentHeight, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAttachmentView_lift(_ buf: RustBuffer) throws -> AttachmentView {
+    return try FfiConverterTypeAttachmentView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAttachmentView_lower(_ value: AttachmentView) -> RustBuffer {
+    return FfiConverterTypeAttachmentView.lower(value)
+}
+
+
 public struct ChangedFileRow: Equatable, Hashable {
     /**
      * Relative to the folder.
@@ -6566,6 +6675,82 @@ public func FfiConverterTypeApprovalsPatch_lift(_ buf: RustBuffer) throws -> App
 
 
 /**
+ * What an attachment is, for its icon and preview.
+ */
+
+public enum AttachmentKind: Equatable, Hashable {
+    
+    case image
+    case pdf
+    case file
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AttachmentKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAttachmentKind: FfiConverterRustBuffer {
+    typealias SwiftType = AttachmentKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AttachmentKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .image
+        
+        case 2: return .pdf
+        
+        case 3: return .file
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: AttachmentKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .image:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .pdf:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .file:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAttachmentKind_lift(_ buf: RustBuffer) throws -> AttachmentKind {
+    return try FfiConverterTypeAttachmentKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAttachmentKind_lower(_ value: AttachmentKind) -> RustBuffer {
+    return FfiConverterTypeAttachmentKind.lower(value)
+}
+
+
+
+/**
  * Which agent runs a chat.
  */
 
@@ -9453,7 +9638,7 @@ public enum TranscriptItem: Equatable, Hashable {
     /**
      * The user's message. `accepted` turns true once the agent took it.
      */
-    case user(text: String, accepted: Bool
+    case user(text: String, accepted: Bool, attachments: [AttachmentView]
     )
     /**
      * The agent's answer, or a progress note between tool calls
@@ -9536,7 +9721,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf)
+        case 1: return .user(text: try FfiConverterString.read(from: &buf), accepted: try FfiConverterBool.read(from: &buf), attachments: try FfiConverterSequenceTypeAttachmentView.read(from: &buf)
         )
         
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
@@ -9568,10 +9753,11 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .user(text,accepted):
+        case let .user(text,accepted,attachments):
             writeInt(&buf, Int32(1))
             FfiConverterString.write(text, into: &buf)
             FfiConverterBool.write(accepted, into: &buf)
+            FfiConverterSequenceTypeAttachmentView.write(attachments, into: &buf)
             
         
         case let .assistant(answer,commentary):
@@ -10194,6 +10380,30 @@ fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
     typealias SwiftType = UInt64?
 
@@ -10694,6 +10904,31 @@ fileprivate struct FfiConverterSequenceTypeApprovalCardView: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeApprovalCardView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAttachmentView: FfiConverterRustBuffer {
+    typealias SwiftType = [AttachmentView]
+
+    public static func write(_ value: [AttachmentView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAttachmentView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AttachmentView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AttachmentView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAttachmentView.read(from: &buf))
         }
         return seq
     }

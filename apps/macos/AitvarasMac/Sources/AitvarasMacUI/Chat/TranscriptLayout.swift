@@ -197,7 +197,7 @@ enum TranscriptLayouts {
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
-        case .user(let message, let accepted):
+        case .user(let message, let accepted, _):
             return RowLayout(
                 style: .block(background: AitvarasTokens.Color.Surface.userBubble),
                 parts: [.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary))])

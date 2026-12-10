@@ -66,6 +66,7 @@ impl Launcher for Live {
         let host = aitvaras_agents::sandbox::Host {
             home: user_home,
             deny: Vec::new(),
+            read: Vec::new(),
         };
         let transport = ProcessTransport::spawn(&ProcessSpec {
             program,

@@ -62,36 +62,64 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
         ));
     }
 
-    // Everything below a denied path, as one filter that excludes them all,
-    // except the writable paths carved out of it (`Policy::deny_read`).
-    let denied: Vec<String> = policy
-        .deny_read
+    // Read-only folders carved out of a denied one (`Policy::read_dirs`).
+    let readable: Vec<(PathBuf, String)> = policy
+        .read_dirs
         .iter()
         .enumerate()
-        .map(|(i, path)| {
-            let outside = format!(
-                "(require-not (subpath (param \"{}\")))",
-                param("DENY", i, path)
-            );
-            let carved: Vec<&str> = writable
-                .iter()
-                .filter(|(own, _)| own.starts_with(path) && own != path)
-                .flat_map(|(_, filters)| filters.iter().map(String::as_str))
-                .collect();
-            if carved.is_empty() {
-                outside
-            } else {
-                format!("(require-any {outside} {})", carved.join(" "))
-            }
+        .map(|(i, dir)| {
+            (
+                dir.clone(),
+                format!("(subpath (param \"{}\"))", param("READ_DIR", i, dir)),
+            )
         })
         .collect();
-    let outside_denied = |filter: String| -> String {
+
+    // Everything below a denied path, as one filter that excludes them all,
+    // except the paths carved out of it: writable ones for every rule, and
+    // read-only ones only in the filter the read rule uses, so they never
+    // become writable.
+    let denied_filters = |with_readable: bool| -> Vec<String> {
+        policy
+            .deny_read
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let outside = format!("(require-not (subpath (param \"DENY_{i}\")))");
+                let mut carved: Vec<&str> = writable
+                    .iter()
+                    .filter(|(own, _)| own.starts_with(path) && own != path)
+                    .flat_map(|(_, filters)| filters.iter().map(String::as_str))
+                    .collect();
+                if with_readable {
+                    carved.extend(
+                        readable
+                            .iter()
+                            .filter(|(own, _)| own.starts_with(path) && own != path)
+                            .map(|(_, filter)| filter.as_str()),
+                    );
+                }
+                if carved.is_empty() {
+                    outside
+                } else {
+                    format!("(require-any {outside} {})", carved.join(" "))
+                }
+            })
+            .collect()
+    };
+    for (i, path) in policy.deny_read.iter().enumerate() {
+        param("DENY", i, path);
+    }
+    let denied_for_reading = denied_filters(true);
+    let denied = denied_filters(false);
+    let within = |filter: String, denied: &[String]| -> String {
         if denied.is_empty() {
             filter
         } else {
             format!("(require-all {filter} {})", denied.join(" "))
         }
     };
+    let outside_denied = |filter: String| within(filter, &denied);
 
     let mut text = String::from(BASE);
     text.push_str("\n; --- Aitvaras: files ---\n");
@@ -104,7 +132,7 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
     text.push_str("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n");
     text.push_str(&format!(
         "(allow file-read* {})\n",
-        outside_denied("(subpath \"/\")".to_owned())
+        within("(subpath \"/\")".to_owned(), &denied_for_reading)
     ));
 
     let mut write_filters: Vec<String> = writable.into_iter().flat_map(|(_, f)| f).collect();
@@ -187,6 +215,24 @@ mod tests {
         let (text, params) = profile(&policy).unwrap();
         assert!(!text.contains("(allow default)"));
         assert_eq!(params[0].0, "WRITE_DIR_0");
+    }
+
+    #[test]
+    fn a_read_only_folder_is_only_in_the_read_rule() {
+        let mut policy = Policy::new();
+        policy.deny_read.push(PathBuf::from("/state"));
+        policy.read_dirs.push(PathBuf::from("/state/attachments/a"));
+        let (text, _) = profile(&policy).unwrap();
+        let read = text
+            .lines()
+            .find(|line| line.starts_with("(allow file-read* (require-all (subpath \"/\")"))
+            .unwrap();
+        let write = text
+            .lines()
+            .find(|line| line.starts_with("(allow file-write*"))
+            .unwrap();
+        assert!(read.contains("READ_DIR_0"));
+        assert!(!write.contains("READ_DIR_0"));
     }
 
     #[test]
