@@ -8,8 +8,10 @@
 //!
 //! Commands never prompt, never use an fsmonitor, and run without the
 //! repository's hooks, except Commit and Push, which run the user's own
-//! hooks as `git` would. Agents can't change those hooks: the sandbox keeps
-//! git's control files read-only (D31).
+//! hooks as `git` would, but only from where agents can't write them: the
+//! git folder (read-only in the sandbox, D31) or a folder outside every
+//! working tree. Hooks inside a working tree (a relative `core.hooksPath`)
+//! are skipped, and the result says so.
 
 mod changes;
 mod forge;

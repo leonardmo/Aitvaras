@@ -415,6 +415,20 @@ async fn archive_removes_only_clean_merged_or_pushed_worktrees_without_asking() 
         s.service.remove_worktree(merged, false).await.unwrap(),
         WorktreeRemoval::Removed
     );
+
+    // Clean and merged, but with an ignored file only it has: asks, since
+    // removing would delete it.
+    let ignored = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, ignored);
+    sh(&g.repo, &["merge", "-q", "--ff-only", &worktree.branch]);
+    std::fs::write(g.repo.join(".git/info/exclude"), ".env\n").unwrap();
+    std::fs::write(Path::new(&worktree.path).join(".env"), "TOKEN=1\n").unwrap();
+    let WorktreeRemoval::NeedsConfirmation(reason) =
+        s.service.remove_worktree(ignored, false).await.unwrap()
+    else {
+        panic!("deleted an ignored file without asking");
+    };
+    assert!(reason.contains(".env"), "{reason}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -499,6 +513,70 @@ async fn commit_discard_and_push_go_through_the_policy() {
         tools.iter().any(|t| t == aitvaras_chat::COMMIT_TOOL),
         "{tools:?}"
     );
+}
+
+/// Even approved, the push tool only pushes a worktree chat's own branch,
+/// whatever branch the worktree has checked out now.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_push_tool_pushes_only_the_chats_own_branch() {
+    use aitvaras_model::{InvocationId, Mode, Provenance, Trigger};
+    use aitvaras_policy::{CallResult, ToolCall};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let path = PathBuf::from(worktree_of(&s, chat).path);
+    sh(&path, &["switch", "-q", "-c", "other"]);
+    let call = ToolCall {
+        tool: PUSH_TOOL.to_owned(),
+        input: serde_json::json!({ "chat": chat.to_string(), "branch": "other" }),
+        project: Some(g.project),
+        provenance: Provenance {
+            chat: Some(chat),
+            trigger: Trigger::User,
+            ..Provenance::default()
+        },
+        mode: Mode::Auto,
+    };
+    let engine = Arc::clone(&s.engine);
+    let pushing = tokio::spawn(async move {
+        engine
+            .invoke(InvocationId(uuid::Uuid::new_v4()), call)
+            .await
+    });
+    approve_next(&s).await;
+    let result = pushing.await.unwrap().unwrap();
+    assert!(
+        !matches!(result, CallResult::Succeeded(_)),
+        "pushed another branch"
+    );
+    assert!(
+        Command::new("git")
+            .current_dir(&g.remote)
+            .args(["rev-parse", "--verify", "-q", "other"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+}
+
+/// After its worktree is removed, an idle chat's agent doesn't keep
+/// working in the deleted folder: the next turn launches it in the
+/// checkout.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_worktree_relaunches_the_idle_agent_where_the_chat_works_now() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    s.service.remove_worktree(chat, true).await.unwrap();
+    let before = fake.launched();
+    s.service.send(chat, "Go on").await.unwrap();
+    s.wait_until("a new launch", |_| (fake.launched() > before).then_some(()))
+        .await;
+    let cwd = fake.cwds.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(cwd, g.repo.canonicalize().unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]

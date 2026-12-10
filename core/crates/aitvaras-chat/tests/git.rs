@@ -337,6 +337,80 @@ async fn commit_runs_the_users_hooks() {
     assert!(locked.status(&f.repo).await.is_ok());
 }
 
+/// Without `origin/HEAD` (a repository set up with `remote add`, not
+/// cloned) the remote itself says which branch is its default.
+#[tokio::test]
+async fn push_asks_the_remote_for_its_default_branch() {
+    let f = fixture();
+    sh(&f.repo, &["switch", "-q", "-c", "develop"]);
+    sh(&f.repo, &["push", "-q", "origin", "develop"]);
+    sh(&f.remote, &["symbolic-ref", "HEAD", "refs/heads/develop"]);
+    std::fs::write(f.repo.join("d.txt"), "d\n").unwrap();
+    let git = Git::new();
+    let locked = git.open_main(&f.repo).await.unwrap();
+    assert!(
+        locked
+            .commit_of(&f.repo, "refs/remotes/origin/HEAD")
+            .await
+            .is_none()
+    );
+    locked.commit(&f.repo, "On develop", &[]).await.unwrap();
+    let error = locked.push(&f.repo, "develop").await.unwrap_err();
+    assert!(error.to_string().contains("default branch"), "{error}");
+    // Another branch still goes.
+    sh(&f.repo, &["switch", "-q", "-c", "feature"]);
+    locked.push(&f.repo, "feature").await.unwrap();
+}
+
+/// An agent can write the working tree (its sandbox), so hooks there
+/// (`core.hooksPath=.husky/_` and the like) never run outside it.
+#[tokio::test]
+async fn commit_and_push_never_run_hooks_from_inside_a_working_tree() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let git = Git::new();
+    sh(&f.repo, &["config", "core.hooksPath", ".githooks"]);
+    let worktree = f.root.join("wt");
+    {
+        let locked = git.open_main(&f.repo).await.unwrap();
+        locked
+            .add_worktree(&worktree, "aitvaras/chat-1", "HEAD")
+            .await
+            .unwrap();
+    }
+    for dir in [&f.repo, &worktree] {
+        let hooks = dir.join(".githooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for name in ["pre-commit", "pre-push"] {
+            let marker = f.root.join(format!("ran-{name}"));
+            let hook = hooks.join(name);
+            std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::fs::write(worktree.join("a.txt"), "a\n").unwrap();
+    let locked = git.open(&worktree).await.unwrap();
+    assert!(locked.hooks_skipped(&worktree).await.is_some());
+    locked
+        .commit(&worktree, "In the worktree", &[])
+        .await
+        .unwrap();
+    locked.push(&worktree, "aitvaras/chat-1").await.unwrap();
+    drop(locked);
+    std::fs::write(f.repo.join("b.txt"), "b\n").unwrap();
+    let locked = git.open_main(&f.repo).await.unwrap();
+    locked
+        .commit(&f.repo, "In the checkout", &[])
+        .await
+        .unwrap();
+    assert!(!f.root.join("ran-pre-commit").exists());
+    assert!(!f.root.join("ran-pre-push").exists());
+
+    // Hooks in the repository's own git folder still run.
+    sh(&f.repo, &["config", "--unset", "core.hooksPath"]);
+    assert!(locked.hooks_skipped(&f.repo).await.is_none());
+}
+
 #[tokio::test]
 async fn push_refuses_the_default_branch_and_never_forces() {
     let f = fixture();

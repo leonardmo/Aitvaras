@@ -242,7 +242,7 @@ impl Repo {
             command.args(&specs);
         }
         run(command, "add").await?;
-        let mut command = git_with_hooks(dir);
+        let mut command = self.hooked(dir).await;
         command.args(["commit", "-q", "--cleanup=strip", "-m", message]);
         if !specs.is_empty() {
             command.arg("--").args(&specs);
@@ -360,8 +360,34 @@ impl Repo {
                 "The repository has no remote called origin.".into(),
             ));
         }
+        // Without `origin/HEAD` (a repository set up with `remote add`)
+        // the remote itself says which branch is its default. A remote
+        // that can't be asked is refused (the push would talk to it too);
+        // one with no default yet (empty) has none to protect.
+        if self
+            .commit_of(dir, "refs/remotes/origin/HEAD")
+            .await
+            .is_none()
+        {
+            match self.remote_default(dir).await {
+                Err(()) => {
+                    return Err(GitError::Refused(
+                        "origin couldn't say which branch is its default, so Aitvaras doesn't \
+                         push to it."
+                            .into(),
+                    ));
+                }
+                Ok(Some(default)) if default == branch => {
+                    return Err(GitError::Refused(format!(
+                        "Aitvaras never pushes the default branch ({branch}). Work on a branch \
+                         of its own."
+                    )));
+                }
+                Ok(_) => {}
+            }
+        }
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let mut command = git_with_hooks(dir);
+        let mut command = self.hooked(dir).await;
         command
             .args([
                 "-c",
@@ -382,6 +408,24 @@ impl Repo {
             return Err(failed("push", &out));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+    }
+
+    /// The branch `origin`'s HEAD points at, asked from the remote; `None`
+    /// when it has none (an empty remote), `Err` when it can't be asked.
+    async fn remote_default(&self, dir: &Path) -> Result<Option<String>, ()> {
+        let out = self
+            .read(
+                dir,
+                &["ls-remote", "--symref", "origin", "HEAD"],
+                "ls-remote",
+            )
+            .await
+            .map_err(|_| ())?;
+        Ok(out
+            .lines()
+            .find_map(|line| line.strip_prefix("ref: refs/heads/"))
+            .and_then(|rest| rest.split('\t').next())
+            .map(str::to_owned))
     }
 
     /// Whether `branch`'s tip is on a remote or in another local branch.
@@ -420,6 +464,43 @@ impl Repo {
             }
         }
         Ok(state)
+    }
+
+    /// Where the hooks Commit and Push would run come from, when that is
+    /// inside a working tree; `None` when they run.
+    ///
+    /// Agents can write every working tree (their sandbox), so hooks from
+    /// there (a relative `core.hooksPath` such as `.husky/_`) would run
+    /// their code outside the sandbox. Hooks in the repository's own git
+    /// folder, or in a folder the user configured outside the working
+    /// trees, run as `git` would run them.
+    pub async fn hooks_skipped(&self, dir: &Path) -> Option<std::path::PathBuf> {
+        let mut command = git_with_hooks(dir);
+        command.args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
+        let Ok(hooks) = run(command, "rev-parse").await else {
+            // Unknown: don't run them.
+            return Some(dir.join(".git/hooks"));
+        };
+        let hooks = std::path::PathBuf::from(hooks);
+        let resolved = super::canonical(&hooks);
+        let common = self.common();
+        let in_git_folder = hooks.starts_with(common) && resolved.starts_with(common);
+        if in_git_folder {
+            return None;
+        }
+        let trees = [self.top().to_path_buf(), super::canonical(dir)];
+        let inside = |path: &Path| trees.iter().any(|tree| path.starts_with(tree));
+        (inside(&hooks) || inside(&resolved)).then_some(hooks)
+    }
+
+    /// `git` for Commit and Push: with the repository's hooks, unless
+    /// [`Self::hooks_skipped`].
+    async fn hooked(&self, dir: &Path) -> tokio::process::Command {
+        if self.hooks_skipped(dir).await.is_some() {
+            self.command(dir)
+        } else {
+            git_with_hooks(dir)
+        }
     }
 
     /// Takes the last commit off HEAD in `dir` and keeps its changes in

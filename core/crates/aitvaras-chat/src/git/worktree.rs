@@ -139,8 +139,13 @@ impl Repo {
                 "The branch {branch} isn't there any more."
             )));
         }
-        // A worktree git still lists for this branch keeps it checked out.
-        self.prune().await;
+        // A gone worktree git still lists for this branch keeps it checked
+        // out; forget only that one.
+        for entry in self.worktrees().await? {
+            if entry.prunable && entry.branch.as_deref() == Some(branch) {
+                self.forget_missing(&entry.path).await;
+            }
+        }
         prepare_folder(path).await?;
         let mut command = self.command(self.main_checkout());
         command
@@ -176,11 +181,56 @@ impl Repo {
         Ok(())
     }
 
-    /// Forgets worktrees whose folders are gone.
-    pub async fn prune(&self) {
-        let _ = self
-            .succeeds(self.main_checkout(), &["worktree", "prune"])
-            .await;
+    /// Makes git forget the worktree at `path` when its folder is gone.
+    /// Only that one: other worktrees whose folders are missing right now
+    /// (the user's own, on a volume not mounted) stay listed.
+    pub async fn forget_missing(&self, path: &Path) {
+        if std::fs::symlink_metadata(path).is_ok() {
+            return;
+        }
+        let mut command = self.command(self.main_checkout());
+        command.args(["worktree", "remove", "--force"]).arg(path);
+        let _ = run(command, "worktree remove").await;
+    }
+
+    /// Ignored files and folders in the worktree at `dir` that exist
+    /// nowhere else: removing the worktree would delete them, and neither a
+    /// commit nor a Move carries them. A file with the same bytes at the
+    /// same place in the main checkout (a `.worktreeinclude` copy) doesn't
+    /// count; an ignored folder always does. At most `limit` are returned.
+    pub async fn ignored_of_its_own(
+        &self,
+        dir: &Path,
+        limit: usize,
+    ) -> Result<Vec<String>, GitError> {
+        let listed = self
+            .read(
+                dir,
+                &[
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "--directory",
+                    "-z",
+                ],
+                "ls-files",
+            )
+            .await?;
+        let checkout = self.main_checkout();
+        let mut own = Vec::new();
+        for name in listed.split('\0').filter(|n| !n.is_empty()) {
+            if own.len() >= limit {
+                break;
+            }
+            let copy = !name.ends_with('/')
+                && checkout != dir
+                && same_file(&dir.join(name), &checkout.join(name));
+            if !copy {
+                own.push(name.to_owned());
+            }
+        }
+        Ok(own)
     }
 
     /// Copies the ignored files `.worktreeinclude` in the main checkout
@@ -277,6 +327,24 @@ impl Repo {
 
 /// The folder for a new worktree: its parent is created, the folder itself
 /// must not exist (or be empty).
+/// Whether `a` and `b` are regular files (never links) with the same bytes.
+/// Files over 64 MiB never count as the same.
+fn same_file(a: &Path, b: &Path) -> bool {
+    const MAX: u64 = 64 * 1024 * 1024;
+    let regular = |p: &Path| {
+        std::fs::symlink_metadata(p)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= MAX)
+            .map(|m| m.len())
+    };
+    match (regular(a), regular(b)) {
+        (Some(x), Some(y)) if x == y => {
+            matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
+        }
+        _ => false,
+    }
+}
+
 async fn prepare_folder(path: &Path) -> Result<(), GitError> {
     if !path.is_absolute() {
         return Err(GitError::Refused(

@@ -309,6 +309,11 @@ struct Arrival {
     sets_folder: bool,
     /// The Move created the repository there.
     created_repo: bool,
+    /// Another chat ran in the checkout when the branch arrived, so the
+    /// chat gets a worktree of its own (decided once, at receive: the
+    /// other chat's turn may end before the Move commits).
+    #[serde(default)]
+    busy: bool,
 }
 
 impl Mover {
@@ -1592,6 +1597,7 @@ impl Mover {
             folder: folder.map(|f| f.to_string_lossy().into_owned()),
             sets_folder,
             created_repo: false,
+            busy: false,
         };
         self.save(id, &arrival).await?;
         let mover = Arc::clone(self);
@@ -1728,9 +1734,11 @@ impl Mover {
                     return Err(invalid("What arrived doesn't match what was offered."));
                 }
                 let busy = self.checkout_busy(&offer.project).await;
-                return git::receive_existing(Path::new(&folder), &id, tip, busy)
+                git::receive_existing(Path::new(&folder), &id, tip, busy)
                     .await
-                    .map_err(|e| invalid(e.to_string()));
+                    .map_err(|e| invalid(e.to_string()))?;
+                arrival.busy = busy;
+                return self.save(id, arrival).await;
             }
             let path = self.dir.join(id.to_string()).join("chat.bundle");
             let mut file = tokio::fs::File::create_new(&path)
@@ -1744,6 +1752,7 @@ impl Mover {
                 git::receive(Path::new(&folder), &id, &path, tip, remote.as_deref(), busy).await;
             let _ = tokio::fs::remove_file(&path).await;
             arrival.created_repo = received.map_err(|e| invalid(e.to_string()))?;
+            arrival.busy = busy;
             self.save(id, arrival).await?;
         }
         Ok(())
@@ -1851,37 +1860,34 @@ impl Mover {
             } => {
                 let folder = arrival.folder.clone().unwrap_or_default();
                 let chat = recovered_as.or_else(|| offer.chat.parse().ok());
-                // Another chat works in the checkout: this one gets a
-                // worktree of its own (the same rule as starting a chat).
+                // Another chat worked in the checkout when the branch
+                // arrived: this one gets a worktree of its own (the same
+                // rule as starting a chat), decided then, not now.
                 let project = offer.project.parse::<ProjectId>().ok();
-                let busy = match (self.core(), project) {
-                    (Ok(core), Some(project)) => core
-                        .chats()
-                        .suggests_worktree(project)
-                        .await
-                        .unwrap_or(false),
-                    _ => false,
-                };
-                let applied = match (busy, chat, project, self.core()) {
+                // Where the branch waits when it can't be checked out.
+                let mut waits = format!("`{}`", git::incoming_ref(&id));
+                let applied = match (arrival.busy, chat, project, self.core()) {
                     (true, Some(chat), Some(project), Ok(core)) => {
                         let named = {
                             let _locked = core.chats().git().open(Path::new(&folder)).await;
                             git::incoming_branch(Path::new(&folder), &id, branch).await
                         };
                         match named {
-                            Ok(name) => core
-                                .chats()
-                                .adopt_worktree(chat, project, &name, *wip)
-                                .await
-                                .map(|worktree| {
-                                    lines.push(format!(
-                                        "Another chat works in the project's checkout here, so \
-                                         this one works in a worktree of its own: `{}`.",
-                                        worktree.path
-                                    ));
-                                    name
-                                })
-                                .map_err(|e| git::GitError::Refused(e.to_string())),
+                            Ok(name) => {
+                                waits = format!("the branch `{name}`");
+                                core.chats()
+                                    .adopt_worktree(chat, project, &name, *wip)
+                                    .await
+                                    .map(|worktree| {
+                                        lines.push(format!(
+                                            "Another chat works in the project's checkout here, \
+                                             so this one works in a worktree of its own: `{}`.",
+                                            worktree.path
+                                        ));
+                                        name
+                                    })
+                                    .map_err(|e| git::GitError::Refused(e.to_string()))
+                            }
                             Err(error) => Err(error),
                         }
                     }
@@ -1908,8 +1914,7 @@ impl Mover {
                     }
                     Err(error) => lines.push(format!(
                         "The branch couldn't be checked out here ({error}); it waits as \
-                         `{}`.",
-                        git::incoming_ref(&id)
+                         {waits}."
                     )),
                 }
                 if *left_out_count > 0 {

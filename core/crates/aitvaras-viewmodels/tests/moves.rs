@@ -2537,3 +2537,32 @@ async fn a_worktree_chat_moving_into_an_idle_checkout_continues_there() {
     eventually(|| registered(&mac, &chat).is_none()).await;
     assert!(!mac_worktree.exists());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_moved_worktree_with_ignored_files_of_its_own_stays_on_the_source() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = clean_repo(&mac, &project).await;
+    server_clone(&server, &project, &repo).await;
+    let (chat, mac_worktree) = worktree_chat(&mac, &server, &project).await;
+    // Ignored, so it doesn't move, and only this worktree has it.
+    std::fs::write(mac_worktree.join(".env"), "TOKEN=only-here\n").unwrap();
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+    eventually(|| registered(&mac, &chat).is_none()).await;
+    assert_eq!(
+        std::fs::read_to_string(mac_worktree.join(".env")).unwrap(),
+        "TOKEN=only-here\n"
+    );
+    // Listed for cleanup, never deleted on its own.
+    let unowned = mac.core.unowned_worktrees(&project).await.unwrap();
+    assert!(
+        unowned.iter().any(|p| Path::new(p) == mac_worktree),
+        "{unowned:?}"
+    );
+}

@@ -325,10 +325,13 @@ issues from that app that are still wanted.
     own. Before every git action the core reads git's state and asks when it
     disagrees with the registry (old checkouts, manual edits, moved
     branches).
-  - Archiving a chat removes its worktree only when it's clean and the branch
-    is merged or pushed; otherwise it asks. Removing a worktree keeps its
-    branch. A squash-merged branch doesn't count as merged, so it asks then
-    too.
+  - Archiving a chat removes its worktree only when it's clean, has no
+    ignored files only it has (a `.worktreeinclude` copy that matches the
+    checkout doesn't count), and the branch is merged or pushed; otherwise
+    it asks. Removing a worktree keeps its branch. A squash-merged branch
+    doesn't count as merged, so it asks then too. An idle agent launched in
+    a worktree that is removed, recreated or on another branch now stops,
+    and the next turn launches it where the chat works.
   - A worktree's git folder lives inside the main checkout's `.git`, which
     the sandbox keeps read-only (D31, unchanged). So an agent
     edits files in its worktree but can't commit there; commits and pushes
@@ -336,16 +339,27 @@ issues from that app that are still wanted.
   - **Move** carries the chat's own branch from its worktree. The target
     gives it a worktree only when another chat runs in its checkout (and
     then the checkout may have changes of its own, since the branch only
-    adds a ref there); otherwise the chat continues in the checkout. The
-    source removes the worktree after the Move commits and keeps the branch.
+    adds a ref there); otherwise the chat continues in the checkout. Which
+    of the two is decided when the branch arrives. The source removes the
+    worktree after the Move commits and keeps the branch; a worktree with
+    ignored files only it has (they never move) stays, listed among the
+    worktrees no chat owns.
 - **The Changes view** shows status and diffs.
   - **Commit** uses the user's identity and native hooks, with no attribution.
+    Hooks run only from where agents can't write them: the git folder or a
+    folder outside every working tree. Hooks inside a working tree (a
+    relative `core.hooksPath`, such as Husky's) are skipped, and the result
+    says so; run that commit from a terminal to use them.
   - **Discard** asks for confirmation.
   - Commit, Discard, Push and opening a pull request are policy invocations
     (`git.commit` is a reversible write; the other three show a card every
-    time). Each re-checks git's state against the registry when it runs.
+    time). The core compares git's state with the registry before each, and
+    each tool checks again when it runs that the branch is still the one
+    the user saw.
   - **Push** is an outbound action with a visible confirmation: current branch
     to the same name on origin, never force and never the default branch.
+    Without `origin/HEAD` the core asks origin for its default branch, and
+    refuses when origin can't say.
   - Push only ever pushes the chat's own branch when the chat has a worktree.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,

@@ -99,6 +99,17 @@ async fn target(store: &Store, chat: ChatId) -> Result<Target, String> {
     })
 }
 
+/// What a result says when the hooks didn't run (agents can write them).
+fn hooks_note(skipped: Option<&Path>) -> String {
+    skipped.map_or_else(String::new, |hooks| {
+        format!(
+            " without the hooks in {}: they're inside a working tree, which agents can \
+             change",
+            hooks.display()
+        )
+    })
+}
+
 fn chat_of(input: &serde_json::Value) -> Result<ChatId, ToolError> {
     input
         .get("chat")
@@ -292,12 +303,17 @@ impl Tool for ChangesTool {
                     .map_err(|e| ToolError::InvalidInput(e.to_string()))?;
                 self.check_branch(&repo, dir, input.branch.as_deref())
                     .await?;
+                let skipped = repo.hooks_skipped(dir).await;
                 let commit = repo
                     .commit(dir, &input.message, &input.paths)
                     .await
                     .map_err(failed)?;
                 Ok(ToolOutput {
-                    summary: format!("Committed {}", &commit[..commit.len().min(12)]),
+                    summary: format!(
+                        "Committed {}{}",
+                        &commit[..commit.len().min(12)],
+                        hooks_note(skipped.as_deref())
+                    ),
                     detail: Some(commit),
                 })
             }
@@ -320,9 +336,10 @@ impl Tool for ChangesTool {
                         "This chat only pushes its own branch {own}."
                     )));
                 }
+                let skipped = repo.hooks_skipped(dir).await;
                 let report = repo.push(dir, &input.branch).await.map_err(failed)?;
                 Ok(ToolOutput {
-                    summary: format!("Pushed {}", input.branch),
+                    summary: format!("Pushed {}{}", input.branch, hooks_note(skipped.as_deref())),
                     detail: Some(report),
                 })
             }

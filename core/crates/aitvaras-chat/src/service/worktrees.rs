@@ -325,10 +325,16 @@ impl ChatService {
         repos.sort();
         repos.dedup();
         for repo in repos {
-            let listed = match self.git.open_main(Path::new(&repo)).await {
-                Ok(locked) => locked.worktrees().await.unwrap_or_default(),
-                Err(_) => Vec::new(),
+            // A repository git can't read right now (a volume not mounted
+            // yet) says nothing about its worktrees: leave them as they are.
+            // A worktree folder that is really gone still stops a turn.
+            let Ok(locked) = self.git.open_main(Path::new(&repo)).await else {
+                continue;
             };
+            let Ok(listed) = locked.worktrees().await else {
+                continue;
+            };
+            drop(locked);
             for worktree in registered.iter().filter(|w| w.repo == repo) {
                 let path = canonical(Path::new(&worktree.path));
                 let there = listed
@@ -382,7 +388,22 @@ impl ChatService {
         }
         let record = self.record(chat).await?;
         let repo = self.git.open_main(Path::new(&worktree.repo)).await?;
-        repo.prune().await;
+        // Marked gone while git couldn't be read (a volume not mounted
+        // yet), but git still has it, on its branch: it's back.
+        if old.is_dir()
+            && repo.worktrees().await?.iter().any(|entry| {
+                !entry.prunable
+                    && canonical(&entry.path) == canonical(&old)
+                    && entry.branch.as_deref() == Some(worktree.branch.as_str())
+            })
+        {
+            drop(repo);
+            self.store
+                .write(move |ctx| worktrees::set_gone(ctx, chat, false).map(|_| ()))
+                .await?;
+            return Ok(());
+        }
+        repo.forget_missing(&old).await;
         let path = if std::fs::read_dir(&old).is_ok_and(|mut e| e.next().is_some()) {
             free_path(old.parent().unwrap_or(Path::new("/")), &short_id(record.id))
         } else {
@@ -390,11 +411,25 @@ impl ChatService {
         };
         repo.add_worktree_for(&path, &worktree.branch).await?;
         let _ = repo.copy_included(&path).await;
+        drop(repo);
         let stored = canonical(&path).to_string_lossy().into_owned();
         self.store
             .write(move |ctx| worktrees::set_path(ctx, chat, &stored))
             .await?;
+        self.relaunch_in_place(chat).await;
         Ok(())
+    }
+
+    /// The chat's idle agent was launched in a folder that changed (its
+    /// worktree recreated, removed or on another branch now): it stops, and
+    /// the next turn launches it where the chat works now.
+    async fn relaunch_in_place(&self, chat: ChatId) {
+        let session = super::lock(&self.sessions).get(&chat).cloned();
+        if let Some(session) = session {
+            let _sending = session.sending.lock().await;
+            let _launching = session.launching.lock().await;
+            self.detach(&session).await;
+        }
     }
 
     /// Where git's state disagrees with the chat's registry entry, if it
@@ -447,9 +482,11 @@ impl ChatService {
             .clone()
             .unwrap_or_else(|| "HEAD".into());
         let base = repo.merge_base(&path, &head, &from).await.unwrap_or(head);
+        drop(repo);
         self.store
             .write(move |ctx| worktrees::update_branch(ctx, chat, &branch, &base))
             .await?;
+        self.relaunch_in_place(chat).await;
         Ok(())
     }
 
@@ -474,20 +511,35 @@ impl ChatService {
         let repo = self.git.open_main(Path::new(&worktree.repo)).await;
         if !path.is_dir() {
             if let Ok(repo) = &repo {
-                repo.prune().await;
+                repo.forget_missing(&path).await;
             }
+            drop(repo);
             self.forget_worktree(chat).await?;
+            self.relaunch_in_place(chat).await;
             return Ok(WorktreeRemoval::Removed);
         }
         let repo = repo?;
         let status = repo.status(&path).await?;
         let state = repo.branch_state(&worktree.branch).await.ok();
+        let ignored = repo.ignored_of_its_own(&path, 4).await?;
         let mut reasons = Vec::new();
         if !status.is_clean() {
             reasons.push(format!(
                 "it has {} uncommitted change{} that would be lost",
                 status.files.len(),
                 if status.files.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if !ignored.is_empty() {
+            reasons.push(format!(
+                "it has ignored files only it has, which would be deleted ({}{})",
+                ignored
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if ignored.len() > 3 { ", …" } else { "" }
             ));
         }
         if !state.is_some_and(|s| s.pushed || s.merged) {
@@ -505,6 +557,7 @@ impl ChatService {
         repo.remove_worktree(&path, !status.is_clean()).await?;
         drop(repo);
         self.forget_worktree(chat).await?;
+        self.relaunch_in_place(chat).await;
         Ok(WorktreeRemoval::Removed)
     }
 
@@ -518,6 +571,12 @@ impl ChatService {
         branch: &str,
         wip: bool,
     ) -> Result<WorktreeRecord, ChatError> {
+        // One worktree per chat: refuse before making one git would keep.
+        if self.worktree(chat).await?.is_some() {
+            return Err(ChatError::Invalid(
+                "This chat has a worktree here already.".into(),
+            ));
+        }
         let checkout = self.checkout(project).await?;
         let root = self.worktree_root(project).await?;
         let repo = self.git.open_main(&checkout).await?;
@@ -556,7 +615,9 @@ impl ChatService {
 
     /// After a Move committed on this, its source: the chat's worktree is
     /// removed (its work went along as the Move's WIP commit) and
-    /// forgotten. The branch stays.
+    /// forgotten. The branch stays. A worktree with ignored files only it
+    /// has (they never move) stays where it is, listed among the
+    /// worktrees no chat owns, so nothing is deleted without asking.
     pub(super) async fn release_moved_worktree(&self, chat: ChatId) {
         let Ok(Some(worktree)) = self.worktree(chat).await else {
             return;
@@ -564,9 +625,16 @@ impl ChatService {
         if let Ok(repo) = self.git.open_main(Path::new(&worktree.repo)).await {
             let path = Path::new(&worktree.path);
             if path.is_dir() {
-                let _ = repo.remove_worktree(path, true).await;
+                let keep = !repo
+                    .ignored_of_its_own(path, 1)
+                    .await
+                    .is_ok_and(|own| own.is_empty());
+                if !keep {
+                    let _ = repo.remove_worktree(path, true).await;
+                }
+            } else {
+                repo.forget_missing(path).await;
             }
-            repo.prune().await;
         }
         let _ = self.forget_worktree(chat).await;
     }
