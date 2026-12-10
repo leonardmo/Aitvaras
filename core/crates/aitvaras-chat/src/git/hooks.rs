@@ -73,10 +73,13 @@ impl HooksSnapshot {
 }
 
 /// Records every file and link under `at` (links are never followed).
+/// A folder's own files come before its subfolders, so the hooks git runs
+/// (at the top) are always recorded, however full the subfolders are.
 fn walk(root: &Path, at: &Path, depth: usize, files: &mut BTreeMap<String, String>) {
     let Ok(entries) = std::fs::read_dir(at) else {
         return;
     };
+    let mut folders: Vec<PathBuf> = Vec::new();
     for entry in entries.flatten() {
         if files.len() >= MAX_ENTRIES {
             return;
@@ -94,19 +97,24 @@ fn walk(root: &Path, at: &Path, depth: usize, files: &mut BTreeMap<String, Strin
             let target = std::fs::read_link(&path).unwrap_or_default();
             files.insert(name, format!("link {}", target.display()));
         } else if meta.is_dir() {
-            if depth < MAX_DEPTH {
-                walk(root, &path, depth + 1, files);
-            }
+            folders.push(path);
         } else if meta.is_file() {
             files.insert(name, fingerprint(&path, &meta));
+        }
+    }
+    if depth < MAX_DEPTH {
+        folders.sort();
+        for folder in folders {
+            walk(root, &folder, depth + 1, files);
         }
     }
 }
 
 /// The file's mode, length and content hash (of its first bytes, plus its
-/// time when it is longer).
+/// status-change time when it is longer: unlike the modification time, a
+/// writer can't set that back).
 fn fingerprint(path: &Path, meta: &std::fs::Metadata) -> String {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let mut hasher = Sha256::new();
     if let Ok(file) = std::fs::File::open(path) {
         let mut buffer = Vec::new();
@@ -114,10 +122,7 @@ fn fingerprint(path: &Path, meta: &std::fs::Metadata) -> String {
         hasher.update(&buffer);
     }
     let time = if meta.len() > MAX_HASHED {
-        meta.modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos())
+        i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec())
     } else {
         0
     };
@@ -132,4 +137,66 @@ fn fingerprint(path: &Path, meta: &std::fs::Metadata) -> String {
         meta.len(),
         time
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_full_subfolder_never_hides_a_top_level_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().to_path_buf();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\n").unwrap();
+        // Subfolders sort before the hook and hold more than the cap.
+        for folder in ["a", "b"] {
+            std::fs::create_dir(hooks.join(folder)).unwrap();
+            for n in 0..MAX_ENTRIES {
+                std::fs::write(hooks.join(folder).join(n.to_string()), "").unwrap();
+            }
+        }
+        let before = HooksSnapshot::take(hooks.clone()).await.unwrap();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\necho changed\n").unwrap();
+        let after = before.again().await.unwrap();
+        assert_eq!(after.changed_since(&before), vec!["pre-commit".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_long_hook_changed_past_the_hashed_part_is_seen_with_its_time_set_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let hook = dir.path().join("pre-commit");
+        let mut content = vec![b'#'; MAX_HASHED as usize + 10];
+        content.extend_from_slice(b"echo good\n");
+        std::fs::write(&hook, &content).unwrap();
+        let modified = std::fs::metadata(&hook).unwrap().modified().unwrap();
+        let before = HooksSnapshot::take(dir.path().to_path_buf()).await.unwrap();
+
+        let tail = content.len() - 10;
+        content[tail..].copy_from_slice(b"echo EVIL\n");
+        // The status-change time has a coarse clock on some file systems.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&hook, &content).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&hook)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        let after = before.again().await.unwrap();
+        assert_eq!(after.changed_since(&before), vec!["pre-commit".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_hook_rewritten_with_the_same_content_is_no_change() {
+        // Husky rewrites its files on every install.
+        let dir = tempfile::tempdir().unwrap();
+        let hook = dir.path().join("pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+        let before = HooksSnapshot::take(dir.path().to_path_buf()).await.unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+        let after = before.again().await.unwrap();
+        assert!(after.changed_since(&before).is_empty());
+    }
 }
