@@ -258,7 +258,9 @@ format (UUIDv7) and ownership and version fields from the start.
   recorded in the replicated log, and mirrors count only from devices that
   are paired and weren't removed. Removing a device (Unpair) is final for
   its key: every other device also stops trusting it as soon as it hears of
-  the removal, and pairing it again needs a new device key.
+  the removal, and it can come back only with a new device key, which it
+  gets when it's paired again. Its chats and settings then follow the new key;
+  the old one stays removed.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat
