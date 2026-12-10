@@ -37,6 +37,7 @@ public final class AppSession {
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity])
     @ObservationIgnored private let notifier: MacNotifier
+    @ObservationIgnored private let keepAwake = KeepAwake()
 
     private enum Screen { case projects, approvals, chats, activity }
 
@@ -86,6 +87,8 @@ public final class AppSession {
             chats.apply($0)
             markLoaded(.chats)
             markOpenChatSeen()
+            // Only this Mac's own chats keep it awake.
+            keepAwake.set(chats.rows.contains { $0.keepAwake })
             followSelection()
         }))
         subscriptions.append(core.subscribeMirrors(listener: PatchFeed<MirrorsPatch> { [weak self] in
@@ -124,6 +127,7 @@ public final class AppSession {
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        keepAwake.set(false)
         await openChat?.close()
         openChat = nil
         // Ends the agent CLIs; running turns show as stopped next time.
@@ -452,6 +456,20 @@ public final class AppSession {
         guard let chat = openChat else { return }
         let id = chat.id
         run(chat.target) { try await $0.stop(chat: id) }
+    }
+
+    /// One action on the open chat's queue or stopped row. False when it
+    /// was refused (the reason is in `lastError`).
+    @discardableResult
+    public func turn(_ action: TurnAction) async -> Bool {
+        guard let chat = openChat else { return false }
+        do {
+            try await chat.target.turn(chat: chat.id, action: action)
+            return true
+        } catch {
+            lastError = Self.describe(error)
+            return false
+        }
     }
 
     /// Sets the folder a project's agents work in on this Mac.

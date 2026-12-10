@@ -999,9 +999,6 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
     
-    /**
-     * Sends a message. Refused while a turn runs.
-     */
     func startChatInMode(projectId: String, agent: ChatAgent, text: String, mode: ChatMode) async throws  -> String
     
     /**
@@ -1055,6 +1052,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * The composer's default for "Work in a worktree".
      */
     func suggestsWorktree(projectId: String) async throws  -> Bool
+    
+    /**
+     * Queue, Continue, Retry and the usage-limit options (chat.md).
+     */
+    func turnAction(chatId: String, action: TurnAction) async throws 
     
     func unownedWorktrees(projectId: String) async throws  -> [String]
     
@@ -1878,9 +1880,6 @@ open func startChat(projectId: String, agent: ChatAgent, text: String)async thro
         )
 }
     
-    /**
-     * Sends a message. Refused while a turn runs.
-     */
 open func startChatInMode(projectId: String, agent: ChatAgent, text: String, mode: ChatMode)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
@@ -2064,6 +2063,25 @@ open func suggestsWorktree(projectId: String)async throws  -> Bool  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Queue, Continue, Retry and the usage-limit options (chat.md).
+     */
+open func turnAction(chatId: String, action: TurnAction)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2588,6 +2606,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)  -> WindowScreenSubscription
     
+    /**
+     * Queue, Continue, Retry and the usage-limit options, on that device.
+     */
+    func turnAction(chatId: String, action: TurnAction) async throws 
+    
 }
 /**
  * A paired device's screens and actions, the same listeners as this
@@ -3054,6 +3077,25 @@ open func subscribeTranscript(chatId: String, window: WindowRequest, listener: T
         FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Queue, Continue, Retry and the usage-limit options, on that device.
+     */
+open func turnAction(chatId: String, action: TurnAction)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
 }
     
 
@@ -3915,7 +3957,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat() != 61883) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_in_mode() != 55558) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_in_mode() != 63852) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 455) {
@@ -3952,6 +3994,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() != 52355) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() != 14843) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unowned_worktrees() != 16403) {
@@ -4042,6 +4087,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() != 48962) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() != 7099) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_screensubscription_close() != 6165) {

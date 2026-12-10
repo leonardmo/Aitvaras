@@ -9,8 +9,8 @@ use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, DemoAction, StreamChange, Streaming, TranscriptItem, TranscriptLive,
-    TranscriptPatch, WindowRequest,
+    ChatAgent, ChatState, DemoAction, QueuedMessage, StopActions, StreamChange, Streaming,
+    TranscriptItem, TranscriptLive, TranscriptPatch, TurnAction, UsageLimitOptions, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, open_chats};
 use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror, open};
@@ -206,6 +206,34 @@ async fn chat_patches_as_json() {
                     can_compact: true,
                     compact_queued: true,
                 }),
+                queue: vec![QueuedMessage {
+                    id: "00000000-0000-0000-0000-000000000009".into(),
+                    text: "Then the tests".into(),
+                    held: false,
+                    waiting_on: Some("server".into()),
+                }],
+                queue_paused: false,
+                stop: None,
+                next_wakeup_ms: None,
+            },
+        },
+        TranscriptPatch::Live {
+            live: TranscriptLive {
+                state: ChatState::Stopped,
+                context: None,
+                queue: Vec::new(),
+                queue_paused: true,
+                stop: Some(StopActions {
+                    after_seq: 41,
+                    can_retry: true,
+                    usage_limit: Some(UsageLimitOptions {
+                        auto_continue: true,
+                        continues_at_ms: Some(1_796_086_830_000),
+                        keep_awake: true,
+                        continue_with: vec![ChatAgent::Codex],
+                    }),
+                }),
+                next_wakeup_ms: Some(1_796_087_000_000),
             },
         },
     ];
@@ -300,6 +328,31 @@ fn remote_messages_as_json() {
             action: Action::ListFolder {
                 path: Some("/home/user".into()),
                 hidden: false,
+            },
+        },
+        AppMessage::Action {
+            action: Action::Turn {
+                chat: "c".into(),
+                action: TurnAction::ContinueWith {
+                    after_seq: 41,
+                    agent: ChatAgent::Codex,
+                },
+            },
+        },
+        AppMessage::Action {
+            action: Action::Turn {
+                chat: "c".into(),
+                action: TurnAction::SaveQueued {
+                    id: "q".into(),
+                    text: "Then the tests".into(),
+                },
+            },
+        },
+        AppMessage::Action {
+            action: Action::DeliverQueued {
+                chat: "c".into(),
+                id: "q".into(),
+                text: "Kept while you were offline".into(),
             },
         },
     ];
@@ -441,4 +494,30 @@ fn older_project_rows_leave_mode_unspecified() {
     });
     let row: aitvaras_viewmodels::ProjectRow = serde_json::from_value(old).unwrap();
     assert_eq!(row.mode, None);
+}
+
+/// A device one minor version older (same protocol major) sends chats and
+/// transcripts without the turn flow's fields (#202): they still load.
+#[test]
+fn chats_and_transcripts_from_an_older_peer_still_load() {
+    let old = serde_json::json!({
+        "id": "c",
+        "projectId": "p",
+        "title": "Tidy the notes",
+        "agentTitle": "Claude Code",
+        "state": "running",
+        "unseen": false,
+        "updatedMs": 1,
+        "mode": "auto",
+        "sandboxed": true
+    });
+    let summary: aitvaras_viewmodels::ChatSummary = serde_json::from_value(old).unwrap();
+    assert!(!summary.keep_awake);
+
+    let old = serde_json::json!({ "state": "running", "streaming": null });
+    let live: TranscriptLive = serde_json::from_value(old).unwrap();
+    assert!(live.queue.is_empty());
+    assert!(!live.queue_paused);
+    assert_eq!(live.stop, None);
+    assert_eq!(live.next_wakeup_ms, None);
 }

@@ -260,8 +260,8 @@ struct Composer: View {
         return session.defaultPlace(for: newChatProject)
     }
 
-    /// A turn is in progress: Send is refused until it ends (queueing
-    /// comes later), Stop is offered instead.
+    /// A turn is in progress: Stop is offered, and Send queues the message
+    /// (chat.md, "Queue").
     private var isWorking: Bool { openSummary?.state == .running || openSummary?.state == .needsYou }
 
     /// The chat is on its way to another device: it takes no messages.
@@ -304,11 +304,20 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isWorking && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !settingMode && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// The open chat's queue and stopped row.
+    private var live: TranscriptLive? { session.openChat?.transcript.state.live }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            if let chat = session.openChat, let stop = live?.stop, !isWorking {
+                StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
+            }
+            if let queue = live?.queue, !queue.isEmpty {
+                QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
+            }
             TextEditor(text: Bindable(session).draft)
                 .font(.system(size: AitvarasTokens.Chat.size))
                 .scrollContentBackground(.hidden)
@@ -325,7 +334,7 @@ struct Composer: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if session.draft.isEmpty {
-                        Text(isMoving ? "Moving to another device…" : isWorking ? "The agent is working…" : "Message")
+                        Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
                             .font(.system(size: AitvarasTokens.Chat.size))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                             .padding(.leading, 5)
@@ -372,16 +381,15 @@ struct Composer: View {
                     }
                     .keyboardShortcut(".", modifiers: [.command])
                     .help("Stop the agent (⌘.)")
-                } else {
-                    Button {
-                        send()
-                    } label: {
-                        Label("Send", systemImage: "arrow.up")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSend)
-                    .help("Send (Return)")
                 }
+                Button {
+                    send()
+                } label: {
+                    Label(isWorking ? "Queue" : "Send", systemImage: isWorking ? "text.line.last.and.arrowtriangle.forward" : "arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSend)
+                .help(isWorking ? "Queue: it goes out when this turn ends (Return)" : "Send (Return)")
             }
             .controlSize(.regular)
         }

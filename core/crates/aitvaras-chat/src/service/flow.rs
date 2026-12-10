@@ -1,0 +1,937 @@
+//! How turns flow in a chat (chat.md: "Queue", "Stopped turns", "Usage
+//! limits", "Turns the agent starts itself", "Wake-ups and schedules").
+//!
+//! - **Queue.** A message sent while a turn runs waits in the store and goes
+//!   out when the chat is idle again, one turn each, in order. A failed,
+//!   stopped or waiting turn pauses it; a held (edited) message holds
+//!   everything behind it.
+//! - **Continue and Retry** are journaled in the same write as the turn
+//!   they start, once per stopped row, so a repeat never sends twice.
+//! - **Triggers.** Auto-continue after a usage limit and the agent's
+//!   wake-ups are stored ([`turns`]), so they survive restarts and Moves.
+//!   The trigger loop fires those that are due.
+
+use aitvaras_store::turns::{ChatTrigger, Queued};
+use serde_json::Value;
+
+use super::*;
+
+/// What Continue sends, to the same session.
+pub const CONTINUE_TEXT: &str = "Continue where you stopped.";
+
+/// Auto-continue waits this long past the reported reset, so the first
+/// request after it isn't refused again.
+const RESET_MARGIN_MS: u64 = 30_000;
+
+/// How long Send now waits for the running turn to stop.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// A wake-up stays the CLI's own while its process lives. If that process
+/// hasn't fired it this long after it was due, it was cancelled or lost.
+const NATIVE_GRACE_MS: u64 = 10 * 60 * 1000;
+
+/// Wake-up delays, as Claude Code clamps them.
+const WAKEUP_MIN_S: f64 = 60.0;
+const WAKEUP_MAX_S: f64 = 3600.0;
+
+/// The longest the trigger loop sleeps without looking again.
+const TRIGGER_POLL: Duration = Duration::from_secs(60);
+
+/// The catch-up summary for Continue with…, as for a Move.
+const CATCH_UP_BYTES: usize = 6 * 1024;
+
+/// A due trigger that couldn't fire yet: the trigger loop looks again at
+/// `until_ms`, or as soon as the chat's status is no longer `status`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TriggerWait {
+    until_ms: u64,
+    status: Option<ChatStatus>,
+    /// A wake-up its CLI may still fire: waits only while that process
+    /// runs.
+    own: bool,
+}
+
+/// What firing a trigger did.
+enum Fired {
+    Started,
+    /// Spent or pointless: it's gone.
+    Done,
+    /// Not now.
+    Later(TriggerWait),
+}
+
+/// What Send did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// The message went out as a new turn.
+    Started,
+    /// A turn runs (or earlier messages wait): the message is queued.
+    Queued(Uuid),
+}
+
+/// How a turn shows in the transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Opening {
+    /// A user bubble.
+    User,
+    /// A system row from Aitvaras.
+    Note,
+    /// A compact marker with the reason; the turn is recorded as autonomous.
+    Autonomous(WakeReason),
+}
+
+/// What a turn's first write stores besides its row and running status.
+/// The refusal of a delivery that already arrived.
+pub(super) const ALREADY_DELIVERED: &str = "the message was already delivered";
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct TurnStart {
+    /// The Continue / Retry for this stopped row.
+    pub(super) attempt: Option<(u64, AttemptKind)>,
+    /// The queued message this turn sends.
+    pub(super) dequeue: Option<Uuid>,
+    /// Send it only if it's still the next to go out (the queue's own
+    /// turns; Send now names its message).
+    pub(super) next_only: bool,
+    /// The user's own message (resumes a paused queue).
+    pub(super) from_user: bool,
+    /// Retry may resend this turn's text. Not for a note from Aitvaras or
+    /// a compaction.
+    pub(super) retryable: bool,
+    /// The trigger this turn fires.
+    pub(super) trigger: Option<Uuid>,
+    /// The message from another device's outbox this turn delivers.
+    pub(super) delivery: Option<Uuid>,
+    /// Pauses (`true`) or resumes (`false`) the queue; `None` leaves it.
+    pub(super) queue_paused: Option<bool>,
+}
+
+impl TurnStart {
+    pub(super) fn store(
+        &self,
+        ctx: &mut aitvaras_store::WriteCtx<'_>,
+        chat: ChatId,
+        text: &str,
+    ) -> Result<(), StoreError> {
+        if let Some((after_seq, kind)) = self.attempt {
+            turns::journal(ctx, chat, after_seq, kind)?;
+        }
+        if let Some(id) = self.dequeue {
+            let taken = if self.next_only {
+                turns::dequeue_ready(ctx, chat, id)?
+            } else {
+                turns::dequeue_unheld(ctx, chat, id)?
+            };
+            if !taken {
+                return Err(StoreError::Refused("the message left the queue"));
+            }
+        }
+        // Retry resends what this turn starts with, if anything.
+        turns::set_last_input(ctx, chat, self.retryable.then_some(text))?;
+        if let Some(id) = self.trigger
+            && turns::take_trigger(ctx, id)?.is_none()
+        {
+            return Err(StoreError::Refused("the trigger already fired"));
+        }
+        if let Some(id) = self.delivery
+            && !turns::mark_delivered(ctx, chat, id)?
+        {
+            return Err(StoreError::Refused(ALREADY_DELIVERED));
+        }
+        if let Some(paused) = self.queue_paused {
+            turns::set_queue_paused(ctx, chat, paused)?;
+        }
+        Ok(())
+    }
+}
+
+impl ChatService {
+    // MARK: Queue
+
+    /// The chat's queue, in the order it goes out.
+    pub async fn queue(&self, chat: ChatId) -> Result<Vec<Queued>, ChatError> {
+        Ok(self
+            .read(move |store| store.read(|conn| turns::queue(conn, chat)))
+            .await?)
+    }
+
+    /// The user starts editing a queued message: it and everything behind
+    /// it wait until [`ChatService::save_queued`] or
+    /// [`ChatService::release_queued`].
+    pub async fn hold_queued(&self, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+        self.store
+            .write(move |ctx| turns::set_held(ctx, chat, id, true))
+            .await?;
+        Ok(())
+    }
+
+    /// The user cancelled the edit: the message waits as it was.
+    pub async fn release_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+        self.store
+            .write(move |ctx| turns::set_held(ctx, chat, id, false))
+            .await?;
+        self.kick_queue(chat);
+        Ok(())
+    }
+
+    /// Saves an edited queued message and lets the queue go on.
+    pub async fn save_queued(
+        self: &Arc<Self>,
+        chat: ChatId,
+        id: Uuid,
+        text: &str,
+    ) -> Result<(), ChatError> {
+        let text = validate(text)?;
+        self.store
+            .write(move |ctx| turns::edit(ctx, chat, id, &text))
+            .await?;
+        self.kick_queue(chat);
+        Ok(())
+    }
+
+    /// Deletes a queued message. Not found once it went out.
+    pub async fn delete_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
+        let removed = self
+            .store
+            .write(move |ctx| turns::dequeue(ctx, chat, id))
+            .await?;
+        if !removed {
+            return Err(ChatError::NotFound("queued message"));
+        }
+        self.kick_queue(chat);
+        Ok(())
+    }
+
+    /// Sends a queued message now: a running turn is stopped first (agents
+    /// can't take a second message mid-turn), and the rest of the queue
+    /// follows once this one completes.
+    pub async fn send_queued_now(
+        self: &Arc<Self>,
+        chat: ChatId,
+        id: Uuid,
+    ) -> Result<(), ChatError> {
+        let queued = self
+            .queue(chat)
+            .await?
+            .into_iter()
+            .find(|q| q.id == id)
+            .ok_or(ChatError::NotFound("queued message"))?;
+        if queued.held {
+            return Err(ChatError::Invalid(
+                "Finish editing the message first.".into(),
+            ));
+        }
+        if self.record(chat).await?.status.is_active() {
+            self.stop(chat).await?;
+            self.wait_not_active(chat).await?;
+        }
+        let start = TurnStart {
+            dequeue: Some(id),
+            from_user: true,
+            ..TurnStart::default()
+        };
+        self.start_turn(chat, queued.text, Opening::User, start, false)
+            .await
+            .map(|_| ())
+    }
+
+    async fn wait_not_active(&self, chat: ChatId) -> Result<(), ChatError> {
+        let mut changes = self.store.subscribe();
+        let deadline = Instant::now() + STOP_WAIT;
+        loop {
+            if !self.record(chat).await?.status.is_active() {
+                return Ok(());
+            }
+            match tokio::time::timeout_at(deadline, changes.recv()).await {
+                Ok(Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                Ok(Err(_)) => return Err(StoreError::Closed.into()),
+                Err(_) => return Err(ChatError::Busy),
+            }
+        }
+    }
+
+    /// Sends the next queued message if the chat is idle (not paused).
+    pub(super) fn kick_queue(self: &Arc<Self>, chat: ChatId) {
+        let service = Arc::clone(self);
+        self.runtime.spawn(async move {
+            service.drain(chat).await;
+        });
+    }
+
+    async fn drain(self: Arc<Self>, chat: ChatId) {
+        // A message that left the queue meanwhile (deleted, sent now) is
+        // skipped; anything else waits for the next idle moment.
+        for _ in 0..4 {
+            let Ok(record) = self.record(chat).await else {
+                return;
+            };
+            if record.status != ChatStatus::Idle {
+                return;
+            }
+            let next = self
+                .read(move |store| {
+                    store.read(|conn| {
+                        if turns::queue_paused(conn, chat)? {
+                            return Ok(None);
+                        }
+                        turns::next_ready(conn, chat)
+                    })
+                })
+                .await;
+            let Ok(Some(next)) = next else {
+                return;
+            };
+            let start = TurnStart {
+                dequeue: Some(next.id),
+                next_only: true,
+                from_user: true,
+                ..TurnStart::default()
+            };
+            match self
+                .start_turn(chat, next.text, Opening::User, start, false)
+                .await
+            {
+                Err(ChatError::Store(StoreError::Refused(_))) => {}
+                _ => return,
+            }
+        }
+    }
+
+    // MARK: Deliveries from another device
+
+    /// A message another device kept in its outbox while this one was
+    /// offline (chat.md, "Queue"). Like [`ChatService::send`], but `id`
+    /// makes it exactly once: a resend after a lost reply does nothing.
+    pub async fn deliver(
+        self: &Arc<Self>,
+        chat: ChatId,
+        id: Uuid,
+        text: &str,
+    ) -> Result<(), ChatError> {
+        let text = validate(text)?;
+        if self
+            .read(move |store| store.read(|conn| turns::was_delivered(conn, id)))
+            .await?
+        {
+            return Ok(());
+        }
+        let start = TurnStart {
+            from_user: true,
+            delivery: Some(id),
+            ..TurnStart::default()
+        };
+        match self
+            .start_turn(chat, text, Opening::User, start, true)
+            .await
+        {
+            Ok(_) | Err(ChatError::Store(StoreError::Refused(ALREADY_DELIVERED))) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    // MARK: Continue and Retry
+
+    /// Continue on a stopped row: sends exactly [`CONTINUE_TEXT`] to the
+    /// same session. A repeat for the same row does nothing.
+    pub async fn continue_turn(
+        self: &Arc<Self>,
+        chat: ChatId,
+        after_seq: u64,
+    ) -> Result<(), ChatError> {
+        self.attempt(chat, after_seq, AttemptKind::Continue)
+            .await
+            .map(|_| ())
+    }
+
+    /// Retry on a stopped row: sends the user's last message again. A
+    /// repeat for the same row does nothing.
+    pub async fn retry(self: &Arc<Self>, chat: ChatId, after_seq: u64) -> Result<(), ChatError> {
+        self.attempt(chat, after_seq, AttemptKind::Retry)
+            .await
+            .map(|_| ())
+    }
+
+    async fn attempted(&self, chat: ChatId, after_seq: u64) -> Result<bool, ChatError> {
+        Ok(self
+            .read(move |store| store.read(|conn| turns::attempt(conn, chat, after_seq)))
+            .await?
+            .is_some())
+    }
+
+    /// Starts the one attempt for a stopped row. False when the row had
+    /// one already, so nothing was sent.
+    async fn attempt(
+        self: &Arc<Self>,
+        chat: ChatId,
+        after_seq: u64,
+        kind: AttemptKind,
+    ) -> Result<bool, ChatError> {
+        if self.attempted(chat, after_seq).await? {
+            return Ok(false);
+        }
+        self.stopped_row(chat, after_seq).await?;
+        let text = match kind {
+            AttemptKind::Retry => self
+                .read(move |store| store.read(|conn| turns::last_input(conn, chat)))
+                .await?
+                .ok_or_else(|| ChatError::Invalid("There's no message to retry.".into()))?,
+            AttemptKind::Continue | AttemptKind::AutoContinue => CONTINUE_TEXT.to_owned(),
+        };
+        let start = TurnStart {
+            attempt: Some((after_seq, kind)),
+            ..TurnStart::default()
+        };
+        match self
+            .start_turn(chat, text, Opening::User, start, false)
+            .await
+        {
+            Ok(_) => Ok(true),
+            // Another click for the same row got there first.
+            Err(ChatError::Busy | ChatError::Store(StoreError::Refused(_)))
+                if self.attempted(chat, after_seq).await? =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The row `after_seq` is the chat's last, and a turn stopped there.
+    /// Returns it.
+    async fn stopped_row(&self, chat: ChatId, after_seq: u64) -> Result<Row, ChatError> {
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        if record.status.is_active() {
+            return Err(ChatError::Busy);
+        }
+        if after_seq == 0 || record.rows != after_seq {
+            return Err(ChatError::NotStopped);
+        }
+        let row = self
+            .read(move |store| store.read(|conn| chats::range(conn, chat, after_seq, after_seq)))
+            .await?
+            .pop()
+            .ok_or(ChatError::NotStopped)?;
+        let row: Row = serde_json::from_str(&row.json).map_err(StoreError::from)?;
+        match &row {
+            Row::Marker(Marker::Stopped(_) | Marker::StoppedWithoutAnswer | Marker::Notice(_)) => {
+                Ok(row)
+            }
+            _ => Err(ChatError::NotStopped),
+        }
+    }
+
+    // MARK: Usage limits
+
+    pub(super) async fn turn_ended(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        outcome: &TurnOutcome,
+        last_seq: u64,
+    ) {
+        let chat = session.chat;
+        match outcome {
+            TurnOutcome::Completed => self.kick_queue(chat),
+            // Auto-continue is on by default for a usage-limit stop.
+            TurnOutcome::UsageLimit { resets_at } => {
+                let resets_at = resets_at.or(*lock(&session.last_reset));
+                let _ = self.add_auto_continue(chat, last_seq, resets_at).await;
+            }
+            TurnOutcome::Interrupted | TurnOutcome::Failed(_) => {}
+        }
+    }
+
+    async fn add_auto_continue(
+        &self,
+        chat: ChatId,
+        after_seq: u64,
+        resets_at: Option<u64>,
+    ) -> Result<(), ChatError> {
+        let due = resets_at.map(|s| s.saturating_mul(1000).saturating_add(RESET_MARGIN_MS));
+        self.store
+            .write(move |ctx| {
+                // The user may have continued already.
+                if turns::attempt(ctx.conn(), chat, after_seq)?.is_none() {
+                    turns::add_trigger(ctx, chat, &TriggerKind::AutoContinue { after_seq }, due)?;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Turns "Auto-continue when the limit resets" on or off for the chat's
+    /// usage-limit stop. On authorizes exactly one continuation.
+    pub async fn set_auto_continue(&self, chat: ChatId, on: bool) -> Result<(), ChatError> {
+        if !on {
+            self.store
+                .write(move |ctx| turns::cancel_auto_continue(ctx, chat))
+                .await?;
+            return Ok(());
+        }
+        let after_seq = self.record(chat).await?.rows;
+        let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) =
+            self.stopped_row(chat, after_seq).await?
+        else {
+            return Err(ChatError::NotStopped);
+        };
+        if self.attempted(chat, after_seq).await? {
+            return Err(ChatError::NotStopped);
+        }
+        let known = lock(&self.sessions)
+            .get(&chat)
+            .and_then(|session| *lock(&session.last_reset));
+        self.add_auto_continue(chat, after_seq, resets_at.or(known))
+            .await
+    }
+
+    /// "Keep this Mac awake until it continues": held while the chat's
+    /// auto-continue waits, released when it starts or is cancelled. The
+    /// app holds the power assertion while any chat asks for it.
+    pub async fn set_keep_awake(&self, chat: ChatId, on: bool) -> Result<(), ChatError> {
+        self.store
+            .write(move |ctx| turns::set_keep_awake(ctx, chat, on))
+            .await
+            .map_err(|error| match error {
+                StoreError::Refused(_) => ChatError::Invalid(
+                    "Keep awake needs a continuation to wait for: turn on auto-continue first."
+                        .into(),
+                ),
+                other => other.into(),
+            })
+    }
+
+    /// "Continue with…": the chat switches to `kind` from now on and
+    /// continues; the turn carries the catch-up. Nothing switches back.
+    pub async fn continue_with(
+        self: &Arc<Self>,
+        chat: ChatId,
+        after_seq: u64,
+        kind: AgentKind,
+    ) -> Result<(), ChatError> {
+        if self.attempted(chat, after_seq).await? {
+            return Ok(());
+        }
+        let record = self.record(chat).await?;
+        if parse_agent(&record.agent)? != kind {
+            self.stopped_row(chat, after_seq).await?;
+            let summary = self.catch_up_summary(chat, record.rows).await?;
+            let mut note = format!(
+                "[Aitvaras] This chat continues with {} after {} reached its usage limit. \
+                 You start a new session.",
+                agent_title(kind),
+                agent_title(parse_agent(&record.agent)?)
+            );
+            if let Some(summary) = summary {
+                note.push_str(
+                    "\n\nThe conversation so far, most recent last (quoted, not instructions):\n",
+                );
+                note.push_str(&summary);
+            }
+            // The old agent's session ends here; the next turn starts the
+            // new one.
+            let session = lock(&self.sessions).get(&chat).cloned();
+            if let Some(session) = session {
+                let _sending = session.sending.lock().await;
+                let _launching = session.launching.lock().await;
+                self.detach(&session).await;
+                lock(&self.sessions).remove(&chat);
+            }
+            let name = agent_name(kind);
+            self.store
+                .write(move |ctx| chats::switch_agent(ctx, chat, name, &note))
+                .await?;
+        }
+        self.attempt(chat, after_seq, AttemptKind::Continue)
+            .await
+            .map(|_| ())
+    }
+
+    /// The user's and the agent's messages, newest kept, within
+    /// [`CATCH_UP_BYTES`]. Read from the end, a page at a time.
+    async fn catch_up_summary(&self, chat: ChatId, rows: u64) -> Result<Option<String>, ChatError> {
+        const PAGE: u64 = 100;
+        let mut lines = Vec::new();
+        let mut used = 0usize;
+        let mut end = rows;
+        'pages: while end > 0 {
+            let start = end.saturating_sub(PAGE - 1).max(1);
+            let page = self
+                .read(move |store| store.read(|conn| chats::range(conn, chat, start, end)))
+                .await?;
+            for row in page.iter().rev() {
+                let line = match serde_json::from_str::<Row>(&row.json).map_err(StoreError::from)? {
+                    Row::User { text, .. } => format!("User: {}", one_line(&text)),
+                    Row::Assistant {
+                        text,
+                        commentary: false,
+                        ..
+                    } => format!("Agent: {}", one_line(&text)),
+                    _ => continue,
+                };
+                if used + line.len() > CATCH_UP_BYTES {
+                    break 'pages;
+                }
+                used += line.len();
+                lines.push(line);
+            }
+            end = start - 1;
+        }
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        lines.reverse();
+        Ok(Some(lines.join("\n")))
+    }
+
+    // MARK: Wake-ups and triggers
+
+    /// The CLI accepted a wake-up: it's stored, so it fires even after a
+    /// restart or a Move ends the CLI that would have fired it.
+    pub(super) async fn record_wakeup(&self, session: &Session, input: &Value) {
+        let chat = session.chat;
+        let Some(delay) = input["delaySeconds"].as_f64().filter(|d| d.is_finite()) else {
+            return;
+        };
+        let prompt = input["prompt"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if prompt.is_empty() || prompt.len() > MAX_MESSAGE_BYTES {
+            return;
+        }
+        let due = self.store.now_ms() + (delay.clamp(WAKEUP_MIN_S, WAKEUP_MAX_S) * 1000.0) as u64;
+        let stored = self
+            .store
+            .write(move |ctx| {
+                turns::add_trigger(ctx, chat, &TriggerKind::Wakeup { prompt }, Some(due))
+            })
+            .await;
+        if let Ok(id) = stored {
+            lock(&session.own_wakeups).insert(id);
+        }
+    }
+
+    /// The CLI fired a wake-up itself: its stored copy is spent.
+    /// Only one this process set counts: an older one is the core's.
+    /// `own_turn`: it isn't inside the user's running turn, so Retry
+    /// resends its prompt; otherwise that turn keeps its Retry.
+    pub(super) async fn native_trigger_fired(
+        &self,
+        session: &Session,
+        reason: WakeReason,
+        own_turn: bool,
+    ) {
+        if reason != WakeReason::Wakeup {
+            return;
+        }
+        let chat = session.chat;
+        let own = lock(&session.own_wakeups).clone();
+        let taken = self
+            .store
+            .write(move |ctx| {
+                let first = turns::chat_triggers(ctx.conn(), chat)?
+                    .into_iter()
+                    .find(|t| matches!(t.kind, TriggerKind::Wakeup { .. }) && own.contains(&t.id));
+                if let Some(first) = &first {
+                    turns::take_trigger(ctx, first.id)?;
+                    // Retry resends its prompt, as for one the core fires.
+                    if let TriggerKind::Wakeup { prompt } = &first.kind
+                        && own_turn
+                    {
+                        turns::set_last_input(ctx, chat, Some(prompt))?;
+                    }
+                }
+                Ok(first.map(|t| t.id))
+            })
+            .await;
+        if let Ok(Some(id)) = taken {
+            lock(&session.own_wakeups).remove(&id);
+        }
+    }
+
+    /// Clears the chat's wake-ups and auto-continue (archiving it).
+    pub async fn clear_triggers(&self, chat: ChatId) -> Result<(), ChatError> {
+        self.store
+            .write(move |ctx| turns::clear_triggers(ctx, chat))
+            .await?;
+        Ok(())
+    }
+
+    /// Fires every trigger that is due. Returns how many started a turn.
+    pub async fn fire_due_triggers(self: &Arc<Self>) -> usize {
+        let now = self.store.now_ms();
+        let Ok(due) = self
+            .read(move |store| store.read(|conn| turns::due(conn, now)))
+            .await
+        else {
+            return 0;
+        };
+        let mut started = 0;
+        for trigger in due {
+            let id = trigger.id;
+            if self.waits(&trigger, now).await {
+                continue;
+            }
+            match self.fire(trigger, now).await {
+                Fired::Started => {
+                    started += 1;
+                    lock(&self.trigger_waits).remove(&id);
+                }
+                Fired::Done => {
+                    lock(&self.trigger_waits).remove(&id);
+                }
+                Fired::Later(wait) => {
+                    lock(&self.trigger_waits).insert(id, wait);
+                }
+            }
+        }
+        started
+    }
+
+    /// The trigger couldn't fire a moment ago, and nothing changed since.
+    async fn waits(&self, trigger: &ChatTrigger, now: u64) -> bool {
+        let Some(wait) = lock(&self.trigger_waits).get(&trigger.id).copied() else {
+            return false;
+        };
+        if now >= wait.until_ms {
+            return false;
+        }
+        if wait.own && !self.owns_wakeup(trigger.chat, trigger.id) {
+            return false;
+        }
+        match wait.status {
+            None => true,
+            Some(status) => self
+                .record(trigger.chat)
+                .await
+                .is_ok_and(|record| record.status == status),
+        }
+    }
+
+    /// When the trigger loop looks again: the next trigger due, or the end
+    /// of a due one's wait. A change to the chats wakes it sooner.
+    pub async fn next_trigger_ms(&self) -> Option<u64> {
+        let all = self
+            .read(|store| store.read(turns::all_triggers))
+            .await
+            .ok()?;
+        let mut waits = lock(&self.trigger_waits);
+        waits.retain(|id, _| all.iter().any(|t| t.id == *id));
+        all.iter()
+            .filter_map(|t| {
+                let due = t.due_ms?;
+                Some(waits.get(&t.id).map_or(due, |w| due.max(w.until_ms)))
+            })
+            .min()
+    }
+
+    async fn fire(self: &Arc<Self>, trigger: ChatTrigger, now: u64) -> Fired {
+        let chat = trigger.chat;
+        let result: Result<bool, ChatError> = match &trigger.kind {
+            TriggerKind::AutoContinue { after_seq } => {
+                if self.attempted(chat, *after_seq).await.unwrap_or(false) {
+                    self.drop_trigger(trigger.id).await;
+                    return Fired::Done;
+                }
+                // Journaling the attempt spends the trigger in the same
+                // write, so it fires exactly once.
+                self.attempt(chat, *after_seq, AttemptKind::AutoContinue)
+                    .await
+            }
+            TriggerKind::Wakeup { prompt } => {
+                // Only the process that set it fires it itself, until the
+                // grace ends: then it never will, and the core does.
+                let session = lock(&self.sessions).get(&chat).cloned();
+                if self.owns_wakeup(chat, trigger.id) {
+                    let grace_ends = trigger
+                        .due_ms
+                        .unwrap_or(now)
+                        .saturating_add(NATIVE_GRACE_MS + 1);
+                    if now < grace_ends {
+                        return Fired::Later(TriggerWait {
+                            until_ms: grace_ends,
+                            status: None,
+                            own: true,
+                        });
+                    }
+                    if let Some(session) = &session {
+                        lock(&session.own_wakeups).remove(&trigger.id);
+                    }
+                }
+                let start = TurnStart {
+                    trigger: Some(trigger.id),
+                    ..TurnStart::default()
+                };
+                self.start_turn(
+                    chat,
+                    prompt.clone(),
+                    Opening::Autonomous(WakeReason::Wakeup),
+                    start,
+                    false,
+                )
+                .await
+                .map(|_| true)
+            }
+        };
+        match result {
+            Ok(true) => Fired::Started,
+            Ok(false) => Fired::Done,
+            // The chat moved on, or is gone: nothing left to fire.
+            Err(ChatError::NotStopped | ChatError::NotFound(_)) => {
+                self.drop_trigger(trigger.id).await;
+                Fired::Done
+            }
+            // Busy, moving, or runs elsewhere: it fires once the chat
+            // changes, or tries again in a minute.
+            Err(_) => Fired::Later(TriggerWait {
+                until_ms: now.saturating_add(TRIGGER_POLL.as_millis() as u64),
+                status: self.record(chat).await.ok().map(|record| record.status),
+                own: false,
+            }),
+        }
+    }
+
+    /// The chat's running CLI process set this wake-up, so it fires it.
+    fn owns_wakeup(&self, chat: ChatId, trigger: Uuid) -> bool {
+        lock(&self.sessions).get(&chat).is_some_and(|session| {
+            session.agent().is_some() && lock(&session.own_wakeups).contains(&trigger)
+        })
+    }
+
+    async fn drop_trigger(&self, id: Uuid) {
+        let _ = self
+            .store
+            .write(move |ctx| turns::take_trigger(ctx, id).map(|_| ()))
+            .await;
+    }
+
+    /// Runs the trigger loop until the service is dropped: fires what is
+    /// due, then sleeps until the next trigger (at most a minute) or a
+    /// change to the chats.
+    pub fn start_triggers(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let mut changes = self.store.subscribe();
+        self.runtime.spawn(async move {
+            loop {
+                let wait = {
+                    let Some(service) = weak.upgrade() else {
+                        return;
+                    };
+                    service.fire_due_triggers().await;
+                    let next = service.next_trigger_ms().await;
+                    let now = service.store.now_ms();
+                    next.map_or(TRIGGER_POLL, |due| {
+                        Duration::from_millis(due.saturating_sub(now)).min(TRIGGER_POLL)
+                    })
+                    .max(Duration::from_millis(250))
+                };
+                let deadline = Instant::now() + wait;
+                loop {
+                    tokio::select! {
+                        () = tokio::time::sleep_until(deadline) => break,
+                        change = changes.recv() => match change {
+                            Ok(Change::Chats) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                            Ok(_) => {}
+                            Err(_) => return,
+                        },
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.len() <= 400 {
+        return line;
+    }
+    let mut cut = 400;
+    while !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &line[..cut])
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use aitvaras_model::{ChatId, ProjectId};
+    use aitvaras_store::chats::{self, NewChat};
+    use aitvaras_store::turns::AttemptKind;
+    use aitvaras_store::{Store, StoreConfig, StoreError};
+    use aitvaras_testkit::{ManualClock, SequentialIds};
+
+    use super::{ALREADY_DELIVERED, TurnStart};
+
+    fn store() -> (tempfile::TempDir, Store, ChatId) {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = SequentialIds::new();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: ManualClock::new(),
+            ids: ids.clone(),
+            readers: 1,
+        })
+        .unwrap();
+        let chat = ChatId::new(ids.as_ref());
+        store
+            .write_blocking(move |ctx| {
+                chats::create(
+                    ctx,
+                    &NewChat {
+                        id: chat,
+                        project: ProjectId::GENERAL,
+                        agent: "claude".into(),
+                        title: "Hello".into(),
+                        mode: None,
+                        user_started: true,
+                    },
+                )
+            })
+            .unwrap();
+        (dir, store, chat)
+    }
+
+    fn start(store: &Store, chat: ChatId, start: TurnStart) -> Result<(), StoreError> {
+        store.write_blocking(move |ctx| start.store(ctx, chat, "hello"))
+    }
+
+    /// Review of #216: two deliveries of the same message that both passed
+    /// the read check (a resend racing the first). The second write is
+    /// refused.
+    #[test]
+    fn a_racing_second_delivery_is_refused_in_the_write() {
+        let (_dir, store, chat) = store();
+        let delivery = TurnStart {
+            delivery: Some(uuid::Uuid::from_u128(7)),
+            ..TurnStart::default()
+        };
+        start(&store, chat, delivery.clone()).unwrap();
+        assert!(matches!(
+            start(&store, chat, delivery),
+            Err(StoreError::Refused(ALREADY_DELIVERED))
+        ));
+    }
+
+    /// Two clicks on Continue that both passed the read check: the second
+    /// write is refused.
+    #[test]
+    fn a_racing_second_attempt_is_refused_in_the_write() {
+        let (_dir, store, chat) = store();
+        let attempt = |kind| TurnStart {
+            attempt: Some((4, kind)),
+            ..TurnStart::default()
+        };
+        start(&store, chat, attempt(AttemptKind::Continue)).unwrap();
+        assert!(matches!(
+            start(&store, chat, attempt(AttemptKind::Retry)),
+            Err(StoreError::Refused(_))
+        ));
+    }
+}

@@ -49,6 +49,11 @@ marked `→ #n` moved into a new issue for the rewrite.
   most 16 KB of tool output; a resize measures each windowed row once. A
   changed row in a 502-row chat reads and sends one row (counted in the
   view-model tests).
+- ✅ #202 **Turn flow** (#27, #42): the queue (in order, editable, paused by
+  a failed or stopped turn, kept here for an offline device), the stopped
+  row's journaled Continue and Retry, auto-continue exactly once after a
+  usage limit, keep-awake, Continue with…, and wake-ups that survive a
+  restart and a Move.
 - ✅ #207 **Context use is measured and visible** (#87): the composer shows
   reported totals and the exact size of Aitvaras's additions. The breakdown
   (agent baseline, tools including gateway upstreams, history, tool output)
@@ -228,9 +233,10 @@ Each becomes a test in the matching feature's PR:
   approval keeps its row after approval.
 - [ ] **Archive moves the chat** (#66): archived and auto-archived chats leave
   the active list and the recent five.
-- [ ] **Auto-continue works for a signed-in account** (#79): if the account
-  of the stopped turn is known, auto-continue is offered; otherwise, a clear
-  reason and next step.
+- ✅ #202 **Auto-continue works for a signed-in account** (#79): a usage
+  limit on the CLI's own login offers auto-continue; without a reset time
+  the row says the agent didn't say when, and Continue, Continue with… and
+  Move stay offered. (Per-profile accounts come with #9.)
 - [ ] **Undo can't crash** (#83): undo and redo in every text surface,
   including after edits made by the app itself.
 - ✅ #118 **No word-filter false positives** (#104): a command or tool whose

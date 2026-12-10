@@ -31,8 +31,8 @@ pub use bridge::{agent_name, agent_title, summarize};
 pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
 pub use service::{
-    BRANCH_PREFIX, COMMIT_TOOL, Changes, ChatError, ChatService, DISCARD_TOOL, Disagreement, Live,
-    MAX_MESSAGE_BYTES, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, RunningChat, StartOptions,
-    TurnContext, WorktreeRemoval, ordered_files, parse_agent, short_id,
+    BRANCH_PREFIX, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService, DISCARD_TOOL,
+    Disagreement, Live, MAX_MESSAGE_BYTES, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, RunningChat,
+    Sent, StartOptions, TurnContext, WorktreeRemoval, ordered_files, parse_agent, short_id,
 };
 pub use title::placeholder_title;

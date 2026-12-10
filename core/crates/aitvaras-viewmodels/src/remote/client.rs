@@ -211,14 +211,38 @@ impl RemoteClient {
 
     fn set_link(&self, device: &DeviceId, link: DeviceLink) {
         let hex = device.to_hex();
+        let changed =
+            self.devices
+                .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                    Some(row) if row.link != link => {
+                        row.link = link;
+                        true
+                    }
+                    _ => false,
+                });
+        // Back online: messages kept for it go out now (outbox.rs).
+        if changed && link == DeviceLink::Online {
+            self.kick.notify_one();
+        }
+    }
+
+    /// The device's link as last seen; None for a device not paired.
+    pub(crate) fn link(&self, device: &DeviceId) -> Option<DeviceLink> {
+        let hex = device.to_hex();
         self.devices
-            .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
-                Some(row) if row.link != link => {
-                    row.link = link;
-                    true
-                }
-                _ => false,
-            });
+            .borrow()
+            .iter()
+            .find(|r| r.id == hex)
+            .map(|r| r.link)
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The device's name, for messages to the user.
+    pub(crate) fn name(&self, device: &DeviceId) -> String {
+        self.name_of(device)
     }
 
     fn name_of(&self, device: &DeviceId) -> String {
@@ -374,6 +398,9 @@ impl RemoteClient {
         loop {
             for device in self.paired() {
                 self.check(device).await;
+                if self.link(&device) == Some(DeviceLink::Online) {
+                    self.deliver_kept(device).await;
+                }
             }
             let tick = tokio::time::sleep(SYNC_EVERY);
             tokio::select! {
@@ -603,7 +630,7 @@ impl Drop for Unsubscribe {
     }
 }
 
-async fn run_subscription<P, F>(
+pub(crate) async fn run_subscription<P, F>(
     client: Arc<RemoteClient>,
     device: DeviceId,
     spec: ScreenSpec,

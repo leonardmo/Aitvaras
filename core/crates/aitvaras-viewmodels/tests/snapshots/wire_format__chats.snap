@@ -14,6 +14,7 @@ expression: list.chats()
     "mode": "auto",
     "sandboxed": true,
     "continuedFrom": null,
-    "continuedAs": []
+    "continuedAs": [],
+    "keepAwake": false
   }
 ]

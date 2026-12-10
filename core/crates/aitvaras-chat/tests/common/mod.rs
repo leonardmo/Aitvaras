@@ -44,12 +44,17 @@ pub struct Setup {
     /// Numbers messages across restarts, as the recordings do.
     pub inputs: Arc<InputIds>,
     pub dir: tempfile::TempDir,
+    pub clock: Arc<ManualClock>,
 }
 
 pub fn open_store(dir: &Path, ids: Arc<SequentialIds>) -> Store {
+    open_store_at(dir, ids, ManualClock::new())
+}
+
+pub fn open_store_at(dir: &Path, ids: Arc<SequentialIds>, clock: Arc<ManualClock>) -> Store {
     Store::open(StoreConfig {
         path: dir.join("core.sqlite"),
-        clock: ManualClock::new(),
+        clock,
         ids,
         readers: 2,
     })
@@ -59,8 +64,17 @@ pub fn open_store(dir: &Path, ids: Arc<SequentialIds>) -> Store {
 pub async fn setup(launcher: Arc<dyn Launcher>) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let ids = SequentialIds::new();
-    let store = open_store(dir.path(), ids.clone());
-    reopen(store, ids, Arc::new(InputIds::default()), dir, launcher).await
+    let clock = ManualClock::new();
+    let store = open_store_at(dir.path(), ids.clone(), clock.clone());
+    reopen_at(
+        store,
+        ids,
+        Arc::new(InputIds::default()),
+        dir,
+        launcher,
+        clock,
+    )
+    .await
 }
 
 /// A service on an existing store, as after an app restart.
@@ -70,6 +84,17 @@ pub async fn reopen(
     inputs: Arc<InputIds>,
     dir: tempfile::TempDir,
     launcher: Arc<dyn Launcher>,
+) -> Setup {
+    reopen_at(store, ids, inputs, dir, launcher, ManualClock::new()).await
+}
+
+async fn reopen_at(
+    store: Store,
+    ids: Arc<SequentialIds>,
+    inputs: Arc<InputIds>,
+    dir: tempfile::TempDir,
+    launcher: Arc<dyn Launcher>,
+    clock: Arc<ManualClock>,
 ) -> Setup {
     let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
     engine.recover().await.unwrap();
@@ -88,10 +113,26 @@ pub async fn reopen(
         ids,
         inputs,
         dir,
+        clock,
     }
 }
 
 impl Setup {
+    /// The app quits (agents end, turns are left as they are) and starts
+    /// again on the same database, at the same time.
+    pub async fn restart(self, launcher: Arc<dyn Launcher>) -> Setup {
+        self.service.shutdown().await;
+        let Setup {
+            store,
+            ids,
+            inputs,
+            dir,
+            clock,
+            ..
+        } = self;
+        reopen_at(store, ids, inputs, dir, launcher, clock).await
+    }
+
     pub fn chat(&self, id: ChatId) -> ChatRecord {
         self.store.read(|c| chats::get(c, id)).unwrap().unwrap()
     }
@@ -103,6 +144,12 @@ impl Setup {
             .into_iter()
             .map(|r| serde_json::from_str(&r.json).unwrap())
             .collect()
+    }
+
+    pub fn queue(&self, id: ChatId) -> Vec<aitvaras_store::turns::Queued> {
+        self.store
+            .read(|c| aitvaras_store::turns::queue(c, id))
+            .unwrap()
     }
 
     pub fn entries(&self) -> Vec<aitvaras_model::ActivityEntry> {
@@ -344,5 +391,36 @@ impl Launcher for GatedLauncher {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         self.gate.acquire().await.unwrap().forget();
         self.inner.launch(kind, cwd, start, mode).await
+    }
+}
+
+/// Waits until the agent got `n` messages. What an agent receives isn't a
+/// store change, so this looks again every few milliseconds.
+pub async fn wait_sent(agent: &FakeAgent, n: usize) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let sent = agent.sent();
+        if sent.len() >= n {
+            assert_eq!(sent.len(), n, "more messages than expected: {sent:?}");
+            return sent;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {n} messages: {sent:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Waits for in-memory state that isn't a store change (what a fake agent
+/// or launcher saw), looking again every few milliseconds.
+pub async fn poll(what: &str, ready: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }

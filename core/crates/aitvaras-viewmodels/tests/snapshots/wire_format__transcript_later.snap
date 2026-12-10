@@ -163,7 +163,39 @@ expression: later
         "addedBytes": 52,
         "canCompact": true,
         "compactQueued": true
-      }
+      },
+      "queue": [
+        {
+          "id": "00000000-0000-0000-0000-000000000009",
+          "text": "Then the tests",
+          "held": false,
+          "waitingOn": "server"
+        }
+      ],
+      "queuePaused": false,
+      "stop": null,
+      "nextWakeupMs": null
+    }
+  },
+  {
+    "type": "live",
+    "live": {
+      "state": "stopped",
+      "queue": [],
+      "queuePaused": true,
+      "stop": {
+        "afterSeq": 41,
+        "canRetry": true,
+        "usageLimit": {
+          "autoContinue": true,
+          "continuesAtMs": 1796086830000,
+          "keepAwake": true,
+          "continueWith": [
+            "codex"
+          ]
+        }
+      },
+      "nextWakeupMs": 1796087000000
     }
   }
 ]
