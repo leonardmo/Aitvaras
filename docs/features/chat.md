@@ -120,16 +120,25 @@ issues from that app that are still wanted.
   Auto until it's changed.
 - **The mode is saved per chat:** Ask / Auto / Full access (D14), the same
   modes as everywhere in the app; Plan is a separate toggle (#133). The mode
-  covers the agent's own tools and MCP tools alike. A change applies at the
-  next turn boundary.
-  - Ask uses Claude Code's default permission mode and Codex's untrusted
-    approval policy. Edit requests go through the ordinary approval card
-    with Allow once, Always allow in this project, and Deny. The CLIs also
-    honor their own existing allow rules.
+  covers the agent's own tools and MCP tools alike. Ask and Auto switch from
+  the next call; a change into or out of Full access applies at the next
+  turn, and the composer shows it as pending until then (D14).
+  - Every mode uses Claude Code's default permission mode and Codex's
+    untrusted approval policy, so the CLIs ask Aitvaras and the mode is
+    decided in the core (D14; #251 confirms what reaches it). Edit
+    requests in Ask go through the ordinary approval card with Allow once,
+    Always allow in this project, and Deny. Whether the CLIs' own allow
+    rules still apply in Auto is settled by #251.
+  - Auto runs reads and edits in the project at once. Other changes pass
+    the reviewer (D33); what it blocks becomes a card with its reason. Not
+    built yet.
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,
-    skills or MCP servers.
+    skills or MCP servers. The reviewer still warns about what it would have
+    blocked (D33). It ends after 60 minutes (Settings → Chats) and the chat
+    returns to its previous mode at the end of the turn running then. The
+    timer and the warnings aren't built yet.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
     In chats Aitvaras started it stays inside.
@@ -224,8 +233,9 @@ issues from that app that are still wanted.
   - Temporary folders don't count as outside the project. Uploads to this
     machine itself don't count as sending data out. A script's contents, or
     a command a program only builds while running, can't be seen.
-  - Today they only inform. Asking in Auto (D30) and the one-sentence
-    explanation (#126) aren't built.
+  - They only inform. In Auto they go to the reviewer (D33); alone they ask
+    only for D30's fixed list, or when there is no reviewer model. Neither
+    is built yet, nor the one-sentence explanation (#126).
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
   expand to show details. Every memory operation has one, and changes offer
