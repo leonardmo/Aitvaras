@@ -14,17 +14,30 @@ struct ChatPane: View {
             header
             Divider()
             if let chat = session.openChat {
+                // Keyed by the object, not the chat's ID: a chat and its
+                // copy share the ID but not the transcript view.
                 TranscriptArea(chat: chat)
-                    .id(chat.id)
+                    .id(ObjectIdentifier(chat))
             } else {
                 emptyTranscript
             }
-            Composer(session: session)
+            if let mirror = openMirror {
+                MirrorBar(session: session, mirror: mirror)
+            } else {
+                Composer(session: session)
+            }
         }
         .background(AitvarasTokens.Color.Surface.content)
     }
 
+    /// The open chat when it's a read-only copy of another device's.
+    private var openMirror: MirroredChat? {
+        guard case .mirror(let id) = session.selection else { return nil }
+        return session.mirror(id)
+    }
+
     private var summary: ChatSummary? {
+        if let mirror = openMirror { return mirror.chat }
         guard let chat = session.openChat else { return nil }
         return session.summary(of: chat.id, on: chat.place)
     }
@@ -32,14 +45,22 @@ struct ChatPane: View {
     private var projectName: String {
         let id: String? = switch session.selection {
         case .newChat(let project): project ?? session.generalProjectId
-        case .chat: summary?.projectId
+        case .chat, .mirror: summary?.projectId
         case .activity, .devices: nil
         }
         return session.projects.rows.first { $0.id == id }?.name ?? "General"
     }
 
+    /// The device that built the summary: this Mac for a mirror (its copy
+    /// is kept here), else where the open chat runs.
+    private var summaryPlace: Place {
+        if openMirror != nil { return .mac }
+        return session.openChat?.place ?? .mac
+    }
+
     /// " · on <device>" for a chat a paired device runs.
     private var whereSuffix: String {
+        if let mirror = openMirror { return " · on \(session.ownerName(of: mirror))" }
         guard let place = session.openChat?.place, place != .mac else { return "" }
         return " · on \(session.name(of: place))"
     }
@@ -55,6 +76,7 @@ struct ChatPane: View {
                     .font(.system(size: AitvarasTokens.Text.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                     .lineLimit(1)
+                ChatLinks(session: session, summary: summary, place: summaryPlace)
             } else {
                 Text("New chat")
                     .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
@@ -79,6 +101,101 @@ struct ChatPane: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
             Spacer()
         }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// "Continued from" and "Continued as" links between a chat continued
+/// from a copy and its original; each opens the other where it can.
+private struct ChatLinks: View {
+    let session: AppSession
+    let summary: ChatSummary
+    let place: Place
+
+    var body: some View {
+        if let from = summary.continuedFrom {
+            link(from, label: "Continued from", icon: "arrow.uturn.backward")
+        }
+        ForEach(summary.continuedAs, id: \.self) { to in
+            link(to, label: "Continued as", icon: "arrow.turn.down.right")
+        }
+    }
+
+    @ViewBuilder
+    private func link(_ link: ChatLink, label: String, icon: String) -> some View {
+        if let (selection, target) = session.open(link, from: place) {
+            Button {
+                session.select(selection)
+            } label: {
+                Label("\(label) \(target.title)", systemImage: icon)
+            }
+            .buttonStyle(.link)
+            .font(.system(size: AitvarasTokens.Text.footnote))
+            .lineLimit(1)
+            .help("Open the linked chat")
+        } else {
+            Label(label == "Continued from" ? "Continued from another chat" : "Continued in another chat",
+                  systemImage: icon)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                .lineLimit(1)
+                .help("The linked chat isn't on this Mac and no copy of it is kept here")
+        }
+    }
+}
+
+/// In place of the composer for another device's chat read from the copy
+/// kept here: whose it is, and Continue Here while that device is away.
+private struct MirrorBar: View {
+    let session: AppSession
+    let mirror: MirroredChat
+    @State private var continuing = false
+
+    private var owner: String { session.ownerName(of: mirror) }
+    private var online: Bool { session.isOnline(owner: mirror.owner) }
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Image(systemName: "doc.on.doc")
+                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            Text(online ? "A copy. \(owner) runs this chat." : "A copy. \(owner) is offline.")
+                .font(.system(size: AitvarasTokens.Text.body))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .lineLimit(1)
+            Spacer()
+            if online, session.summary(of: mirror.chat.id, on: .device(mirror.owner)) != nil {
+                Button("Open on \(owner)") {
+                    session.select(.chat(mirror.chat.id, on: .device(mirror.owner)))
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button {
+                    continuing = true
+                    Task {
+                        await session.continueHere(mirror)
+                        continuing = false
+                    }
+                } label: {
+                    if continuing {
+                        // It first asks the owner, which can take a moment
+                        // to time out when it's away.
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Continue Here", systemImage: "arrow.turn.down.right")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(continuing)
+                .help("Start a new chat on this Mac from this copy. The original stays on \(owner); nothing merges.")
+            }
+        }
+        .padding(AitvarasTokens.Space.md)
+        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
+        .overlay(
+            RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
+                .stroke(AitvarasTokens.Color.Line.border))
+        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size * 1.2)
+        .padding(AitvarasTokens.Space.lg)
         .frame(maxWidth: .infinity)
     }
 }
@@ -112,7 +229,6 @@ struct TranscriptListView: NSViewRepresentable {
 /// The message field, the agent for a new chat, and Send or Stop.
 struct Composer: View {
     let session: AppSession
-    @State private var text = ""
     @State private var agent: ChatAgent = .claudeCode
     /// The device the user picked for a new chat; `nil` follows the
     /// project's "New chats run on".
@@ -188,12 +304,12 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isWorking && !isMoving && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !sending && !settingMode && !isWorking && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            TextEditor(text: $text)
+            TextEditor(text: Bindable(session).draft)
                 .font(.system(size: AitvarasTokens.Chat.size))
                 .scrollContentBackground(.hidden)
                 .frame(
@@ -208,7 +324,7 @@ struct Composer: View {
                     return .handled
                 }
                 .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
+                    if session.draft.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "The agent is working…" : "Message")
                             .font(.system(size: AitvarasTokens.Chat.size))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -344,7 +460,7 @@ struct Composer: View {
     private func send() {
         guard canSend else { return }
         let mode = selectedMode
-        let message = text
+        let message = session.draft
         sending = true
         Task {
             let sent: Bool
@@ -354,7 +470,7 @@ struct Composer: View {
                 sent = await session.send(message)
             }
             // A refused message stays in the field.
-            if sent, text == message { text = "" }
+            if sent, session.draft == message { session.draft = "" }
             sending = false
         }
     }

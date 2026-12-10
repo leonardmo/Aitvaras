@@ -51,6 +51,13 @@ issues from that app that are still wanted.
     waiting one, with Show more / Show less.
   - A project's + opens a new composer in that project.
   - The selected chat always stays visible.
+  - Another device's chat shows live while that device is online. While
+    it isn't, or for a device this one isn't paired with, the copy kept
+    here stands in, marked with a copy icon and dimmed while its device is
+    offline ([devices-and-sync.md](devices-and-sync.md), "Mirrors").
+  - A chat's context menu: Delete Chat… for a chat this device or a
+    paired one runs (idle only; it asks with a card, shown in Activity),
+    Continue Here for a copy.
 - **One color and one shape per state:**
 
   | State | Look | Title |

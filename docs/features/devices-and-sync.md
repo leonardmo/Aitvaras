@@ -153,7 +153,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     devices that keep them, so the device that should relay (usually the
     server) is named too; the app suggests it.
   - A mirror opens read-only, with the same transcript as a local chat, and
-    names its owner.
+    names its owner. In place of the composer it says whose copy it is and
+    whether that device is online, with Continue Here while it isn't (Open
+    on it while it is). The project's "Copies of Chats" menu sets the
+    setting; under "Only on" it suggests naming a device that's always on,
+    such as the server.
   - **Delete** is for the owner, on an idle chat, after an approval card
     (`chat.delete`, `confirmable`); another device can ask for it where it
     steers the owner's chats remotely (the server's), and the card still
@@ -240,6 +244,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   mirrors), and nothing merges automatically. The policy checks it
   (`chat.continue`, `reversibleWrite`). A project that lives on one other
   device can't be continued here.
+  - The headers link the two: "Continued from" on the new chat and
+    "Continued as" on the original, each opening the other live or from
+    its copy where this device can.
   - The new chat has the original's agent, title and mode, except that
     Full access becomes Auto: it is chosen on each device. Its first row
     and the catch-up note of its first turn say where it came from, which
