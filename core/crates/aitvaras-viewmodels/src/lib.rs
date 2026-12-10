@@ -30,6 +30,7 @@ pub mod logins;
 pub mod markdown;
 pub mod mcp_servers;
 pub mod metrics;
+pub mod mirrors;
 pub mod moves;
 pub mod projects;
 pub mod remote;
@@ -46,7 +47,10 @@ pub use activity::{
     WindowRequest,
 };
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
-pub use chats::{ChatAgent, ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
+pub use chats::{
+    ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch,
+    MirrorsListener, MirrorsPatch,
+};
 pub use demo::DemoAction;
 pub use error::CoreError;
 pub use folders::{FolderEntry, FolderListing};
@@ -56,8 +60,11 @@ pub use mcp_servers::{
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
 };
 pub use metrics::MetricsSnapshot;
+pub use mirrors::MirroredChat;
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
-pub use projects::{NewChatsRunOn, ProjectRow, ProjectStorage, ProjectsListener, ProjectsPatch};
+pub use projects::{
+    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, ProjectsPatch,
+};
 pub use remote::Network;
 pub use remote::devices::{
     DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,

@@ -57,6 +57,31 @@ expression: messages
     "type": "opsChanged"
   },
   {
+    "type": "mirrorHeads",
+    "after": "c"
+  },
+  {
+    "type": "mirrorRows",
+    "chat": "c",
+    "hops": 1,
+    "since": 4,
+    "afterSeq": 10
+  },
+  {
+    "type": "mirrorsChanged"
+  },
+  {
+    "type": "mirrorOwnerOnline",
+    "device": "abababababababababababababababababababababababababababababababab"
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "deleteChat",
+      "chat": "c"
+    }
+  },
+  {
     "type": "action",
     "action": {
       "type": "startChatInMode",

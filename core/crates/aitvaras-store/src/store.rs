@@ -30,6 +30,8 @@ pub enum Change {
     McpServers,
     /// Devices with incoming operations waiting for the local clock.
     SyncClock,
+    /// The user's replicated list of devices ([`crate::devices`]).
+    Devices,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -38,7 +40,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 7] = [
+    pub const ALL: [Change; 8] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -46,6 +48,7 @@ impl Change {
         Change::Chats,
         Change::McpServers,
         Change::SyncClock,
+        Change::Devices,
     ];
 }
 

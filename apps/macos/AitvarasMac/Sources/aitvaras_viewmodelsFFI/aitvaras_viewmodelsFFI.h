@@ -264,6 +264,13 @@ typedef void (*UniffiCallbackInterfaceChatsListenerMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MIRRORS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MIRRORS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceMirrorsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceMcpServersListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -338,6 +345,15 @@ typedef struct UniffiVTableCallbackInterfaceChatsListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceChatsListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceChatsListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MIRRORS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MIRRORS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceMirrorsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceMirrorsListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceMirrorsListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER
@@ -453,6 +469,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_chatslistener(const Unif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_CHATSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_CHATSLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_chatslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MIRRORSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MIRRORSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_mirrorslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MIRRORSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MIRRORSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_mirrorslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MIRRORSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MIRRORSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mirrorslistener(const UniffiVTableCallbackInterfaceMirrorsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MIRRORSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MIRRORSLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_mirrorslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MCPSERVERSLISTENER
@@ -855,6 +891,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_approvalslistener_on_patches
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_CHATSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_CHATSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_chatslistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MIRRORSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MIRRORSLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches(void
     
 );
 #endif

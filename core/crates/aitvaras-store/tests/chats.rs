@@ -312,3 +312,100 @@ fn setting_the_mode_of_a_missing_chat_fails() {
         Mode::Auto
     );
 }
+
+/// A chat that arrives by Move knows its new owner count and what it
+/// continues from the moment it's staged, so owning it needs no second
+/// write that a crash could lose; and the mirror this device had of it
+/// goes in the same transaction.
+#[test]
+fn an_arriving_chat_carries_its_hops_and_link_into_ownership() {
+    use aitvaras_store::{mirrors, moves};
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = ChatId::new(peer.ids.as_ref());
+    let from = ChatId::new(peer.ids.as_ref());
+    let id = uuid::Uuid::from_u128(7);
+    let arriving = moves::ArrivingChat {
+        id: chat,
+        project: ProjectId::GENERAL,
+        agent: "claude".into(),
+        title: "Moved".into(),
+        mode: Mode::Auto,
+        user_started: true,
+        created_ms: 1,
+        hops: 3,
+        continued_from: Some((from, "ab".repeat(32))),
+        handovers: "[]".into(),
+    };
+    peer.store
+        .write_blocking(move |ctx| {
+            moves::stage(ctx, id, &arriving, &"cd".repeat(32))?;
+            moves::write_arriving_rows(ctx, id, chat, &["{}".to_owned()])?;
+            moves::mark_ready(ctx, id)
+        })
+        .unwrap();
+    assert!(
+        peer.store
+            .write_blocking(move |ctx| moves::own(ctx, id, None, "note", "{}"))
+            .unwrap()
+    );
+    let (hops, link) = peer
+        .store
+        .read(|conn| mirrors::own_links(conn, chat))
+        .unwrap()
+        .unwrap();
+    assert_eq!(hops, 3);
+    assert_eq!(link, Some((from, "ab".repeat(32))));
+}
+
+/// Mirrors are kept only under a setting this device knows: not for a
+/// project it hasn't heard of yet, nor under a value from a newer version.
+#[test]
+fn an_unknown_mirror_setting_keeps_nothing() {
+    use aitvaras_model::MirrorSetting;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let unknown = ProjectId::new(peer.ids.as_ref());
+    assert_eq!(
+        peer.store
+            .read(|c| ops::known_mirror_setting(c, unknown))
+            .unwrap(),
+        None
+    );
+    let project = peer
+        .store
+        .write_blocking(|ctx| ctx.create_project("Site"))
+        .unwrap()
+        .id;
+    assert_eq!(
+        peer.store
+            .read(|c| ops::known_mirror_setting(c, project))
+            .unwrap(),
+        Some(MirrorSetting::AllDevices)
+    );
+    peer.store
+        .write_blocking(move |ctx| ctx.set_project_mirrors(project, &MirrorSetting::Off))
+        .unwrap();
+    assert_eq!(
+        peer.store
+            .read(|c| ops::known_mirror_setting(c, project))
+            .unwrap(),
+        Some(MirrorSetting::Off)
+    );
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.conn().execute(
+                "UPDATE registers SET value = '{\"on\":\"someFutureMode\"}' \
+                 WHERE entity = ?1 AND field = 'mirrors'",
+                [project.0.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        peer.store
+            .read(|c| ops::known_mirror_setting(c, project))
+            .unwrap(),
+        None
+    );
+}

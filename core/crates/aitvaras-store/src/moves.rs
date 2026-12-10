@@ -97,6 +97,13 @@ pub struct ArrivingChat {
     pub mode: Mode,
     pub user_started: bool,
     pub created_ms: u64,
+    /// How often the chat changed owners, this Move included (mirrors
+    /// order their copies by it).
+    pub hops: u32,
+    /// The chat it continues, with that chat's owner.
+    pub continued_from: Option<(ChatId, String)>,
+    /// Its handovers (JSON), the one to this device last.
+    pub handovers: String,
 }
 
 fn move_record(row: &rusqlite::Row<'_>) -> Result<MoveRecord, StoreError> {
@@ -228,6 +235,41 @@ pub fn freeze(
     chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))
 }
 
+/// Keeps the signed handovers of a Move this device is the source of,
+/// sent to the target only once it commits.
+pub fn set_handovers(ctx: &mut WriteCtx<'_>, id: Uuid, handovers: &str) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chat_moves SET handovers = ?2 WHERE id = ?1 AND role = 'source'",
+        params![id.as_bytes().as_slice(), handovers],
+    )?;
+    Ok(())
+}
+
+/// The chat arriving with Move `id` and how often it changed owners.
+pub fn arriving_chat(conn: &Connection, id: Uuid) -> Result<Option<(ChatId, u32)>, StoreError> {
+    let found: Option<(Vec<u8>, u32)> = conn
+        .query_row(
+            "SELECT id, hops FROM chats WHERE arriving = ?1",
+            [id.as_bytes().as_slice()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(found.and_then(|(chat, hops)| Some((ChatId::from_slice(&chat)?, hops))))
+}
+
+/// The handovers kept for a committed Move this device was the source of.
+pub fn committed_handovers(conn: &Connection, id: Uuid) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT handovers FROM chat_moves WHERE id = ?1 AND role = 'source' \
+             AND state = 'committed'",
+            [id.as_bytes().as_slice()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Ends an offered Move without handing the chat over: the chat is
 /// unfrozen and stays here. Returns false when the Move wasn't offered
 /// (already committed or aborted).
@@ -336,7 +378,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving) VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9)",
+         user_started, arriving, hops, continued_from, continued_owner, handovers) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -347,6 +390,12 @@ pub fn stage(
             chat.mode.as_str(),
             i64::from(chat.user_started),
             id.as_bytes().as_slice(),
+            chat.hops,
+            chat.continued_from
+                .as_ref()
+                .map(|(from, _)| from.as_bytes().to_vec()),
+            chat.continued_from.as_ref().map(|(_, owner)| owner.clone()),
+            chat.handovers,
         ],
     )?;
     Ok(())
@@ -449,8 +498,15 @@ pub fn own(
             "UPDATE transcript SET chat = ?2 WHERE chat = ?1",
             params![original, key],
         )?;
+        // A new chat: the original's Moves don't prove anything about it.
+        ctx.conn().execute(
+            "UPDATE chats SET hops = 0, handovers = NULL WHERE id = ?1",
+            params![key],
+        )?;
     }
     set_state(ctx, id, MoveState::Owned)?;
+    // The mirror this device had of the chat is its own chat now.
+    crate::mirrors::drop_mirror(ctx, record.chat)?;
     let length = chats::get(ctx.conn(), chat)?
         .ok_or(StoreError::NotFound("chat"))?
         .rows;

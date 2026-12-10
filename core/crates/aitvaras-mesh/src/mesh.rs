@@ -33,6 +33,21 @@ pub trait Mesh: Send + Sync + fmt::Debug {
     /// Delivers a message without a reply. Returns once the other device
     /// has received it.
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError>;
+
+    /// Signs `message` with this device's key, for data other devices pass
+    /// on. `None` when this mesh has no key (some test meshes).
+    fn sign(&self, message: &[u8]) -> Option<Signature> {
+        let _ = message;
+        None
+    }
+}
+
+/// A signature by this device, with the certificate to check it against
+/// the device's id ([`crate::verify`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    pub certificate: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
 /// A message from another device. Requests must be answered with

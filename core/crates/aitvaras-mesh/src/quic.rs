@@ -479,6 +479,13 @@ impl Mesh for QuicMesh {
         self.inner.identity.id()
     }
 
+    fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
+        Some(crate::Signature {
+            certificate: self.inner.identity.certificate_der(),
+            signature: self.inner.identity.sign(message)?,
+        })
+    }
+
     async fn request(
         &self,
         to: DeviceId,

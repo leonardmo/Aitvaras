@@ -50,11 +50,39 @@ pub enum RunsOn {
     Ask,
 }
 
+/// Which devices keep read-only mirrors of a project's chats (D11).
+/// Replicated with the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum MirrorSetting {
+    #[default]
+    AllDevices,
+    /// These devices (mesh IDs, hex) and no others. Mirrors pass on only
+    /// through them, so a device that should relay (the server) is named
+    /// too; the app suggests it.
+    Selected { devices: Vec<String> },
+    /// No mirrors: a chat shows only while its owner is online.
+    Off,
+}
+
+impl MirrorSetting {
+    /// Whether `device` (mesh ID, hex) keeps mirrors, and may be given
+    /// them.
+    pub fn keeps(&self, device: &str) -> bool {
+        match self {
+            MirrorSetting::AllDevices => true,
+            MirrorSetting::Selected { devices } => devices.iter().any(|d| d == device),
+            MirrorSetting::Off => false,
+        }
+    }
+}
+
 /// A project's replicated settings besides its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     pub storage: StorageMode,
     pub runs_on: RunsOn,
+    pub mirrors: MirrorSetting,
 }
 
 /// "Always allow in this project": an exact grant for one tool definition in

@@ -355,6 +355,9 @@ impl ScreenHost {
             Action::PreviewMove { chat, to, folder } => Reply::Preview {
                 preview: core.preview_move(&chat, &to, folder).await?,
             },
+            Action::DeleteChat { chat } => Reply::Created {
+                id: core.delete_chat_for(&chat, from).await?,
+            },
             Action::MoveChat { chat, to, options } => Reply::Moved {
                 started: core.move_chat_for(&chat, &to, options, from).await?,
             },

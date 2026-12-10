@@ -14,8 +14,23 @@ Decisions: D1, D5, D7, D8, D9, D11.
     by everyone.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
-- **Removing a device** revokes its key everywhere and drops its open
-  connections. Its owned chats stay on it, and their mirrors stay readable.
+- **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
+  this device and drops its open connections. Every other device does the
+  same once it hears of the removal, at its next sync. Until then it still
+  trusts the removed device, so a stolen one should be removed on a device
+  that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.
+- **The list of devices.** Pairing records both devices, and removing one
+  records it, in the replicated operation log, so every device knows the
+  user's devices, also those it never met. A removal is final: a removed
+  key never counts again, whatever is recorded after it, so a removed
+  device can't put itself back through a device that still trusts it.
+  Pairing that device again needs a new device key (there's no way to make
+  one yet), and pairing its old key is refused. Chat mirrors are taken only from
+  devices that count (see "Mirrors"), so a removed device's new chats
+  reach no one. Devices paired before this list existed record
+  themselves and their paired devices once at startup; a recorded
+  removal still wins. A device that knows of a removal answers nothing
+  from that key.
 - **Addresses** come from the pairing link, a manual entry or the user's
   VPN, and paired devices tell each other new addresses over the mesh.
   Nothing announces Aitvaras on the network, there's no discovery, no relay
@@ -94,13 +109,61 @@ Decisions: D1, D5, D7, D8, D9, D11.
   setting (default: all devices). An offline owner's chats stay readable
   everywhere.
   - A mirror is the chat's own append-only stream, pulled from the owner or
-    the server, not part of the replicated operation log.
-  - Tool outputs over about 16 KB are shortened; attachments are references,
-    fetched when opened.
-  - When mirrors are on, the server always keeps a copy, so a sleeping Mac's
-    chats stay readable on the phone.
-  - Deleting a chat deletes its mirrors everywhere.
-- **Move.** Both devices online, the chat idle. While a turn runs, the
+    any device that holds a copy, not part of the replicated operation log. A device pulls
+    when a peer hints that its chats changed, when project settings change
+    and every minute: first the heads (title, status, row count, owner),
+    then only the rows it lacks, in pages. A head is applied only once all
+    its rows are there, rows never go back to an older revision, and a head
+    from before a Move never replaces one from after it.
+  - Mirrors pass through any device: each one pulls from every device that
+    talks to it and serves what it holds, so a phone reads a Mac's chats
+    without ever meeting the Mac, through the server or, with no server or
+    the server down, through another device that is awake (a Mac that
+    listens, D9). Only paired devices are pulled from or served (an
+    unpaired or revoked device's mirror requests are refused), and
+    malformed heads and rows are refused.
+  - **The owner signs.** Heads, rows and deletions carry the owner's
+    signature and certificate (its device key, D9), and a device takes a
+    copy only if they check, whoever relays it. A relay passes them on
+    untouched (shortened outputs are shortened and signed by the owner),
+    so it can hold a copy back or serve an old one, but never change one,
+    plant one in another device's name or delete another device's chat.
+    A Move adds a handover the old owner signs for the new one, sent to
+    the new owner only with the answer that the Move committed; a copy from
+    the new owner replaces the one held only along that chain of
+    handovers, even while the old owner is offline. A deletion removes
+    only copies its owner wrote at or after them on the same chain, never
+    those of a later owner the chat was moved to. The owner must be one of
+    the user's devices that wasn't removed, and every device that handed
+    the chat on must have been one ("The list of devices"); a key no device
+    recorded counts for nothing. A paired device can still announce a chat
+    under its own name (it always could); a copy already held is never
+    replaced by one whose chain doesn't continue it.
+  - Tool and command outputs over 16 KB keep their last 16 KB, marked as
+    shortened; long tool inputs are cut too, and messages over 32 KB keep
+    their beginning. Attachments will be references
+    (chats have none yet).
+  - A device keeps copies only under a setting it knows: none for a
+    project it hasn't synced yet, or under a value from a newer version.
+  - With "all devices" (the default) every device keeps a copy, so a
+    sleeping Mac's chats stay readable on the phone through the server or
+    any other device that is awake. "Off" keeps no mirrors and the owner
+    serves none; "selected" keeps them on the named devices only, and
+    every holder serves them only to those. Copies pass on only through
+    devices that keep them, so the device that should relay (usually the
+    server) is named too; the app suggests it.
+  - A mirror opens read-only, with the same transcript as a local chat, and
+    names its owner.
+  - **Delete** is for the owner, on an idle chat, after an approval card
+    (`chat.delete`, `confirmable`); another device can ask for it where it
+    steers the owner's chats remotely (the server's), and the card still
+    shows on the owner. It deletes the chat and its transcript
+    and leaves a tombstone, signed like a mirror head, that travels like
+    one, so the mirrors disappear everywhere, the server's included, and an
+    older head can't bring one back.
+- **Move.** Both devices online, the chat idle. A chat moves at most 32
+  times, as many handovers as its mirrors carry; after that a Move is
+  refused with a reason. While a turn runs, the
   action reads "Move when this turn ends"; a waiting card must be answered
   first. It can be started from any device; the source's policy checks it
   (`chat.move`, `reversibleWrite`), the target's policy checks taking it
@@ -164,13 +227,31 @@ Decisions: D1, D5, D7, D8, D9, D11.
     (name, OS, architecture), its folder, and the other devices with
     whether they're online. The `aitvaras_devices` tool ([agents.md](agents.md))
     gives the details.
-- **Continue from mirror.** Owner offline. It creates a linked new chat on
-  this device, seeded from the mirror. The original stays untouched, both
-  chats link to each other, and nothing merges automatically.
-  - In a git project the new chat branches from the newest copy of the
-    original chat's branch this device has (from an earlier Move or a
-    push), otherwise from the default branch, and its first message says
-    which.
+- **Continue from mirror.** Owner offline: the device asks the owner first
+  and refuses if it answers (Move or steer it instead). When it can't
+  reach the owner itself (they meet only through the server), it asks
+  every device it talks to whether that one reaches the owner, and refuses
+  if any does. A device only says hello to the owner for that and passes
+  nothing on; one that wrongly says
+  "offline" counts like one that can't be asked. That costs a second
+  chat at most: Continue never touches the original. It creates a linked
+  new chat on this device, seeded from the mirror. The original stays
+  untouched, both chats link to each other (the links travel with Moves and
+  mirrors), and nothing merges automatically. The policy checks it
+  (`chat.continue`, `reversibleWrite`). A project that lives on one other
+  device can't be continued here.
+  - The new chat has the original's agent, title and mode, except that
+    Full access becomes Auto: it is chosen on each device. Its first row
+    and the catch-up note of its first turn say where it came from, which
+    branch it is on and summarize the conversation (at most 6 KB).
+  - In a git project the new chat gets its own branch,
+    `aitvaras/chat-<id>`, checked out in this device's clone. It starts
+    from the newest copy of the original chat's branch this device has
+    (from an earlier Move or a push), otherwise from the default branch,
+    and its first message says which. A clone with uncommitted changes, or
+    one a chat of the project is running in or a Move is arriving into, is
+    refused before anything is created; if the chat can't be created after
+    all, the clone goes back to its branch.
 - **Where chats run.** Each project's "New chats run on" setting (the
   device you start them on, or a named device) is replicated and
   preselects the composer's device picker, so long-running work starts on

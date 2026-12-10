@@ -9,7 +9,10 @@ Decisions: D2, D11, D22.
   - for git projects, where chat worktrees go (default
     `~/Aitvaras/Worktrees/<project>/`; see [chat.md](chat.md), "Git,
     worktrees, forge")
-  - mirror setting (D11): all devices / selected / off
+  - mirror setting (D11): all devices / selected / off, replicated;
+    "selected" keeps copies only on the named devices (name the server
+    too for it to pass them on)
+    ([devices-and-sync.md](devices-and-sync.md))
   - a device selector: where chats may run and whose capabilities they may
     use
   - "New chats run on": this device, the server, or ask

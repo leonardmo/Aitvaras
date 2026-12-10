@@ -91,6 +91,7 @@ dependencies = [
  "quinn",
  "rcgen",
  "rustls",
+ "rustls-webpki",
  "tempfile",
  "thiserror",
  "tokio",

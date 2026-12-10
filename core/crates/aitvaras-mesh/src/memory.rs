@@ -25,6 +25,9 @@ struct Node {
     trust: TrustStore,
     pairing: PairingState,
     online: bool,
+    /// The device's record of devices that just failed, cleared when one
+    /// of them reaches it (as the real mesh does).
+    offline: Arc<OfflineTracker>,
 }
 
 #[derive(Clone, Default)]
@@ -43,11 +46,22 @@ impl MemoryNetwork {
         Self::default()
     }
 
+    /// Adds a device with a real key, so it can sign; its id is the key's.
+    pub fn join_identity(
+        &self,
+        identity: crate::DeviceIdentity,
+    ) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
+        let (mut mesh, rx) = self.join(identity.id());
+        mesh.identity = Some(Arc::new(identity));
+        (mesh, rx)
+    }
+
     /// Adds a device with an empty trust store.
     pub fn join(&self, id: DeviceId) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
         let (tx, rx) = mpsc::channel(INBOX);
         let trust = TrustStore::new();
         let pairing = PairingState::default();
+        let offline = Arc::new(OfflineTracker::default());
         if let Ok(mut nodes) = self.nodes.lock() {
             nodes.insert(
                 id,
@@ -56,6 +70,7 @@ impl MemoryNetwork {
                     trust: trust.clone(),
                     pairing: pairing.clone(),
                     online: true,
+                    offline: offline.clone(),
                 },
             );
         }
@@ -64,7 +79,8 @@ impl MemoryNetwork {
             id,
             trust,
             pairing,
-            offline: Arc::new(OfflineTracker::default()),
+            offline,
+            identity: None,
         };
         (mesh, rx)
     }
@@ -83,6 +99,15 @@ impl MemoryNetwork {
         let node = nodes.get(id).filter(|n| n.online)?;
         Some((node.inbox.clone(), node.trust.clone(), node.pairing.clone()))
     }
+
+    /// `from` reached `to`: `to` stops treating it as offline.
+    fn reached(&self, from: &DeviceId, to: &DeviceId) {
+        if let Ok(nodes) = self.nodes.lock()
+            && let Some(node) = nodes.get(to)
+        {
+            node.offline.clear(from);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +117,8 @@ pub struct MemoryMesh {
     trust: TrustStore,
     pairing: PairingState,
     offline: Arc<OfflineTracker>,
+    /// A real key when joined with one ([`MemoryNetwork::join_identity`]).
+    identity: Option<Arc<crate::DeviceIdentity>>,
 }
 
 impl MemoryMesh {
@@ -153,6 +180,7 @@ impl MemoryMesh {
         if !their_trust.is_pinned(&self.id) {
             return Err(MeshError::NotPaired(to));
         }
+        self.net.reached(&self.id, &to);
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {
             from: self.id,
@@ -179,6 +207,14 @@ impl MemoryMesh {
 impl Mesh for MemoryMesh {
     fn local_id(&self) -> DeviceId {
         self.id
+    }
+
+    fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
+        let identity = self.identity.as_ref()?;
+        Some(crate::Signature {
+            certificate: identity.certificate_der(),
+            signature: identity.sign(message)?,
+        })
     }
 
     async fn request(

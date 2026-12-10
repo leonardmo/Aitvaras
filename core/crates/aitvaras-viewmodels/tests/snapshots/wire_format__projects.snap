@@ -18,6 +18,9 @@ expression: "*projects.batches.lock().unwrap()"
           },
           "runsOn": {
             "on": "thisDevice"
+          },
+          "mirrors": {
+            "on": "allDevices"
           }
         },
         {
@@ -31,6 +34,9 @@ expression: "*projects.batches.lock().unwrap()"
           },
           "runsOn": {
             "on": "thisDevice"
+          },
+          "mirrors": {
+            "on": "allDevices"
           }
         }
       ]

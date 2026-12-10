@@ -228,10 +228,11 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     };
     save_peers(&state, &mesh, &mut saved);
     control.abort();
-    core.shutdown().await;
     let _ = std::fs::remove_file(state.control_socket());
-    // Let replies in flight (the update's card answer) reach the device.
+    // Let replies in flight (the update's card answer) reach the device
+    // before the core's shutdown closes the mesh.
     tokio::time::sleep(Duration::from_millis(200)).await;
+    core.shutdown().await;
     mesh.close().await;
     tracing::info!(?exit, "aitvarasd stopped");
     drop(lock);

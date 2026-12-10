@@ -82,6 +82,110 @@ pub enum AppMessage {
     MoveOutcome {
         id: String,
     },
+    // Mirrors (`crate::mirrors`). Every device answers these.
+    /// The chats this device owns or mirrors, and deleted ones, after the
+    /// chat `after` in ID order.
+    MirrorHeads {
+        after: Option<String>,
+    },
+    /// Rows of one chat changed after the owner's revision `since`, from
+    /// `after_seq` on. `hops` is the copy the asker holds.
+    MirrorRows {
+        chat: String,
+        hops: u32,
+        since: u64,
+        after_seq: u64,
+    },
+    /// Chats changed on the sender: pull its heads.
+    MirrorsChanged,
+    /// Does this device reach `device` right now? Asked before continuing
+    /// a chat whose owner the asker can't reach itself.
+    MirrorOwnerOnline {
+        device: String,
+    },
+}
+
+/// One chat as devices announce it to each other (`crate::mirrors`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MirrorEntry {
+    Chat(Box<WireHead>),
+    /// The owner deleted it, signed by the owner.
+    Deleted {
+        chat: String,
+        owner: String,
+        hops: u32,
+        deleted_ms: u64,
+        cert: String,
+        sig: String,
+        #[serde(default)]
+        handovers: Vec<WireHandover>,
+    },
+}
+
+impl MirrorEntry {
+    pub fn chat(&self) -> &str {
+        match self {
+            MirrorEntry::Chat(head) => &head.chat,
+            MirrorEntry::Deleted { chat, .. } => chat,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHead {
+    pub chat: String,
+    /// The owner's mesh ID (hex).
+    pub owner: String,
+    pub owner_name: String,
+    pub hops: u32,
+    pub project: String,
+    pub agent: String,
+    pub title: String,
+    pub status: String,
+    pub mode: ChatMode,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// The owner's transcript revision.
+    pub rev: u64,
+    pub rows: u64,
+    pub branch: Option<String>,
+    pub continued_from: Option<String>,
+    pub continued_owner: Option<String>,
+    /// The owner's certificate and signature over the head (base64).
+    pub cert: String,
+    pub sig: String,
+    /// The chat's Moves, which prove the owner's claim.
+    #[serde(default)]
+    pub handovers: Vec<WireHandover>,
+}
+
+/// One Move of a chat, signed by the device that gave it away (`from`).
+/// `hops` is the chat's count of Moves after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHandover {
+    pub from: String,
+    pub to: String,
+    pub hops: u32,
+    pub cert: String,
+    pub sig: String,
+}
+
+/// One transcript row of a mirror, as the owner stored it (tool outputs
+/// shortened) and signed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireRow {
+    pub seq: u64,
+    pub rev: u64,
+    pub row: String,
+    pub sig: String,
 }
 
 /// The parts of a Move the target fetches from the source.
@@ -149,6 +253,14 @@ pub struct MoveOffer {
     pub files: OfferedFiles,
     /// A folder the user picked on the target.
     pub folder: Option<String>,
+    /// How often the chat changed owners before this Move (mirrors).
+    #[serde(default)]
+    pub hops: u32,
+    /// The chat this one continues, and its owner (Continue from mirror).
+    #[serde(default)]
+    pub continued_from: Option<String>,
+    #[serde(default)]
+    pub continued_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +392,9 @@ pub enum Action {
         to: String,
         options: crate::moves::MoveOptions,
     },
+    DeleteChat {
+        chat: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -321,6 +436,23 @@ pub enum Reply {
     },
     MoveState {
         state: MoveAnswer,
+        /// With `Committed`: the chat's Moves, this one last, signed by
+        /// the source (mirrors). Never sent before the Move commits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handovers: Option<Vec<WireHandover>>,
+    },
+    Heads {
+        heads: Vec<MirrorEntry>,
+        more: bool,
+    },
+    Rows {
+        head: Box<WireHead>,
+        rows: Vec<WireRow>,
+        more: bool,
+    },
+    /// Whether this device reaches the device asked about.
+    Reaches {
+        online: bool,
     },
     Failed {
         error: CoreError,

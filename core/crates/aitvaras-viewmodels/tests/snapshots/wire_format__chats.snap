@@ -12,6 +12,8 @@ expression: list.chats()
     "unseen": false,
     "updatedMs": 1796083200000,
     "mode": "auto",
-    "sandboxed": true
+    "sandboxed": true,
+    "continuedFrom": null,
+    "continuedAs": []
   }
 ]

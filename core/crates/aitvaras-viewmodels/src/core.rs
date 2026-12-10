@@ -14,7 +14,7 @@ use aitvaras_model::{
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
-use aitvaras_store::{SharedClock, Store, StoreConfig, activity};
+use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices};
 use aitvaras_sync::SystemClock;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -177,6 +177,7 @@ pub(crate) struct MeshLink {
     client: Arc<RemoteClient>,
     host: Option<Arc<ScreenHost>>,
     mover: Arc<crate::moves::Mover>,
+    mirrorer: Arc<crate::mirrors::Mirrorer>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -266,6 +267,7 @@ impl Core {
         tools.register(LoginTool::new(logins.clone()));
         tools.register(crate::moves::MoveTool::sending());
         tools.register(crate::moves::MoveTool::receiving());
+        tools.register(crate::mirrors::ChatTool::continuing());
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
@@ -289,6 +291,7 @@ impl Core {
             input_ids,
         );
         chats.recover().await?;
+        engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
         let core = Arc::new(Core {
             store,
             engine,
@@ -419,20 +422,45 @@ impl Core {
             self.moves_dir.clone(),
             self.move_timeout,
         );
+        let mirrorer =
+            crate::mirrors::Mirrorer::new(self, mesh.clone(), client.clone(), name.clone());
         let server = Arc::new(
             PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
                 Arc::new(AppRouter {
                     host: host.clone(),
                     client: client.clone(),
                     mover: mover.clone(),
+                    mirrorer: mirrorer.clone(),
                 }),
             ),
         );
         let mut inbox = setup.inbox;
+        let (network, store) = (setup.network.clone(), self.store.clone());
+        let core = Arc::downgrade(self);
         let serve = self.runtime.spawn(async move {
             while let Some(incoming) = inbox.recv().await {
-                let server = server.clone();
+                let (server, network, store) = (server.clone(), network.clone(), store.clone());
+                let core = core.clone();
                 tokio::spawn(async move {
+                    // A removed device gets no answer, even in the moment
+                    // before it's cut off or after it paired again here.
+                    let from = incoming.from.to_hex();
+                    let standing = tokio::task::spawn_blocking(move || {
+                        store.read(|conn| devices::standing(conn, &from))
+                    })
+                    .await;
+                    match standing {
+                        Ok(Ok(devices::Standing::Removed)) => {
+                            network.revoke(&incoming.from);
+                            if let Some(core) = core.upgrade() {
+                                let _ = core.cut_off(&incoming.from).await;
+                            }
+                            return;
+                        }
+                        Ok(Ok(_)) => {}
+                        // Unreadable: better no answer than a wrong one.
+                        _ => return,
+                    }
                     let reply = server.handle(incoming.from, &incoming.body).await;
                     incoming.reply(reply);
                 });
@@ -457,8 +485,26 @@ impl Core {
             });
         }
         {
+            // Devices paired before devices were recorded (D9): this one
+            // and the ones it trusts, unless a record of them exists.
+            let mut known: Vec<String> = client.paired().iter().map(|d| d.to_hex()).collect();
+            known.push(mesh.local_id().to_hex());
+            let store = self.store.clone();
+            self.runtime.spawn(async move {
+                let _ = store
+                    .write(move |ctx| {
+                        for device in &known {
+                            ctx.record_known(device)?;
+                        }
+                        Ok(())
+                    })
+                    .await;
+            });
+        }
+        {
             let _guard = self.runtime.enter();
             mover.start_background(self.move_retry);
+            mirrorer.start_background();
         }
         let link = MeshLink {
             name,
@@ -466,11 +512,73 @@ impl Core {
             client,
             host,
             mover,
+            mirrorer,
             tasks: vec![serve, background],
         };
         self.link.set(link).map_err(|_| CoreError::Invalid {
             message: "The mesh is already attached.".into(),
-        })
+        })?;
+        let (core, mut changes) = (Arc::downgrade(self), self.store.subscribe());
+        self.runtime.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                let Some(this) = core.upgrade() else { return };
+                // One that fails is tried again in a minute.
+                let _ = this.drop_removed().await;
+                drop(this);
+                let wait = tokio::time::sleep(Duration::from_secs(60));
+                tokio::pin!(wait);
+                loop {
+                    tokio::select! {
+                        () = &mut wait => break,
+                        change = changes.recv() => match change {
+                            Ok(aitvaras_store::Change::Devices) | Err(RecvError::Lagged(_)) => break,
+                            Ok(_) => {}
+                            Err(RecvError::Closed) => return,
+                        },
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Cuts off every device that was removed on any of the user's
+    /// devices (D11), as if it was unpaired here.
+    async fn drop_removed(&self) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        let mut trusted = mesh.network.pinned();
+        trusted.extend(mesh.client.paired());
+        trusted.sort();
+        trusted.dedup();
+        let removed = self.store.read(move |conn| {
+            let mut removed = Vec::new();
+            for id in trusted {
+                if devices::standing(conn, &id.to_hex())? == devices::Standing::Removed {
+                    removed.push(id);
+                }
+            }
+            Ok(removed)
+        })?;
+        let mut result = Ok(());
+        for id in removed {
+            result = result.and(self.cut_off(&id).await);
+        }
+        result
+    }
+
+    /// Stops trusting `id`, forgets it and its screens, and records its
+    /// removal.
+    async fn cut_off(&self, id: &DeviceId) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        mesh.network.revoke(id);
+        let removed = if mesh.client.paired().contains(id) {
+            mesh.client.remove_device(id)
+        } else {
+            Ok(())
+        };
+        self.forget_device(id).await?;
+        removed
     }
 
     /// Starts this device's mesh the way an app does: its identity from the
@@ -522,6 +630,32 @@ impl Core {
         let parsed = PairingLink::parse(link.trim()).map_err(|_| CoreError::Invalid {
             message: "That isn't a pairing link.".into(),
         })?;
+        // A removed device stays removed (D9): its key never counts again,
+        // so pairing it would look like it worked and mirror nothing.
+        let (listener, me) = (parsed.listener.to_hex(), mesh.network.local_id().to_hex());
+        let removed = {
+            let (listener, me) = (listener.clone(), me.clone());
+            self.store.read(move |conn| {
+                let gone =
+                    |id: &str| devices::standing(conn, id).map(|s| s == devices::Standing::Removed);
+                Ok((gone(&listener)?, gone(&me)?))
+            })?
+        };
+        match removed {
+            (true, _) => {
+                return Err(CoreError::Invalid {
+                    message: "That device was removed for good, so it can't be paired again."
+                        .into(),
+                });
+            }
+            (_, true) => {
+                return Err(CoreError::Invalid {
+                    message: "This device was removed for good, so it can't be paired again."
+                        .into(),
+                });
+            }
+            _ => {}
+        }
         mesh.network
             .pair(&parsed)
             .await
@@ -530,31 +664,46 @@ impl Core {
             })?;
         mesh.network
             .set_addrs(parsed.listener, parsed.addrs.clone());
+        // Both devices join the user's replicated list of devices, so every
+        // other device takes their chat mirrors.
+        self.store
+            .write(move |ctx| {
+                ctx.record_paired(&listener)?;
+                ctx.record_paired(&me)
+            })
+            .await?;
         mesh.client
             .add_device(parsed.listener, parsed.addrs.clone())?;
+        mesh.mirrorer.kick();
         Ok(parsed.listener.to_hex())
     }
 
-    /// Stops trusting a paired device on this one.
+    /// Removes a paired device for good (D11): this device stops trusting
+    /// it now, every other one as soon as it hears of it.
     pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
-        let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
-        mesh.network.revoke(&id);
-        let removed = mesh.client.remove_device(&id);
-        self.forget_device(&id).await?;
-        removed
+        self.cut_off(&id).await
     }
 
-    /// Drops the device's screens and records the explicit unpair for
+    /// Drops the device's screens, records its removal for every device
+    /// (they stop taking its chat mirrors, D9) and the explicit unpair for
     /// ready Move recovery. Called after mesh revocation so a storage
     /// failure cannot keep the device trusted.
     pub async fn forget_device(&self, device: &DeviceId) -> Result<(), CoreError> {
-        if let Some(host) = self.link.get().and_then(|l| l.host.as_ref()) {
-            host.forget(device);
+        if let Some(link) = self.link.get() {
+            link.mirrorer.forget(device);
+            if let Some(host) = &link.host {
+                host.forget(device);
+            }
         }
         let peer = device.to_hex();
         self.store
-            .write(move |ctx| aitvaras_store::moves::request_recovery(ctx, &peer))
+            .write(move |ctx| {
+                if devices::standing(ctx.conn(), &peer)? != devices::Standing::Removed {
+                    ctx.record_removed(&peer)?;
+                }
+                aitvaras_store::moves::request_recovery(ctx, &peer)
+            })
             .await?;
         Ok(())
     }
@@ -783,12 +932,110 @@ impl Core {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
+        self.transcript(chat, false, window, listener)
+    }
+
+    /// The transcript of another device's chat as mirrored here:
+    /// read-only, the same screen as a chat of this device's own.
+    pub fn subscribe_mirror_transcript(
+        &self,
+        chat: &str,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
+        self.transcript(chat, true, window, listener)
+    }
+
+    /// Other devices' chats mirrored here.
+    pub fn subscribe_mirrors(
+        &self,
+        listener: Arc<dyn crate::chats::MirrorsListener>,
+    ) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            crate::chats::MirrorsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// Asks to delete one of this device's chats (D11). Deleting can't be
+    /// undone, so it waits on an approval card, whose ID comes back; the
+    /// chat and its mirrors on every device go once it's approved.
+    pub async fn delete_chat(self: &Arc<Self>, chat: &str) -> Result<String, CoreError> {
+        crate::mirrors::delete_chat(self, chat_id(chat)?, None).await
+    }
+
+    pub(crate) async fn delete_chat_for(
+        self: &Arc<Self>,
+        chat: &str,
+        requested_by: DeviceId,
+    ) -> Result<String, CoreError> {
+        crate::mirrors::delete_chat(self, chat_id(chat)?, Some(requested_by)).await
+    }
+
+    /// Starts a new chat here that continues the mirror of `chat`, whose
+    /// device is offline (D11). Returns the new chat's ID.
+    pub async fn continue_from_mirror(&self, chat: &str) -> Result<String, CoreError> {
+        self.mesh_link()?
+            .mirrorer
+            .continue_from(chat_id(chat)?)
+            .await
+    }
+
+    /// Pulls mirrors from every paired device now (also happens on its
+    /// own whenever a device says its chats changed).
+    pub async fn pull_mirrors(&self) -> Result<(), CoreError> {
+        self.mesh_link()?.mirrorer.pull_all().await;
+        Ok(())
+    }
+
+    /// Sets which devices keep mirrors of the project's chats (replicated).
+    pub async fn set_project_mirrors(
+        &self,
+        project: &str,
+        mirrors: crate::projects::ProjectMirrors,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        if let crate::projects::ProjectMirrors::Selected { devices } = &mirrors {
+            // A device already named stays allowed, so the list can still be
+            // changed after it was unpaired here.
+            let named = match self
+                .store
+                .read(move |conn| aitvaras_store::ops::project_settings(conn, project))?
+                .mirrors
+            {
+                aitvaras_model::MirrorSetting::Selected { devices } => devices,
+                _ => Vec::new(),
+            };
+            for device in devices.iter().filter(|d| !named.contains(d)) {
+                self.known_device(device)?;
+            }
+        }
+        let mirrors: aitvaras_model::MirrorSetting = mirrors.into();
+        self.store
+            .write(move |ctx| ctx.set_project_mirrors(project, &mirrors))
+            .await?;
+        Ok(())
+    }
+
+    fn transcript(
+        &self,
+        chat: &str,
+        mirror: bool,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
         let chat = chat_id(chat)?;
         let (sender, request) = watch::channel(window);
         let subscription = spawn(
             &self.runtime,
             TranscriptScreen {
                 chat,
+                mirror,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -904,6 +1151,11 @@ impl Core {
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
         self.chats.shutdown().await;
+        // Other devices then see this one leave at once instead of
+        // after their connections time out.
+        if let Some(mesh) = self.link.get() {
+            mesh.network.close().await;
+        }
     }
 
     pub async fn create_project(&self, name: &str) -> Result<ProjectRow, CoreError> {
@@ -1537,6 +1789,20 @@ impl RemoteDevice {
         };
         match self.act(action).await? {
             Reply::Moved { started } => Ok(started),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Asks the device to delete one of its chats; returns the approval
+    /// card that now waits there.
+    pub async fn delete_chat(&self, chat: &str) -> Result<String, CoreError> {
+        match self
+            .act(Action::DeleteChat {
+                chat: chat.to_owned(),
+            })
+            .await?
+        {
+            Reply::Created { id } => Ok(id),
             _ => Err(unexpected()),
         }
     }

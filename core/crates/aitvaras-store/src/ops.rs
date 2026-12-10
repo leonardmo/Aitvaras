@@ -15,7 +15,7 @@
 //! servers, tools and grants, never with how long the app is used.
 
 use aitvaras_model::{
-    DefinitionHash, Grant, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
+    DefinitionHash, Grant, MirrorSetting, Project, ProjectId, ProjectSettings, RunsOn, StorageMode,
 };
 use aitvaras_sync::{ClockError, DeviceId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Params, params};
@@ -35,7 +35,10 @@ pub enum EntityKind {
     McpServer,
     /// One server's switch in one project.
     McpServerProject,
-    /// The user's mark for one MCP tool.
+    /// The user's mark for one MCP tool. Device records
+    /// ([`crate::devices`]) use this kind too, told apart by their fields:
+    /// a version that doesn't know a kind refuses the whole batch it is
+    /// in, so a new kind would stop sync with every older device.
     ToolMark,
 }
 
@@ -91,6 +94,18 @@ pub struct Op {
     pub value: Value,
 }
 
+impl Op {
+    fn change(&self) -> Change {
+        match (self.kind, self.field.as_str()) {
+            (
+                EntityKind::ToolMark,
+                field::MESH_ID | field::PAIRED_MS | field::REVOKED_MS | field::KNOWN,
+            ) => Change::Devices,
+            (kind, _) => kind.change(),
+        }
+    }
+}
+
 /// Field names. Kept in one place so a typo can't create a second field.
 pub(crate) mod field {
     pub const DELETED: &str = "deleted";
@@ -107,6 +122,11 @@ pub(crate) mod field {
     pub const MARK: &str = "mark";
     pub const STORAGE: &str = "storage";
     pub const RUNS_ON: &str = "runsOn";
+    pub const MIRRORS: &str = "mirrors";
+    pub const MESH_ID: &str = "meshId";
+    pub const PAIRED_MS: &str = "pairedMs";
+    pub const REVOKED_MS: &str = "revokedMs";
+    pub const KNOWN: &str = "known";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that
@@ -192,7 +212,7 @@ impl WriteCtx<'_> {
             value,
         };
         if apply_op(self.conn(), &op)? {
-            self.changed(kind.change());
+            self.changed(op.change());
         }
         Ok(op)
     }
@@ -273,7 +293,7 @@ impl WriteCtx<'_> {
     fn apply_received(&mut self, op: &Op) -> Result<bool, StoreError> {
         let changed = apply_op(self.conn(), op)?;
         if changed {
-            self.changed(op.kind.change());
+            self.changed(op.change());
         }
         Ok(changed)
     }
@@ -337,6 +357,20 @@ impl WriteCtx<'_> {
         }
         let value = serde_json::to_value(runs_on)?;
         self.local_op(EntityKind::Project, id.0, field::RUNS_ON, value)?;
+        Ok(())
+    }
+
+    /// Sets which devices keep mirrors of the project's chats.
+    pub fn set_project_mirrors(
+        &mut self,
+        id: ProjectId,
+        mirrors: &MirrorSetting,
+    ) -> Result<(), StoreError> {
+        if !project_is_live(self.conn(), id)? {
+            return Err(StoreError::NotFound("project"));
+        }
+        let value = serde_json::to_value(mirrors)?;
+        self.local_op(EntityKind::Project, id.0, field::MIRRORS, value)?;
         Ok(())
     }
 
@@ -517,12 +551,13 @@ pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, 
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
-         AND field IN (?2, ?3)",
+         AND field IN (?2, ?3, ?4)",
     )?;
     let mut rows = statement.query(params![
         id.0.as_bytes().as_slice(),
         field::STORAGE,
-        field::RUNS_ON
+        field::RUNS_ON,
+        field::MIRRORS
     ])?;
     let mut settings = ProjectSettings::default();
     while let Some(row) = rows.next()? {
@@ -530,6 +565,8 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         let value: String = row.get(1)?;
         if name == field::STORAGE {
             settings.storage = serde_json::from_str(&value).unwrap_or_default();
+        } else if name == field::MIRRORS {
+            settings.mirrors = serde_json::from_str(&value).unwrap_or_default();
         } else {
             settings.runs_on = serde_json::from_str(&value).unwrap_or_default();
         }
@@ -538,6 +575,29 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
         settings.storage = StorageMode::LinkedFolder;
     }
     Ok(settings)
+}
+
+/// The project's mirror setting, or `None` when this device doesn't know
+/// the project yet or can't read its setting (one from a newer version):
+/// then it keeps no copies rather than guess.
+pub fn known_mirror_setting(
+    conn: &Connection,
+    id: ProjectId,
+) -> Result<Option<aitvaras_model::MirrorSetting>, StoreError> {
+    if get_project(conn, id)?.is_none() {
+        return Ok(None);
+    }
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'project' AND entity = ?1 AND field = ?2",
+            params![id.0.as_bytes().as_slice(), field::MIRRORS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match value {
+        None => Some(aitvaras_model::MirrorSetting::default()),
+        Some(value) => serde_json::from_str(&value).ok(),
+    })
 }
 
 /// All stored ops in timestamp order (for sync and tests).

@@ -49,6 +49,24 @@ impl DeviceIdentity {
         self.id
     }
 
+    /// Signs `message` with this device's key, for data other devices pass
+    /// on (D9: signatures prove who wrote it, whoever relays it). Callers
+    /// prefix their messages with their own context string, so a signature
+    /// never doubles as one for TLS or another use.
+    pub fn sign(&self, message: &[u8]) -> Option<Vec<u8>> {
+        use aws_lc_rs::signature::Ed25519KeyPair;
+        let pair = Ed25519KeyPair::from_pkcs8(&self.key)
+            .or_else(|_| Ed25519KeyPair::from_pkcs8_maybe_unchecked(&self.key))
+            .ok()?;
+        Some(pair.sign(message).as_ref().to_vec())
+    }
+
+    /// This device's certificate: its id is the certificate's SHA-256, so
+    /// anyone can check signatures against the id with it.
+    pub fn certificate_der(&self) -> Vec<u8> {
+        self.cert.to_vec()
+    }
+
     pub(crate) fn certificate(&self) -> CertificateDer<'static> {
         self.cert.clone()
     }
@@ -115,6 +133,52 @@ mod tests {
         assert!(DeviceIdentity::load_or_create(&store).is_err());
         store.store(SECRET_NAME, b"").expect("store");
         assert!(DeviceIdentity::load_or_create(&store).is_err());
+    }
+
+    #[test]
+    fn signatures_check_against_the_id_and_nothing_else() {
+        let me = DeviceIdentity::generate().expect("gen");
+        let other = DeviceIdentity::generate().expect("gen");
+        let sig = me.sign(b"aitvaras/test\0hello").expect("sign");
+        let cert = me.certificate_der();
+        assert!(crate::verify(
+            &cert,
+            &me.id(),
+            b"aitvaras/test\0hello",
+            &sig
+        ));
+        assert!(!crate::verify(
+            &cert,
+            &me.id(),
+            b"aitvaras/test\0hellO",
+            &sig
+        ));
+        assert!(!crate::verify(
+            &cert,
+            &other.id(),
+            b"aitvaras/test\0hello",
+            &sig
+        ));
+        let theirs = other.certificate_der();
+        assert!(!crate::verify(
+            &theirs,
+            &me.id(),
+            b"aitvaras/test\0hello",
+            &sig
+        ));
+        assert!(!crate::verify(
+            &theirs,
+            &other.id(),
+            b"aitvaras/test\0hello",
+            &sig
+        ));
+        assert!(!crate::verify(b"garbage", &me.id(), b"x", &sig));
+        assert!(!crate::verify(
+            &cert,
+            &me.id(),
+            b"aitvaras/test\0hello",
+            b"short"
+        ));
     }
 
     #[test]

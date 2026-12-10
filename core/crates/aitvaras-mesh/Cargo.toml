@@ -18,6 +18,8 @@ if-addrs = "0.15"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+# Checks a device's signature against its certificate (signed mirrors).
+rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "std"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 zeroize = "1"

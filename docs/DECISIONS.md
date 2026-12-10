@@ -251,7 +251,14 @@ format (UUIDv7) and ownership and version fields from the start.
 - **Mirrors.** Transcripts replicate as read-only mirrors, set per project:
   all devices / selected / off. Mirrors are small because they hold no working
   files or agent session state, and very large tool outputs are shortened in
-  them.
+  them. The owner signs its mirrors and the old owner signs each Move's
+  handover, so any paired device can pass them on (the server, or an awake
+  Mac when there is none) and no device, the server included, is trusted
+  to speak for another device's chats. Pairing and removing devices are
+  recorded in the replicated log, and mirrors count only from devices that
+  are paired and weren't removed. Removing a device (Unpair) is final for
+  its key: every other device also stops trusting it as soon as it hears of
+  the removal, and pairing it again needs a new device key.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat

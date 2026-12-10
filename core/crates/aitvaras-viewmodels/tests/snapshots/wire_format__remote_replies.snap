@@ -35,6 +35,97 @@ expression: replies
     ]
   },
   {
+    "type": "heads",
+    "heads": [
+      {
+        "type": "chat",
+        "chat": "c",
+        "owner": "abababababababababababababababababababababababababababababababab",
+        "ownerName": "Mac",
+        "hops": 1,
+        "project": "p",
+        "agent": "claude",
+        "title": "Fix login",
+        "status": "idle",
+        "mode": "auto",
+        "createdMs": 1700000000000,
+        "updatedMs": 1700000000001,
+        "rev": 5,
+        "rows": 2,
+        "branch": "feature",
+        "continuedFrom": "o",
+        "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "cert": "Y2VydA==",
+        "sig": "c2ln",
+        "handovers": [
+          {
+            "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "to": "abababababababababababababababababababababababababababababababab",
+            "hops": 1,
+            "cert": "Y2VydA==",
+            "sig": "c2ln"
+          }
+        ]
+      },
+      {
+        "type": "deleted",
+        "chat": "d",
+        "owner": "abababababababababababababababababababababababababababababababab",
+        "hops": 0,
+        "deletedMs": 1700000000000,
+        "cert": "Y2VydA==",
+        "sig": "c2ln",
+        "handovers": []
+      }
+    ],
+    "more": false
+  },
+  {
+    "type": "rows",
+    "head": {
+      "chat": "c",
+      "owner": "abababababababababababababababababababababababababababababababab",
+      "ownerName": "Mac",
+      "hops": 1,
+      "project": "p",
+      "agent": "claude",
+      "title": "Fix login",
+      "status": "idle",
+      "mode": "auto",
+      "createdMs": 1700000000000,
+      "updatedMs": 1700000000001,
+      "rev": 5,
+      "rows": 2,
+      "branch": "feature",
+      "continuedFrom": "o",
+      "continuedOwner": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "cert": "Y2VydA==",
+      "sig": "c2ln",
+      "handovers": [
+        {
+          "from": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "to": "abababababababababababababababababababababababababababababababab",
+          "hops": 1,
+          "cert": "Y2VydA==",
+          "sig": "c2ln"
+        }
+      ]
+    },
+    "rows": [
+      {
+        "seq": 1,
+        "rev": 5,
+        "row": "{}",
+        "sig": "c2ln"
+      }
+    ],
+    "more": true
+  },
+  {
+    "type": "reaches",
+    "online": true
+  },
+  {
     "type": "failed",
     "error": {
       "kind": "unreachable",
