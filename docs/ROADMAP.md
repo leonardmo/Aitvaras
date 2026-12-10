@@ -32,7 +32,10 @@ scope:
 - **Memory** (#224): the memory database and its sync, agent tools, chat cards and
   the Memory page ([features/memory-and-knowledge.md](features/memory-and-knowledge.md),
   "The first build").
-- **Settings registry,** before more features add settings their own way.
+- **Settings** (#232, #233): one registry and the Settings window, before more features
+  add settings their own way, and agents proposing changes to settings,
+  projects and MCP servers
+  ([features/settings-and-proposals.md](features/settings-and-proposals.md)).
 - **Safe daily use:** a database backup before the Mac app migrates, and
   one-button updates on the Mac (#148).
 - Basic notifications when a chat needs the user.
@@ -44,7 +47,7 @@ Nothing may be built in a way that prevents them (D4).
 Order decided as it starts, except that the design comes first:
 - **The design system in the Mac app** (#176).
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
-  delegation cards, proposals, the waiting count, share sheet and overlay
+  delegation cards, the waiting count, share sheet and overlay
   entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Local models:** model router, built-in agent, MLX on the Mac; the
   `inference` capability.

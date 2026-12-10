@@ -598,9 +598,10 @@ with a local fallback.
 Agents never change Aitvaras's configuration directly. Settings, MCP servers,
 services, triggers, schedules and permissions change through **proposals**: a
 readable diff that the user approves or rejects.
-- There is one settings registry with stable IDs, types, scopes, one home in
-  the UI, and Normal / Sensitive / User-only classes. Sensitive changes get an
-  extra review step, and User-only settings can't be proposed at all.
+- There is one settings registry with stable IDs, types, one home in the UI,
+  one kind (all devices, this device or project), and Normal / Sensitive /
+  User-only classes. The card for a sensitive change says what gets less
+  secure, and User-only settings can't be proposed at all.
 - **Everything except User-only is reachable.** Through the gateway's
   settings tools an agent can read every setting (secrets only as "set" or
   "not set") and propose a change to any setting or configuration that
