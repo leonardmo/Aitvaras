@@ -37,7 +37,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::moves::{self as stored, ArrivingChat, MoveState, Role};
-use aitvaras_store::{Change, Store, ops};
+use aitvaras_store::{Change, Store, ops, turns};
 use async_trait::async_trait;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -52,8 +52,8 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::projects::ProjectStorage;
 use crate::remote::wire::{
-    AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, OfferedFiles, PartInfo,
-    Reply, WireHandover,
+    AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, MovedWakeup, OfferedFiles,
+    PartInfo, Reply, WireHandover,
 };
 
 /// The policy's name for moving a chat away from this device.
@@ -938,6 +938,23 @@ impl Mover {
         git_have: &[String],
     ) -> Result<(), CoreError> {
         let rows = core.chats().export_rows(frozen.id).await?;
+        // The queue and wake-ups move with the chat (chat.md, "Queue",
+        // "Wake-ups and schedules").
+        let chat = frozen.id;
+        let (queue, wakeups) = self
+            .read(move |conn| {
+                Ok((
+                    turns::queue(conn, chat)?
+                        .into_iter()
+                        .map(|q| q.text)
+                        .collect::<Vec<_>>(),
+                    turns::wakeups(conn, chat)?
+                        .into_iter()
+                        .map(|(due_ms, prompt)| MovedWakeup { due_ms, prompt })
+                        .collect::<Vec<_>>(),
+                ))
+            })
+            .await?;
         let transcript = serde_json::to_vec(&rows).map_err(|e| invalid(e.to_string()))?;
         let transcript_info = PartInfo {
             bytes: transcript.len() as u64,
@@ -1048,6 +1065,8 @@ impl Mover {
             transcript: transcript_info,
             files,
             folder: options.folder,
+            queue,
+            wakeups,
         };
         let (done, mut ended) = watch::channel(None);
         lock(&self.outgoing).insert(
@@ -1830,7 +1849,7 @@ impl Mover {
                 "[Aitvaras] This chat moved here from another device."
             };
             let note = note.to_owned();
-            self.own(id, recovered_as, note).await;
+            self.own(id, recovered_as, note, None).await;
             return;
         };
         let offer = &arrival.offer;
@@ -1984,12 +2003,26 @@ impl Mover {
             note.push_str("\n\nThe conversation so far, most recent last:\n");
             note.push_str(&summary);
         }
-        if self.own(id, recovered_as, note).await {
+        let carried = Carried {
+            queue: offer.queue.clone(),
+            wakeups: offer
+                .wakeups
+                .iter()
+                .map(|w| (w.due_ms, w.prompt.clone()))
+                .collect(),
+        };
+        if self.own(id, recovered_as, note, Some(carried)).await {
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
         }
     }
 
-    async fn own(&self, id: Uuid, recovered_as: Option<ChatId>, note: String) -> bool {
+    async fn own(
+        &self,
+        id: Uuid,
+        recovered_as: Option<ChatId>,
+        note: String,
+        carried: Option<Carried>,
+    ) -> bool {
         // The system row says where it came from; the agent gets the rest.
         let row_text = note
             .lines()
@@ -2002,7 +2035,16 @@ impl Mover {
         };
         let owned = self
             .store
-            .write(move |ctx| stored::own(ctx, id, recovered_as, &note, &row))
+            .write(move |ctx| {
+                // Only the first time: owning again changes nothing.
+                let first = stored::get(ctx.conn(), id)?.filter(|r| r.state == MoveState::Ready);
+                let owned = stored::own(ctx, id, recovered_as, &note, &row)?;
+                if let (true, Some(record), Some(carried)) = (owned, first, carried) {
+                    let chat = recovered_as.unwrap_or(record.chat);
+                    turns::import_moved(ctx, chat, &carried.queue, &carried.wakeups)?;
+                }
+                Ok(owned)
+            })
             .await
             .unwrap_or(false);
         if owned {
@@ -2230,6 +2272,12 @@ impl Tool for MoveTool {
             detail: None,
         })
     }
+}
+
+/// The chat's own state that came with a Move.
+struct Carried {
+    queue: Vec<String>,
+    wakeups: Vec<(Option<u64>, String)>,
 }
 
 #[cfg(test)]

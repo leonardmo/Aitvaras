@@ -216,8 +216,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     what it hadn't marked ready.
   - **Files** per storage mode ([projects.md](projects.md)). A project that
     lives on one device never moves its chats.
-  - **Chat state** that is Aitvaras's own moves with it: the mode. Grants
-    for one chat, the queue and wake-ups will move too once they exist.
+  - **Chat state** that is Aitvaras's own moves with it: the mode, the
+    queue (a message being edited goes back to waiting) and the wake-ups.
+    Grants for one chat will move too once they exist. A pending
+    auto-continue stays behind: it belongs to the usage limit of the
+    device that hit it.
   - **Agent session:** the target starts a fresh native session. Provider
     session files are never copied.
   - **Catch-up note.** The first turn on the target gets a short note,

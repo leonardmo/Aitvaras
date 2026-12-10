@@ -331,6 +331,13 @@ private struct ChatRow: View {
                     .font(.system(size: AitvarasTokens.Text.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
             }
+            if chat.keepAwake {
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .help("Keeping this Mac awake until the chat continues")
+                    .accessibilityLabel("Keeping this Mac awake")
+            }
             ChatStateIcon(state: chat.state)
                 .font(.system(size: AitvarasTokens.Text.footnote))
         }

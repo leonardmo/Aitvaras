@@ -183,6 +183,10 @@ cargo-deny`) to run exactly what CI runs.
     `cargo test -p aitvaras-viewmodels --test live_move -- --ignored`):
     real Claude Code and Codex chats on the cheapest models, in the
     recording profile, move and answer from the catch-up.
+  - `aitvaras-viewmodels/tests/live_turn_flow.rs` (ignored, run the same
+    way): the same CLIs queue a message during a turn, pause the queue on
+    Stop, Continue once from a double click, send the queued message after
+    it, and Retry a stopped turn. Both share `tests/live_common/`.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

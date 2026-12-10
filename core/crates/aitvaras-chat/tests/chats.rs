@@ -13,7 +13,7 @@ use aitvaras_agents::{
     AgentEvent, AgentKind, Answer, CompactTrigger, FailureKind, RequestKind, SessionStart,
     TurnOutcome, Usage,
 };
-use aitvaras_chat::ChatError;
+use aitvaras_chat::{ChatError, Sent};
 use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
@@ -679,7 +679,8 @@ async fn bad_input_is_refused() {
         Err(ChatError::Invalid(_))
     ));
 
-    // Send is refused while a turn runs.
+    // A note from Aitvaras is refused while a turn runs; a message queues
+    // and stays out of the transcript until its turn.
     let chat = s
         .service
         .start_chat(ProjectId::GENERAL, CLAUDE, "first")
@@ -688,10 +689,18 @@ async fn bad_input_is_refused() {
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
         .await;
     assert!(matches!(
-        s.service.send(chat, "second").await,
+        s.service.send_note(chat, "a note").await,
         Err(ChatError::Busy)
     ));
-    assert_eq!(s.rows(chat).len(), 1, "a refused message isn't stored");
+    assert!(matches!(
+        s.service.send(chat, "second").await,
+        Ok(Sent::Queued(_))
+    ));
+    assert_eq!(
+        s.rows(chat).len(),
+        1,
+        "a queued message isn't in the transcript"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1021,7 +1030,7 @@ async fn a_stop_during_launch_cancels_that_message() {
     assert_eq!(agent.sent(), ["second"]);
 }
 
-/// Two Sends at once: one runs, the other is refused.
+/// Two Sends at once: one runs, the other queues behind it.
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_sends_start_one_turn() {
     let fake = Arc::new(FakeLauncher::default());
@@ -1038,13 +1047,23 @@ async fn concurrent_sends_start_one_turn() {
     s.finish_turn(chat, None).await;
     for round in 0..20 {
         let (a, b) = tokio::join!(s.service.send(chat, "a"), s.service.send(chat, "b"));
-        assert!(a.is_ok() != b.is_ok(), "round {round}: {a:?} {b:?}");
-        s.wait_until("the message", |_| {
-            (agent.sent().len() == round + 2).then_some(())
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert!(
+            matches!(
+                (a, b),
+                (Sent::Started, Sent::Queued(_)) | (Sent::Queued(_), Sent::Started)
+            ),
+            "round {round}: {a:?} {b:?}"
+        );
+        // The first turn, then the queued one.
+        common::wait_sent(&agent, 2 * round + 2).await;
+        agent.end_turn();
+        common::wait_sent(&agent, 2 * round + 3).await;
+        agent.end_turn();
+        s.wait_until("both turns to end", |s| {
+            (s.chat(chat).status == ChatStatus::Idle && s.queue(chat).is_empty()).then_some(())
         })
         .await;
-        agent.end_turn();
-        s.finish_turn(chat, None).await;
     }
 }
 

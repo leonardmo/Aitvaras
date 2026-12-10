@@ -1,0 +1,193 @@
+import AitvarasCore
+import AitvarasTokens
+import SwiftUI
+
+/// Messages sent while a turn runs, pinned above the composer (chat.md,
+/// "Queue"). They go out in order; each can be sent now, edited or
+/// deleted while it waits. Editing holds it and everything behind it.
+/// After a stop or failure the queue waits for the user, and says so.
+struct QueueStrip: View {
+    let session: AppSession
+    let queue: [QueuedMessage]
+    var paused = false
+    @State private var editing: String?
+    @State private var draft = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+            if paused {
+                Label(Self.pausedText, systemImage: "pause.circle")
+                    .font(.caption)
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            ForEach(queue, id: \.id) { message in
+                row(message)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Queued messages")
+    }
+
+    static let pausedText = "Paused. Send one now, or send a message to go on."
+
+    @ViewBuilder
+    private func row(_ message: QueuedMessage) -> some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Image(systemName: "clock")
+                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            if editing == message.id {
+                TextField("Message", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { save(message) }
+                Button("Save") { save(message) }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel") { act(.releaseQueued(id: message.id)) { editing = nil } }
+            } else {
+                Text(message.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let device = message.waitingOn {
+                    // Kept on this Mac while the chat's device is offline:
+                    // only Delete works until it's back.
+                    Text("Queued, delivers when \(device) is online")
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .lineLimit(1)
+                } else if message.held {
+                    Text("Editing")
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                } else {
+                    Button { act(.sendQueuedNow(id: message.id)) } label: {
+                        Label("Send now", systemImage: "bolt")
+                    }
+                    .help("Stop the running turn and send this message now")
+                }
+                if message.waitingOn == nil {
+                    Button {
+                        draft = message.text
+                        act(.holdQueued(id: message.id)) { editing = message.id }
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .disabled(editing != nil)
+                }
+                Button { act(.deleteQueued(id: message.id)) } label: {
+                    Label("Delete", systemImage: "xmark")
+                }
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .font(.system(size: AitvarasTokens.Text.footnote))
+        .disabled(busy)
+        .padding(.horizontal, AitvarasTokens.Space.sm)
+        .padding(.vertical, AitvarasTokens.Space.xs)
+        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+    }
+
+    private func save(_ message: QueuedMessage) {
+        act(.saveQueued(id: message.id, text: draft)) { editing = nil }
+    }
+
+    private func act(_ action: TurnAction, then done: @escaping () -> Void = {}) {
+        busy = true
+        Task {
+            if await session.turn(action) { done() }
+            busy = false
+        }
+    }
+}
+
+/// What the last stopped turn offers (chat.md, "Stopped turns", "Usage
+/// limits"). Each click is one journaled attempt in the core, so a second
+/// click never sends twice.
+struct StopRow: View {
+    let session: AppSession
+    let chat: OpenChat
+    let stop: StopActions
+    /// Opens the Move sheet for a server.
+    let moveTo: (Place) -> Void
+    @State private var busy = false
+
+    /// A paired server the chat could move to, the better answer to a limit.
+    private var server: Place? {
+        session.moveTargets(from: chat.place).first { $0 != .mac }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                Button("Continue") { act(.continue(afterSeq: stop.afterSeq)) }
+                    .help("Send “Continue where you stopped.” to the same session")
+                if stop.canRetry {
+                    Button("Retry") { act(.retry(afterSeq: stop.afterSeq)) }
+                        .help("Send your last message again")
+                }
+                if let limit = stop.usageLimit {
+                    if !limit.continueWith.isEmpty {
+                        Menu("Continue with…") {
+                            ForEach(limit.continueWith, id: \.self) { agent in
+                                Button(agent.title) {
+                                    act(.continueWith(afterSeq: stop.afterSeq, agent: agent))
+                                }
+                            }
+                        }
+                        .fixedSize()
+                        .help("Switch this chat to another agent from now on; it gets a summary of the conversation")
+                    }
+                    if let server {
+                        Button("Move to \(session.name(of: server))") { moveTo(server) }
+                            .help("Continue on the server instead")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if let limit = stop.usageLimit {
+                Toggle(isOn: Binding(get: { limit.autoContinue }, set: { act(.autoContinue(on: $0)) })) {
+                    Text(autoContinueLabel(limit))
+                }
+                .disabled(limit.continuesAtMs == nil && !limit.autoContinue)
+                if chat.place == .mac {
+                    Toggle(
+                        "Keep this Mac awake until it continues",
+                        isOn: Binding(get: { limit.keepAwake }, set: { act(.keepAwake(on: $0)) })
+                    )
+                    .disabled(!limit.autoContinue)
+                    .help("Prevents idle sleep until the chat continues. It doesn't wake a sleeping Mac.")
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
+        .controlSize(.small)
+        .font(.system(size: AitvarasTokens.Text.footnote))
+        .disabled(busy)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Stopped turn")
+    }
+
+    private func autoContinueLabel(_ limit: UsageLimitOptions) -> String {
+        guard let ms = limit.continuesAtMs else {
+            return "Auto-continue when the limit resets (the agent didn't say when)"
+        }
+        let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        return "Auto-continue when the limit resets (\(at.formatted(date: .omitted, time: .shortened)))"
+    }
+
+    private func act(_ action: TurnAction) {
+        busy = true
+        Task {
+            await session.turn(action)
+            busy = false
+        }
+    }
+}
+
+extension ChatAgent {
+    var title: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        }
+    }
+}

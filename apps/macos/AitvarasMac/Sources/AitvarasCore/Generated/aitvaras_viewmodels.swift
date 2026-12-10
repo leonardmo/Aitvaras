@@ -3350,6 +3350,12 @@ public struct ChatSummary: Equatable, Hashable {
      * The chat's own worktree, when it has one. Absent on older peers.
      */
     public var worktree: ChatWorktree?
+    /**
+     * "Keep this Mac awake until it continues" holds for this chat; the
+     * sidebar shows it, and the app holds a power assertion while any
+     * chat has it. An older peer sends none.
+     */
+    public var keepAwake: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3372,7 +3378,12 @@ public struct ChatSummary: Equatable, Hashable {
          */continuedAs: [ChatLink], 
         /**
          * The chat's own worktree, when it has one. Absent on older peers.
-         */worktree: ChatWorktree?) {
+         */worktree: ChatWorktree?, 
+        /**
+         * "Keep this Mac awake until it continues" holds for this chat; the
+         * sidebar shows it, and the app holds a power assertion while any
+         * chat has it. An older peer sends none.
+         */keepAwake: Bool = false) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -3385,6 +3396,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.continuedFrom = continuedFrom
         self.continuedAs = continuedAs
         self.worktree = worktree
+        self.keepAwake = keepAwake
     }
 
     
@@ -3414,7 +3426,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 sandboxed: FfiConverterBool.read(from: &buf), 
                 continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
                 continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf), 
-                worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf)
+                worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf), 
+                keepAwake: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3431,6 +3444,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionTypeChatLink.write(value.continuedFrom, into: &buf)
         FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
         FfiConverterOptionTypeChatWorktree.write(value.worktree, into: &buf)
+        FfiConverterBool.write(value.keepAwake, into: &buf)
     }
 }
 
@@ -5620,6 +5634,165 @@ public func FfiConverterTypeQuestionView_lift(_ buf: RustBuffer) throws -> Quest
 
 
 /**
+ * A message waiting for its turn.
+ */
+public struct QueuedMessage: Equatable, Hashable {
+    public var id: String
+    public var text: String
+    /**
+     * Being edited: it and everything behind it wait.
+     */
+    public var held: Bool
+    /**
+     * Kept on this device while the device that runs the chat is offline:
+     * that device's name ("Queued, delivers when ‹device› is online").
+     */
+    public var waitingOn: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, text: String, 
+        /**
+         * Being edited: it and everything behind it wait.
+         */held: Bool, 
+        /**
+         * Kept on this device while the device that runs the chat is offline:
+         * that device's name ("Queued, delivers when ‹device› is online").
+         */waitingOn: String?) {
+        self.id = id
+        self.text = text
+        self.held = held
+        self.waitingOn = waitingOn
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QueuedMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QueuedMessage {
+        return
+            try QueuedMessage(
+                id: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                held: FfiConverterBool.read(from: &buf), 
+                waitingOn: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QueuedMessage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.held, into: &buf)
+        FfiConverterOptionString.write(value.waitingOn, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQueuedMessage_lift(_ buf: RustBuffer) throws -> QueuedMessage {
+    return try FfiConverterTypeQueuedMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeQueuedMessage_lower(_ value: QueuedMessage) -> RustBuffer {
+    return FfiConverterTypeQueuedMessage.lower(value)
+}
+
+
+/**
+ * What the stopped row offers. Present only while the chat's last row is
+ * a stop that wasn't continued yet.
+ */
+public struct StopActions: Equatable, Hashable {
+    /**
+     * The stopped row; every action on it names it.
+     */
+    public var afterSeq: UInt64
+    /**
+     * Retry has a message to send again.
+     */
+    public var canRetry: Bool
+    /**
+     * Set when the stop was a usage limit.
+     */
+    public var usageLimit: UsageLimitOptions?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The stopped row; every action on it names it.
+         */afterSeq: UInt64, 
+        /**
+         * Retry has a message to send again.
+         */canRetry: Bool, 
+        /**
+         * Set when the stop was a usage limit.
+         */usageLimit: UsageLimitOptions?) {
+        self.afterSeq = afterSeq
+        self.canRetry = canRetry
+        self.usageLimit = usageLimit
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension StopActions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStopActions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StopActions {
+        return
+            try StopActions(
+                afterSeq: FfiConverterUInt64.read(from: &buf), 
+                canRetry: FfiConverterBool.read(from: &buf), 
+                usageLimit: FfiConverterOptionTypeUsageLimitOptions.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StopActions, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.afterSeq, into: &buf)
+        FfiConverterBool.write(value.canRetry, into: &buf)
+        FfiConverterOptionTypeUsageLimitOptions.write(value.usageLimit, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStopActions_lift(_ buf: RustBuffer) throws -> StopActions {
+    return try FfiConverterTypeStopActions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStopActions_lower(_ value: StopActions) -> RustBuffer {
+    return FfiConverterTypeStopActions.lower(value)
+}
+
+
+/**
  * Text streaming in after the last row, before its message is stored
  * (chat.md, "Streaming answers"). Parsed like an answer, in two parts so
  * that an update carries only what changed.
@@ -5823,12 +5996,48 @@ public func FfiConverterTypeToolRow_lift(_ buf: RustBuffer) throws -> ToolRow {
 public struct TranscriptLive: Equatable, Hashable {
     public var state: ChatState
     public var context: ContextGauge?
+    /**
+     * Messages waiting for their turn, pinned above the composer. An
+     * older peer sends none.
+     */
+    public var queue: [QueuedMessage]
+    /**
+     * The queue waits for the user (a turn stopped or failed): their next
+     * message, Send now, Continue or Retry resumes it.
+     */
+    public var queuePaused: Bool
+    /**
+     * What the stopped row offers, while there is one.
+     */
+    public var stop: StopActions?
+    /**
+     * When the agent's next wake-up is due (Unix ms).
+     */
+    public var nextWakeupMs: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: ChatState, context: ContextGauge? = nil) {
+    public init(state: ChatState, context: ContextGauge? = nil, 
+        /**
+         * Messages waiting for their turn, pinned above the composer. An
+         * older peer sends none.
+         */queue: [QueuedMessage], 
+        /**
+         * The queue waits for the user (a turn stopped or failed): their next
+         * message, Send now, Continue or Retry resumes it.
+         */queuePaused: Bool = false, 
+        /**
+         * What the stopped row offers, while there is one.
+         */stop: StopActions?, 
+        /**
+         * When the agent's next wake-up is due (Unix ms).
+         */nextWakeupMs: UInt64?) {
         self.state = state
         self.context = context
+        self.queue = queue
+        self.queuePaused = queuePaused
+        self.stop = stop
+        self.nextWakeupMs = nextWakeupMs
     }
 
     
@@ -5848,13 +6057,21 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         return
             try TranscriptLive(
                 state: FfiConverterTypeChatState.read(from: &buf), 
-                context: FfiConverterOptionTypeContextGauge.read(from: &buf)
+                context: FfiConverterOptionTypeContextGauge.read(from: &buf), 
+                queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
+                queuePaused: FfiConverterBool.read(from: &buf), 
+                stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
+                nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: TranscriptLive, into buf: inout [UInt8]) {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
+        FfiConverterSequenceTypeQueuedMessage.write(value.queue, into: &buf)
+        FfiConverterBool.write(value.queuePaused, into: &buf)
+        FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
+        FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
     }
 }
 
@@ -5931,6 +6148,94 @@ public func FfiConverterTypeTranscriptRow_lift(_ buf: RustBuffer) throws -> Tran
 #endif
 @Sendable public func FfiConverterTypeTranscriptRow_lower(_ value: TranscriptRow) -> RustBuffer {
     return FfiConverterTypeTranscriptRow.lower(value)
+}
+
+
+public struct UsageLimitOptions: Equatable, Hashable {
+    /**
+     * "Auto-continue when the limit resets" is on.
+     */
+    public var autoContinue: Bool
+    /**
+     * When it continues (Unix ms). Missing when the agent didn't say when
+     * the limit resets: auto-continue can't fire then.
+     */
+    public var continuesAtMs: UInt64?
+    /**
+     * "Keep this Mac awake until it continues" is on.
+     */
+    public var keepAwake: Bool
+    /**
+     * The other agents "Continue with…" offers.
+     */
+    public var continueWith: [ChatAgent]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * "Auto-continue when the limit resets" is on.
+         */autoContinue: Bool, 
+        /**
+         * When it continues (Unix ms). Missing when the agent didn't say when
+         * the limit resets: auto-continue can't fire then.
+         */continuesAtMs: UInt64?, 
+        /**
+         * "Keep this Mac awake until it continues" is on.
+         */keepAwake: Bool, 
+        /**
+         * The other agents "Continue with…" offers.
+         */continueWith: [ChatAgent]) {
+        self.autoContinue = autoContinue
+        self.continuesAtMs = continuesAtMs
+        self.keepAwake = keepAwake
+        self.continueWith = continueWith
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension UsageLimitOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsageLimitOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsageLimitOptions {
+        return
+            try UsageLimitOptions(
+                autoContinue: FfiConverterBool.read(from: &buf), 
+                continuesAtMs: FfiConverterOptionUInt64.read(from: &buf), 
+                keepAwake: FfiConverterBool.read(from: &buf), 
+                continueWith: FfiConverterSequenceTypeChatAgent.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UsageLimitOptions, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.autoContinue, into: &buf)
+        FfiConverterOptionUInt64.write(value.continuesAtMs, into: &buf)
+        FfiConverterBool.write(value.keepAwake, into: &buf)
+        FfiConverterSequenceTypeChatAgent.write(value.continueWith, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsageLimitOptions_lift(_ buf: RustBuffer) throws -> UsageLimitOptions {
+    return try FfiConverterTypeUsageLimitOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsageLimitOptions_lower(_ value: UsageLimitOptions) -> RustBuffer {
+    return FfiConverterTypeUsageLimitOptions.lower(value)
 }
 
 
@@ -9524,6 +9829,185 @@ public func FfiConverterTypeTranscriptPatch_lift(_ buf: RustBuffer) throws -> Tr
 
 
 
+/**
+ * One action on a chat's turn flow.
+ */
+
+public enum TurnAction: Equatable, Hashable {
+    
+    /**
+     * Sends exactly "Continue where you stopped." to the same session.
+     */
+    case `continue`(afterSeq: UInt64
+    )
+    /**
+     * Sends the last message again.
+     */
+    case retry(afterSeq: UInt64
+    )
+    /**
+     * Switches the chat to another agent from now on and continues there,
+     * with the catch-up.
+     */
+    case continueWith(afterSeq: UInt64, agent: ChatAgent
+    )
+    case autoContinue(on: Bool
+    )
+    case keepAwake(on: Bool
+    )
+    /**
+     * The user starts editing a queued message.
+     */
+    case holdQueued(id: String
+    )
+    /**
+     * The edit was cancelled.
+     */
+    case releaseQueued(id: String
+    )
+    /**
+     * The edit was saved.
+     */
+    case saveQueued(id: String, text: String
+    )
+    case deleteQueued(id: String
+    )
+    /**
+     * Stops a running turn and sends this message.
+     */
+    case sendQueuedNow(id: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TurnAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
+    typealias SwiftType = TurnAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TurnAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .`continue`(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 2: return .retry(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 3: return .continueWith(afterSeq: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterTypeChatAgent.read(from: &buf)
+        )
+        
+        case 4: return .autoContinue(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 5: return .keepAwake(on: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 6: return .holdQueued(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 7: return .releaseQueued(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 8: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 9: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 10: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TurnAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .`continue`(afterSeq):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            
+        
+        case let .retry(afterSeq):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            
+        
+        case let .continueWith(afterSeq,agent):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            FfiConverterTypeChatAgent.write(agent, into: &buf)
+            
+        
+        case let .autoContinue(on):
+            writeInt(&buf, Int32(4))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case let .keepAwake(on):
+            writeInt(&buf, Int32(5))
+            FfiConverterBool.write(on, into: &buf)
+            
+        
+        case let .holdQueued(id):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .releaseQueued(id):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .saveQueued(id,text):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(id, into: &buf)
+            FfiConverterString.write(text, into: &buf)
+            
+        
+        case let .deleteQueued(id):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .sendQueuedNow(id):
+            writeInt(&buf, Int32(10))
+            FfiConverterString.write(id, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTurnAction_lift(_ buf: RustBuffer) throws -> TurnAction {
+    return try FfiConverterTypeTurnAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTurnAction_lower(_ value: TurnAction) -> RustBuffer {
+    return FfiConverterTypeTurnAction.lower(value)
+}
+
+
+
 
 public enum WindowRequest: Equatable, Hashable {
     
@@ -9926,6 +10410,30 @@ fileprivate struct FfiConverterOptionTypeListMarker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeStopActions: FfiConverterRustBuffer {
+    typealias SwiftType = StopActions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeStopActions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeStopActions.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeStreaming: FfiConverterRustBuffer {
     typealias SwiftType = Streaming?
 
@@ -9942,6 +10450,30 @@ fileprivate struct FfiConverterOptionTypeStreaming: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeStreaming.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuffer {
+    typealias SwiftType = UsageLimitOptions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUsageLimitOptions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUsageLimitOptions.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -10570,6 +11102,31 @@ fileprivate struct FfiConverterSequenceTypeQuestionView: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer {
+    typealias SwiftType = [QueuedMessage]
+
+    public static func write(_ value: [QueuedMessage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeQueuedMessage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [QueuedMessage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [QueuedMessage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeQueuedMessage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer {
     typealias SwiftType = [ToolMarkView]
 
@@ -10687,6 +11244,31 @@ fileprivate struct FfiConverterSequenceTypeApprovalsPatch: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeApprovalsPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChatAgent: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatAgent]
+
+    public static func write(_ value: [ChatAgent], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatAgent.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatAgent] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatAgent]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatAgent.read(from: &buf))
         }
         return seq
     }

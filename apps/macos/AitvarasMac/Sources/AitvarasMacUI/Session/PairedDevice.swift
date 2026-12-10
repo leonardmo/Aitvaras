@@ -133,6 +133,15 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    /// Queue, Continue, Retry and the usage-limit options, on the device
+    /// that runs the chat.
+    func turn(chat: String, action: TurnAction) async throws {
+        switch self {
+        case .mac(let c): try await c.turnAction(chatId: chat, action: action)
+        case .device(let r): try await r.turnAction(chatId: chat, action: action)
+        }
+    }
+
     func markSeen(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.markChatSeen(chatId: chat)

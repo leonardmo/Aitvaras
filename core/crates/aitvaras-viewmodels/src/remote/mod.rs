@@ -11,6 +11,7 @@ pub mod client;
 pub mod devices;
 pub mod host;
 pub mod keys;
+pub(crate) mod outbox;
 pub mod wire;
 
 use std::sync::Arc;

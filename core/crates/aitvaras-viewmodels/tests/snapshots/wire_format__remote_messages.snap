@@ -121,5 +121,38 @@ expression: messages
       "path": "/home/user",
       "hidden": false
     }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "turn",
+      "chat": "c",
+      "action": {
+        "type": "continueWith",
+        "afterSeq": 41,
+        "agent": "codex"
+      }
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "turn",
+      "chat": "c",
+      "action": {
+        "type": "saveQueued",
+        "id": "q",
+        "text": "Then the tests"
+      }
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "deliverQueued",
+      "chat": "c",
+      "id": "q",
+      "text": "Kept while you were offline"
+    }
   }
 ]

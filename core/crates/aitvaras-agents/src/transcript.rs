@@ -141,9 +141,15 @@ impl Transcript {
     /// Takes back a notice that couldn't be stored with the turn it
     /// starts. Only the last row can be taken back.
     pub fn withdraw_notice(&mut self, text: &str) -> bool {
+        self.withdraw_marker(&Marker::Notice(text.to_owned()))
+    }
+
+    /// Takes back the last row if it is `marker` (a turn's opening marker
+    /// that couldn't be stored).
+    pub fn withdraw_marker(&mut self, marker: &Marker) -> bool {
         let last = self.rows.len().checked_sub(1);
         match (last, self.rows.last()) {
-            (Some(index), Some(Row::Marker(Marker::Notice(notice)))) if notice == text => {
+            (Some(index), Some(Row::Marker(last))) if last == marker => {
                 self.rows.pop();
                 self.changed.remove(&index);
                 true
