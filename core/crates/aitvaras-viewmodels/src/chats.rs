@@ -11,8 +11,8 @@ use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{Change, Store, StoreError};
 use serde::{Deserialize, Serialize};
 
-use crate::mirrors::MirroredChat;
 use crate::diff::{Edit, keyed_diff};
+use crate::mirrors::MirroredChat;
 use crate::subscription::Screen;
 
 /// One state per look (chat.md, "One color and one shape per state").

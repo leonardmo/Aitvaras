@@ -20,9 +20,9 @@ use aitvaras_viewmodels::{
     ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
     DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
     McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener,
-    PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
+    QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener, WindowRequest,
+    WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
