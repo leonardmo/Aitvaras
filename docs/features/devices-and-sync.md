@@ -253,8 +253,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     branch it is on and summarize the conversation (at most 6 KB).
   - In a git project the new chat gets its own branch,
     `aitvaras/chat-<id>`, checked out in this device's clone. It starts
-    from the newest copy of the original chat's branch this device has
-    (from an earlier Move or a push), otherwise from the default branch,
+    from the newest copy this device has of the original chat's branch (its
+    worktree's, if it has one; the copy comes from an earlier Move or a
+    push), otherwise from the default branch,
     and its first message says which. A clone with uncommitted changes, or
     one a chat of the project is running in or a Move is arriving into, is
     refused before anything is created; if the chat can't be created after

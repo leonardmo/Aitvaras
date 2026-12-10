@@ -850,6 +850,74 @@ async fn continue_from_mirror_refuses_a_clone_with_changes_of_its_own() {
     assert!(missing.to_string().contains("not found"), "{missing}");
 }
 
+/// A chat with a worktree of its own works on that branch, not on the one
+/// its project's folder has: the mirror names it, and Continue starts there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mirror_of_a_worktree_chat_has_the_worktrees_branch() {
+    let (server, mac, net, project, feature) = git_setup(true).await;
+    let repo = mac.dir.path().join("repo");
+    // The mirrors reach the server only once every worktree is registered.
+    net.set_online(mac.mesh.local_id(), false);
+    let mut made = Vec::new();
+    for name in ["own", "switched", "gone", "detached"] {
+        let chat = mac.chat(&project, name, vec![user("Build it")]).await;
+        let path = mac.dir.path().join(format!("wt-{name}"));
+        let branch = format!("chat/{name}");
+        let at = path.to_string_lossy().into_owned();
+        git(&repo, &["worktree", "add", "-q", "-b", &branch, &at]);
+        let record = aitvaras_store::worktrees::WorktreeRecord {
+            chat,
+            repo: repo.to_string_lossy().into_owned(),
+            path: at,
+            branch,
+            base: git(&repo, &["rev-parse", "HEAD"]),
+            base_branch: Some("feature".into()),
+            gone: false,
+            created_ms: 0,
+        };
+        mac.store()
+            .write(move |ctx| aitvaras_store::worktrees::insert(ctx, &record))
+            .await
+            .unwrap();
+        made.push((chat, path));
+    }
+    // Git's state wins over the registered branch, where it has one.
+    git(&made[1].1, &["checkout", "-q", "-b", "elsewhere"]);
+    std::fs::remove_dir_all(&made[2].1).unwrap();
+    git(&made[3].1, &["checkout", "-q", "--detach"]);
+
+    net.set_online(mac.mesh.local_id(), true);
+    let want = ["chat/own", "elsewhere", "chat/gone", "chat/detached"];
+    eventually_async(async || {
+        server.core.pull_mirrors().await.unwrap();
+        made.iter().all(|(chat, _)| server.mirror(*chat).is_some())
+    })
+    .await;
+    for ((chat, _), want) in made.iter().zip(want) {
+        let branch = server.mirror(*chat).unwrap().head.branch;
+        assert_eq!(branch.as_deref(), Some(want));
+    }
+    let shared = server.mirror(feature).unwrap().head.branch;
+    assert_eq!(shared.as_deref(), Some("feature"));
+
+    let clone = server.dir.path().join("repo");
+    git(&clone, &["checkout", "-q", "-b", "chat/own"]);
+    git(&clone, &["commit", "-q", "--allow-empty", "-m", "own"]);
+    git(&clone, &["checkout", "-q", "main"]);
+    net.set_online(mac.mesh.local_id(), false);
+    let new = server
+        .core
+        .continue_from_mirror(&made[0].0.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        git(&clone, &["rev-parse", "HEAD"]),
+        git(&clone, &["rev-parse", "chat/own"])
+    );
+    let note = catch_up(&server, &new);
+    assert!(note.contains("started from `chat/own`"), "{note}");
+}
+
 /// A chat running in the project's clone here keeps its branch: Continue
 /// waits until it's done.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
