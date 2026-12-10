@@ -487,3 +487,22 @@ fn empty_and_oversized_texts_are_refused() {
     }
     assert!(peer.store.read(all_ops).unwrap().is_empty());
 }
+
+#[test]
+fn an_erased_memorys_text_isnt_kept_even_while_it_waits_for_the_clock() {
+    let (da, a, _db, b) = pair();
+    let id = save(&a, new("Title", "first words"), By::user());
+    sync(&a, &b);
+    // B's clock runs far ahead, so A holds B's edit back.
+    b.clock.advance_ms(400 * DAY);
+    run(&b.store, move |ctx| {
+        let edit = Edit {
+            text: Some("zebra-crossing-4712".into()),
+            ..Edit::default()
+        };
+        memory::edit(ctx, id, &edit, &By::user())
+    });
+    run(&a.store, move |ctx| memory::erase(ctx, id));
+    pull(&a, &b);
+    assert!(gone(&a, id) && !in_files(da.path(), "zebra-crossing-4712"));
+}

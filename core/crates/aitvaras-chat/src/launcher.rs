@@ -243,6 +243,21 @@ impl Launcher for CliLauncher {
 }
 
 impl CliLauncher {
+    /// The launch before the gateway is added. A chat's tells its agent the
+    /// always-known memories.
+    async fn spec(&self, cwd: &Path, mode: LaunchMode, chat: Option<&ChatLaunch>) -> LaunchSpec {
+        let mut spec = chat_spec(cwd, mode, self.profile.clone());
+        spec.model = self.model.clone();
+        if let (Some(store), Some(chat)) = (&self.memory, chat) {
+            let known = known_memories(store.clone(), chat.project).await;
+            if let (Some(known), Some(instructions)) = (known, &mut spec.instructions) {
+                instructions.push_str("\n\n");
+                instructions.push_str(&known);
+            }
+        }
+        spec
+    }
+
     async fn start(
         &self,
         kind: AgentKind,
@@ -270,15 +285,7 @@ impl CliLauncher {
                 })?;
             }
         }
-        let mut spec = chat_spec(cwd, mode, self.profile.clone());
-        spec.model = self.model.clone();
-        if let (Some(store), Some(chat)) = (&self.memory, chat) {
-            let known = known_memories(store.clone(), chat.project).await;
-            if let (Some(known), Some(instructions)) = (known, &mut spec.instructions) {
-                instructions.push_str("\n\n");
-                instructions.push_str(&known);
-            }
-        }
+        let mut spec = self.spec(cwd, mode, chat).await;
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
         let read = match (&self.attachments, chat) {
@@ -475,5 +482,80 @@ mod mode_tests {
             PermissionPolicy::FullAccess
         );
         assert_eq!(user(Mode::Ask).policy(), PermissionPolicy::Ask);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chat_is_told_its_always_known_memories_and_no_other() {
+        use aitvaras_store::memory::{By, NewMemory};
+
+        let dir = tempfile::tempdir().expect("dir");
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("aitvaras.db"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .expect("store");
+        let project = store
+            .write(|ctx| {
+                let project = ctx.create_project("P")?.id;
+                for (title, scope, always_known, sensitive) in [
+                    ("Everywhere", ProjectId::GENERAL, true, false),
+                    ("Here", project, true, false),
+                    (
+                        "Elsewhere",
+                        ProjectId(uuid::Uuid::from_u128(9)),
+                        true,
+                        false,
+                    ),
+                    ("Private", project, true, true),
+                    ("Ordinary", project, false, false),
+                ] {
+                    let new = NewMemory {
+                        title: title.into(),
+                        text: "text".into(),
+                        scope,
+                        always_known,
+                        sensitive,
+                        end_ms: None,
+                    };
+                    memory::save(ctx, &new, &By::user())?;
+                }
+                Ok(project)
+            })
+            .await
+            .expect("saved");
+        let launcher = CliLauncher::from_environment().with_memory(store);
+        let state = tokio::sync::watch::channel(aitvaras_tools::CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let chat = ChatLaunch {
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project,
+            state: state.1,
+            title_input: None,
+        };
+        let cwd = Path::new("/home/user/project");
+        let told = launcher
+            .spec(cwd, LaunchMode::default(), Some(&chat))
+            .await
+            .instructions
+            .expect("instructions");
+        assert!(
+            told.contains("Everywhere") && told.contains("Here"),
+            "{told}"
+        );
+        for other in ["Elsewhere", "Private", "Ordinary"] {
+            assert!(!told.contains(other), "{told}");
+        }
+        // A launch that is no chat hears none of it.
+        let spec = launcher.spec(cwd, LaunchMode::default(), None).await;
+        assert!(
+            !spec
+                .instructions
+                .expect("instructions")
+                .contains("Everywhere")
+        );
     }
 }

@@ -598,3 +598,10 @@ fn two_launches_adopting_one_session_both_get_all_of_it() {
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }
+
+/// One memory, Aitvaras's (D20).
+#[test]
+fn codexs_own_memory_is_off() {
+    let args = codex::arguments(&spec(PermissionPolicy::Auto));
+    assert!(args.iter().any(|arg| arg == "features.memories=false"));
+}
