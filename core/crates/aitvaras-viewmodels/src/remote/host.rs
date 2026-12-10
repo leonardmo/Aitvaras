@@ -315,6 +315,14 @@ impl ScreenHost {
                 core.stop_chat(&chat).await?;
                 Reply::Done
             }
+            Action::DeliverQueued { chat, id, text } => {
+                core.deliver_message(&chat, &id, &text).await?;
+                Reply::Done
+            }
+            Action::Turn { chat, action } => {
+                core.turn_action(&chat, action).await?;
+                Reply::Done
+            }
             Action::AnswerPlan {
                 chat,
                 request,

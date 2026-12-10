@@ -322,6 +322,8 @@ pub fn commit(ctx: &mut WriteCtx<'_>, id: Uuid, peer: &str) -> Result<bool, Stor
         .execute("DELETE FROM transcript WHERE chat = ?1", [&chat])?;
     ctx.conn()
         .execute("DELETE FROM chats WHERE id = ?1", [&chat])?;
+    // Its queue and wake-ups went with it.
+    crate::turns::forget(ctx, &chat)?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(record.chat));
     Ok(true)

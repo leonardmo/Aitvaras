@@ -1,0 +1,661 @@
+//! How turns flow in a chat (chat.md, #202): the queue of messages that
+//! wait for their turn, the journal of Continue / Retry attempts, and the
+//! chat's triggers (auto-continue after a usage limit, wake-ups the agent
+//! set).
+//!
+//! All of it is the chat's own state: owned by the device that owns the
+//! chat, carried by a Move, and never replicated as ops.
+
+use aitvaras_model::ChatId;
+use rusqlite::{Connection, OptionalExtension, params};
+use uuid::Uuid;
+
+use crate::error::StoreError;
+use crate::store::{Change, WriteCtx};
+
+// MARK: Queue
+
+/// A message waiting for its turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Queued {
+    pub id: Uuid,
+    pub text: String,
+    /// The user is editing it: it and everything behind it wait.
+    pub held: bool,
+    pub created_ms: u64,
+}
+
+fn uuid(bytes: &[u8], what: &str) -> Result<Uuid, StoreError> {
+    Uuid::from_slice(bytes).map_err(|_| StoreError::Corrupt(what.into()))
+}
+
+fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
+    ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
+}
+
+/// The chat's queue, in the order it goes out.
+pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, text, held, created_ms FROM chat_queue WHERE chat = ?1 ORDER BY pos",
+    )?;
+    let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        out.push(Queued {
+            id: uuid(&id, "queued message id")?,
+            text: row.get(1)?,
+            held: row.get::<_, i64>(2)? != 0,
+            created_ms: row.get::<_, i64>(3)? as u64,
+        });
+    }
+    Ok(out)
+}
+
+/// Adds a message at the end of the queue. Returns its ID.
+pub fn enqueue(ctx: &mut WriteCtx<'_>, chat: ChatId, text: &str) -> Result<Uuid, StoreError> {
+    let id = ctx.ids().new_uuid();
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "INSERT INTO chat_queue (id, chat, pos, text, held, created_ms) \
+         VALUES (?1, ?2, (SELECT coalesce(max(pos), 0) + 1 FROM chat_queue WHERE chat = ?2), \
+                 ?3, 0, ?4)",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            text,
+            now
+        ],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(id)
+}
+
+/// The next message that may go out: the first one, unless it is held.
+/// A held message holds everything behind it too.
+pub fn next_ready(conn: &Connection, chat: ChatId) -> Result<Option<Queued>, StoreError> {
+    Ok(queue(conn, chat)?.into_iter().next().filter(|q| !q.held))
+}
+
+/// Takes a message out of the queue. False when it wasn't there (already
+/// sent or deleted).
+pub fn dequeue(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let removed = ctx.conn().execute(
+        "DELETE FROM chat_queue WHERE id = ?1 AND chat = ?2",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    if removed > 0 {
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed > 0)
+}
+
+/// Takes `id` out of the queue only if it's still the next to go out: the
+/// user may have started editing it, or one ahead of it, since it was
+/// read. False otherwise.
+pub fn dequeue_ready(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    if next_ready(ctx.conn(), chat)?.map(|q| q.id) != Some(id) {
+        return Ok(false);
+    }
+    dequeue(ctx, chat, id)
+}
+
+/// Takes `id` out of the queue unless the user is editing it. False when
+/// it's held or gone.
+pub fn dequeue_unheld(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let removed = ctx.conn().execute(
+        "DELETE FROM chat_queue WHERE id = ?1 AND chat = ?2 AND held = 0",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    if removed > 0 {
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed > 0)
+}
+
+/// Holds a message while the user edits it (`true`), or lets it go again.
+pub fn set_held(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    id: Uuid,
+    held: bool,
+) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_queue SET held = ?3 WHERE id = ?1 AND chat = ?2",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            i64::from(held)
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound("queued message"));
+    }
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+/// Saves an edited message and lets it go.
+pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_queue SET text = ?3, held = 0 WHERE id = ?1 AND chat = ?2",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice(), text],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound("queued message"));
+    }
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+// MARK: Attempts
+
+/// What a journaled attempt was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptKind {
+    Continue,
+    Retry,
+    AutoContinue,
+}
+
+impl AttemptKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            AttemptKind::Continue => "continue",
+            AttemptKind::Retry => "retry",
+            AttemptKind::AutoContinue => "auto_continue",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, StoreError> {
+        Ok(match text {
+            "continue" => AttemptKind::Continue,
+            "retry" => AttemptKind::Retry,
+            "auto_continue" => AttemptKind::AutoContinue,
+            other => return Err(StoreError::Corrupt(format!("attempt kind {other:?}"))),
+        })
+    }
+}
+
+/// The attempt already made for the stopped row `after_seq`, if any.
+pub fn attempt(
+    conn: &Connection,
+    chat: ChatId,
+    after_seq: u64,
+) -> Result<Option<AttemptKind>, StoreError> {
+    let kind: Option<String> = conn
+        .query_row(
+            "SELECT kind FROM chat_attempts WHERE chat = ?1 AND after_seq = ?2",
+            params![chat.as_bytes().as_slice(), after_seq as i64],
+            |row| row.get(0),
+        )
+        .optional()?;
+    kind.as_deref().map(AttemptKind::parse).transpose()
+}
+
+/// Journals the one attempt for the stopped row `after_seq`. Refused when
+/// that row already had one. Call it in the same write that starts the
+/// turn, so the attempt and its turn are stored together or not at all.
+pub fn journal(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    after_seq: u64,
+    kind: AttemptKind,
+) -> Result<(), StoreError> {
+    let now = ctx.now_ms() as i64;
+    let inserted = ctx.conn().execute(
+        "INSERT OR IGNORE INTO chat_attempts (chat, after_seq, kind, created_ms) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            chat.as_bytes().as_slice(),
+            after_seq as i64,
+            kind.as_str(),
+            now
+        ],
+    )?;
+    if inserted == 0 {
+        return Err(StoreError::Refused("already continued"));
+    }
+    // The stopped row's auto-continue is spent with it.
+    ctx.conn().execute(
+        "DELETE FROM chat_triggers WHERE chat = ?1 AND kind = 'auto_continue'",
+        params![chat.as_bytes().as_slice()],
+    )?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+/// The text the chat's last turn was started with, for Retry. None after
+/// a turn the agent started itself.
+pub fn last_input(conn: &Connection, chat: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT last_input FROM chats WHERE id = ?1",
+            params![chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+pub fn set_last_input(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    text: Option<&str>,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET last_input = ?2 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), text],
+    )?;
+    Ok(())
+}
+
+/// Keeps the queue paused after an autonomous turn in a stopped or failed
+/// chat completes (`true`), or resumes it (`false`).
+pub fn set_queue_paused(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    paused: bool,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
+        params![chat.as_bytes().as_slice(), paused],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+/// Whether the queue waits for the user although the chat is idle.
+pub fn queue_paused(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT queue_paused FROM chats WHERE id = ?1")?
+        .query_row([chat.as_bytes().as_slice()], |row| row.get::<_, i64>(0))
+        .optional()?
+        .is_some_and(|paused| paused != 0))
+}
+
+// MARK: Triggers
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TriggerKind {
+    /// One continuation after the usage limit stopped row `after_seq`.
+    AutoContinue { after_seq: u64 },
+    /// A wake-up the agent set: a turn with its prompt.
+    Wakeup { prompt: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatTrigger {
+    pub id: Uuid,
+    pub chat: ChatId,
+    pub kind: TriggerKind,
+    /// Unix ms. `None`: not known, so it never fires by itself.
+    pub due_ms: Option<u64>,
+    pub keep_awake: bool,
+    pub created_ms: u64,
+}
+
+const TRIGGER_COLUMNS: &str = "id, chat, kind, due_ms, prompt, after_seq, keep_awake, created_ms";
+
+fn trigger(row: &rusqlite::Row<'_>) -> Result<ChatTrigger, StoreError> {
+    let id: Vec<u8> = row.get(0)?;
+    let chat: Vec<u8> = row.get(1)?;
+    let kind: String = row.get(2)?;
+    let kind = match kind.as_str() {
+        "auto_continue" => TriggerKind::AutoContinue {
+            after_seq: row
+                .get::<_, Option<i64>>(5)?
+                .ok_or_else(|| StoreError::Corrupt("auto-continue without its row".into()))?
+                as u64,
+        },
+        "wakeup" => TriggerKind::Wakeup {
+            prompt: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        },
+        other => return Err(StoreError::Corrupt(format!("trigger kind {other:?}"))),
+    };
+    Ok(ChatTrigger {
+        id: uuid(&id, "trigger id")?,
+        chat: chat_id(&chat)?,
+        kind,
+        due_ms: row.get::<_, Option<i64>>(3)?.map(|ms| ms as u64),
+        keep_awake: row.get::<_, i64>(6)? != 0,
+        created_ms: row.get::<_, i64>(7)? as u64,
+    })
+}
+
+fn collect(
+    conn: &Connection,
+    sql: &str,
+    args: impl rusqlite::Params,
+) -> Result<Vec<ChatTrigger>, StoreError> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let mut rows = statement.query(args)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(trigger(row)?);
+    }
+    Ok(out)
+}
+
+/// Adds a trigger. An auto-continue replaces the chat's earlier one: a
+/// chat waits for at most one continuation.
+pub fn add_trigger(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    kind: &TriggerKind,
+    due_ms: Option<u64>,
+) -> Result<Uuid, StoreError> {
+    let id = ctx.ids().new_uuid();
+    let now = ctx.now_ms() as i64;
+    let (name, prompt, after_seq) = match kind {
+        TriggerKind::AutoContinue { after_seq } => {
+            ctx.conn().execute(
+                "DELETE FROM chat_triggers WHERE chat = ?1 AND kind = 'auto_continue'",
+                params![chat.as_bytes().as_slice()],
+            )?;
+            ("auto_continue", None, Some(*after_seq as i64))
+        }
+        TriggerKind::Wakeup { prompt } => ("wakeup", Some(prompt.as_str()), None),
+    };
+    ctx.conn().execute(
+        "INSERT INTO chat_triggers (id, chat, kind, due_ms, prompt, after_seq, keep_awake, created_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            name,
+            due_ms.map(|ms| ms as i64),
+            prompt,
+            after_seq,
+            now
+        ],
+    )?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(chat));
+    Ok(id)
+}
+
+/// Every trigger of one chat, soonest first (unknown times last).
+pub fn chat_triggers(conn: &Connection, chat: ChatId) -> Result<Vec<ChatTrigger>, StoreError> {
+    collect(
+        conn,
+        &format!(
+            "SELECT {TRIGGER_COLUMNS} FROM chat_triggers WHERE chat = ?1 \
+             ORDER BY due_ms IS NULL, due_ms, created_ms"
+        ),
+        params![chat.as_bytes().as_slice()],
+    )
+}
+
+/// Every trigger, soonest first.
+pub fn all_triggers(conn: &Connection) -> Result<Vec<ChatTrigger>, StoreError> {
+    collect(
+        conn,
+        &format!(
+            "SELECT {TRIGGER_COLUMNS} FROM chat_triggers \
+             ORDER BY due_ms IS NULL, due_ms, created_ms"
+        ),
+        [],
+    )
+}
+
+/// Triggers due at `now_ms`, soonest first.
+pub fn due(conn: &Connection, now_ms: u64) -> Result<Vec<ChatTrigger>, StoreError> {
+    collect(
+        conn,
+        &format!(
+            "SELECT {TRIGGER_COLUMNS} FROM chat_triggers \
+             WHERE due_ms IS NOT NULL AND due_ms <= ?1 ORDER BY due_ms, created_ms"
+        ),
+        params![now_ms as i64],
+    )
+}
+
+/// When the next trigger is due, if any has a time.
+pub fn next_due(conn: &Connection) -> Result<Option<u64>, StoreError> {
+    let next: Option<i64> = conn.query_row("SELECT min(due_ms) FROM chat_triggers", [], |row| {
+        row.get(0)
+    })?;
+    Ok(next.map(|ms| ms as u64))
+}
+
+/// Removes one trigger. False when it was already gone (fired, cancelled),
+/// so whoever removes it is the one that fires it.
+pub fn take_trigger(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<Option<ChatTrigger>, StoreError> {
+    let found = collect(
+        ctx.conn(),
+        &format!("SELECT {TRIGGER_COLUMNS} FROM chat_triggers WHERE id = ?1"),
+        params![id.as_bytes().as_slice()],
+    )?
+    .pop();
+    if let Some(found) = &found {
+        ctx.conn().execute(
+            "DELETE FROM chat_triggers WHERE id = ?1",
+            params![id.as_bytes().as_slice()],
+        )?;
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(found.chat));
+    }
+    Ok(found)
+}
+
+/// Removes the chat's auto-continue (the user cancelled it, or continued
+/// another way). Returns whether there was one.
+pub fn cancel_auto_continue(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreError> {
+    let removed = ctx.conn().execute(
+        "DELETE FROM chat_triggers WHERE chat = ?1 AND kind = 'auto_continue'",
+        params![chat.as_bytes().as_slice()],
+    )?;
+    if removed > 0 {
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed > 0)
+}
+
+/// Keeps the Mac awake until the chat's auto-continue fires (or stops
+/// doing so). Refused when the chat waits for none.
+pub fn set_keep_awake(ctx: &mut WriteCtx<'_>, chat: ChatId, on: bool) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_triggers SET keep_awake = ?2 WHERE chat = ?1 AND kind = 'auto_continue'",
+        params![chat.as_bytes().as_slice(), i64::from(on)],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::Refused("the chat waits for no continuation"));
+    }
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+/// The chats that asked to keep this Mac awake.
+pub fn keep_awake_chats(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<ChatId>, StoreError> {
+    let mut statement =
+        conn.prepare_cached("SELECT DISTINCT chat FROM chat_triggers WHERE keep_awake != 0")?;
+    let mut rows = statement.query([])?;
+    let mut out = std::collections::HashSet::new();
+    while let Some(row) = rows.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        out.insert(chat_id(&id)?);
+    }
+    Ok(out)
+}
+
+/// Whether any chat asked to keep this Mac awake.
+pub fn keep_awake(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_triggers WHERE keep_awake != 0 LIMIT 1",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Clears every trigger of a chat (archiving it). Returns how many.
+pub fn clear_triggers(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<usize, StoreError> {
+    let removed = ctx.conn().execute(
+        "DELETE FROM chat_triggers WHERE chat = ?1",
+        params![chat.as_bytes().as_slice()],
+    )?;
+    if removed > 0 {
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed)
+}
+
+// MARK: Moves
+
+/// The chat's wake-ups as (due, prompt), soonest first, to move them.
+pub fn wakeups(conn: &Connection, chat: ChatId) -> Result<Vec<(Option<u64>, String)>, StoreError> {
+    Ok(chat_triggers(conn, chat)?
+        .into_iter()
+        .filter_map(|t| match t.kind {
+            TriggerKind::Wakeup { prompt } => Some((t.due_ms, prompt)),
+            TriggerKind::AutoContinue { .. } => None,
+        })
+        .collect())
+}
+
+/// The queue and wake-ups that came with a Move, behind anything already
+/// there.
+pub fn import_moved(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    queue: &[String],
+    wakeups: &[(Option<u64>, String)],
+) -> Result<(), StoreError> {
+    for text in queue {
+        enqueue(ctx, chat, text)?;
+    }
+    for (due_ms, prompt) in wakeups {
+        add_trigger(
+            ctx,
+            chat,
+            &TriggerKind::Wakeup {
+                prompt: prompt.clone(),
+            },
+            *due_ms,
+        )?;
+    }
+    Ok(())
+}
+
+/// Removes everything of the chat's turn flow: it moved away.
+pub(crate) fn forget(ctx: &mut WriteCtx<'_>, chat: &[u8]) -> Result<(), StoreError> {
+    for table in [
+        "chat_queue",
+        "chat_triggers",
+        "chat_attempts",
+        "chat_deliveries",
+    ] {
+        ctx.conn()
+            .execute(&format!("DELETE FROM {table} WHERE chat = ?1"), [chat])?;
+    }
+    Ok(())
+}
+
+// MARK: Deliveries from another device's outbox
+
+/// Records that the message `id` from another device's outbox reached this
+/// chat. False when it already had: a resent delivery whose reply was lost.
+pub fn mark_delivered(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let now = ctx.now_ms() as i64;
+    let added = ctx.conn().execute(
+        "INSERT OR IGNORE INTO chat_deliveries (id, chat, created_ms) VALUES (?1, ?2, ?3)",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice(), now],
+    )?;
+    Ok(added == 1)
+}
+
+/// Whether the message `id` from another device's outbox already arrived.
+pub fn was_delivered(conn: &Connection, id: Uuid) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM chat_deliveries WHERE id = ?1")?
+        .query_row([id.as_bytes().as_slice()], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+// MARK: Outbox for chats on other devices
+
+/// A message for a chat another device runs, waiting here while that
+/// device is offline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub id: Uuid,
+    pub chat: ChatId,
+    pub text: String,
+}
+
+/// Puts a message for `chat` on `device` (its hex ID) at the end of its
+/// outbox.
+pub fn outbox_add(
+    ctx: &mut WriteCtx<'_>,
+    device: &str,
+    chat: ChatId,
+    text: &str,
+) -> Result<Uuid, StoreError> {
+    let id = ctx.ids().new_uuid();
+    let now = ctx.now_ms() as i64;
+    ctx.conn().execute(
+        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms) \
+         VALUES (?1, ?2, ?3, \
+                 (SELECT coalesce(max(pos), 0) + 1 FROM remote_outbox \
+                  WHERE device = ?2 AND chat = ?3), \
+                 ?4, ?5)",
+        params![
+            id.as_bytes().as_slice(),
+            device,
+            chat.as_bytes().as_slice(),
+            text,
+            now
+        ],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(id)
+}
+
+/// What waits for `device`, per chat in the order it goes out. With
+/// `chat`, only that chat's messages.
+pub fn outbox(
+    conn: &Connection,
+    device: &str,
+    chat: Option<ChatId>,
+) -> Result<Vec<Outgoing>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, chat, text FROM remote_outbox \
+         WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
+    )?;
+    let chat = chat.map(|c| c.as_bytes().to_vec());
+    let mut rows = statement.query(params![device, chat])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        let chat: Vec<u8> = row.get(1)?;
+        out.push(Outgoing {
+            id: uuid(&id, "outbox message id")?,
+            chat: chat_id(&chat)?,
+            text: row.get(2)?,
+        });
+    }
+    Ok(out)
+}
+
+/// Removes a message from the outbox: delivered, or deleted by the user.
+/// False when it wasn't there.
+pub fn outbox_remove(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
+    let removed = ctx.conn().execute(
+        "DELETE FROM remote_outbox WHERE id = ?1 AND chat = ?2",
+        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+    )?;
+    if removed == 1 {
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(removed == 1)
+}

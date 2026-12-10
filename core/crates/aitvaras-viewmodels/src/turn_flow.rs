@@ -1,0 +1,245 @@
+//! How turns flow in a chat, as the chat screen shows it (chat.md:
+//! "Queue", "Stopped turns", "Usage limits", "Wake-ups and schedules";
+//! #202): the queue pinned above the composer, what the stopped row
+//! offers, and the next wake-up. Part of [`crate::TranscriptLive`].
+
+use aitvaras_agents::TurnOutcome;
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_chat::parse_agent;
+use aitvaras_store::StoreError;
+use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
+use aitvaras_store::turns::{self, TriggerKind};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+
+use crate::chats::ChatAgent;
+use crate::core::Core;
+use crate::error::CoreError;
+
+/// Auto-continue waits this long past the reset (as the chat service does).
+const RESET_MARGIN_MS: u64 = 30_000;
+
+/// A message waiting for its turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessage {
+    pub id: String,
+    pub text: String,
+    /// Being edited: it and everything behind it wait.
+    pub held: bool,
+    /// Kept on this device while the device that runs the chat is offline:
+    /// that device's name ("Queued, delivers when ‹device› is online").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
+}
+
+/// What the stopped row offers. Present only while the chat's last row is
+/// a stop that wasn't continued yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct StopActions {
+    /// The stopped row; every action on it names it.
+    pub after_seq: u64,
+    /// Retry has a message to send again.
+    pub can_retry: bool,
+    /// Set when the stop was a usage limit.
+    pub usage_limit: Option<UsageLimitOptions>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct UsageLimitOptions {
+    /// "Auto-continue when the limit resets" is on.
+    pub auto_continue: bool,
+    /// When it continues (Unix ms). Missing when the agent didn't say when
+    /// the limit resets: auto-continue can't fire then.
+    pub continues_at_ms: Option<u64>,
+    /// "Keep this Mac awake until it continues" is on.
+    pub keep_awake: bool,
+    /// The other agents "Continue with…" offers.
+    pub continue_with: Vec<ChatAgent>,
+}
+
+/// One action on a chat's turn flow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TurnAction {
+    /// Sends exactly "Continue where you stopped." to the same session.
+    Continue {
+        after_seq: u64,
+    },
+    /// Sends the last message again.
+    Retry {
+        after_seq: u64,
+    },
+    /// Switches the chat to another agent from now on and continues there,
+    /// with the catch-up.
+    ContinueWith {
+        after_seq: u64,
+        agent: ChatAgent,
+    },
+    AutoContinue {
+        on: bool,
+    },
+    KeepAwake {
+        on: bool,
+    },
+    /// The user starts editing a queued message.
+    HoldQueued {
+        id: String,
+    },
+    /// The edit was cancelled.
+    ReleaseQueued {
+        id: String,
+    },
+    /// The edit was saved.
+    SaveQueued {
+        id: String,
+        text: String,
+    },
+    DeleteQueued {
+        id: String,
+    },
+    /// Stops a running turn and sends this message.
+    SendQueuedNow {
+        id: String,
+    },
+}
+
+/// The chat's queue, stop actions and next wake-up.
+#[derive(Default)]
+pub(crate) struct Loaded {
+    pub(crate) queue: Vec<QueuedMessage>,
+    pub(crate) queue_paused: bool,
+    pub(crate) stop: Option<StopActions>,
+    pub(crate) next_wakeup_ms: Option<u64>,
+}
+
+pub(crate) fn load(conn: &Connection, record: Option<&ChatRecord>) -> Result<Loaded, StoreError> {
+    let Some(record) = record else {
+        return Ok(Loaded::default());
+    };
+    let chat = record.id;
+    let queue = turns::queue(conn, chat)?
+        .into_iter()
+        .map(|q| QueuedMessage {
+            id: q.id.to_string(),
+            text: q.text,
+            held: q.held,
+            waiting_on: None,
+        })
+        .collect();
+    // Stopped or failed, or idle after a turn the agent started there.
+    let queue_paused = match record.status {
+        ChatStatus::Stopped | ChatStatus::Failed => true,
+        ChatStatus::Idle => turns::queue_paused(conn, chat)?,
+        _ => false,
+    };
+    let triggers = turns::chat_triggers(conn, chat)?;
+    let next_wakeup = triggers
+        .iter()
+        .filter(|t| matches!(t.kind, TriggerKind::Wakeup { .. }))
+        .find_map(|t| t.due_ms);
+    let stop = stop_actions(conn, record, &triggers)?;
+    Ok(Loaded {
+        queue,
+        queue_paused,
+        stop,
+        next_wakeup_ms: next_wakeup,
+    })
+}
+
+fn stop_actions(
+    conn: &Connection,
+    record: &ChatRecord,
+    triggers: &[turns::ChatTrigger],
+) -> Result<Option<StopActions>, StoreError> {
+    let chat = record.id;
+    let seq = record.rows;
+    if seq == 0 || record.status.is_active() || record.status == ChatStatus::Moving {
+        return Ok(None);
+    }
+    if turns::attempt(conn, chat, seq)?.is_some() {
+        return Ok(None);
+    }
+    let Some(stored) = chats::range(conn, chat, seq, seq)?.pop() else {
+        return Ok(None);
+    };
+    let Ok(row) = serde_json::from_str::<Row>(&stored.json) else {
+        return Ok(None);
+    };
+    let stopped = matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed);
+    let usage_limit = match row {
+        Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) => {
+            let auto = triggers.iter().find(
+                |t| matches!(t.kind, TriggerKind::AutoContinue { after_seq } if after_seq == seq),
+            );
+            let current = parse_agent(&record.agent).ok();
+            Some(UsageLimitOptions {
+                auto_continue: auto.is_some(),
+                continues_at_ms: auto.and_then(|t| t.due_ms).or_else(|| {
+                    resets_at.map(|s| s.saturating_mul(1000).saturating_add(RESET_MARGIN_MS))
+                }),
+                keep_awake: auto.is_some_and(|t| t.keep_awake),
+                continue_with: [ChatAgent::ClaudeCode, ChatAgent::Codex]
+                    .into_iter()
+                    .filter(|agent| Some(agent.kind()) != current)
+                    .collect(),
+            })
+        }
+        Row::Marker(Marker::Stopped(_) | Marker::StoppedWithoutAnswer) => None,
+        // A note from Aitvaras ends a turn only in a stopped or failed chat
+        // (the agent didn't start, the app quit).
+        Row::Marker(Marker::Notice(_)) if stopped => None,
+        _ => return Ok(None),
+    };
+    Ok(Some(StopActions {
+        after_seq: seq,
+        can_retry: turns::last_input(conn, chat)?.is_some(),
+        usage_limit,
+    }))
+}
+
+pub(crate) fn queued_id(id: &str) -> Result<uuid::Uuid, CoreError> {
+    id.parse()
+        .map_err(|_| CoreError::not_found("queued message"))
+}
+
+impl Core {
+    /// Does one action on the chat's turn flow (chat.md, #202).
+    pub async fn turn_action(&self, chat: &str, action: TurnAction) -> Result<(), CoreError> {
+        let chat = crate::core::chat_id(chat)?;
+        let service = self.chats();
+        match action {
+            TurnAction::Continue { after_seq } => service.continue_turn(chat, after_seq).await?,
+            TurnAction::Retry { after_seq } => service.retry(chat, after_seq).await?,
+            TurnAction::ContinueWith { after_seq, agent } => {
+                service.continue_with(chat, after_seq, agent.kind()).await?;
+            }
+            TurnAction::AutoContinue { on } => service.set_auto_continue(chat, on).await?,
+            TurnAction::KeepAwake { on } => service.set_keep_awake(chat, on).await?,
+            TurnAction::HoldQueued { id } => service.hold_queued(chat, queued_id(&id)?).await?,
+            TurnAction::ReleaseQueued { id } => {
+                service.release_queued(chat, queued_id(&id)?).await?;
+            }
+            TurnAction::SaveQueued { id, text } => {
+                service.save_queued(chat, queued_id(&id)?, &text).await?;
+            }
+            TurnAction::DeleteQueued { id } => {
+                service.delete_queued(chat, queued_id(&id)?).await?;
+            }
+            TurnAction::SendQueuedNow { id } => {
+                service.send_queued_now(chat, queued_id(&id)?).await?;
+            }
+        }
+        Ok(())
+    }
+}

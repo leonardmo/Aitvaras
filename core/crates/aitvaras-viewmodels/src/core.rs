@@ -1,5 +1,7 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+use crate::remote::client::run_subscription;
+use crate::remote::outbox::KeptMerge;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -352,6 +354,8 @@ impl Core {
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
         }
+        // Wake-ups and auto-continue fire from here (chat.md).
+        core.chats.start_triggers();
         Ok(core)
     }
 
@@ -1335,9 +1339,24 @@ impl Core {
             .await?)
     }
 
-    /// Sends a message. Refused while a turn runs.
+    /// Sends a message. While a turn runs it joins the chat's queue and
+    /// goes out in order.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        Ok(self.chats.send(chat_id(chat)?, text).await?)
+        self.chats.send(chat_id(chat)?, text).await?;
+        Ok(())
+    }
+
+    /// A message another device kept while this one was offline; a resend
+    /// of the same `id` does nothing.
+    pub(crate) async fn deliver_message(
+        &self,
+        chat: &str,
+        id: &str,
+        text: &str,
+    ) -> Result<(), CoreError> {
+        let id = crate::turn_flow::queued_id(id)?;
+        self.chats.deliver(chat_id(chat)?, id, text).await?;
+        Ok(())
     }
 
     /// Sets the chat's mode. It applies from the next turn, and new chats
@@ -1614,7 +1633,7 @@ fn card_id(id: &str) -> Result<CardId, CoreError> {
         .map_err(|_| CoreError::not_found("approval card"))
 }
 
-fn chat_id(id: &str) -> Result<ChatId, CoreError> {
+pub(crate) fn chat_id(id: &str) -> Result<ChatId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("chat"))
 }
 
@@ -1640,6 +1659,9 @@ impl From<ChatError> for CoreError {
             },
             ChatError::Moving => CoreError::Invalid {
                 message: "This chat is moving to another device.".into(),
+            },
+            ChatError::NotStopped => CoreError::AlreadyDecided {
+                message: "This turn was already continued, or a newer one ran.".into(),
             },
             ChatError::Invalid(message) => CoreError::Invalid { message },
             ChatError::GitState(message) => CoreError::GitStateChanged { message },
@@ -1852,13 +1874,38 @@ impl RemoteDevice {
             window,
         };
         let _guard = self.runtime.enter();
-        let subscription = self.client.subscribe::<TranscriptPatch, _>(
-            self.device,
-            spec,
-            Some(request),
-            move |patches| listener.on_patches(patches),
-        );
-        WindowSubscription::new(subscription, sender)
+        // A chat ID this device can't read gets the owner's answer alone.
+        let Ok(id) = chat_id(chat) else {
+            let subscription = self.client.subscribe::<TranscriptPatch, _>(
+                self.device,
+                spec,
+                Some(request),
+                move |patches| listener.on_patches(patches),
+            );
+            return WindowSubscription::new(subscription, sender);
+        };
+        // The owner's transcript, with this device's kept messages in its
+        // queue (remote/outbox.rs).
+        let merge = KeptMerge::new(self.client.clone(), self.device, id);
+        let (client, device) = (self.client.clone(), self.device);
+        let task = tokio::spawn(async move {
+            let owner = {
+                let merge = merge.clone();
+                let listener = listener.clone();
+                run_subscription::<TranscriptPatch, _>(
+                    client,
+                    device,
+                    spec,
+                    Some(request),
+                    move |patches| {
+                        merge.owner_batch(patches, |p| listener.on_patches(p));
+                    },
+                )
+            };
+            let kept = merge.follow(|p| listener.on_patches(p));
+            tokio::join!(owner, kept);
+        });
+        WindowSubscription::new(Subscription::from_task(task), sender)
     }
 
     async fn act(&self, action: Action) -> Result<Reply, CoreError> {
@@ -1927,17 +1974,52 @@ impl RemoteDevice {
         .await
     }
 
+    /// Sends a message, or keeps it here while the device is offline
+    /// ("Queued, delivers when ‹device› is online").
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
-        self.done(Action::SendMessage {
-            chat: chat.to_owned(),
-            text: text.to_owned(),
-        })
-        .await
+        let chat = chat_id(chat)?;
+        let client = self.client.clone();
+        let device = self.device;
+        let text = text.to_owned();
+        self.runtime
+            .spawn(async move { client.send_or_keep(device, chat, &text).await })
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "the core is shutting down".into(),
+            })?
     }
 
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
         self.done(Action::StopChat {
             chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    /// One action on the chat's turn flow, on the device that owns it.
+    pub async fn turn_action(
+        &self,
+        chat: &str,
+        action: crate::turn_flow::TurnAction,
+    ) -> Result<(), CoreError> {
+        if let Ok(id) = chat_id(chat) {
+            let client = self.client.clone();
+            let device = self.device;
+            let probe = action.clone();
+            let kept = self
+                .runtime
+                .spawn(async move { client.kept_action(device, id, &probe).await })
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "the core is shutting down".into(),
+                })?;
+            if let Some(result) = kept {
+                return result;
+            }
+        }
+        self.done(Action::Turn {
+            chat: chat.to_owned(),
+            action,
         })
         .await
     }

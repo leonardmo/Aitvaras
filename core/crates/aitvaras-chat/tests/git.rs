@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use aitvaras_chat::git::{FileChange, Forge, ForgeKind, Git, GitError, PullRequest};
+use aitvaras_chat::git::{FileChange, Forge, ForgeKind, Git, GitError, HookPolicy, PullRequest};
 
 fn sh(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -132,7 +132,7 @@ async fn parallel_git_commands_on_one_repository_never_race() {
                 let locked = git.open(&dir).await.unwrap();
                 std::fs::write(dir.join(format!("f{round}.txt")), format!("{n}{round}")).unwrap();
                 locked
-                    .commit(&dir, &format!("Round {round}"), &[])
+                    .commit(&dir, &format!("Round {round}"), &[], Some(&[]))
                     .await
                     .unwrap();
             }));
@@ -182,7 +182,7 @@ async fn a_worktree_deleted_by_hand_shows_as_gone_and_comes_back_from_its_branch
         .await
         .unwrap();
     std::fs::write(wt.join("work.txt"), "kept\n").unwrap();
-    locked.commit(&wt, "Work", &[]).await.unwrap();
+    locked.commit(&wt, "Work", &[], Some(&[])).await.unwrap();
     std::fs::remove_dir_all(&wt).unwrap();
 
     let listed = locked.worktrees().await.unwrap();
@@ -287,8 +287,13 @@ async fn changes_commit_and_discard() {
         .unwrap();
     assert!(!f.repo.join("scratch.txt").exists());
 
-    let head = locked
-        .commit(&f.repo, "Update the readme\n\nWhy it changed.", &[])
+    let (head, _) = locked
+        .commit(
+            &f.repo,
+            "Update the readme\n\nWhy it changed.",
+            &[],
+            Some(&[]),
+        )
         .await
         .unwrap();
     assert_eq!(head, sh(&f.repo, &["rev-parse", "HEAD"]));
@@ -300,11 +305,11 @@ async fn changes_commit_and_discard() {
     );
     assert!(locked.status(&f.repo).await.unwrap().is_clean());
     assert!(matches!(
-        locked.commit(&f.repo, "Again", &[]).await,
+        locked.commit(&f.repo, "Again", &[], Some(&[])).await,
         Err(GitError::Refused(_))
     ));
     assert!(matches!(
-        locked.commit(&f.repo, "   ", &[]).await,
+        locked.commit(&f.repo, "   ", &[], Some(&[])).await,
         Err(GitError::Refused(_))
     ));
 
@@ -331,10 +336,72 @@ async fn commit_runs_the_users_hooks() {
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(f.repo.join("README.md"), "changed\n").unwrap();
     let locked = git.open_main(&f.repo).await.unwrap();
-    let error = locked.commit(&f.repo, "Blocked", &[]).await.unwrap_err();
+    let error = locked
+        .commit(&f.repo, "Blocked", &[], Some(&[]))
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("no commits today"), "{error}");
+    // A containing project may have its own agent without this nested
+    // repository's hooks on its sandbox's protected paths.
+    let (_, policy) = locked
+        .commit(
+            &f.repo,
+            "Containing project",
+            &[],
+            Some(std::slice::from_ref(&f.root)),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(policy, HookPolicy::Skip(_)));
     // Other commands run without hooks.
     assert!(locked.status(&f.repo).await.is_ok());
+}
+
+#[tokio::test]
+async fn commit_runs_hooks_in_a_verified_external_folder() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = fixture();
+    let hooks = f.root.join("external hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\necho 'external hook ran' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    sh(
+        &f.repo,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    std::fs::write(f.repo.join("README.md"), "changed\n").unwrap();
+    let git = Git::new();
+    let locked = git.open_main(&f.repo).await.unwrap();
+
+    let error = locked
+        .commit(&f.repo, "External hook", &[], Some(&[]))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("external hook ran"), "{error}");
+
+    sh(&f.repo, &["config", "core.hooksPath", "../external hooks"]);
+    let error = locked
+        .commit(&f.repo, "Relative external hook", &[], Some(&[]))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("external hook ran"), "{error}");
+
+    let (_, policy) = locked
+        .commit(&f.repo, "Unavailable project list", &[], None)
+        .await
+        .unwrap();
+    assert!(matches!(policy, HookPolicy::Unknown));
+
+    std::fs::rename(&hook, hooks.join("hook-script")).unwrap();
+    std::os::unix::fs::symlink("hook-script", hook).unwrap();
+    std::fs::write(f.repo.join("README.md"), "changed again\n").unwrap();
+    let (_, policy) = locked
+        .commit(&f.repo, "Unverified symlink hook", &[], Some(&[]))
+        .await
+        .unwrap();
+    assert!(matches!(policy, HookPolicy::Unverified));
 }
 
 /// Without `origin/HEAD` (a repository set up with `remote add`, not
@@ -354,12 +421,18 @@ async fn push_asks_the_remote_for_its_default_branch() {
             .await
             .is_none()
     );
-    locked.commit(&f.repo, "On develop", &[]).await.unwrap();
-    let error = locked.push(&f.repo, "develop").await.unwrap_err();
+    locked
+        .commit(&f.repo, "On develop", &[], Some(&[]))
+        .await
+        .unwrap();
+    let error = locked
+        .push(&f.repo, "develop", Some(&[]))
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("default branch"), "{error}");
     // Another branch still goes.
     sh(&f.repo, &["switch", "-q", "-c", "feature"]);
-    locked.push(&f.repo, "feature").await.unwrap();
+    locked.push(&f.repo, "feature", Some(&[])).await.unwrap();
 }
 
 /// An agent can write the working tree (its sandbox), so hooks there
@@ -390,17 +463,23 @@ async fn commit_and_push_never_run_hooks_from_inside_a_working_tree() {
     }
     std::fs::write(worktree.join("a.txt"), "a\n").unwrap();
     let locked = git.open(&worktree).await.unwrap();
-    assert!(locked.hooks_skipped(&worktree).await.is_some());
+    assert!(matches!(
+        locked.hooks_policy(Some(&[])).await,
+        HookPolicy::Skip(_)
+    ));
     locked
-        .commit(&worktree, "In the worktree", &[])
+        .commit(&worktree, "In the worktree", &[], Some(&[]))
         .await
         .unwrap();
-    locked.push(&worktree, "aitvaras/chat-1").await.unwrap();
+    locked
+        .push(&worktree, "aitvaras/chat-1", Some(&[]))
+        .await
+        .unwrap();
     drop(locked);
     std::fs::write(f.repo.join("b.txt"), "b\n").unwrap();
     let locked = git.open_main(&f.repo).await.unwrap();
     locked
-        .commit(&f.repo, "In the checkout", &[])
+        .commit(&f.repo, "In the checkout", &[], Some(&[]))
         .await
         .unwrap();
     assert!(!f.root.join("ran-pre-commit").exists());
@@ -408,7 +487,10 @@ async fn commit_and_push_never_run_hooks_from_inside_a_working_tree() {
 
     // Hooks in the repository's own git folder still run.
     sh(&f.repo, &["config", "--unset", "core.hooksPath"]);
-    assert!(locked.hooks_skipped(&f.repo).await.is_none());
+    assert!(matches!(
+        locked.hooks_policy(Some(&[])).await,
+        HookPolicy::Run(_)
+    ));
 }
 
 #[tokio::test]
@@ -417,8 +499,11 @@ async fn push_refuses_the_default_branch_and_never_forces() {
     let git = Git::new();
     let locked = git.open_main(&f.repo).await.unwrap();
     std::fs::write(f.repo.join("README.md"), "on main\n").unwrap();
-    locked.commit(&f.repo, "On main", &[]).await.unwrap();
-    let error = locked.push(&f.repo, "main").await.unwrap_err();
+    locked
+        .commit(&f.repo, "On main", &[], Some(&[]))
+        .await
+        .unwrap();
+    let error = locked.push(&f.repo, "main", Some(&[])).await.unwrap_err();
     assert!(matches!(error, GitError::Refused(_)), "{error}");
     let remote_main = sh(&f.remote, &["rev-parse", "main"]);
     assert_ne!(remote_main, sh(&f.repo, &["rev-parse", "main"]));
@@ -426,28 +511,34 @@ async fn push_refuses_the_default_branch_and_never_forces() {
     // A branch, pushed once.
     sh(&f.repo, &["switch", "-q", "-c", "feature"]);
     std::fs::write(f.repo.join("feature.txt"), "1\n").unwrap();
-    locked.commit(&f.repo, "Feature", &[]).await.unwrap();
-    locked.push(&f.repo, "feature").await.unwrap();
+    locked
+        .commit(&f.repo, "Feature", &[], Some(&[]))
+        .await
+        .unwrap();
+    locked.push(&f.repo, "feature", Some(&[])).await.unwrap();
     assert_eq!(
         sh(&f.remote, &["rev-parse", "feature"]),
         sh(&f.repo, &["rev-parse", "feature"])
     );
     // Wrong name for what is checked out.
     assert!(matches!(
-        locked.push(&f.repo, "other").await,
+        locked.push(&f.repo, "other", Some(&[])).await,
         Err(GitError::Refused(_))
     ));
     // Rewritten history needs force: refused by git, the remote stays.
     let pushed = sh(&f.remote, &["rev-parse", "feature"]);
     sh(&f.repo, &["reset", "-q", "--hard", "HEAD~1"]);
     std::fs::write(f.repo.join("feature.txt"), "2\n").unwrap();
-    locked.commit(&f.repo, "Rewritten", &[]).await.unwrap();
+    locked
+        .commit(&f.repo, "Rewritten", &[], Some(&[]))
+        .await
+        .unwrap();
     sh(&f.repo, &["config", "push.default", "matching"]);
     sh(
         &f.repo,
         &["config", "remote.origin.push", "+refs/heads/*:refs/heads/*"],
     );
-    assert!(locked.push(&f.repo, "feature").await.is_err());
+    assert!(locked.push(&f.repo, "feature", Some(&[])).await.is_err());
     assert_eq!(sh(&f.remote, &["rev-parse", "feature"]), pushed);
     assert_eq!(sh(&f.remote, &["rev-parse", "main"]), remote_main);
 }
@@ -470,12 +561,12 @@ async fn push_refuses_the_remotes_default_and_a_detached_head() {
     let locked = git.open_main(&f.repo).await.unwrap();
     assert!(locked.protected_branches(&f.repo).await.contains("trunk"));
     assert!(matches!(
-        locked.push(&f.repo, "trunk").await,
+        locked.push(&f.repo, "trunk", Some(&[])).await,
         Err(GitError::Refused(_))
     ));
     sh(&f.repo, &["switch", "-q", "--detach"]);
     assert!(matches!(
-        locked.push(&f.repo, "trunk").await,
+        locked.push(&f.repo, "trunk", Some(&[])).await,
         Err(GitError::Refused(_))
     ));
 }
@@ -492,10 +583,13 @@ async fn branch_state_tells_pushed_and_merged() {
         .await
         .unwrap();
     std::fs::write(wt.join("s.txt"), "s\n").unwrap();
-    locked.commit(&wt, "S", &[]).await.unwrap();
+    locked.commit(&wt, "S", &[], Some(&[])).await.unwrap();
     let state = locked.branch_state("aitvaras/chat-s").await.unwrap();
     assert!(!state.pushed && !state.merged);
-    locked.push(&wt, "aitvaras/chat-s").await.unwrap();
+    locked
+        .push(&wt, "aitvaras/chat-s", Some(&[]))
+        .await
+        .unwrap();
     assert!(locked.branch_state("aitvaras/chat-s").await.unwrap().pushed);
     sh(&f.repo, &["merge", "-q", "--ff-only", "aitvaras/chat-s"]);
     assert!(locked.branch_state("aitvaras/chat-s").await.unwrap().merged);

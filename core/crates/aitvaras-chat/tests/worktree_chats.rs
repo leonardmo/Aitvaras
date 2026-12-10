@@ -871,6 +871,97 @@ async fn a_chat_in_a_worktree_planting_a_hook_in_the_checkout_is_named() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn changes_skip_and_watch_absolute_hooks_in_agent_writable_folders() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let sibling = g.root.join("sibling worktree");
+    sh(
+        &g.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "sibling",
+            sibling.to_str().unwrap(),
+        ],
+    );
+    let other_project = g.root.join("other project");
+    std::fs::create_dir(&other_project).unwrap();
+    let folder = other_project.to_str().unwrap().to_owned();
+    let other_id = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Other")?;
+            chats::set_folder(ctx, project.id, Some(&folder))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+
+    let other_chat = s
+        .service
+        .start_chat(other_id, AgentKind::Claude, "Check the document")
+        .await
+        .unwrap();
+    turn_doing(&s, &fake, other_chat, true, || {}).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let worktree = worktree_of(&s, chat);
+    let path = PathBuf::from(&worktree.path);
+    for (i, (hooks, remove_folder)) in [
+        (g.repo.join(".githooks"), false),
+        (sibling.join(".githooks"), false),
+        (other_project.join(".githooks"), false),
+        (g.repo.join(".git/custom-hooks"), false),
+        (other_project.join("after-folder-change"), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if remove_folder {
+            s.service.set_folder(other_id, None).await.unwrap();
+        }
+        std::fs::create_dir(&hooks).unwrap();
+        sh(
+            &g.repo,
+            &["config", "core.hooksPath", hooks.to_str().unwrap()],
+        );
+        turn_doing(&s, &fake, chat, false, || {
+            for name in ["pre-commit", "pre-push"] {
+                let hook = hooks.join(name);
+                std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+                std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        })
+        .await;
+
+        std::fs::write(path.join("README.md"), i.to_string()).unwrap();
+        let commit = s
+            .service
+            .commit(chat, "Change the readme", vec![])
+            .await
+            .unwrap_or_else(|error| panic!("Commit with hooks in {}: {error}", hooks.display()));
+        let pushing = {
+            let service = Arc::clone(&s.service);
+            tokio::spawn(async move { service.push(chat).await })
+        };
+        approve_next(&s).await;
+        pushing
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("Push with hooks in {}: {error}", hooks.display()));
+        assert_eq!(sh(&g.remote, &["rev-parse", &worktree.branch]), commit);
+
+        let notices = hook_notices(&s, chat);
+        assert_eq!(notices.len(), i + 1, "{notices:?}");
+        assert!(notices[i].contains(&format!("{}: pre-commit, pre-push", hooks.display())));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_autonomous_turn_watches_the_hooks_folder_git_uses_now() {
     use aitvaras_agents::{AgentEvent, TurnOrigin, WakeReason};
     let fake = Arc::new(FakeLauncher::default());

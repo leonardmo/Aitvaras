@@ -261,6 +261,22 @@ pub struct MoveOffer {
     pub continued_from: Option<String>,
     #[serde(default)]
     pub continued_owner: Option<String>,
+    /// Messages waiting in the chat's queue, in order. Older peers send
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<String>,
+    /// Wake-ups the agent set. Older peers send none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakeups: Vec<MovedWakeup>,
+}
+
+/// A wake-up that moves with its chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedWakeup {
+    /// Unix ms; `None` when it has no time.
+    pub due_ms: Option<u64>,
+    pub prompt: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +349,18 @@ pub enum Action {
     },
     StopChat {
         chat: String,
+    },
+    /// A message this device kept while the owner was offline; `id`
+    /// makes it arrive once (remote/outbox.rs).
+    DeliverQueued {
+        chat: String,
+        id: String,
+        text: String,
+    },
+    /// Queue, Continue, Retry and the usage-limit options (#202).
+    Turn {
+        chat: String,
+        action: crate::turn_flow::TurnAction,
     },
     AnswerPlan {
         chat: String,

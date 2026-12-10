@@ -994,3 +994,136 @@ async fn projects_with_the_same_name_get_their_own_default_folder() {
     assert!(std::path::Path::new(&b).is_dir());
     drop(server);
 }
+
+/// Polls `done` (no deliveries to wait on) for up to 10 seconds.
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// Messages for a chat whose device is offline wait on the Mac ("Queued,
+/// delivers when server is online"), show in the chat's queue, can be
+/// deleted there, and go out in order, once each, when it's back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+    use aitvaras_viewmodels::TurnAction;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    // The server's name arrives with the first contact; wait for it.
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _devices = mac.core.subscribe_devices(Arc::new(DevicesFeed {
+        rows: rows.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || {
+        rows.lock()
+            .unwrap()
+            .iter()
+            .any(|r: &DeviceRow| r.name == "server" && r.link == DeviceLink::Online)
+    })
+    .await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    let mirror = TranscriptMirror::new();
+    let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    mirror.deliveries.until(|| mirror.window().total >= 1).await;
+
+    net.set_online(device(1), false);
+    // The first try finds it gone: the message stays in the composer.
+    assert!(matches!(
+        remote.send_message(&chat, "lost").await,
+        Err(CoreError::Unreachable { .. })
+    ));
+    for text in ["first", "second", "third"] {
+        remote.send_message(&chat, text).await.unwrap();
+    }
+    assert!(matches!(
+        remote.send_message(&chat, "   ").await,
+        Err(CoreError::Invalid { .. })
+    ));
+    // Review of #216: one the server would refuse isn't kept, so it can't
+    // hold up the ones behind it.
+    let long = "x".repeat(aitvaras_chat::MAX_MESSAGE_BYTES + 1);
+    assert!(matches!(
+        remote.send_message(&chat, &long).await,
+        Err(CoreError::Invalid { .. })
+    ));
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 3))
+        .await;
+    let queue = mirror.window().live.unwrap().queue;
+    assert!(
+        queue
+            .iter()
+            .all(|q| q.waiting_on.as_deref() == Some("server")),
+        "{queue:?}"
+    );
+    assert_eq!(
+        queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+
+    // Only Delete works while it waits here.
+    assert!(matches!(
+        remote
+            .turn_action(
+                &chat,
+                TurnAction::HoldQueued {
+                    id: queue[0].id.clone()
+                }
+            )
+            .await,
+        Err(CoreError::Invalid { .. })
+    ));
+    remote
+        .turn_action(
+            &chat,
+            TurnAction::DeleteQueued {
+                id: queue[1].id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 2))
+        .await;
+
+    // Back online: they go out in order, as separate turns.
+    net.set_online(device(1), true);
+    // Any contact sees it back (in the app: the subscription's keep-alive
+    // or the minute's check), once the mesh's back-off after the failed
+    // contact (10 s, OFFLINE_BACKOFF) is over.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while let Err(error @ CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the server is back: {error:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eventually("the first kept message", || agent.sent().len() == 2).await;
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    eventually("the second kept message", || agent.sent().len() == 3).await;
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    assert_eq!(agent.sent(), ["Hello", "first", "third"]);
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.is_empty()))
+        .await;
+    // A later message goes straight there.
+    remote.send_message(&chat, "fourth").await.unwrap();
+    eventually("the direct message", || agent.sent().len() == 4).await;
+}

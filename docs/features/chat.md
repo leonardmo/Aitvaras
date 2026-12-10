@@ -135,15 +135,25 @@ issues from that app that are still wanted.
     In chats Aitvaras started it stays inside.
 - **Queue.** While a turn runs, Send queues the message, pinned above the
   composer with "Send now".
+  - "Send now" stops the running turn and sends that message as the next
+    one: the agent CLIs take no input in the middle of a turn.
   - Queued messages go out in order as separate turns, also in the
     background.
   - Queued messages can be edited or deleted while they wait. Editing holds
     that message and everything behind it, so a half-edited message never
-    goes out.
-  - A failed, interrupted or waiting turn pauses the queue.
+    goes out, even when the edit starts the moment a turn ends.
+  - A failed, interrupted or waiting turn pauses the queue, and the queue
+    says so ("Paused. Send one now, or send a message to go on."). A turn
+    the agent starts itself doesn't resume it, even once it completes and
+    the chat looks idle; the user's next message, Send now, Continue or
+    Retry does. Send now sends the message it's on, even past one being
+    edited.
   - For a chat that runs on another device, messages queue there. While that
     device is offline they wait here as "Queued, delivers when ‹device› is
-    online" and go out in order once it's back.
+    online" and go out in order once it's back. Each carries its ID, so a
+    resend after a lost answer never sends twice. Only Delete works on a
+    message waiting here. A message the other device would refuse (over
+    the size limit) isn't kept, so it can't hold up the ones behind it.
   - Sent messages can't be edited. A wrong message is fixed by Stop and
     sending the right one.
 - **Attachments**, screenshots first:
@@ -261,8 +271,14 @@ issues from that app that are still wanted.
   copies only the category).
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
-  - **Retry** resends the original input.
+  - **Retry** resends what the stopped turn started with: the user's
+    message, a wake-up's prompt (whoever fired it), or Continue's text. A
+    note from Aitvaras, a compaction and a turn the agent started itself
+    for its own work offer no Retry. Background work that shows up during
+    the user's turn keeps that turn's Retry.
   - Each click creates one journaled attempt, so repeats can't double-send.
+    The attempt is stored in the same write that starts the turn, so a
+    crash between the two never sends twice either.
 - **Usage limits.** "Auto-continue when the limit resets" is on by default for
   a usage-limit stop. It authorizes exactly one continuation and no further
   approvals. The stopped row also offers:
@@ -273,12 +289,32 @@ issues from that app that are still wanted.
   - **Move to server**, the better answer when there is one.
   - **Continue with…**, the Model chip's choices (other accounts, providers,
     local models). The chat switches from then on, the next turn carries the
-    catch-up, and nothing switches back when the limit resets.
+    catch-up, and nothing switches back when the limit resets. Until
+    profiles and models exist in the core, the choices are the other agent
+    CLIs.
+  - Auto-continue fires at the reset time the agent reported, plus 30
+    seconds. Without one it waits for the user. It stays with the device
+    where the limit was hit: a Move doesn't take it along.
 - **Turns the agent starts itself** (a wake-up, a finished background task, a
   monitor) get a compact marker instead of a user bubble, and are recorded as
   autonomous with their reason.
 - **Wake-ups and schedules** an agent sets are stored in the core's trigger
   system. They survive restarts and Move. Archiving a chat clears them.
+  - A wake-up is stored once the CLI accepted the call. One the user or
+    the policy denied, or that failed, never fires.
+  - While the CLI process that set it still runs, it fires its own
+    wake-up, and the stored copy is dropped when that turn starts. Any
+    other process (after a restart, a Move, or Continue with…) never
+    fires it, so the core starts the turn itself, marked as a wake-up.
+  - If the process that set it hasn't fired it 10 minutes after it was
+    due, it never will (a CLI may not fire wake-ups in the mode Aitvaras
+    runs it in), and the core fires it. If that process ends sooner, the
+    core fires it at once.
+  - A due trigger that can't fire yet (the chat runs a turn, is moving, or
+    runs elsewhere) waits for the chat to change, or a minute, before it
+    tries again.
+  - A wake-up's delay is clamped to between 1 minute and 1 hour, as the CLIs
+    do.
 
 ## Compaction and context
 
@@ -389,18 +425,22 @@ issues from that app that are still wanted.
     worktrees no chat owns.
 - **The Changes view** shows status and diffs.
   - **Commit** uses the user's identity and native hooks, with no attribution.
-    Hooks run only from where agents can't write them: the git folder or a
-    folder outside every working tree. Hooks inside a working tree (a
-    relative `core.hooksPath`, such as Husky's) are skipped, and the result
-    says so; run that commit from a terminal to use them. Every turn's
-    end, autonomous ones included, compares such hooks folders with the
+    The protected default Git hooks can run. For custom hooks, Commit and
+    Push check the repository's worktrees, all registered chat worktrees,
+    all project folders on this device, and folders granted to chat
+    launches during this app run. Both relative and absolute
+    `core.hooksPath` values are checked. Hooks are skipped when the folder
+    is writable by agents or its location can't be verified. Executable
+    hook paths that are symlinks are treated as unverified. The result
+    reports skipped hooks (#242). At each turn's end, including an
+    autonomous turn's, the core compares writable hooks folders with the
     previous turn's end (or the first turn's start) and names files
     created or changed since, up to five per folder, even when the folder
     is gitignored: a hook there runs with the user's rights the next time
     they commit or push outside Aitvaras (#227). Comparing from the last
     turn's end also catches writes between turns, such as a background
-    shell. The chat's own folder and the project checkout are both
-    watched, since a chat in a worktree may write the checkout too.
+    shell. The core checks the hooks used by both the chat's own folder
+    and the project checkout against the same set of writable folders.
     Removed files aren't named. Git's own hook names (`pre-commit`,
     `pre-push` and the rest of githooks(5)) are always compared; other
     entries up to 1,000 (folders count), a folder's own before its

@@ -8,7 +8,7 @@ use aitvaras_model::Mode;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::mirrors;
 use aitvaras_store::worktrees::{self, WorktreeRecord};
-use aitvaras_store::{Change, Store, StoreError};
+use aitvaras_store::{Change, Store, StoreError, turns};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{Edit, keyed_diff};
@@ -123,6 +123,12 @@ pub struct ChatSummary {
     /// The chat's own worktree, when it has one. Absent on older peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<ChatWorktree>,
+    /// "Keep this Mac awake until it continues" holds for this chat; the
+    /// sidebar shows it, and the app holds a power assertion while any
+    /// chat has it. An older peer sends none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub keep_awake: bool,
 }
 
 /// A chat's worktree, as the chat header shows it.
@@ -199,6 +205,7 @@ impl From<&ChatRecord> for ChatSummary {
             continued_from: None,
             continued_as: Vec::new(),
             worktree: None,
+            keep_awake: false,
         }
     }
 }
@@ -272,14 +279,17 @@ impl Screen for ChatsScreen {
                 .into_iter()
                 .map(|w| (w.chat, w))
                 .collect();
+            let awake = turns::keep_awake_chats(conn)?;
             chats::list(conn)?
                 .iter()
                 .map(|record| {
-                    ChatSummary {
+                    let mut row = ChatSummary {
                         worktree: worktrees.get(&record.id).map(ChatWorktree::from),
                         ..ChatSummary::from(record)
                     }
-                    .with_links(conn)
+                    .with_links(conn)?;
+                    row.keep_awake = awake.contains(&record.id);
+                    Ok(row)
                 })
                 .collect()
         })?;

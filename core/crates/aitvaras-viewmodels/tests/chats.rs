@@ -433,13 +433,14 @@ async fn bad_ids_and_messages_are_refused() {
     assert!(w.rows.is_empty());
     assert_eq!(w.live.unwrap().state, ChatState::Seen);
 
-    // Busy while a turn runs.
+    // While a turn runs, a message queues; an empty one is still refused.
     let chat = core
         .start_chat(&general(), ChatAgent::Codex, "First")
         .await
         .unwrap();
+    core.send_message(&chat, "Second").await.unwrap();
     assert!(matches!(
-        core.send_message(&chat, "Second").await,
+        core.send_message(&chat, "  ").await,
         Err(CoreError::Invalid { .. })
     ));
     core.stop_chat(&chat).await.unwrap();
@@ -950,4 +951,188 @@ async fn a_segment_after_a_stored_message_starts_a_new_stream() {
         })
         .expect("the new segment streams");
     assert!(matches!(after, StreamChange::Start { .. }), "{after:?}");
+}
+
+/// The chat screen's turn flow (chat.md, #202): the queue above the
+/// composer, what the stopped row offers, keep-awake in the sidebar, all
+/// from patches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_and_the_stopped_row_reach_the_screens() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+    use aitvaras_viewmodels::TurnAction;
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let list = ChatsMirror::new();
+    let _list = core.subscribe_chats(list.clone());
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Draft the plan")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    // A message sent while the turn runs is pinned above the composer.
+    core.send_message(&chat, "Then estimate it").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 1))
+        .await;
+    let live = mirror.window().live.unwrap();
+    assert_eq!(live.queue[0].text, "Then estimate it");
+    assert!(live.stop.is_none(), "nothing stopped");
+    let queued = live.queue[0].id.clone();
+    core.turn_action(&chat, TurnAction::HoldQueued { id: queued.clone() })
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue[0].held))
+        .await;
+    core.turn_action(&chat, TurnAction::DeleteQueued { id: queued.clone() })
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.is_empty()))
+        .await;
+
+    // A usage limit: the stopped row offers its options.
+    let resets_at = 1_796_083_200 + 3600;
+    agent.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: Some(resets_at),
+    }));
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .and_then(|l| l.stop)
+                .and_then(|s| s.usage_limit)
+                .is_some_and(|u| u.auto_continue)
+        })
+        .await;
+    let stop = mirror.window().live.unwrap().stop.unwrap();
+    assert_eq!(stop.after_seq, mirror.window().total);
+    assert!(stop.can_retry);
+    let limit = stop.usage_limit.unwrap();
+    assert_eq!(limit.continues_at_ms, Some(resets_at * 1000 + 30_000));
+    assert_eq!(limit.continue_with, [ChatAgent::Codex]);
+    assert!(!limit.keep_awake);
+    let marker = mirror.window().rows.last().unwrap().item.clone();
+    assert!(
+        matches!(&marker, TranscriptItem::Marker { text, .. } if text == "Usage limit reached"),
+        "{marker:?}"
+    );
+
+    // Keep-awake shows in the sidebar until the user cancels.
+    core.turn_action(&chat, TurnAction::KeepAwake { on: true })
+        .await
+        .unwrap();
+    list.deliveries
+        .until(|| list.get(&chat).is_some_and(|s| s.keep_awake))
+        .await;
+    core.turn_action(&chat, TurnAction::AutoContinue { on: false })
+        .await
+        .unwrap();
+    list.deliveries
+        .until(|| list.get(&chat).is_some_and(|s| !s.keep_awake))
+        .await;
+
+    // Continue: the row's actions go away, and a second click is a no-op.
+    let after_seq = stop.after_seq;
+    core.turn_action(&chat, TurnAction::Continue { after_seq })
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.stop.is_none()))
+        .await;
+    core.turn_action(&chat, TurnAction::Continue { after_seq })
+        .await
+        .unwrap();
+
+    // Bogus input is refused.
+    assert!(matches!(
+        core.turn_action(&chat, TurnAction::DeleteQueued { id: "nope".into() })
+            .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.turn_action(NIL, TurnAction::Retry { after_seq: 1 })
+            .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.turn_action(&chat, TurnAction::DeleteQueued { id: queued })
+            .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    core.stop_chat(&chat).await.unwrap();
+    core.shutdown().await;
+}
+
+/// Review round 2 of #216: a paused queue shows as paused, also once a
+/// turn the agent started itself completed and the chat looks idle; the
+/// user's next message resumes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
+    use aitvaras_agents::{TurnOrigin, TurnOutcome, WakeReason};
+    use aitvaras_testkit::agent::turn_ended;
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Draft the plan")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let live = || mirror.window().live.unwrap();
+    core.send_message(&chat, "Then estimate it").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue.len() == 1))
+        .await;
+    assert!(!live().queue_paused, "waits for the running turn");
+
+    agent.emit(turn_ended(TurnOutcome::Interrupted));
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.queue_paused))
+        .await;
+
+    // The agent's own turn completes: the chat is idle, the queue still
+    // paused.
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.state == aitvaras_viewmodels::ChatState::Finished)
+        })
+        .await;
+    assert!(live().queue_paused);
+    assert_eq!(live().queue.len(), 1);
+
+    core.send_message(&chat, "Go on").await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| !l.queue_paused))
+        .await;
+    core.stop_chat(&chat).await.unwrap();
+    core.shutdown().await;
 }

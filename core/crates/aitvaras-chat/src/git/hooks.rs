@@ -1,19 +1,44 @@
 //! Hooks an agent could plant (#227, D31).
 //!
-//! A repository can keep its hooks inside the working tree (a relative
-//! `core.hooksPath`, such as Husky's `.husky/_`), often gitignored. Agents
-//! can write there, and the hooks run with the user's rights when they
-//! commit or push outside Aitvaras. Aitvaras's own Commit and Push skip
-//! them ([`Repo::hooks_skipped`]); for everything else a chat says when a
-//! turn created or changed a file there, so a planted hook isn't invisible.
+//! Git hooks in project folders and worktrees can run with the user's
+//! rights during a commit or push outside Aitvaras. Aitvaras skips hooks
+//! in those folders and reports when a turn creates or changes one.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use tokio::process::Command;
 
-use super::Repo;
+use super::{Repo, canonical, git_with_hooks};
+
+/// The hooks decision made immediately before a commit or push.
+#[derive(Debug)]
+pub enum HookPolicy {
+    Run(PathBuf),
+    Skip(PathBuf),
+    Unknown,
+    Unverified,
+}
+
+impl HookPolicy {
+    pub(super) fn command(&self, repo: &Repo, dir: &Path) -> Command {
+        match self {
+            Self::Run(path) => {
+                let mut setting = std::ffi::OsString::from("core.hooksPath=");
+                setting.push(path);
+                let mut command = git_with_hooks(dir);
+                // Use the verified location even if the config changes.
+                command.arg("-c").arg(setting);
+                command
+            }
+            Self::Skip(_) | Self::Unknown | Self::Unverified => repo.command(dir),
+        }
+    }
+}
 
 /// Most entries looked at in a hooks folder, besides git's own hooks.
 const MAX_ENTRIES: usize = 1000;
@@ -22,7 +47,7 @@ const MAX_DEPTH: usize = 4;
 /// Bytes of a file hashed; a longer file also counts its length and time.
 const MAX_HASHED: u64 = 1024 * 1024;
 
-/// The files in a hooks folder inside a working tree, at one moment.
+/// The files in a hooks folder an agent can write, at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HooksSnapshot {
     dir: PathBuf,
@@ -30,13 +55,76 @@ pub struct HooksSnapshot {
 }
 
 impl Repo {
-    /// A snapshot of the hooks folder git uses for `dir`, when that folder
-    /// is inside a working tree (where agents can write); `None` when the
-    /// hooks live in the git folder or outside every working tree.
-    pub async fn hooks_snapshot(&self, dir: &Path) -> Option<HooksSnapshot> {
-        let hooks = self.hooks_skipped(dir).await?;
-        HooksSnapshot::take(hooks).await
+    /// Classifies the configured folder against all worktrees of this
+    /// repository and the registered folders on this device. A missing
+    /// list of registered folders means the store couldn't be read.
+    pub async fn hooks_policy(&self, registered: Option<&[PathBuf]>) -> HookPolicy {
+        let Some(registered) = registered else {
+            return HookPolicy::Unknown;
+        };
+        let mut command = git_with_hooks(self.top());
+        command.args(["rev-parse", "--git-path", "hooks"]);
+        let Ok(out) = command.output().await else {
+            return HookPolicy::Unknown;
+        };
+        let Some(path) = out.stdout.strip_suffix(b"\n").filter(|p| !p.is_empty()) else {
+            return HookPolicy::Unknown;
+        };
+        if !out.status.success() {
+            return HookPolicy::Unknown;
+        }
+        let path = self.top().join(OsStr::from_bytes(path));
+        let Ok(trees) = self.worktrees().await else {
+            return HookPolicy::Unknown;
+        };
+        let Some(main) = trees.first() else {
+            return HookPolicy::Unknown;
+        };
+        let main_checkout = (main.path.join(".git") == self.common()).then(|| main.path.clone());
+        let roots: Vec<_> = registered
+            .iter()
+            .cloned()
+            .chain(trees.into_iter().map(|tree| tree.path))
+            .chain([self.top().to_path_buf()])
+            .collect();
+        tokio::task::spawn_blocking(move || classify_hooks(path, &roots, main_checkout.as_deref()))
+            .await
+            .unwrap_or(HookPolicy::Unknown)
     }
+}
+
+fn classify_hooks(path: PathBuf, roots: &[PathBuf], main_checkout: Option<&Path>) -> HookPolicy {
+    let resolved = path.canonicalize();
+    let protected_checkout = main_checkout.filter(|checkout| {
+        let hooks = checkout.join(".git/hooks");
+        path.starts_with(&hooks) && resolved.as_ref().is_ok_and(|path| path.starts_with(&hooks))
+    });
+    // When `..` is involved, verify and pin the resolved location
+    // instead of treating the literal prefix as a directory ancestor.
+    let use_prefix = resolved.is_err() || !path.components().any(|c| c == Component::ParentDir);
+    if roots.iter().any(|root| {
+        let real_root = canonical(root);
+        // A launch in a containing project may miss this nested
+        // repository when the sandbox discovers protected paths.
+        if protected_checkout == Some(real_root.as_path()) {
+            return false;
+        }
+        (use_prefix && (path.starts_with(root) || path.starts_with(&real_root)))
+            || resolved.as_ref().is_ok_and(|p| p.starts_with(&real_root))
+    }) {
+        return HookPolicy::Skip(path);
+    }
+    let Ok(resolved) = resolved else {
+        return HookPolicy::Unverified;
+    };
+    // A symlink can send Git through an agent-writable path even when
+    // its current target and the hooks directory are both trusted.
+    if GIT_HOOKS.iter().any(|name| {
+        std::fs::symlink_metadata(resolved.join(name)).is_ok_and(|meta| meta.is_symlink())
+    }) {
+        return HookPolicy::Unverified;
+    }
+    HookPolicy::Run(resolved)
 }
 
 impl HooksSnapshot {

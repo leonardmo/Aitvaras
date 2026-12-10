@@ -9,9 +9,8 @@
 //! Commands never prompt, never use an fsmonitor, and run without the
 //! repository's hooks, except Commit and Push, which run the user's own
 //! hooks as `git` would, but only from where agents can't write them: the
-//! git folder (read-only in the sandbox, D31) or a folder outside every
-//! working tree. Hooks inside a working tree (a relative `core.hooksPath`)
-//! are skipped, and the result says so.
+//! default hooks folder (read-only in the sandbox, D31) or a verified
+//! folder outside agent-writable project folders and worktrees.
 
 mod changes;
 mod forge;
@@ -29,7 +28,7 @@ pub use changes::{
     BranchState, ChangedFile, FileChange, MAX_DIFF_BYTES, Status, check_branch_name,
 };
 pub use forge::{Forge, ForgeKind, PullRequest};
-pub use hooks::HooksSnapshot;
+pub use hooks::{HookPolicy, HooksSnapshot};
 pub use worktree::{Included, MAX_INCLUDED_FILES, WorktreeEntry};
 
 #[derive(Debug, thiserror::Error)]

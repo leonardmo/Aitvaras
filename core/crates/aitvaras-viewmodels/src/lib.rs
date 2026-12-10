@@ -38,6 +38,7 @@ pub mod remote;
 pub mod streaming;
 mod subscription;
 pub mod transcript;
+pub mod turn_flow;
 mod window;
 
 pub use crate::core::{
@@ -83,6 +84,7 @@ pub use transcript::{
     ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch,
     TranscriptRow,
 };
+pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

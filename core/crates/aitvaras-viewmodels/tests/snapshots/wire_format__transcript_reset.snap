@@ -211,7 +211,11 @@ expression: fresh.patches()
     "total": 6,
     "newer": 0,
     "live": {
-      "state": "needsYou"
+      "state": "needsYou",
+      "queue": [],
+      "queuePaused": false,
+      "stop": null,
+      "nextWakeupMs": null
     },
     "streaming": null
   }

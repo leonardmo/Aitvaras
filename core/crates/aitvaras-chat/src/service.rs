@@ -1,6 +1,6 @@
 //! Running chats: sessions, the event loop and the stored transcript.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,11 +17,13 @@ use aitvaras_model::{
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
+use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
 use aitvaras_store::{Change, Store, StoreError, approvals, moves, ops};
 use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use crate::bridge::{
     AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
@@ -47,6 +49,10 @@ pub struct StartOptions {
     /// Work in a worktree of its own (git projects only).
     pub worktree: bool,
 }
+mod flow;
+
+pub use flow::{CONTINUE_TEXT, Sent};
+use flow::{Opening, TurnStart};
 
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
@@ -66,6 +72,10 @@ pub enum ChatError {
     Busy,
     #[error("the chat is moving to another device")]
     Moving,
+    /// Continue, Retry or Continue with… on a row that isn't the chat's
+    /// last stop (a newer turn ran, or nothing stopped).
+    #[error("this turn can't be continued any more")]
+    NotStopped,
     #[error("{0}")]
     Invalid(String),
     /// Git's state disagrees with what Aitvaras recorded for the chat; the
@@ -161,6 +171,15 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: tokio::sync::Mutex<()>,
+    /// When the usage window resets (Unix seconds), as the agent last said.
+    last_reset: Mutex<Option<u64>>,
+    /// `ScheduleWakeup` calls waiting for their result, by call ID: a
+    /// wake-up is stored only once the CLI accepted it.
+    wakeup_calls: Mutex<HashMap<String, serde_json::Value>>,
+    /// The stored wake-ups the running CLI process set, which it fires
+    /// itself. Cleared when another process starts: that one never fires
+    /// them, so the core does.
+    own_wakeups: Mutex<HashSet<uuid::Uuid>>,
 }
 
 /// One launch's access to the MCP gateway. Dropping it ends the launch's
@@ -292,6 +311,10 @@ impl Session {
     }
 }
 
+/// Folders granted to chat launches during this app run. Removing or
+/// changing a project's folder does not revoke a running sandbox's access.
+type LaunchFolders = Arc<tokio::sync::RwLock<BTreeSet<PathBuf>>>;
+
 /// Every chat this device owns. One per core.
 pub struct ChatService {
     store: Store,
@@ -302,6 +325,7 @@ pub struct ChatService {
     input_ids: Arc<dyn IdSource>,
     runtime: Handle,
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
+    launch_folders: LaunchFolders,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
     /// Every git command of this device goes through its locks.
     git: Arc<crate::git::Git>,
@@ -309,6 +333,8 @@ pub struct ChatService {
     worktree_home: std::sync::OnceLock<PathBuf>,
     /// Where `gh` and `glab` are.
     forge: Arc<Mutex<crate::git::Forge>>,
+    /// Due triggers that couldn't fire yet, and when to try them again.
+    trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -331,7 +357,8 @@ impl ChatService {
     ) -> Arc<Self> {
         let git = crate::git::Git::new();
         let forge = Arc::new(Mutex::new(crate::git::Forge::default()));
-        for tool in changes::tools(&store, &git, &forge) {
+        let launch_folders = LaunchFolders::default();
+        for tool in changes::tools(&store, &git, &forge, &launch_folders) {
             engine.register_tool(tool);
         }
         Arc::new(ChatService {
@@ -342,10 +369,12 @@ impl ChatService {
             input_ids,
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
+            launch_folders,
             context: std::sync::OnceLock::new(),
             git,
             worktree_home: std::sync::OnceLock::new(),
             forge,
+            trigger_waits: Mutex::new(HashMap::new()),
         })
     }
 
@@ -516,27 +545,41 @@ impl ChatService {
         Ok(())
     }
 
-    /// Sends a message. Native compaction can wait for the next turn boundary.
-    pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<(), ChatError> {
+    /// Sends a message. While a turn runs (or earlier messages still wait)
+    /// it joins the queue instead and goes out in order (chat.md, "Queue").
+    /// "/compact" during a turn waits for the next turn boundary instead.
+    pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<Sent, ChatError> {
         let text = validate(text)?;
-        self.start_turn(chat, text, false).await
+        let start = TurnStart {
+            from_user: true,
+            ..TurnStart::default()
+        };
+        self.start_turn(chat, text, Opening::User, start, true)
+            .await
     }
 
     /// Starts a turn with a note from Aitvaras itself instead of a user
     /// message, such as the request to prepare a Move (D11). The transcript
     /// shows the note as a system row; the turn runs like any other, in the
-    /// chat's mode and under the same policy.
+    /// chat's mode and under the same policy. Refused while a turn runs.
     pub async fn send_note(self: &Arc<Self>, chat: ChatId, note: &str) -> Result<(), ChatError> {
         let note = validate(note)?;
-        self.start_turn(chat, note, true).await
+        self.start_turn(chat, note, Opening::Note, TurnStart::default(), false)
+            .await
+            .map(|_| ())
     }
 
+    /// Starts a turn. `start` is stored in the same write as the turn's
+    /// first row and running status, so both happen or neither does. With
+    /// `queue_if_busy`, a message for a busy chat joins its queue instead.
     async fn start_turn(
         self: &Arc<Self>,
         chat: ChatId,
         text: String,
-        note: bool,
-    ) -> Result<(), ChatError> {
+        opening: Opening,
+        start: TurnStart,
+        queue_if_busy: bool,
+    ) -> Result<Sent, ChatError> {
         let record = self.record(chat).await?;
         let kind = parse_agent(&record.agent)?;
         let session = self.session(&record, kind);
@@ -546,19 +589,58 @@ impl ChatService {
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
-        if record.status.is_active() {
-            if !note && text == COMPACT_COMMAND {
-                let mut live = lock(&session.live);
-                if !live.compacting && !live.compact_queued {
-                    live.compact_queued = true;
-                    self.store.announce(Change::Chat(chat));
-                }
-                return Ok(());
+        if record.status.is_active()
+            && matches!(opening, Opening::User)
+            && text == COMPACT_COMMAND
+            && start.delivery.is_none()
+        {
+            let mut live = lock(&session.live);
+            if !live.compacting && !live.compact_queued {
+                live.compact_queued = true;
+                self.store.announce(Change::Chat(chat));
             }
+            return Ok(Sent::Started);
+        }
+        if queue_if_busy {
+            let (waiting, paused) = self
+                .read(move |store| {
+                    store.read(|conn| {
+                        Ok((turns::queue(conn, chat)?, turns::queue_paused(conn, chat)?))
+                    })
+                })
+                .await?;
+            // Behind messages still waiting in a chat that isn't paused, so
+            // the order holds.
+            let behind = record.status == ChatStatus::Idle && !paused && !waiting.is_empty();
+            if record.status.is_active() || behind {
+                let queued_text = text.clone();
+                let delivery = start.delivery;
+                let id = self
+                    .store
+                    .write(move |ctx| {
+                        if let Some(id) = delivery
+                            && !turns::mark_delivered(ctx, chat, id)?
+                        {
+                            return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
+                        }
+                        turns::enqueue(ctx, chat, &queued_text)
+                    })
+                    .await?;
+                // Always: the turn may have ended between the status read
+                // above and this write, after its own kick found the queue
+                // empty. The kick only sends while the chat is idle, and a
+                // turn's end writes idle before kicking, so one of the two
+                // kicks sees this message.
+                self.kick_queue(chat);
+                return Ok(Sent::Queued(id));
+            }
+        }
+        if record.status.is_active() {
             return Err(ChatError::Busy);
         }
-        self.start_idle_turn(session, record, text, note, false)
-            .await
+        self.start_idle_turn(session, record, text, opening, start, false)
+            .await?;
+        Ok(Sent::Started)
     }
 
     /// The caller holds the session's sending lock.
@@ -567,9 +649,26 @@ impl ChatService {
         session: Arc<Session>,
         record: ChatRecord,
         text: String,
-        note: bool,
+        opening: Opening,
+        mut start: TurnStart,
         from_queue: bool,
     ) -> Result<(), ChatError> {
+        // A turn the agent starts in a stopped or failed chat keeps its queue
+        // paused; the user's own turns resume it.
+        start.retryable = opening != Opening::Note && text != COMPACT_COMMAND;
+        start.queue_paused = match opening {
+            Opening::Autonomous(_) => {
+                matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed).then_some(true)
+            }
+            _ if start.attempt.is_some()
+                || start.from_user
+                || start.dequeue.is_some()
+                || start.delivery.is_some() =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
         // The project may have become one device's after this chat began
         // here: its files are there now, so the agent doesn't run here.
         let mut can_run = self.check_runs_here(record.project).await;
@@ -584,9 +683,10 @@ impl ChatService {
         if can_run.is_ok() {
             self.note_hooks(&session, record.id, record.project).await;
         }
-        let (input, turn) = {
+        let input = InputId(self.input_ids.new_uuid());
+        let turn = {
             let mut state = session.state.lock().await;
-            let compacting = !note && text == COMPACT_COMMAND;
+            let compacting = matches!(opening, Opening::User) && text == COMPACT_COMMAND;
             let turn = {
                 let mut live = lock(&session.live);
                 // Stop sees either the queued request or its turn number,
@@ -598,36 +698,45 @@ impl ChatService {
                 live.compacting = compacting;
                 session.turn.fetch_add(1, Ordering::SeqCst) + 1
             };
-            let input = InputId(self.input_ids.new_uuid());
-            if note {
-                state.transcript.add_marker(Marker::Notice(text.clone()));
-            } else {
-                state.transcript.user_sent(input, text.clone());
+            let marker = match opening {
+                Opening::User => {
+                    state.transcript.user_sent(input, text.clone());
+                    None
+                }
+                Opening::Note => Some(Marker::Notice(text.clone())),
+                Opening::Autonomous(reason) => Some(Marker::Autonomous(reason)),
+            };
+            if let Some(marker) = &marker {
+                state.transcript.add_marker(marker.clone());
             }
-            if let Err(error) = self
+            let trigger = match opening {
+                Opening::Autonomous(WakeReason::Scheduled) => Trigger::Schedule,
+                _ => Trigger::Agent,
+            };
+            let begun = self
                 .begin_edits(
                     &session,
                     &mut state,
                     record.mode,
                     Some(input),
-                    Trigger::Agent,
+                    trigger,
+                    Some((&start, &text)),
                 )
-                .await
-            {
+                .await;
+            if let Err(error) = begun {
                 // Both the row and the running status are rolled back.
                 lock(&session.live).compacting = false;
                 let index = state.transcript.rows().len().saturating_sub(1);
-                let withdrawn = if note {
-                    state.transcript.withdraw_notice(&text)
-                } else {
-                    state.transcript.withdraw(input)
+                let withdrawn = match &marker {
+                    Some(marker) => state.transcript.withdraw_marker(marker),
+                    None => state.transcript.withdraw(input),
                 };
                 if withdrawn {
                     state.unsaved.remove(&index);
                 }
                 return Err(error);
             }
-            (input, turn)
+            turn
         };
         self.spawn_turn(session, record, input, text, turn);
         Ok(())
@@ -1041,14 +1150,9 @@ impl ChatService {
         }
     }
 
-    /// Makes sure the session has a baseline of each hooks folder inside a
-    /// working tree the agent can write (#227): the chat's folder's and the
-    /// project checkout's (a chat in a worktree may write the checkout
-    /// too, D31), before a turn shows as running. The baseline is
-    /// otherwise the state at the previous turn's end, so writes between
-    /// turns (a background shell) and autonomous turns are compared too. A
-    /// folder no longer used (a removed worktree) is dropped and a new one
-    /// starts its own baseline. Hooks in the git folder aren't watched.
+    /// Watches the hooks the chat worktree and checkout use when those
+    /// hooks are in agent-writable folders (#227, #242). Existing baselines
+    /// come from the previous turn's end, including for autonomous turns.
     async fn note_hooks(&self, session: &Session, chat: ChatId, project: ProjectId) {
         let mut folders = Vec::new();
         if let Ok(folder) = self.chat_folder(chat, project).await {
@@ -1059,19 +1163,32 @@ impl ChatService {
         {
             folders.push(checkout);
         }
+        let launch_folders = self.launch_folders.read().await.clone();
+        let Some(roots) = changes::hook_roots(&self.store, &launch_folders).await else {
+            return;
+        };
         let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut unverified = false;
         for folder in folders {
             let Ok(repo) = self.git.open(&folder).await else {
                 continue;
             };
-            if let Some(dir) = repo.hooks_skipped(&folder).await
-                && !dirs.contains(&dir)
-            {
-                dirs.push(dir);
+            match repo.hooks_policy(Some(&roots)).await {
+                crate::git::HookPolicy::Skip(dir) if !dirs.contains(&dir) => dirs.push(dir),
+                crate::git::HookPolicy::Unknown => unverified = true,
+                _ => {}
             }
         }
         // Only a folder without a baseline is read now.
         let before = lock(&session.hooks).clone();
+        // A lookup failure supplies no new identity for this folder.
+        if unverified {
+            for snapshot in &before {
+                if !dirs.iter().any(|dir| dir == snapshot.dir()) {
+                    dirs.push(snapshot.dir().to_path_buf());
+                }
+            }
+        }
         let mut next = Vec::new();
         for dir in dirs {
             match before.iter().find(|snapshot| snapshot.dir() == dir) {
@@ -1193,13 +1310,19 @@ impl ChatService {
             project: session.project,
             state,
         };
+        let launch_cwd = tokio::fs::canonicalize(&cwd)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !self.launch_folders.read().await.contains(&launch_cwd) {
+            self.launch_folders.write().await.insert(launch_cwd.clone());
+        }
         let Launched {
             agent,
             connection,
             missing_tools,
         } = self
             .launcher
-            .launch_chat(session.kind, &cwd, start, mode, &launch)
+            .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
             .await
             .map_err(|error| error.to_string())?;
         if let Some(connection) = connection {
@@ -1223,6 +1346,9 @@ impl ChatService {
             let _ = self.notice(session.chat, &missing_notice(&reason)).await;
         }
         *lock(&session.agent) = Some(agent.clone());
+        // A new process: wake-ups an earlier one set are the core's to fire.
+        lock(&session.wakeup_calls).clear();
+        lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
         *lock(&session.cwd) = Some(cwd.clone());
         *lock(&session.shell) = Shell::default();
@@ -1449,9 +1575,15 @@ impl ChatService {
                 }
                 return false;
             }
+            AgentEvent::RateLimit(limit) => {
+                if let Some(resets_at) = limit.resets_at {
+                    *lock(&session.last_reset) = Some(resets_at);
+                }
+                session.state.lock().await.transcript.apply(&event);
+                return false;
+            }
             AgentEvent::ToolOutput { .. }
             | AgentEvent::ThinkingDelta { .. }
-            | AgentEvent::RateLimit(_)
             | AgentEvent::PlanUpdated { .. } => {
                 session.state.lock().await.transcript.apply(&event);
                 return false;
@@ -1460,13 +1592,34 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
+                let record = self.record(chat).await.ok();
                 // The mode may have changed during the turn before.
-                if let Ok(record) = self.record(chat).await {
+                if let Some(record) = &record {
                     session.set_tool_mode(record.mode);
                 }
                 // The previous turn's end left a baseline; this adds one for
                 // a hooks folder git uses now (core.hooksPath changed).
                 self.note_hooks(session, session.chat, session.project)
+                    .await;
+                // In a stopped or failed chat the queue stays paused after
+                // this turn completes (chat.md, "Queue"). The turn had no
+                // message, so there is nothing to retry.
+                // Inside the user's running turn (background work showing
+                // up), that turn's Retry stays.
+                let status = record.map(|record| record.status);
+                let paused = matches!(status, Some(ChatStatus::Stopped | ChatStatus::Failed));
+                let own_turn = !status.is_some_and(|status| status.is_active());
+                let _ = self
+                    .store
+                    .write(move |ctx| {
+                        if paused {
+                            turns::set_queue_paused(ctx, chat, true)?;
+                        }
+                        if own_turn {
+                            turns::set_last_input(ctx, chat, None)?;
+                        }
+                        Ok(())
+                    })
                     .await;
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
@@ -1477,7 +1630,7 @@ impl ChatService {
                 };
                 if state.edit_turn.is_none()
                     && self
-                        .begin_edits(session, &mut state, mode, None, trigger)
+                        .begin_edits(session, &mut state, mode, None, trigger, None)
                         .await
                         .is_err()
                 {
@@ -1494,6 +1647,8 @@ impl ChatService {
                     )
                     .await;
                 }
+                drop(_sending);
+                self.native_trigger_fired(session, *reason, own_turn).await;
                 return true;
             }
             AgentEvent::Request { id, kind, .. } => {
@@ -1601,7 +1756,7 @@ impl ChatService {
                     session.stop_tool_calls();
                 }
                 let hooks = self.hooks_notices(session).await;
-                let queued = {
+                let (queued, last_seq) = {
                     let mut state = session.state.lock().await;
                     let queued = {
                         let mut live = lock(&session.live);
@@ -1616,7 +1771,7 @@ impl ChatService {
                     }
                     self.finish_edits(session, &mut state, Some(status));
                     let _ = self.flush(session, &mut state).await;
-                    queued
+                    (queued, state.base + state.transcript.rows().len() as u64)
                 };
                 if queued {
                     let result = match self.record(chat).await {
@@ -1625,7 +1780,8 @@ impl ChatService {
                                 Arc::clone(session),
                                 record,
                                 COMPACT_COMMAND.into(),
-                                false,
+                                Opening::User,
+                                TurnStart::default(),
                                 true,
                             )
                             .await
@@ -1640,9 +1796,14 @@ impl ChatService {
                     }
                 }
                 self.store.announce(Change::Chat(chat));
+                // Kicks the queue, which waits while the compaction runs.
+                self.turn_ended(session, outcome, last_seq).await;
                 return true;
             }
             AgentEvent::ToolStarted { call, name, input } => {
+                if name == "ScheduleWakeup" {
+                    lock(&session.wakeup_calls).insert(call.clone(), input.clone());
+                }
                 let warnings = session.warnings(name, input);
                 session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
@@ -1652,6 +1813,14 @@ impl ChatService {
             }
             AgentEvent::ToolFinished { call, status, .. } => {
                 session.shell_finished(call, status);
+                // A wake-up counts once the CLI accepted it: one the user or
+                // the policy denied, or that failed, never fires.
+                let input = lock(&session.wakeup_calls).remove(call);
+                if let Some(input) = input
+                    && matches!(status, aitvaras_agents::ToolStatus::Succeeded)
+                {
+                    self.record_wakeup(session, &input).await;
+                }
             }
             _ => {}
         }
@@ -1772,6 +1941,7 @@ impl ChatService {
         mode: Mode,
         input: Option<InputId>,
         trigger: Trigger,
+        start: Option<(&TurnStart, &str)>,
     ) -> Result<(), ChatError> {
         let invocation = InvocationId::new(self.store.ids().as_ref());
         let audit = EditAudit {
@@ -1783,7 +1953,10 @@ impl ChatService {
             trigger,
         };
         lock(&session.approvals).accepting = true;
-        if let Err(error) = self.flush_with_start(session, state, Some(&audit)).await {
+        if let Err(error) = self
+            .flush_with_start(session, state, Some((&audit, start)))
+            .await
+        {
             lock(&session.approvals).accepting = false;
             return Err(error);
         }
@@ -1807,10 +1980,13 @@ impl ChatService {
         &self,
         session: &Session,
         state: &mut SessionState,
-        start: Option<&EditAudit>,
+        start: Option<(&EditAudit, Option<(&TurnStart, &str)>)>,
     ) -> Result<(), ChatError> {
+        let turn_start = start
+            .and_then(|(_, extra)| extra)
+            .map(|(start, text)| (start.clone(), text.to_owned()));
         let start = start
-            .map(serde_json::to_string)
+            .map(|(audit, _)| serde_json::to_string(audit))
             .transpose()
             .map_err(StoreError::from)?;
         let mut changed = std::mem::take(&mut state.unsaved);
@@ -1837,6 +2013,9 @@ impl ChatService {
                     if let Some(status) = log.status {
                         chats::set_status(ctx, chat, status, Some(true))?;
                     }
+                }
+                if let Some((start, text)) = &turn_start {
+                    start.store(ctx, chat, text)?;
                 }
                 if let Some(json) = start {
                     chats::set_edit_audit(ctx, chat, Some(&json))?;
@@ -1923,6 +2102,9 @@ impl ChatService {
                     turn: AtomicU64::new(0),
                     launching: tokio::sync::Mutex::new(()),
                     sending: tokio::sync::Mutex::new(()),
+                    last_reset: Mutex::new(None),
+                    wakeup_calls: Mutex::new(HashMap::new()),
+                    own_wakeups: Mutex::new(HashSet::new()),
                 })
             })
             .clone()

@@ -277,6 +277,24 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
     Ok(())
 }
 
+/// "Continue with…" another agent: the chat runs on `agent` from now on,
+/// with a fresh native session and `catch_up` for its first turn.
+pub fn switch_agent(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    agent: &str,
+    catch_up: &str,
+) -> Result<(), StoreError> {
+    require(ctx, id)?;
+    ctx.conn().execute(
+        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), agent, catch_up],
+    )?;
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(id));
+    Ok(())
+}
+
 pub fn mark_seen(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
     let changed = ctx.conn().execute(
         "UPDATE chats SET unseen = 0 WHERE id = ?1 AND unseen != 0",

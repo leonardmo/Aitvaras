@@ -35,6 +35,7 @@ use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_image
 use crate::metrics::Metrics;
 use crate::streaming::StreamParser;
 use crate::subscription::Screen;
+use crate::turn_flow::{self, QueuedMessage, StopActions};
 use crate::window::{self, Range, WindowPlan};
 
 /// Tool output kept per row, from the end (the newest output matters most
@@ -220,6 +221,19 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub context: Option<ContextGauge>,
+    /// Messages waiting for their turn, pinned above the composer. An
+    /// older peer sends none.
+    #[serde(default)]
+    pub queue: Vec<QueuedMessage>,
+    /// The queue waits for the user (a turn stopped or failed): their next
+    /// message, Send now, Continue or Retry resumes it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub queue_paused: bool,
+    /// What the stopped row offers, while there is one.
+    pub stop: Option<StopActions>,
+    /// When the agent's next wake-up is due (Unix ms).
+    pub next_wakeup_ms: Option<u64>,
 }
 
 /// Text streaming in after the last row, before its message is stored
@@ -564,10 +578,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
         Marker::Stopped(outcome) => match outcome {
             TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
             TurnOutcome::Interrupted => ("Stopped".into(), MarkerTone::Warning),
-            TurnOutcome::UsageLimit { .. } => (
-                "Usage limit reached; try again when it resets".into(),
-                MarkerTone::Warning,
-            ),
+            TurnOutcome::UsageLimit { .. } => ("Usage limit reached".into(), MarkerTone::Warning),
             TurnOutcome::Failed(kind) => (
                 match kind {
                     FailureKind::SignedOut => "Signed out: sign in to the CLI in Terminal",
@@ -738,9 +749,19 @@ impl Screen for TranscriptScreen {
                 folder,
             };
             let range = request.range(total);
+            let turn_flow::Loaded {
+                queue,
+                queue_paused,
+                stop,
+                next_wakeup_ms,
+            } = turn_flow::load(conn, record.as_ref())?;
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
+                queue,
+                queue_paused,
+                stop,
+                next_wakeup_ms,
             };
             let stream = if !live.streaming.is_empty() && live.streaming_after == total {
                 if live.streaming_after != self.stream_after {

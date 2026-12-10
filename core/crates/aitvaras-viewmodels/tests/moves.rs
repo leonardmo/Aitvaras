@@ -484,6 +484,69 @@ async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
     }
 }
 
+/// The chat's queue and wake-ups move with it (chat.md, "Queue",
+/// "Wake-ups and schedules"); the source keeps none of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chats_queue_and_wakeups_move_with_it() {
+    use aitvaras_store::turns::{self, TriggerKind};
+    let (server, mac, _net, project) = pair().await;
+    linked(&mac, &server, &project).await;
+    let chat = chat_on(&mac, &project).await;
+    let id: ChatId = chat.parse().unwrap();
+    let due = mac.store().now_ms() + 600_000;
+    mac.store()
+        .write(move |ctx| {
+            // Held while edited, so it waits here instead of going out.
+            let waiting = turns::enqueue(ctx, id, "Then add tests")?;
+            turns::set_held(ctx, id, waiting, true)?;
+            turns::add_trigger(
+                ctx,
+                id,
+                &TriggerKind::Wakeup {
+                    prompt: "Check CI.".into(),
+                },
+                Some(due),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+
+    let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
+    assert_eq!(
+        queue
+            .iter()
+            .map(|q| (q.text.as_str(), q.held))
+            .collect::<Vec<_>>(),
+        [("Then add tests", false)]
+    );
+    assert_eq!(
+        server
+            .store()
+            .read(|conn| turns::wakeups(conn, id))
+            .unwrap(),
+        [(Some(due), "Check CI.".to_owned())]
+    );
+    assert!(
+        mac.store()
+            .read(|conn| turns::queue(conn, id))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        mac.store()
+            .read(|conn| turns::wakeups(conn, id))
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_linked_folder_that_differs_asks_first_and_the_catch_up_lists_it() {
     let (server, mac, _net, project) = pair().await;

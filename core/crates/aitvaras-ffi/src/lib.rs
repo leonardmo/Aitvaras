@@ -21,8 +21,8 @@ use aitvaras_viewmodels::{
     DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
     McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
     NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
-    QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener, WindowRequest,
-    WindowSubscription, WorktreeRemovalResult,
+    QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener, TurnAction,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -251,7 +251,6 @@ impl AitvarasCore {
             .await
     }
 
-    /// Sends a message. Refused while a turn runs.
     pub async fn start_chat_in_mode(
         &self,
         project_id: String,
@@ -412,6 +411,13 @@ impl AitvarasCore {
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.stop_chat(&chat_id).await })
+            .await
+    }
+
+    /// Queue, Continue, Retry and the usage-limit options (chat.md).
+    pub async fn turn_action(&self, chat_id: String, action: TurnAction) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.turn_action(&chat_id, action).await })
             .await
     }
 
@@ -847,6 +853,13 @@ impl RemoteCore {
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.stop_chat(&chat_id).await }).await
+    }
+
+    /// Queue, Continue, Retry and the usage-limit options, on that device.
+    pub async fn turn_action(&self, chat_id: String, action: TurnAction) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.turn_action(&chat_id, action).await })
+            .await
     }
 
     pub async fn answer_plan(
