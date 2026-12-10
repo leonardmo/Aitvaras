@@ -218,6 +218,8 @@ async fn codex_thread_keeps_the_gateway_and_drops_the_rest() {
                     "args": ["--socket", "/tmp/gateway.sock"],
                     "env_vars": ["AITVARAS_MCP_TOKEN", "AITVARAS_MCP_PROXY"],
                     "tool_timeout_sec": 86400,
+                    "startup_timeout_sec": 90,
+                    "default_tools_approval_mode": "approve",
                 },
             },
             "plugins": { "deploy@some-marketplace": { "enabled": false } },

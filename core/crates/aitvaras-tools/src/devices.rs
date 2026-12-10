@@ -2,11 +2,16 @@
 //! devices offer (agents.md, "Where the agent runs"). A read: it changes
 //! nothing and names no address, port or key.
 
+use std::fmt;
 use std::sync::Arc;
 
-use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool, ToolAnnotations};
+use aitvaras_model::{Risk, Tool, ToolDefinition, ToolError, ToolOutput};
+use async_trait::async_trait;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::launch::LaunchContext;
+use crate::own::AitvarasTool;
 
 /// The tool's name as the agent sees it (`mcp__aitvaras__aitvaras_devices`).
 pub const DEVICES_TOOL: &str = "aitvaras_devices";
@@ -43,27 +48,70 @@ pub trait DeviceDirectory: Send + Sync {
     fn local_only(&self) -> bool;
 }
 
-pub(crate) fn exposed() -> McpTool {
-    let mut tool = McpTool::default();
-    tool.name = DEVICES_TOOL.into();
-    tool.description = Some(
-        "Lists the user's devices: which one you run on, which are online, what each can do \
-         and which agents and models it runs."
-            .into(),
-    );
-    tool.input_schema = Arc::new(
-        json!({"type": "object", "properties": {}})
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
-    );
-    let mut read_only = ToolAnnotations::new();
-    read_only.read_only_hint = Some(true);
-    tool.annotations = Some(read_only);
-    tool
+/// The tool, for [`crate::Gateway::add_tool`].
+pub struct DevicesTool(Arc<Devices>);
+
+impl DevicesTool {
+    pub fn new(directory: Arc<dyn DeviceDirectory>) -> Self {
+        Self(Arc::new(Devices {
+            definition: ToolDefinition {
+                name: DEVICES_TOOL.into(),
+                title: "List devices".into(),
+                description: "Lists the user's devices: which one you run on, which are online, \
+                              what each can do and which agents and models it runs."
+                    .into(),
+                risk: Risk::Read,
+                input_schema: json!({"type": "object", "properties": {}}),
+                annotations: None,
+                always_asks: false,
+            },
+            directory,
+        }))
+    }
 }
 
-pub(crate) fn call(directory: &dyn DeviceDirectory) -> CallToolResult {
+impl fmt::Debug for DevicesTool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DevicesTool")
+    }
+}
+
+impl AitvarasTool for DevicesTool {
+    fn for_launch(&self, _launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
+        Some(self.0.clone())
+    }
+}
+
+struct Devices {
+    definition: ToolDefinition,
+    directory: Arc<dyn DeviceDirectory>,
+}
+
+impl fmt::Debug for Devices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Devices")
+    }
+}
+
+#[async_trait]
+impl Tool for Devices {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput {
+            summary: listing(self.directory.as_ref()),
+            detail: None,
+        })
+    }
+}
+
+fn listing(directory: &dyn DeviceDirectory) -> String {
     let local_only = directory.local_only();
     let devices: Vec<DeviceInfo> = directory
         .devices()
@@ -75,9 +123,8 @@ pub(crate) fn call(directory: &dyn DeviceDirectory) -> CallToolResult {
             device
         })
         .collect();
-    let text = serde_json::to_string_pretty(&json!({ "devices": devices }))
-        .unwrap_or_else(|_| "{\"devices\": []}".to_owned());
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    serde_json::to_string_pretty(&json!({ "devices": devices }))
+        .unwrap_or_else(|_| "{\"devices\": []}".to_owned())
 }
 
 #[cfg(test)]
@@ -112,15 +159,11 @@ mod tests {
         }
     }
 
-    fn text(result: &CallToolResult) -> String {
-        serde_json::to_string(&result.content).unwrap()
-    }
-
     #[test]
     fn local_only_mode_lists_only_local_models() {
-        let all = text(&call(&Fixed(false)));
+        let all = listing(&Fixed(false));
         assert!(all.contains("Claude Code") && all.contains("local-model"));
-        let local = text(&call(&Fixed(true)));
+        let local = listing(&Fixed(true));
         assert!(!local.contains("Claude Code") && local.contains("local-model"));
     }
 }

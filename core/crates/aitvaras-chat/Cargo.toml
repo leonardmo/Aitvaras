@@ -16,6 +16,7 @@ aitvaras-commands.workspace = true
 aitvaras-model.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-store.workspace = true
+aitvaras-tools.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,5 +27,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 aitvaras-testkit.workspace = true
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-async-rw"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }

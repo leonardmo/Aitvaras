@@ -264,6 +264,7 @@ fn child_environment_drops_keys_and_overrides() {
             "ENABLE_CLAUDEAI_MCP_SERVERS",
             "HOME",
             "LC_ALL",
+            "MCP_TIMEOUT",
             "MCP_TOOL_TIMEOUT",
             "PATH"
         ]
@@ -355,16 +356,60 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
         lockdown["permissions"]["deny"],
         json!(["mcp__aitvaras__run_outside_sandbox"])
     );
+    assert!(lockdown["permissions"]["allow"].is_null());
     for policy in [
+        PermissionPolicy::Ask,
         PermissionPolicy::Auto,
         PermissionPolicy::Plan,
         PermissionPolicy::FullAccess,
     ] {
-        assert_eq!(
-            settings(policy),
-            json!({ "sandbox": { "enabled": false } }),
+        assert!(
+            settings(policy)["permissions"]["deny"].is_null(),
             "{policy:?}"
         );
+    }
+}
+
+/// In a chat's modes the gateway's policy decides on the gateway's tools,
+/// so the CLI doesn't ask for the same call again. Everywhere else the
+/// CLI's own rules stay: Lockdown, Plan, one-shot runs, and a profile that
+/// also loads the CLI's own servers.
+#[test]
+fn the_gateway_decides_on_its_tools_only_in_chat_modes() {
+    let asks_nothing = |spec: &LaunchSpec| {
+        let args = claude::arguments(spec, &SessionStart::New);
+        let settings: Value =
+            serde_json::from_str(&value_after(&args, "--settings").unwrap()).unwrap();
+        let claude = settings["permissions"]["allow"] == json!(["mcp__aitvaras"]);
+        let codex = codex::arguments(spec)
+            .iter()
+            .any(|arg| arg.contains("default_tools_approval_mode"));
+        assert_eq!(claude, codex, "{spec:?}");
+        claude
+    };
+    for policy in [
+        PermissionPolicy::Ask,
+        PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
+    ] {
+        assert!(asks_nothing(&spec(policy)), "{policy:?}");
+        let mut none = spec(policy);
+        none.gateway = None;
+        assert!(!asks_nothing(&none), "{policy:?}");
+        let mut one_shot = spec(policy);
+        one_shot.one_shot = true;
+        assert!(!asks_nothing(&one_shot), "{policy:?}");
+        let cli_servers = McpReach {
+            cli_servers: true,
+            ..McpReach::default()
+        };
+        assert!(
+            !asks_nothing(&with_reach(policy, cli_servers)),
+            "{policy:?}"
+        );
+    }
+    for policy in [PermissionPolicy::Plan, PermissionPolicy::Lockdown] {
+        assert!(!asks_nothing(&spec(policy)), "{policy:?}");
     }
 }
 

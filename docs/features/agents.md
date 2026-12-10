@@ -217,6 +217,15 @@ title generation, routine review, drafting a proposal, and the like.
   the socket. A random token, passed in the environment (never on the command
   line), binds the launch to its chat, project, agent and profile, and dies
   with the launch.
+  - **Each launch has its own socket too.** It takes only that launch's
+    token, so another chat's token is refused there, and it is removed with
+    the launch. A launch ends when its CLI does, when the chat's mode
+    changes and when the app quits.
+  - **The helper ships with the app and the server:** `aitvaras-mcp` in the
+    Mac app's bundle, and `aitvarasd mcp` on the server.
+  - **Without the gateway a chat still runs.** If the gateway or its helper
+    doesn't start, the chat says once that Aitvaras's tools aren't available
+    and why.
   - The socket is 0600 in a 0700 directory, and the gateway also checks the
     connecting process's user. A tunnel arrives from the proxy inside
     Aitvaras, so there the token is the only guard: the proxy listens on
@@ -234,9 +243,7 @@ title generation, routine review, drafting a proposal, and the like.
 - **`aitvaras_devices`** (read-only) lists this device and the paired ones:
   name, online, OS, what they can run, and their models, cloud models left
   out in local-only mode. Agents use it to say where work could run; the
-  per-turn fact line names the devices without it. It is served by the
-  gateway, which chat launches don't use yet (#123), so agents get it once
-  that lands.
+  per-turn fact line names the devices without it.
 - **`aitvaras_project_chats`** (read-only) lists the other running chats in
   the project: title, device, checkout or worktree, branch and the files
   they're changing ([chat.md](chat.md), "Chats in one project know about
@@ -246,6 +253,9 @@ title generation, routine review, drafting a proposal, and the like.
   data with its source (D19).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.
+- **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
+  added with `Gateway::add_tool`. Its risk level decides about cards and the
+  activity log, so it needs no policy code of its own.
 - **New tools reach running sessions.** The gateway sends
   `tools/list_changed`. Where an agent doesn't refresh (Codex by default),
   two gateway tools, `find_tools` and `call_tool`, find and call any current
@@ -259,6 +269,12 @@ title generation, routine review, drafting a proposal, and the like.
   never appear.
 - **Policy sits in front of every call** (D14), and everything a server
   returns is data (D19).
+  - The gateway alone asks. In a chat the CLI is told to let the gateway's
+    tools through, so one call never gets two cards. Lockdown, Plan and
+    one-shot runs keep the CLI's own rules, and so does a profile that loads
+    the CLI's own servers.
+  - A card puts the chat in "Needs you", and Stop ends the turn's waiting
+    calls.
   - The chat's mode (Ask / Auto / Full access) applies to MCP tools like to
     the agent's own. A server has no mode of its own; per project it's on or
     off.

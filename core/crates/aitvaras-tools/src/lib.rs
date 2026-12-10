@@ -19,23 +19,26 @@
 //! - `tools/list_changed` goes to every session when a server's tools or
 //!   the settings change. For agents that don't refetch (Codex), two
 //!   gateway tools, `find_tools` and `call_tool`, reach any current tool.
-//! - [`devices`]: `aitvaras_devices`, the user's devices as the agent may
-//!   see them, once the core gave the gateway its directory.
+//! - [`own`]: Aitvaras's own tools, added with [`Gateway::add_tool`];
+//!   [`devices`] is one.
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
 //!   sandbox, which always asks (D31).
 
 pub mod devices;
 mod gateway;
+pub mod helper;
 pub mod launch;
 pub mod outside;
+pub mod own;
 pub mod secrets;
 mod session;
 pub mod socket;
 mod tool;
 pub mod upstream;
 
-pub use gateway::{Gateway, GatewayError, GatewayServer};
+pub use gateway::{Gateway, GatewayError, GatewayServer, LaunchConnection};
 pub use launch::{CallState, GatewayToken, LaunchContext, LaunchRegistration};
+pub use own::AitvarasTool;
 pub use secrets::{McpSecrets, MemorySecrets};
 pub use upstream::Timeouts;
 

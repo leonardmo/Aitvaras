@@ -103,6 +103,9 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
             "deny": [format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]
         });
     }
+    if spec.gateway_decides() {
+        settings["permissions"] = json!({ "allow": [format!("mcp__{GATEWAY_SERVER}")] });
+    }
     args.extend(["--settings".into(), settings.to_string()]);
     if let Some(model) = &spec.model {
         args.extend(["--model".into(), model.clone()]);

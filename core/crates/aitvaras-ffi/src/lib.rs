@@ -18,10 +18,10 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatMode,
     ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
-    DevicesListener, FolderListing, LoginRequest, McpServerInput, McpServersListener,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, QuestionAnswer, RemoteDevice,
-    SignInCli, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
+    DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
+    McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, QuestionAnswer,
+    RemoteDevice, SignInCli, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -138,6 +138,17 @@ impl AitvarasCore {
     }
 }
 
+/// The MCP gateway's helper, which the app ships next to its own
+/// executable.
+fn bundled_helper() -> GatewayHelper {
+    GatewayHelper {
+        program: std::env::current_exe()
+            .unwrap_or_default()
+            .with_file_name("aitvaras-mcp"),
+        args: Vec::new(),
+    }
+}
+
 #[uniffi::export]
 impl AitvarasCore {
     /// Opens the core. Blocks while the database opens and migrates; call
@@ -164,6 +175,7 @@ impl AitvarasCore {
         } else {
             AgentSource::Disabled
         };
+        config.gateway_helper = Some(bundled_helper());
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,

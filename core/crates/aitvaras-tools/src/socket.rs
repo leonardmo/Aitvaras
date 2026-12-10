@@ -21,8 +21,11 @@ use crate::launch::MAX_TOKEN_LEN;
 /// The helper's first line starts with this, then a space and the token.
 pub const HANDSHAKE: &str = "aitvaras-mcp/1";
 
-/// The socket's file name in the gateway's directory.
+/// The file name of a socket that serves every launch.
 pub const SOCKET_NAME: &str = "gateway.sock";
+
+/// What every socket's file name in the gateway's directory ends with.
+const SOCKET_SUFFIX: &str = ".sock";
 
 /// How long a new connection may take to send its handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,7 +55,42 @@ pub fn file_id(path: &Path) -> io::Result<(u64, u64)> {
 /// is replaced, but not one a running gateway still answers on; any other
 /// file there is left alone and binding fails.
 pub fn bind(dir: &Path) -> io::Result<BoundSocket> {
-    let path = dir.join(SOCKET_NAME);
+    bind_as(dir, SOCKET_NAME)
+}
+
+/// [`bind`] with a socket name of its own: one launch's socket.
+pub(crate) fn bind_launch(dir: &Path) -> io::Result<BoundSocket> {
+    // Short: a Unix socket's path has about 100 bytes.
+    let mut id = [0u8; 4];
+    getrandom::fill(&mut id).map_err(io::Error::other)?;
+    let id = u32::from_ne_bytes(id);
+    bind_as(dir, &format!("{id:08x}{SOCKET_SUFFIX}"))
+}
+
+/// Gets `dir` ready for the launches' sockets: creates it, and removes the
+/// sockets a crashed run left behind. Fails for what [`bind`] refuses.
+pub fn prepare(dir: &Path) -> io::Result<()> {
+    // One socket and back: what stops it would stop every launch's.
+    let probe = bind_launch(dir)?;
+    drop(probe.listener);
+    fs::remove_file(&probe.path)?;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let socket = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(SOCKET_SUFFIX))
+            && fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_socket());
+        // Only one nobody answers on: another instance's stays.
+        if socket && UnixStream::connect(&path).is_err() {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    Ok(())
+}
+
+fn bind_as(dir: &Path, name: &str) -> io::Result<BoundSocket> {
+    let path = dir.join(name);
     let address = SocketAddr::from_pathname(&path).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -213,6 +251,21 @@ mod tests {
         drop(first);
         // The file stays behind, as after a crash.
         assert!(bind(&dir).is_ok());
+    }
+
+    #[tokio::test]
+    async fn preparing_removes_only_the_sockets_of_crashed_runs() {
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = base.path().join("gw");
+        prepare(&dir).unwrap();
+        let running = bind_launch(&dir).unwrap();
+        let crashed = bind_launch(&dir).unwrap();
+        drop(crashed.listener);
+        fs::write(dir.join("note.sock"), b"not a socket").unwrap();
+        prepare(&dir).unwrap();
+        assert!(running.path.exists());
+        assert!(!crashed.path.exists());
+        assert!(dir.join("note.sock").exists());
     }
 
     #[tokio::test]

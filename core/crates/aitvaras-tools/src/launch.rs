@@ -98,13 +98,30 @@ impl fmt::Debug for GatewayToken {
 /// The longest token the handshake accepts. Real ones are 43 characters.
 pub(crate) const MAX_TOKEN_LEN: usize = 128;
 
-type Key = [u8; 32];
+/// A token's SHA-256.
+pub(crate) type Key = [u8; 32];
 
 pub(crate) struct Launch {
     pub(crate) context: LaunchContext,
     /// Cancelled when the registration drops: every session of the launch
     /// ends.
     pub(crate) ended: CancellationToken,
+    /// Stops the calls of the current turn
+    /// ([`LaunchRegistration::stop_calls`]).
+    calls: Mutex<CancellationToken>,
+}
+
+impl Launch {
+    /// The token that stops a call made now.
+    pub(crate) fn calls(&self) -> CancellationToken {
+        self.lock_calls().clone()
+    }
+
+    fn lock_calls(&self) -> std::sync::MutexGuard<'_, CancellationToken> {
+        self.calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 #[derive(Default)]
@@ -125,12 +142,13 @@ impl Launches {
         let launch = Arc::new(Launch {
             context,
             ended: CancellationToken::new(),
+            calls: Mutex::default(),
         });
         self.lock().insert(key, launch.clone());
         Ok(LaunchRegistration {
             token,
             key,
-            ended: launch.ended.clone(),
+            launch,
             launches: Arc::downgrade(self),
         })
     }
@@ -149,7 +167,7 @@ impl Launches {
     }
 }
 
-fn key(token: &str) -> Key {
+pub(crate) fn key(token: &str) -> Key {
     Sha256::digest(token.as_bytes()).into()
 }
 
@@ -158,13 +176,31 @@ fn key(token: &str) -> Key {
 pub struct LaunchRegistration {
     token: GatewayToken,
     key: Key,
-    ended: CancellationToken,
+    launch: Arc<Launch>,
     launches: Weak<Launches>,
 }
 
 impl LaunchRegistration {
     pub fn token(&self) -> &GatewayToken {
         &self.token
+    }
+
+    /// The user stopped the turn: ends the launch's waiting and running
+    /// calls and refuses new ones until [`LaunchRegistration::allow_calls`].
+    pub fn stop_calls(&self) {
+        self.launch.lock_calls().cancel();
+    }
+
+    /// A new turn starts: calls run again.
+    pub fn allow_calls(&self) {
+        let mut calls = self.launch.lock_calls();
+        if calls.is_cancelled() {
+            *calls = CancellationToken::new();
+        }
+    }
+
+    pub(crate) fn key(&self) -> Key {
+        self.key
     }
 }
 
@@ -179,7 +215,7 @@ impl Drop for LaunchRegistration {
         if let Some(launches) = self.launches.upgrade() {
             launches.lock().remove(&self.key);
         }
-        self.ended.cancel();
+        self.launch.ended.cancel();
     }
 }
 

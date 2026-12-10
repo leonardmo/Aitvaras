@@ -21,8 +21,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::devices::DeviceDirectory;
-use crate::launch::{Launch, LaunchContext, LaunchRegistration, Launches};
+use crate::launch::{self, Launch, LaunchContext, LaunchRegistration, Launches};
+use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
 use crate::session::Session;
 use crate::socket::{self, BoundSocket};
@@ -61,8 +61,8 @@ pub(crate) struct Inner {
     /// The definition hash each tool's grants were last checked against.
     retired: Mutex<HashMap<(ProjectId, String), DefinitionHash>>,
     shutdown: CancellationToken,
-    /// The peer's devices, for `aitvaras_devices`.
-    pub(crate) devices: Mutex<Option<Arc<dyn DeviceDirectory>>>,
+    /// Aitvaras's own tools, in the order they were added.
+    own: Mutex<Vec<Arc<dyn AitvarasTool>>>,
 }
 
 /// One tool the gateway offers a launch right now.
@@ -97,18 +97,16 @@ impl Gateway {
             next_session: AtomicU64::new(0),
             retired: Mutex::new(HashMap::new()),
             shutdown: CancellationToken::new(),
-            devices: Mutex::new(None),
+            own: Mutex::new(Vec::new()),
         });
         tokio::spawn(watch_upstreams(Arc::downgrade(&inner), upstream_changes));
         tokio::spawn(watch_settings(Arc::downgrade(&inner), store.subscribe()));
         Self { inner }
     }
 
-    /// Offers `aitvaras_devices` from now on, answered from `directory`.
-    pub fn set_devices(&self, directory: Arc<dyn DeviceDirectory>) {
-        if let Ok(mut slot) = self.inner.devices.lock() {
-            *slot = Some(directory);
-        }
+    /// Offers one of Aitvaras's own tools from now on.
+    pub fn add_tool(&self, tool: Arc<dyn AitvarasTool>) {
+        self.inner.lock_own().push(tool);
     }
 
     /// A token for one CLI launch. Keep the registration for as long as the
@@ -126,12 +124,39 @@ impl Gateway {
     /// Binds the socket in `dir` and serves connections until the returned
     /// server or the gateway drops.
     pub fn serve(&self, dir: &Path) -> Result<GatewayServer, GatewayError> {
+        Ok(self.listen(socket::bind(dir)?, None))
+    }
+
+    /// Registers one launch and serves it on a socket of its own in `dir`,
+    /// where only its token is accepted: another launch's token is refused,
+    /// so a process that reaches this socket can act only as this launch.
+    pub fn open_launch(
+        &self,
+        dir: &Path,
+        context: LaunchContext,
+    ) -> Result<LaunchConnection, GatewayError> {
+        let registration = self.register_launch(context)?;
+        let server = self.listen(socket::bind_launch(dir)?, Some(registration.key()));
+        Ok(LaunchConnection {
+            registration,
+            server,
+        })
+    }
+
+    /// Stops the user's servers and every session. Nothing runs after it.
+    pub fn stop(&self) {
+        self.inner.shutdown.cancel();
+        self.inner.upstreams.retain(&[]);
+    }
+
+    /// Serves a bound socket, for every launch or only the one with `only`.
+    fn listen(&self, bound: BoundSocket, only: Option<launch::Key>) -> GatewayServer {
         let BoundSocket {
             listener,
             path,
             uid,
             inode,
-        } = socket::bind(dir)?;
+        } = bound;
         let inner = Arc::downgrade(&self.inner);
         let shutdown = self.inner.shutdown.clone();
         let task = tokio::spawn(async move {
@@ -151,10 +176,10 @@ impl Gateway {
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                tokio::spawn(Inner::connection(inner, stream));
+                tokio::spawn(Inner::connection(inner, stream, only));
             }
         });
-        Ok(GatewayServer { path, inode, task })
+        GatewayServer { path, inode, task }
     }
 
     /// Serves one connection that starts with the helper's handshake, as if
@@ -164,7 +189,7 @@ impl Gateway {
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        Inner::connection(self.inner.clone(), stream)
+        Inner::connection(self.inner.clone(), stream, None)
     }
 
     /// Tells every session that the tool lists may have changed.
@@ -176,6 +201,25 @@ impl Gateway {
 impl Drop for Gateway {
     fn drop(&mut self) {
         self.inner.shutdown.cancel();
+    }
+}
+
+/// One launch's token and socket. Keep it for as long as the CLI runs;
+/// dropping it ends both.
+#[derive(Debug)]
+pub struct LaunchConnection {
+    registration: LaunchRegistration,
+    server: GatewayServer,
+}
+
+impl LaunchConnection {
+    pub fn registration(&self) -> &LaunchRegistration {
+        &self.registration
+    }
+
+    /// The socket path, for the helper's `--socket` argument.
+    pub fn socket(&self) -> &Path {
+        self.server.path()
     }
 }
 
@@ -207,7 +251,7 @@ impl Drop for GatewayServer {
 }
 
 impl Inner {
-    async fn connection<S>(self: Arc<Self>, mut stream: S)
+    async fn connection<S>(self: Arc<Self>, mut stream: S, only: Option<launch::Key>)
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
@@ -218,6 +262,9 @@ impl Inner {
         let Some(launch) = self.launches.resolve(&token) else {
             return;
         };
+        if only.is_some_and(|key| key != launch::key(&token)) {
+            return;
+        }
         drop(token);
         if launch.ended.is_cancelled() {
             return;
@@ -237,6 +284,44 @@ impl Inner {
             () = self.shutdown.cancelled() => stop.cancel(),
         }
         self.lock_sessions().remove(&id);
+    }
+
+    fn lock_own(&self) -> std::sync::MutexGuard<'_, Vec<Arc<dyn AitvarasTool>>> {
+        self.own
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Aitvaras's own tools for this launch.
+    pub(crate) fn own_tools(&self, launch: &Launch) -> Vec<Arc<dyn Tool>> {
+        let tools = self.lock_own().clone();
+        tools
+            .iter()
+            .filter_map(|tool| tool.for_launch(&launch.context))
+            .collect()
+    }
+
+    /// Runs one of Aitvaras's own tools through the policy.
+    pub(crate) async fn call_own(
+        &self,
+        launch: &Launch,
+        tool: Arc<dyn Tool>,
+        arguments: Option<Map<String, Value>>,
+        cancelled: CancellationToken,
+    ) -> CallToolResult {
+        let input = Value::Object(arguments.unwrap_or_default());
+        match self
+            .invoke(launch, launch.calls(), tool, input, cancelled)
+            .await
+        {
+            Ok(CallResult::Succeeded(output)) => {
+                CallToolResult::success(vec![ContentBlock::text(output.summary)])
+            }
+            Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Aitvaras couldn't run this tool: {error}"
+            ))]),
+        }
     }
 
     fn lock_sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Peer<RoleServer>>> {
@@ -414,6 +499,9 @@ impl Inner {
         arguments: Option<Map<String, Value>>,
         cancelled: CancellationToken,
     ) -> CallToolResult {
+        // Before the server starts, which takes a while: a stop meanwhile is
+        // this call's, also when the next turn began.
+        let calls = launch.calls();
         let entry = match self.entry(launch, name).await {
             Ok(entry) => entry,
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
@@ -425,7 +513,7 @@ impl Inner {
         ));
         let input = arguments.map(Value::Object).unwrap_or(Value::Null);
         let as_tool: Arc<dyn Tool> = tool.clone();
-        let result = self.invoke(launch, as_tool, input, cancelled).await;
+        let result = self.invoke(launch, calls, as_tool, input, cancelled).await;
         match result {
             Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
                 CallToolResult::success(vec![ContentBlock::text(output.summary)])
@@ -443,14 +531,19 @@ impl Inner {
 
     /// Runs one call of `tool` for `launch` through the policy engine,
     /// with the launch's provenance and the chat's current mode. Ends as
-    /// cancelled when the agent cancels or the launch ends.
+    /// cancelled when the agent cancels, the turn is stopped (`calls`,
+    /// from [`Launch::calls`] when the call came in) or the launch ends.
     pub(crate) async fn invoke(
         &self,
         launch: &Launch,
+        calls: CancellationToken,
         tool: Arc<dyn Tool>,
         input: Value,
         cancelled: CancellationToken,
     ) -> Result<CallResult, aitvaras_policy::PolicyError> {
+        if calls.is_cancelled() || cancelled.is_cancelled() || launch.ended.is_cancelled() {
+            return Ok(CallResult::Cancelled);
+        }
         let state = launch.context.state.borrow().clone();
         let call = ToolCall {
             tool: tool.definition().name.clone(),
@@ -467,9 +560,11 @@ impl Inner {
         };
         let id = InvocationId::new(self.store.ids().as_ref());
         tokio::select! {
-            result = self.engine.invoke_tool(id, tool, call) => result,
+            biased;
             () = cancelled.cancelled() => Ok(CallResult::Cancelled),
+            () = calls.cancelled() => Ok(CallResult::Cancelled),
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
+            result = self.engine.invoke_tool(id, tool, call) => result,
         }
     }
 

@@ -46,6 +46,7 @@ pub use activity::{
     ActivityHit, ActivityListener, ActivityOutcome, ActivityPatch, ActivityRow, ActivitySearch,
     WindowRequest,
 };
+pub use aitvaras_chat::Helper as GatewayHelper;
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use chats::{
     ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch,
