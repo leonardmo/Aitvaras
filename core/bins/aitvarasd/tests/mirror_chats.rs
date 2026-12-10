@@ -111,7 +111,10 @@ impl Env {
         let line = text
             .lines()
             .find(|l| l.starts_with("aitvaras"))
-            .unwrap_or_else(|| panic!("no link in {text}"));
+            .unwrap_or_else(|| {
+                let error = String::from_utf8_lossy(&out.stderr);
+                panic!("no link in {text}: {error}")
+            });
         let port: u16 = std::fs::read_to_string(self.root.path().join("state/port"))
             .expect("port")
             .trim()
@@ -455,6 +458,8 @@ async fn removed_devices_pair_again_with_a_new_key() {
         }
     }
     drop(server);
+    // Killed, it left its socket behind; the next one's is waited for.
+    let _ = std::fs::remove_file(env.root.path().join("state/control.sock"));
     let _server = env.start();
     let later = PairingLink::parse(&env.pairing_link()).expect("link");
     assert_eq!(later.listener.to_hex(), second);

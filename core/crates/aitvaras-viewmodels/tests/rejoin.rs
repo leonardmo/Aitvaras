@@ -709,14 +709,13 @@ async fn a_thief_with_the_old_key_gets_nothing() {
     let lure = Relay::new(&net, &dark, [&copy, &other], [&server, &phone], chat).await;
     let tries = async || {
         let before = lure.offered.load(Ordering::SeqCst);
-        for _ in 0..2 {
+        // A pull already under way counts for neither.
+        eventually(async || {
             server.catch_up().await;
             phone.catch_up().await;
-        }
-        assert!(
-            lure.offered.load(Ordering::SeqCst) > before,
-            "it was offered"
-        );
+            lure.offered.load(Ordering::SeqCst) >= before + 4
+        })
+        .await;
         for holder in [&server, &phone] {
             copied(holder, chat, &new, "Rome").await;
             assert!(!holder.text(chat).contains("FORGED"));
