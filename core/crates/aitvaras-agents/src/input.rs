@@ -10,15 +10,93 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::event::{CommandInfo, InputId};
 
+/// The largest PDF sent inline as a document. Claude takes 32 MB per
+/// request, base64 included; a larger one goes as a file the agent reads.
+pub const MAX_INLINE_PDF: u64 = 20 * 1024 * 1024;
+
+/// One attachment as the agent gets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
-    /// Absolute path of the saved file.
+    /// Absolute path of what is sent: the scaled copy of an image, the
+    /// file itself otherwise.
     pub path: PathBuf,
     pub media_type: String,
+    /// The name the user gave it.
+    pub name: String,
+    /// Absolute path of the file as attached, which the agent may read for
+    /// detail when [`Attachment::path`] is a scaled copy.
+    pub original: PathBuf,
+    /// What is sent has fewer pixels than the original. (An image's copy
+    /// is always re-encoded, so a different path alone says nothing.)
+    pub resized: bool,
+}
+
+impl Attachment {
+    /// Whether what is sent is a scaled-down copy of the original.
+    pub fn is_scaled(&self) -> bool {
+        self.resized
+    }
+
+    /// The line that goes with it: its name, and where the agent finds
+    /// the file (or, for a scaled image, the full-size original).
+    pub fn note(&self, inline: bool) -> String {
+        if !inline {
+            return format!(
+                "Attached file: {} (read it at {})",
+                self.name,
+                self.original.display()
+            );
+        }
+        if self.is_scaled() {
+            format!(
+                "Attached image: {} (scaled to fit; the full-size original is {})",
+                self.name,
+                self.original.display()
+            )
+        } else {
+            format!(
+                "Attached: {} (the file is {})",
+                self.name,
+                self.original.display()
+            )
+        }
+    }
+}
+
+/// An attachment as the transcript keeps it, with the user's message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentRef {
+    pub id: Uuid,
+    /// The file name, without any folder.
+    pub name: String,
+    /// What the file is, read from its contents.
+    pub media_type: String,
+    pub bytes: u64,
+    /// An image's size in pixels, upright.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// What went to the agent instead of the original: an image scaled to
+    /// the model's limits and stored without its metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<SentCopy>,
+}
+
+/// The copy of an image that went to the agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentCopy {
+    /// Its file name, in the attachment's `scaled` folder.
+    pub file: String,
+    pub media_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

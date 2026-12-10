@@ -447,6 +447,11 @@ command comes with something they can judge.
   project folder inside a denied one (General's, inside the state folder)
   is carved out of it, and the rest stays denied; a denied path inside a
   project (`~/.ssh` when the project is the home folder) stays denied.
+  A chat's own attachments (`<state>/attachments/<chat>`) are carved out
+  for reading only: its agent reads them, never writes them, and no
+  other chat's agent reaches them. So a file no agent may read is never
+  attached either. It is judged by the file that was opened, so a link or
+  hard link an agent planted in a project can't bring one in.
   Plan has Auto's sandbox because the session goes on to carry out the
   approved plan; until then the CLI's plan mode keeps it from changing
   anything (Claude Code enforces it; Codex only follows instructions).

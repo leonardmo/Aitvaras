@@ -234,6 +234,7 @@ fn user(text: &str) -> String {
         input: InputId(uuid::Uuid::nil()),
         text: text.into(),
         accepted: true,
+        attachments: Vec::new(),
     })
     .unwrap()
 }

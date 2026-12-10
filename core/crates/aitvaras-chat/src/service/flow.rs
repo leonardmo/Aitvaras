@@ -104,6 +104,31 @@ pub(super) struct TurnStart {
     pub(super) delivery: Option<Uuid>,
     /// Pauses (`true`) or resumes (`false`) the queue; `None` leaves it.
     pub(super) queue_paused: Option<bool>,
+    /// The user's attachments that go with the message.
+    pub(super) attachments: Attaching,
+}
+
+/// A message's attachments: still staged, or already in the chat's
+/// folder (a new chat's, moved before the chat was created).
+#[derive(Clone, Debug)]
+pub(super) enum Attaching {
+    Staged(Vec<Uuid>),
+    Committed(Vec<aitvaras_agents::AttachmentRef>),
+}
+
+impl Default for Attaching {
+    fn default() -> Self {
+        Attaching::Staged(Vec::new())
+    }
+}
+
+impl Attaching {
+    pub(super) fn is_some(&self) -> bool {
+        match self {
+            Attaching::Staged(ids) => !ids.is_empty(),
+            Attaching::Committed(refs) => !refs.is_empty(),
+        }
+    }
 }
 
 impl TurnStart {

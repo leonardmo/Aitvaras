@@ -96,7 +96,7 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(chat.id, id)
         try await until("the notice") { chat.transcript.window.rows.count == 2 }
         let rows = chat.transcript.window.rows
-        XCTAssertEqual(rows[0].item, .user(text: "Please tidy the notes", accepted: false))
+        XCTAssertEqual(rows[0].item, .user(text: "Please tidy the notes", accepted: false, attachments: []))
         guard case .marker(let text, .warning) = rows[1].item else {
             return XCTFail("\(rows[1].item)")
         }

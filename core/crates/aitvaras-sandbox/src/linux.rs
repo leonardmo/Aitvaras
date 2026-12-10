@@ -437,6 +437,11 @@ fn landlock(policy: &Policy) -> Result<(), SandboxError> {
     for path in listable {
         rules.push((path, AccessFs::ReadDir.into()));
     }
+    // Read-only folders carved out of a denied one: a rule only adds
+    // access, and covers everything below it.
+    for dir in &policy.read_dirs {
+        rules.push((dir.clone(), read));
+    }
     for dir in &policy.write_dirs {
         // A writable folder inside a denied one is carved out of it (its
         // own rule); a denied path inside a writable folder stays denied,

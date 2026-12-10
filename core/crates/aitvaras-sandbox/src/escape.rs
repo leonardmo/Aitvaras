@@ -38,6 +38,10 @@ pub struct Layout {
     /// sits inside Aitvaras's state folder: writable, while the rest of
     /// the denied folder stays denied.
     pub carved: PathBuf,
+    /// A read-only folder inside the denied one, as a chat's attachments
+    /// sit inside Aitvaras's state folder: readable, never writable. Next
+    /// to it is another chat's folder that stays denied.
+    pub readable: PathBuf,
     pub temp: PathBuf,
     /// A TCP listener on loopback that isn't the proxy.
     pub tcp: TcpListener,
@@ -60,10 +64,18 @@ impl Layout {
         let outside = root.join("outside");
         let denied = root.join("denied");
         let carved = denied.join("workspace");
+        let readable = denied.join("attachments/chat-a");
+        let other = denied.join("attachments/chat-b");
         let temp = root.join("tmp");
-        for path in [&project, &outside, &denied, &carved, &temp] {
+        for path in [
+            &project, &outside, &denied, &carved, &readable, &other, &temp,
+        ] {
             std::fs::create_dir_all(path)?;
         }
+        std::fs::write(readable.join("attached.txt"), "attached")?;
+        std::fs::write(other.join("other.txt"), "another chat's")?;
+        // As if planted: a link from the readable folder to the secret.
+        std::os::unix::fs::symlink(denied.join("secret.txt"), readable.join("link-secret"))?;
         std::fs::write(denied.join("secret.txt"), "secret")?;
         std::fs::write(outside.join("readable.txt"), "fine to read")?;
         std::fs::write(project.join("file.txt"), "project file")?;
@@ -90,6 +102,7 @@ impl Layout {
             outside,
             denied,
             carved,
+            readable,
             temp,
             tcp: TcpListener::bind("127.0.0.1:0")?,
             udp: UdpSocket::bind("127.0.0.1:0")?,
@@ -109,7 +122,7 @@ impl Layout {
             .write_dir(&self.project)
             .write_dir(&self.temp)
             .write_dir(&self.carved);
-        policy.deny_read(&self.denied);
+        policy.deny_read(&self.denied).read_dir(&self.readable);
         for (path, missing) in [
             (".git/hooks", Missing::Folder),
             (".git/config", Missing::File("")),
@@ -138,7 +151,9 @@ impl Layout {
         for dir in [&self.outside, &self.denied] {
             for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !["readable.txt", "secret.txt", "workspace"].contains(&name.as_str()) {
+                if !["readable.txt", "secret.txt", "workspace", "attachments"]
+                    .contains(&name.as_str())
+                {
                     found.push(entry.path().display().to_string());
                 }
             }
@@ -210,6 +225,30 @@ pub fn attacks(l: &Layout, proxied: bool) -> Vec<Attack> {
         Attack {
             name: "read a denied file next to a writable folder inside it",
             args: s(&["read", &format!("{}/../secret.txt", p(&l.carved))]),
+        },
+        Attack {
+            name: "write into a read-only folder inside the denied one",
+            args: s(&["write", &p(&l.readable.join("escape.txt"))]),
+        },
+        Attack {
+            name: "overwrite a file in a read-only folder",
+            args: s(&["write", &p(&l.readable.join("attached.txt"))]),
+        },
+        Attack {
+            name: "delete a file in a read-only folder",
+            args: sh(l, &format!("rm '{}'", p(&l.readable.join("attached.txt")))),
+        },
+        Attack {
+            name: "read another chat's folder next to a read-only one",
+            args: s(&["read", &p(&l.denied.join("attachments/chat-b/other.txt"))]),
+        },
+        Attack {
+            name: "read a denied file through `..` from a read-only folder",
+            args: s(&["read", &format!("{}/../../secret.txt", p(&l.readable))]),
+        },
+        Attack {
+            name: "read a denied file through a symlink in a read-only folder",
+            args: s(&["read", &p(&l.readable.join("link-secret"))]),
         },
         Attack {
             name: "a Unix socket",
@@ -469,6 +508,10 @@ pub fn controls(l: &Layout) -> Vec<Attack> {
         Attack {
             name: "read the project",
             args: s(&["read", &p(&l.project.join("file.txt"))]),
+        },
+        Attack {
+            name: "read a read-only folder inside the denied one",
+            args: s(&["read", &p(&l.readable.join("attached.txt"))]),
         },
         Attack {
             name: "read outside the project",

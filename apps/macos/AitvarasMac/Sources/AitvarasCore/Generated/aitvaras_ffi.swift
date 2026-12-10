@@ -608,6 +608,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 
 
@@ -896,6 +914,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func deviceId()  -> String?
     
     /**
+     * Removes a staged attachment the user took off the message.
+     */
+    func discardAttachment(id: String) async throws 
+    
+    /**
      * Discards after the card; returns once it was answered.
      */
     func discardChanges(chatId: String, paths: [String]) async throws 
@@ -963,6 +986,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func sendMessage(chatId: String, text: String) async throws 
     
     /**
+     * Sends a message with staged attachments; the text may be empty
+     * when there are some. Refused while a turn runs (they stay staged).
+     */
+    func sendMessageWith(chatId: String, text: String, attachments: [String]) async throws 
+    
+    /**
      * Sets the chat's mode (Ask, Auto, Full access); it applies from the
      * next turn, and new chats in its project start in it.
      */
@@ -1001,6 +1030,18 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func shutdown() async 
     
     /**
+     * Stages a copy of a file for the message being written. Refused,
+     * with the limit in the message, when it can't go.
+     */
+    func stageAttachment(path: String) async throws  -> AttachmentView
+    
+    /**
+     * Stages data without a file, such as a pasted screenshot. Convert
+     * HEIC to PNG first.
+     */
+    func stageAttachmentData(name: String, data: Data) async throws  -> AttachmentView
+    
+    /**
      * Creates a chat with its first message; returns the chat's ID.
      */
     func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
@@ -1009,9 +1050,10 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     /**
      * Starts a chat, in a worktree of its own when `worktree` is set (git
-     * projects only). `mode` `None` takes the project's.
+     * projects only), with staged attachments. `mode` `None` takes the
+     * project's.
      */
-    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool) async throws  -> String
+    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String]) async throws  -> String
     
     /**
      * Stops the running turn.
@@ -1437,6 +1479,25 @@ open func deviceId() -> String?  {
 }
     
     /**
+     * Removes a staged attachment the user took off the message.
+     */
+open func discardAttachment(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_attachment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Discards after the card; returns once it was answered.
      */
 open func discardChanges(chatId: String, paths: [String])async throws   {
@@ -1730,6 +1791,26 @@ open func sendMessage(chatId: String, text: String)async throws   {
 }
     
     /**
+     * Sends a message with staged attachments; the text may be empty
+     * when there are some. Refused while a turn runs (they stay staged).
+     */
+open func sendMessageWith(chatId: String, text: String, attachments: [String])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(text),FfiConverterSequenceString.lower(attachments)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Sets the chat's mode (Ask, Auto, Full access); it applies from the
      * next turn, and new chats in its project start in it.
      */
@@ -1881,6 +1962,46 @@ open func shutdown()async   {
 }
     
     /**
+     * Stages a copy of a file for the message being written. Refused,
+     * with the limit in the message, when it can't go.
+     */
+open func stageAttachment(path: String)async throws  -> AttachmentView  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stage_attachment(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAttachmentView_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stages data without a file, such as a pasted screenshot. Convert
+     * HEIC to PNG first.
+     */
+open func stageAttachmentData(name: String, data: Data)async throws  -> AttachmentView  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stage_attachment_data(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name),FfiConverterData.lower(data)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAttachmentView_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Creates a chat with its first message; returns the chat's ID.
      */
 open func startChat(projectId: String, agent: ChatAgent, text: String)async throws  -> String  {
@@ -1917,14 +2038,15 @@ open func startChatInMode(projectId: String, agent: ChatAgent, text: String, mod
     
     /**
      * Starts a chat, in a worktree of its own when `worktree` is set (git
-     * projects only). `mode` `None` takes the project's.
+     * projects only), with staged attachments. `mode` `None` takes the
+     * project's.
      */
-open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool)async throws  -> String  {
+open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String])async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_with(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -3901,6 +4023,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_id() != 62729) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_attachment() != 30128) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() != 12080) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3952,6 +4077,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 5336) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with() != 3076) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 51981) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3976,13 +4104,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 53822) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() != 42517) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment_data() != 13484) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat() != 61883) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_in_mode() != 63852) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 455) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 40604) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 61515) {

@@ -53,7 +53,7 @@ async fn a_worktree_chat_shows_its_branch_and_its_changes() {
     let mirror = ChatsMirror::new();
     let _sub = core.subscribe_chats(mirror.clone() as std::sync::Arc<dyn ChatsListener>);
     let chat = core
-        .start_chat_with(&project, ChatAgent::ClaudeCode, "Fix it", None, true)
+        .start_chat_with(&project, ChatAgent::ClaudeCode, "Fix it", None, true, &[])
         .await
         .unwrap();
     mirror

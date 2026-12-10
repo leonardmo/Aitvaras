@@ -346,7 +346,7 @@ impl ClaudeAdapter {
                 blocks.push(json!({ "type": "text", "text": text }));
             }
             for attachment in attachments {
-                blocks.push(attachment_block(attachment).await?);
+                blocks.extend(attachment_blocks(attachment).await?);
             }
             Value::Array(blocks)
         };
@@ -359,24 +359,35 @@ impl ClaudeAdapter {
     }
 }
 
-async fn attachment_block(attachment: &crate::input::Attachment) -> Result<Value, AgentError> {
+/// An attachment's note and, for an image or a PDF that fits, its
+/// contents. Other files are referenced by path; the agent reads them
+/// itself.
+async fn attachment_blocks(
+    attachment: &crate::input::Attachment,
+) -> Result<Vec<Value>, AgentError> {
     let kind = if attachment.media_type.starts_with("image/") {
-        "image"
-    } else if attachment.media_type == "application/pdf" {
-        "document"
+        Some("image")
+    } else if attachment.media_type == "application/pdf"
+        && tokio::fs::metadata(&attachment.path)
+            .await
+            .is_ok_and(|meta| meta.len() <= crate::input::MAX_INLINE_PDF)
+    {
+        Some("document")
     } else {
-        // Other files are referenced by path; the agent reads them itself.
-        return Ok(
-            json!({ "type": "text", "text": format!("Attached file: {}", attachment.path.display()) }),
-        );
+        None
+    };
+    let note = json!({ "type": "text", "text": attachment.note(kind.is_some()) });
+    let Some(kind) = kind else {
+        return Ok(vec![note]);
     };
     let bytes = tokio::fs::read(&attachment.path)
         .await
         .map_err(|_| AgentError::InvalidState("an attachment can't be read"))?;
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(
+    Ok(vec![
+        note,
         json!({ "type": kind, "source": { "type": "base64", "media_type": attachment.media_type, "data": data } }),
-    )
+    ])
 }
 
 /// The file behind a skill or command name, if one exists in the project or
@@ -1557,6 +1568,49 @@ mod tests {
         assert!(
             args.windows(2)
                 .any(|pair| pair == ["--permission-mode", "default"])
+        );
+    }
+
+    /// A scaled image goes inline with a note naming the original; a PDF
+    /// too large for one request and any other file go by path.
+    #[tokio::test]
+    async fn attachments_go_inline_or_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let scaled = dir.path().join("shot.png");
+        std::fs::write(&scaled, b"png").unwrap();
+        let image = crate::input::Attachment {
+            path: scaled,
+            media_type: "image/png".into(),
+            name: "Screenshot.png".into(),
+            original: dir.path().join("Screenshot.png"),
+            resized: true,
+        };
+        let blocks = attachment_blocks(&image).await.unwrap();
+        assert_eq!(blocks.len(), 2);
+        let note = blocks[0]["text"].as_str().unwrap();
+        assert!(note.contains("Screenshot.png") && note.contains("full-size original"));
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["source"]["data"], "cG5n");
+
+        let big = dir.path().join("book.pdf");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(crate::input::MAX_INLINE_PDF + 1)
+            .unwrap();
+        let pdf = crate::input::Attachment {
+            path: big.clone(),
+            media_type: "application/pdf".into(),
+            name: "book.pdf".into(),
+            original: big.clone(),
+            resized: false,
+        };
+        let blocks = attachment_blocks(&pdf).await.unwrap();
+        assert_eq!(blocks.len(), 1, "too large to go inline: {blocks:?}");
+        assert!(
+            blocks[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&big.display().to_string())
         );
     }
 

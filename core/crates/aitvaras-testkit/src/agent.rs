@@ -20,6 +20,8 @@ pub struct FakeAgent {
     pub sent: Mutex<Vec<String>>,
     /// The catch-up that went with each message sent.
     pub catch_ups: Mutex<Vec<Option<String>>>,
+    /// The attachments that went with each message sent.
+    pub attachments: Mutex<Vec<Vec<aitvaras_agents::Attachment>>>,
     ended: AtomicBool,
     pub interrupted: AtomicBool,
     /// `shutdown` was called (the process would have ended).
@@ -38,6 +40,7 @@ impl FakeAgent {
             answers: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
             catch_ups: Mutex::new(Vec::new()),
+            attachments: Mutex::new(Vec::new()),
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
@@ -117,6 +120,10 @@ impl Agent for FakeAgent {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(input.text);
+        self.attachments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(input.attachments);
         let sent = input.catch_up.is_some();
         // What went before the message: the fact line, then the catch-up.
         let before = match (input.facts, input.catch_up) {

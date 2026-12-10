@@ -248,7 +248,7 @@ impl ScreenHost {
             ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
             ScreenSpec::Approvals => Handle::Plain(core.subscribe_approvals(forward)),
             ScreenSpec::Transcript { chat, window } => {
-                match core.subscribe_transcript(&chat, window, forward) {
+                match core.subscribe_served_transcript(&chat, window, forward) {
                     Ok(w) => Handle::Window(w),
                     Err(error) => return failed(error),
                 }

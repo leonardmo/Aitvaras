@@ -50,6 +50,7 @@ use crate::remote::rekey;
 use crate::remote::wire::{Action, Reply, ScreenSpec};
 use crate::remote::{AppRouter, Network};
 use crate::subscription::{Subscription, WindowSubscription, spawn};
+use crate::transcript::AttachmentView;
 use crate::transcript::TranscriptPatch;
 use crate::transcript::{TranscriptListener, TranscriptScreen};
 use aitvaras_mesh::{DeviceId, Incoming, PairingLink};
@@ -259,6 +260,12 @@ impl Core {
             .db_path
             .parent()
             .map_or_else(|| PathBuf::from("moves"), |dir| dir.join("moves"));
+        // Inside the state folder no agent may read, except each chat's
+        // agent its own `<attachments>/<chat>`.
+        let attachments_dir = config.db_path.parent().map_or_else(
+            || PathBuf::from("attachments"),
+            |dir| dir.join("attachments"),
+        );
         let (move_timeout, move_retry) = (config.move_timeout, config.move_retry);
         let store_config = StoreConfig {
             path: config.db_path,
@@ -292,7 +299,8 @@ impl Core {
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
-                    .with_denied(state_dir.iter().cloned().collect());
+                    .with_denied(state_dir.iter().cloned().collect())
+                    .with_attachments(attachments_dir.clone());
                 if let Some(helper) = config.gateway_helper {
                     // No secret store yet: a server that needs a secret
                     // doesn't start, and says which one is missing.
@@ -301,7 +309,7 @@ impl Core {
                         engine.clone(),
                         Arc::new(MemorySecrets::new()),
                     ));
-                    let dir = state_dir.unwrap_or_default().join("gateway");
+                    let dir = state_dir.clone().unwrap_or_default().join("gateway");
                     launcher = launcher.with_gateway(Arc::new(ChatGateway::new(
                         running.clone(),
                         dir,
@@ -317,6 +325,13 @@ impl Core {
                 input_ids,
             } => (launcher, input_ids),
         };
+        // Agents of General's projects read their folders inside the
+        // state folder, so files from there may be attached.
+        let guard = aitvaras_agents::sandbox::Host {
+            home: Some(home.clone()),
+            deny: state_dir.iter().cloned().collect(),
+            read: vec![workspace.clone()],
+        };
         let chats = ChatService::new(
             store.clone(),
             engine.clone(),
@@ -324,6 +339,7 @@ impl Core {
             workspace,
             input_ids,
         );
+        chats.set_attachments(attachments_dir, guard);
         chats.recover().await?;
         engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
         chats.set_worktree_home(home.join("Aitvaras").join("Worktrees"));
@@ -1056,7 +1072,18 @@ impl Core {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, false, window, listener)
+        self.transcript(chat, false, true, window, listener)
+    }
+
+    /// The transcript served to another device (`ScreenHost`): the same
+    /// screen, without this device's file paths.
+    pub(crate) fn subscribe_served_transcript(
+        &self,
+        chat: &str,
+        window: WindowRequest,
+        listener: Arc<dyn TranscriptListener>,
+    ) -> Result<WindowSubscription, CoreError> {
+        self.transcript(chat, false, false, window, listener)
     }
 
     /// The transcript of another device's chat as mirrored here:
@@ -1067,7 +1094,7 @@ impl Core {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, true, window, listener)
+        self.transcript(chat, true, true, window, listener)
     }
 
     /// Other devices' chats mirrored here.
@@ -1150,6 +1177,7 @@ impl Core {
         &self,
         chat: &str,
         mirror: bool,
+        local: bool,
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
@@ -1160,6 +1188,7 @@ impl Core {
             TranscriptScreen {
                 chat,
                 mirror,
+                local,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -1213,6 +1242,7 @@ impl Core {
         text: &str,
         mode: Option<ChatMode>,
         worktree: bool,
+        attachments: &[String],
     ) -> Result<String, CoreError> {
         Ok(self
             .chats
@@ -1223,6 +1253,7 @@ impl Core {
                 aitvaras_chat::StartOptions {
                     mode: mode.map(Into::into),
                     worktree,
+                    attachments: attachment_ids(attachments)?,
                 },
             )
             .await?
@@ -1357,6 +1388,58 @@ impl Core {
         let id = crate::turn_flow::queued_id(id)?;
         self.chats.deliver(chat_id(chat)?, id, text).await?;
         Ok(())
+    }
+
+    /// Sends a message with attachments staged for it
+    /// ([`Core::stage_attachment`]). The text may be empty when there are
+    /// attachments. It doesn't join the queue: while a turn runs, or
+    /// messages wait, it is refused and the attachments stay staged.
+    pub async fn send_message_with(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+    ) -> Result<(), CoreError> {
+        self.chats
+            .send_with(chat_id(chat)?, text, attachment_ids(attachments)?)
+            .await?;
+        Ok(())
+    }
+
+    /// Copies a file for the message being written (dropped, picked or
+    /// pasted from Finder). Too large or unreadable files are refused
+    /// here, with the limit in the message. `path` is the staged copy, for
+    /// the composer's thumbnail.
+    pub async fn stage_attachment(&self, path: &str) -> Result<AttachmentView, CoreError> {
+        let staged = self.chats.stage_attachment(PathBuf::from(path)).await?;
+        Ok(self.staged_view(&staged))
+    }
+
+    /// [`Core::stage_attachment`] for data without a file, such as a
+    /// screenshot pasted from the clipboard. HEIC is refused: the app
+    /// converts it to PNG first.
+    pub async fn stage_attachment_data(
+        &self,
+        name: &str,
+        data: Vec<u8>,
+    ) -> Result<AttachmentView, CoreError> {
+        let staged = self
+            .chats
+            .stage_attachment_data(name.to_owned(), data)
+            .await?;
+        Ok(self.staged_view(&staged))
+    }
+
+    /// Removes a staged attachment the user took off the message. Staged
+    /// attachments of a message never sent are also removed at startup.
+    pub async fn discard_attachment(&self, id: &str) -> Result<(), CoreError> {
+        let id = attachment_ids(&[id.to_owned()])?[0];
+        Ok(self.chats.discard_attachment(id).await?)
+    }
+
+    fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {
+        let path = self.chats.attachments().staged_file(staged);
+        AttachmentView::new(staged, path)
     }
 
     /// Sets the chat's mode. It applies from the next turn, and new chats
@@ -1635,6 +1718,17 @@ fn card_id(id: &str) -> Result<CardId, CoreError> {
 
 pub(crate) fn chat_id(id: &str) -> Result<ChatId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("chat"))
+}
+
+/// Staged attachments' IDs. One that isn't an ID was never staged.
+fn attachment_ids(ids: &[String]) -> Result<Vec<uuid::Uuid>, CoreError> {
+    ids.iter()
+        .map(|id| {
+            id.parse().map_err(|_| CoreError::Invalid {
+                message: "that attachment is gone; attach the file again".into(),
+            })
+        })
+        .collect()
 }
 
 fn mcp_server_id(id: &str) -> Result<uuid::Uuid, CoreError> {
