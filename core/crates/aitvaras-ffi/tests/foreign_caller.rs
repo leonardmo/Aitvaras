@@ -10,7 +10,7 @@ use std::time::Duration;
 use aitvaras_ffi::{AitvarasCore, CoreOptions, NotificationRequest, NotificationSink};
 use aitvaras_viewmodels::{
     ActivityListener, ActivityPatch, ApprovalsListener, ApprovalsPatch, CoreError, DemoAction,
-    WindowRequest,
+    OpenError, WindowRequest,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -151,5 +151,26 @@ fn opening_a_missing_folder_is_an_error() {
         },
         Arc::new(Sink(Mutex::new(sender))),
     );
-    assert!(matches!(result, Err(CoreError::Storage { .. })));
+    assert!(matches!(result, Err(OpenError::Failed { .. })));
+}
+
+#[test]
+fn a_second_copy_is_refused_until_the_first_shuts_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _notifications) = open(&dir);
+    let again = || {
+        let (sender, _notifications) = channel();
+        AitvarasCore::open(
+            CoreOptions {
+                db_path: dir.path().join("core.sqlite").display().to_string(),
+                frame_ms: None,
+                agents_enabled: false,
+            },
+            Arc::new(Sink(Mutex::new(sender))),
+        )
+    };
+    assert!(matches!(again(), Err(OpenError::AlreadyRunning { .. })));
+    // The object may still be held somewhere; shutting down is enough.
+    wait(core.shutdown());
+    again().unwrap();
 }

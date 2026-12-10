@@ -19,6 +19,7 @@
 //! equals the screen's state (property-tested in `tests/`).
 
 pub mod activity;
+mod app_database;
 pub mod approvals;
 pub mod changes;
 pub mod chats;
@@ -50,6 +51,7 @@ pub use activity::{
     WindowRequest,
 };
 pub use aitvaras_chat::Helper as GatewayHelper;
+pub use app_database::{AppDatabase, OpenError};
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,

@@ -866,6 +866,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_windowscreensubscription_close(uint64_t p
 void uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(uint64_t ptr, RustBuffer window, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_DATABASE_NEEDS_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_DATABASE_NEEDS_UPDATE
+int8_t uniffi_aitvaras_ffi_fn_func_database_needs_update(RustBuffer db_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_PARSE_MARKDOWN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_PARSE_MARKDOWN
 RustBuffer uniffi_aitvaras_ffi_fn_func_parse_markdown(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -1129,6 +1134,12 @@ void ffi_aitvaras_ffi_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_FFI_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_AITVARAS_FFI_RUST_FUTURE_COMPLETE_VOID
 void ffi_aitvaras_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_DATABASE_NEEDS_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_DATABASE_NEEDS_UPDATE
+uint16_t uniffi_aitvaras_ffi_checksum_func_database_needs_update(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_FUNC_PARSE_MARKDOWN
