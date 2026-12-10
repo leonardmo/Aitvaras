@@ -15,7 +15,7 @@ Carry-over: #35.
   attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
   model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
   with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
-  context pill · usage capsule (after the first build) · Send (40 pt Dusk
+  context pill · usage capsule · Send (40 pt Dusk
   capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
   there is text, which queues it.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
@@ -30,7 +30,16 @@ One capsule, two segments: the 5-hour window and the weekly window, each with
 its gauge gradient (low, elevated, high) under one gloss, divided by a straight
 full-height line (no rounded inner corners). In each segment the window name is
 small and medium weight ("5h", "W"), the number is bold with tabular digits.
-The weekly segment carries the chevron that opens usage details.
+The weekly segment carries the chevron. Low is below 50%, high from 85%.
+
+It shows the limits of the account the Model chip would use, from the last
+numbers that CLI reported. A limit whose reset time has passed since shows "–"
+until new numbers arrive. With no numbers yet, or a local model, there is no
+capsule.
+
+Pressing it opens **usage details**: per window the share used, a bar in its
+gauge gradient and when it resets. The mini capsule opens the same with the
+context below.
 
 The **context pill** (44 pt) fills from the left with the share of the context
 window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in

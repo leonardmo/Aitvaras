@@ -261,7 +261,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .composer .controls-row > * { flex: none; }
 .composer .controls-row > .grow { flex: 1 1 0; min-width: 0; }
 .composer .usage-mini { display: none; }
-.composer.compact-usage .usage, .composer.compact-usage .context-pill { display: none; }
+.composer.compact-usage .usage, .composer.compact-usage .context-pill:has(~ .usage-mini) { display: none; }
 .composer.compact-usage .usage-mini { display: grid; }
 .composer.compact-labels .chip > .t { display: none; }
 .resizable { resize: horizontal; overflow: hidden; width: 100%; min-width: 260px; max-width: 100%; padding-bottom: 2px; }

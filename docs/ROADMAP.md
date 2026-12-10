@@ -27,7 +27,8 @@ scope:
 - **Chats with Claude Code and Codex:** turn flow (#202), readable answers
   and attachments (#203), git and worktrees (#204), chats in a project
   knowing about each other (#205), titles and archiving (#208), context
-  gauge, command warnings (#126, the fixed rules).
+  gauge, 5-hour and weekly usage limits in the composer, command warnings
+  (#126, the fixed rules).
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
 - **MCP gateway in every chat launch,** so Aitvaras's own tools reach agents
   (part of #123).

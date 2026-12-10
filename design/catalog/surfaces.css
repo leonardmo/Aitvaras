@@ -66,7 +66,10 @@
 .s-ctx { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .s-ctx p { margin: 0; } .s-ctx .s-code { width: 100%; }
 .s-meter { width: 100%; height: 5px; border-radius: var(--radius-full); background: var(--color-fill-pressed); overflow: hidden; }
-.s-meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--gradient-dusk)); }
+.s-meter i { display: block; height: 100%; }
+.s-meter i:not([class]) { background: linear-gradient(90deg, var(--gradient-dusk)); }
+.s-limit { width: 100%; display: grid; gap: 5px; } .s-limit + .s-limit { margin-top: 6px; }
+.s-limit > div:first-child { display: flex; justify-content: space-between; } .s-limit b { font-variant-numeric: tabular-nums; }
 .s-stage { display: grid; place-items: center; padding: 20px; border-radius: var(--radius-lg); background: var(--color-fill-secondary); }
 .s-stage.low { place-items: end center; height: 110px; padding: 14px; }
 .s-sheet, .s-dialog { max-width: 100%; padding: var(--space-xl); border-radius: var(--radius-lg); background: var(--color-surface-content); box-shadow: inset 0 0 0 .5px var(--color-line-border), var(--shadow-floating); }
