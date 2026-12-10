@@ -244,6 +244,13 @@ impl Session {
         }
     }
 
+    /// Tool calls from now on run in `mode`.
+    fn set_tool_mode(&self, mode: Mode) {
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            tools.state.send_modify(|state| state.mode = mode);
+        }
+    }
+
     /// The turn was stopped: its tool calls and their cards end, and no new
     /// call runs until the next turn.
     fn stop_tool_calls(&self) {
@@ -723,6 +730,10 @@ impl ChatService {
         self.store
             .write(move |ctx| chats::set_mode(ctx, chat, mode))
             .await?;
+        // A running turn keeps its mode.
+        if !self.record(chat).await?.status.is_active() {
+            session.set_tool_mode(mode);
+        }
         Ok(())
     }
 
@@ -1019,12 +1030,17 @@ impl ChatService {
                 .runtime
                 .spawn(Arc::clone(self).watch_cards(Arc::clone(session), self.store.subscribe()))
                 .abort_handle();
+            let state = session.state.lock().await;
             *lock(&session.tools) = Some(Tools {
                 connection,
                 state: calls,
                 said_missing: false,
                 cards,
             });
+            // A turn that began while the agent started.
+            if let Some(turn) = &state.edit_turn {
+                session.allow_tool_calls(&turn.input);
+            }
         }
         if let Some(reason) = missing_tools {
             let _ = self.notice(session.chat, &missing_notice(&reason)).await;
@@ -1267,6 +1283,10 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
+                // The mode may have changed during the turn before.
+                if let Ok(record) = self.record(chat).await {
+                    session.set_tool_mode(record.mode);
+                }
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
                 let trigger = if *reason == WakeReason::Scheduled {

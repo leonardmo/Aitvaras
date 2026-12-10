@@ -1495,6 +1495,26 @@ async fn stopping_a_turn_ends_its_calls_until_the_next_turn() {
     assert_eq!(text(&result), "again");
 }
 
+/// A call whose server is still starting when its turn is stopped doesn't
+/// run as part of the next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_call_never_runs_in_the_next_turn() {
+    let s = setup_full(&["--slow-list"], vec![], Timeouts::default()).await;
+    let agent = s.connect(Mode::FullAccess).await;
+    let waiting = spawn_call(&agent.client, "fake__note", json!({"text": "late"}));
+    wait_for_file(s.workdir.path().join("stalled")).await;
+    let registration = agent.registration.as_ref().unwrap();
+    registration.stop_calls();
+    registration.allow_calls();
+    std::fs::write(s.workdir.path().join("release"), b"").unwrap();
+
+    assert_eq!(waiting.await.unwrap().is_error, Some(true));
+    assert!(s.entries().is_empty(), "{:?}", s.entries());
+    // The next turn's own call does run.
+    let result = call(&agent.client, "fake__note", json!({"text": "now"})).await;
+    assert_eq!(text(&result), "noted now");
+}
+
 /// `aitvaras_devices` runs through the policy as a read of the chat's turn.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_devices_tool_counts_as_the_turns_read() {

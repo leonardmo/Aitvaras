@@ -89,7 +89,7 @@ impl Session {
         let as_tool: Arc<dyn aitvaras_model::Tool> = tool.clone();
         let result = self
             .gateway
-            .invoke(&self.launch, as_tool, input, cancelled)
+            .invoke(&self.launch, self.launch.calls(), as_tool, input, cancelled)
             .await;
         match result {
             Ok(aitvaras_policy::CallResult::Succeeded(output)) => {

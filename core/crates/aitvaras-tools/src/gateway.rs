@@ -310,7 +310,10 @@ impl Inner {
         cancelled: CancellationToken,
     ) -> CallToolResult {
         let input = Value::Object(arguments.unwrap_or_default());
-        match self.invoke(launch, tool, input, cancelled).await {
+        match self
+            .invoke(launch, launch.calls(), tool, input, cancelled)
+            .await
+        {
             Ok(CallResult::Succeeded(output)) => {
                 CallToolResult::success(vec![ContentBlock::text(output.summary)])
             }
@@ -496,6 +499,9 @@ impl Inner {
         arguments: Option<Map<String, Value>>,
         cancelled: CancellationToken,
     ) -> CallToolResult {
+        // Before the server starts, which takes a while: a stop meanwhile is
+        // this call's, also when the next turn began.
+        let calls = launch.calls();
         let entry = match self.entry(launch, name).await {
             Ok(entry) => entry,
             Err(message) => return CallToolResult::error(vec![ContentBlock::text(message)]),
@@ -507,7 +513,7 @@ impl Inner {
         ));
         let input = arguments.map(Value::Object).unwrap_or(Value::Null);
         let as_tool: Arc<dyn Tool> = tool.clone();
-        let result = self.invoke(launch, as_tool, input, cancelled).await;
+        let result = self.invoke(launch, calls, as_tool, input, cancelled).await;
         match result {
             Ok(CallResult::Succeeded(output)) => tool.take_result().unwrap_or_else(|| {
                 CallToolResult::success(vec![ContentBlock::text(output.summary)])
@@ -525,16 +531,17 @@ impl Inner {
 
     /// Runs one call of `tool` for `launch` through the policy engine,
     /// with the launch's provenance and the chat's current mode. Ends as
-    /// cancelled when the agent cancels or the launch ends.
+    /// cancelled when the agent cancels, the turn is stopped (`calls`,
+    /// from [`Launch::calls`] when the call came in) or the launch ends.
     pub(crate) async fn invoke(
         &self,
         launch: &Launch,
+        calls: CancellationToken,
         tool: Arc<dyn Tool>,
         input: Value,
         cancelled: CancellationToken,
     ) -> Result<CallResult, aitvaras_policy::PolicyError> {
-        let calls = launch.calls();
-        if calls.is_cancelled() || launch.ended.is_cancelled() {
+        if calls.is_cancelled() || cancelled.is_cancelled() || launch.ended.is_cancelled() {
             return Ok(CallResult::Cancelled);
         }
         let state = launch.context.state.borrow().clone();
@@ -553,10 +560,11 @@ impl Inner {
         };
         let id = InvocationId::new(self.store.ids().as_ref());
         tokio::select! {
-            result = self.engine.invoke_tool(id, tool, call) => result,
+            biased;
             () = cancelled.cancelled() => Ok(CallResult::Cancelled),
             () = calls.cancelled() => Ok(CallResult::Cancelled),
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
+            result = self.engine.invoke_tool(id, tool, call) => result,
         }
     }
 

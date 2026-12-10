@@ -15,6 +15,7 @@ use aitvaras_agents::launch::{self, LaunchSpec, McpOrigin, Profile};
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, FailureKind, McpServerInfo, SessionStart, SetupReport,
+    TurnOrigin, WakeReason,
 };
 use aitvaras_chat::{ChatGateway, ChatLaunch, Helper, LaunchError, LaunchMode, Launched, Launcher};
 use aitvaras_model::{
@@ -46,6 +47,9 @@ struct ToolLauncher {
     gateway: OnceLock<ChatGateway>,
     /// Each launch's agent and what its CLI got.
     launches: Mutex<Vec<(Arc<FakeAgent>, Option<launch::Gateway>)>>,
+    /// While held, launches wait, like a CLI that is slow to start.
+    slow: tokio::sync::Mutex<()>,
+    starting: AtomicUsize,
 }
 
 impl ToolLauncher {
@@ -84,6 +88,8 @@ impl Launcher for ToolLauncher {
         mode: LaunchMode,
         chat: &ChatLaunch,
     ) -> Result<Launched, LaunchError> {
+        self.starting.fetch_add(1, Ordering::SeqCst);
+        let _slow = self.slow.lock().await;
         let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
         spec.policy = mode.policy();
         let opened = self.gateway.get().unwrap().open(&spec, kind, chat);
@@ -120,7 +126,7 @@ impl DeviceDirectory for Directory {
     }
 }
 
-/// A tool of Aitvaras's that needs a card, and counts its runs.
+/// A tool of Aitvaras's that changes something, and counts its runs.
 #[derive(Debug)]
 struct Publish {
     definition: ToolDefinition,
@@ -146,21 +152,25 @@ impl Tool for Publish {
     }
 }
 
-struct PublishTool(Arc<AtomicUsize>);
+struct PublishTool {
+    name: &'static str,
+    risk: Risk,
+    runs: Arc<AtomicUsize>,
+}
 
 impl AitvarasTool for PublishTool {
     fn for_launch(&self, _launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
         Some(Arc::new(Publish {
             definition: ToolDefinition {
-                name: "aitvaras_publish".into(),
+                name: self.name.into(),
                 title: "Publish".into(),
                 description: "Publishes a note.".into(),
-                risk: Risk::Confirmable,
+                risk: self.risk,
                 input_schema: json!({"type": "object", "properties": {}}),
                 annotations: None,
                 always_asks: false,
             },
-            runs: self.0.clone(),
+            runs: self.runs.clone(),
         }))
     }
 }
@@ -168,7 +178,7 @@ impl AitvarasTool for PublishTool {
 struct Tools {
     s: Setup,
     launcher: Arc<ToolLauncher>,
-    /// How often `aitvaras_publish` ran.
+    /// How often `aitvaras_publish` and `aitvaras_draft` ran.
     published: Arc<AtomicUsize>,
     /// A socket path must be short, so not in the test's own folder.
     _sockets: tempfile::TempDir,
@@ -193,7 +203,16 @@ async fn tools_with(
     ));
     let published = Arc::new(AtomicUsize::new(0));
     gateway.add_tool(Arc::new(DevicesTool::new(Arc::new(Directory))));
-    gateway.add_tool(Arc::new(PublishTool(published.clone())));
+    for (name, risk) in [
+        ("aitvaras_publish", Risk::Confirmable),
+        ("aitvaras_draft", Risk::ReversibleWrite),
+    ] {
+        gateway.add_tool(Arc::new(PublishTool {
+            name,
+            risk,
+            runs: published.clone(),
+        }));
+    }
     launcher
         .gateway
         .set(ChatGateway::new(
@@ -573,4 +592,59 @@ async fn a_cli_that_cant_connect_says_so_once() {
         t.notices(chat),
         ["Aitvaras's tools aren't available in this chat: Claude Code couldn't connect to them."]
     );
+}
+
+/// The agent acts by itself between the user's turns (a background task
+/// of its ended): that's under the mode the chat shows by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_mode_holds_before_the_next_message() {
+    for while_running in [false, true] {
+        let t = tools().await;
+        let chat = t.chat(Mode::Auto).await;
+        let client = t.connect(0).await;
+        let agent = t.launcher.agent(0);
+        assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
+        if while_running {
+            t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
+            // This turn keeps its mode.
+            assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
+        }
+        agent.end_turn();
+        t.status(chat, ChatStatus::Idle).await;
+        if !while_running {
+            t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
+        }
+        agent.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+        });
+        t.status(chat, ChatStatus::Running).await;
+        let pending = start_call(&client, "aitvaras_draft");
+        let card = t.s.pending_card().await;
+        t.s.engine.deny(card.id, None).await.unwrap();
+        pending.await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_sent_while_the_agent_starts_gets_its_own_calls() {
+    let t = tools().await;
+    let slow = t.launcher.slow.lock().await;
+    let chat =
+        t.s.service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "first")
+            .await
+            .unwrap();
+    while t.launcher.starting.load(Ordering::SeqCst) == 0 {
+        tokio::task::yield_now().await;
+    }
+    t.s.service.stop(chat).await.unwrap();
+    t.status(chat, ChatStatus::Stopped).await;
+    t.s.service.send(chat, "second").await.unwrap();
+    drop(slow);
+    t.ready(0).await;
+    let client = t.connect(0).await;
+    call(&client, "aitvaras_devices").await;
+    let reads = t.s.store.read(|c| mcp::reads(c, chat)).unwrap();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].turn, common::input(2).0.to_string());
 }
