@@ -72,7 +72,11 @@ async fn codex_answers_and_the_transcript_is_stored() {
     plain(CODEX).await;
 }
 
-async fn recorded_context(kind: AgentKind, expected: (u64, u64)) {
+async fn recorded_context(
+    kind: AgentKind,
+    expected: (u64, u64),
+    after_compaction: Option<(u64, u64)>,
+) {
     let launcher = ReplayLauncher::new(kind, "compaction");
     let s = setup(launcher.clone()).await;
     let chat = s
@@ -85,7 +89,7 @@ async fn recorded_context(kind: AgentKind, expected: (u64, u64)) {
 
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, None);
+    assert_eq!(s.service.live(chat).context, after_compaction);
     assert_eq!(
         s.rows(chat)
             .iter()
@@ -98,12 +102,12 @@ async fn recorded_context(kind: AgentKind, expected: (u64, u64)) {
 
 #[tokio::test]
 async fn claude_context_and_compaction_are_reported_from_a_recording() {
-    recorded_context(CLAUDE, (21_938, 1_000_000)).await;
+    recorded_context(CLAUDE, (21_938, 1_000_000), None).await;
 }
 
 #[tokio::test]
 async fn codex_context_and_compaction_are_reported_from_a_recording() {
-    recorded_context(CODEX, (14_694, 258_400)).await;
+    recorded_context(CODEX, (14_694, 258_400), Some((17_793, 258_400))).await;
 }
 
 #[tokio::test]
@@ -195,6 +199,184 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     assert_eq!(s.service.live(chat).context, None);
     assert_eq!(s.service.live(chat).added_context_bytes, 13);
     assert!(!s.service.live(chat).compact_queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_cancels_compaction_during_the_idle_handoff() {
+    stop_during_idle_handoff(false).await;
+    stop_during_idle_handoff(true).await;
+}
+
+async fn stop_during_idle_handoff(owner_changed: bool) {
+    use aitvaras_chat::TurnContext;
+    use aitvaras_model::StorageMode;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::{Notify, Semaphore};
+
+    struct Gate {
+        armed: AtomicBool,
+        entered: Notify,
+        release: Semaphore,
+        owner_changed: bool,
+    }
+
+    impl TurnContext for Gate {
+        fn device(&self) -> Option<String> {
+            if self.armed.swap(false, Ordering::SeqCst) {
+                self.entered.notify_one();
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(async {
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            self.release.acquire(),
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .forget();
+                    });
+                });
+                if self.owner_changed {
+                    return Some("other-device".into());
+                }
+            }
+            Some("device".into())
+        }
+
+        fn facts(&self, _: &Path) -> Option<String> {
+            None
+        }
+    }
+
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let gate = Arc::new(Gate {
+        armed: AtomicBool::new(false),
+        entered: Notify::new(),
+        release: Semaphore::new(0),
+        owner_changed,
+    });
+    s.service.set_context(gate.clone());
+    let path = s.dir.path().to_str().unwrap().to_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Example")?;
+            ctx.set_project_storage(
+                project.id,
+                &StorageMode::OneDevice {
+                    device: "device".into(),
+                },
+            )?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&path))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    let chat = s.service.start_chat(project, CODEX, "Hello").await.unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+    s.service.send(chat, "/compact").await.unwrap();
+
+    let agent = launcher.latest();
+    gate.armed.store(true, Ordering::SeqCst);
+    agent.end_turn();
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Idle);
+    let stopped =
+        tokio::time::timeout(std::time::Duration::from_secs(5), s.service.stop(chat)).await;
+    gate.release.add_permits(1);
+    stopped.unwrap().unwrap();
+
+    // Send waits for the handoff's sending lock. A compaction dispatched
+    // anyway would leave a running turn and refuse this message.
+    s.service.send(chat, "Next message").await.unwrap();
+    assert!(
+        !s.rows(chat)
+            .iter()
+            .any(|row| matches!(row, Row::User { text, .. } if text == "/compact"))
+    );
+    assert!(!s.rows(chat).iter().any(|row| matches!(
+        row, Row::Marker(Marker::Notice(text)) if text.starts_with("Couldn't compact context")
+    )));
+}
+
+#[tokio::test]
+async fn codex_legacy_compaction_preserves_fresh_usage_and_ignores_stale_usage() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+    use serde_json::json;
+
+    let mut fixture = Fixture::named("codex", "compaction");
+    let mut old_usage: Option<Entry> = None;
+    let mut seen_compaction = false;
+    fixture.entries = fixture
+        .entries
+        .into_iter()
+        .flat_map(|entry| {
+            let Entry::Recv(frame) = &entry else {
+                return vec![entry];
+            };
+            let params = &frame["params"];
+            if params["item"]["type"] == "contextCompaction" {
+                if frame["method"] == "item/started" {
+                    seen_compaction = true;
+                    let Some(Entry::Recv(old_report)) = &old_usage else {
+                        panic!("the recording must report usage before compaction");
+                    };
+                    let stale_start = json!({
+                        "method": "item/started",
+                        "params": {
+                            "threadId": params["threadId"],
+                            "turnId": old_report["params"]["turnId"],
+                            "item": { "id": "stale-compaction", "type": "contextCompaction" }
+                        }
+                    });
+                    let boundary = json!({
+                        "method": "thread/compacted",
+                        "params": { "threadId": params["threadId"], "turnId": params["turnId"] }
+                    });
+                    return vec![
+                        Entry::Recv(stale_start),
+                        Entry::Recv(boundary.clone()),
+                        Entry::Recv(boundary),
+                    ];
+                }
+                return vec![];
+            }
+            if frame["method"] == "thread/tokenUsage/updated" {
+                if seen_compaction {
+                    return vec![entry, old_usage.clone().unwrap()];
+                }
+                old_usage = Some(entry.clone());
+            }
+            vec![entry]
+        })
+        .collect();
+    assert!(seen_compaction && old_usage.is_some());
+    let launcher = ReplayLauncher::with_fixture(CODEX, "compaction", &fixture);
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CODEX, sent_text(CODEX, "compaction", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    s.service.send(chat, "/compact").await.unwrap();
+    assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+    assert_eq!(s.service.live(chat).context, Some((17_793, 258_400)));
+    assert_eq!(
+        s.rows(chat)
+            .iter()
+            .filter(|row| matches!(row, Row::Marker(Marker::Compacted(_))))
+            .count(),
+        1
+    );
+    assert!(launcher.problems().is_empty(), "{:?}", launcher.problems());
 }
 
 async fn approval_allowed(kind: AgentKind) {

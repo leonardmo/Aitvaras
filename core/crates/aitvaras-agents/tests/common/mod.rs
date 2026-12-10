@@ -69,7 +69,11 @@ pub async fn replay_with(kind: AgentKind, name: &str, scenario: &Scenario) -> Ru
         AgentKind::Codex => "codex",
     };
     let fixture = Fixture::named(agent_dir, name);
-    let replay = Arc::new(Replay::new(&fixture, End::Hang));
+    replay_fixture(kind, &fixture, scenario).await
+}
+
+pub async fn replay_fixture(kind: AgentKind, fixture: &Fixture, scenario: &Scenario) -> Run {
+    let replay = Arc::new(Replay::new(fixture, End::Hang));
     let files = scenario.files.clone();
     let policy = scenario.policy;
     let launcher = |start: SessionStart| {

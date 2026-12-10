@@ -59,10 +59,6 @@ expression: snapshot(&run)
       "origin": "user"
     },
     {
-      "bytes": 155,
-      "event": "context_added"
-    },
-    {
       "event": "setup",
       "mcp_servers": [],
       "model": "claude-haiku-5-5"
@@ -70,6 +66,10 @@ expression: snapshot(&run)
     {
       "event": "input_accepted",
       "input": "a17a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "bytes": 155,
+      "event": "context_added"
     },
     {
       "commentary": false,

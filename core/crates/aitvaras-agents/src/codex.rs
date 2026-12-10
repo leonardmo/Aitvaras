@@ -531,8 +531,13 @@ impl Agent for CodexAdapter {
                     origin: TurnOrigin::User,
                 }]);
             }
-            self.rpc("thread/compact/start", json!({ "threadId": thread }))
-                .await?;
+            if let Err(error) = self
+                .rpc("thread/compact/start", json!({ "threadId": thread }))
+                .await
+            {
+                self.link.with(|p| p.discard_input(input.id));
+                return Err(error);
+            }
             return Ok(if input.catch_up.is_some() {
                 CatchUp::Deferred
             } else {
@@ -554,32 +559,38 @@ impl Agent for CodexAdapter {
             added += PLAN_INSTRUCTION.len() + 2;
         }
         let items = self.content(&input, &text, &segments).await?;
-        if added > 0 {
-            self.link.emit([AgentEvent::ContextAdded {
-                bytes: added as u64,
-            }]);
-        }
         let catch_up = if input.catch_up.is_some() {
             CatchUp::Sent
         } else {
             CatchUp::None
         };
-        if let Some(turn) = running {
-            self.link.with(|p| p.pending.push(input.id));
-            self.rpc(
-                "turn/steer",
-                json!({ "threadId": thread, "expectedTurnId": turn, "input": items, "clientUserMessageId": input.id.0.to_string() }),
-            )
-            .await?;
-            return Ok(catch_up);
-        }
-        let started = self.link.with(|p| p.queue_input(input.id));
+        let started = self.link.with(|p| {
+            if running.is_some() {
+                p.pending.push((input.id, added as u64));
+                false
+            } else {
+                p.queue_input(input.id, added as u64)
+            }
+        });
         if started {
             self.link.emit([AgentEvent::TurnStarted {
                 origin: TurnOrigin::User,
             }]);
         }
-        self.start_turn(&thread, Some(input.id), items).await?;
+        let result = if let Some(turn) = running {
+            self.rpc(
+                "turn/steer",
+                json!({ "threadId": thread, "expectedTurnId": turn, "input": items, "clientUserMessageId": input.id.0.to_string() }),
+            )
+            .await
+            .map(|_| ())
+        } else {
+            self.start_turn(&thread, Some(input.id), items).await
+        };
+        if result.is_err() {
+            self.link.with(|p| p.discard_input(input.id));
+        }
+        result?;
         Ok(catch_up)
     }
 
@@ -602,19 +613,28 @@ impl Agent for CodexAdapter {
                     self.link.with(|p| {
                         p.requests.remove(&request.0);
                         p.policy = PermissionPolicy::Auto;
+                        if let Some(turn) = &mut p.turn {
+                            turn.awaiting_plan_echo = true;
+                        }
                     });
                     self.link.emit([AgentEvent::RequestResolved {
                         id: request.clone(),
                     }]);
-                    self.link.emit([AgentEvent::ContextAdded {
-                        bytes: IMPLEMENT_PLAN.len() as u64,
-                    }]);
-                    self.start_turn(
-                        &thread,
-                        None,
-                        vec![json!({ "type": "text", "text": IMPLEMENT_PLAN })],
-                    )
-                    .await?;
+                    let result = self
+                        .start_turn(
+                            &thread,
+                            None,
+                            vec![json!({ "type": "text", "text": IMPLEMENT_PLAN })],
+                        )
+                        .await;
+                    if result.is_err() {
+                        self.link.with(|p| {
+                            if let Some(turn) = &mut p.turn {
+                                turn.awaiting_plan_echo = false;
+                            }
+                        });
+                    }
+                    result?;
                 }
                 Answer::RejectPlan { .. } => {
                     let mut out = Out::default();
@@ -799,6 +819,9 @@ struct Turn {
     /// The last complete answer or plan item, for the plan card.
     last_text: Option<String>,
     saw_compaction_item: bool,
+    /// Codex reports the compacted context's token use just before completing the item.
+    context_compaction: Option<(String, Option<Usage>)>,
+    awaiting_plan_echo: bool,
     legacy_compaction: bool,
 }
 
@@ -808,7 +831,8 @@ struct CodexProtocol {
     commands: Vec<CommandInfo>,
     policy: PermissionPolicy,
     turn: Option<Turn>,
-    pending: Vec<InputId>,
+    /// Input IDs and added context bytes, in send order for echoes without an ID.
+    pending: Vec<(InputId, u64)>,
     compaction: Option<InputId>,
     requests: HashMap<String, PendingRequest>,
     denied: HashMap<String, String>,
@@ -829,8 +853,8 @@ const TOOL_ITEMS: &[&str] = &[
 ];
 
 impl CodexProtocol {
-    fn queue_input(&mut self, id: InputId) -> bool {
-        self.pending.push(id);
+    fn queue_input(&mut self, id: InputId, added_bytes: u64) -> bool {
+        self.pending.push((id, added_bytes));
         if self.turn.is_none() {
             self.turn = Some(Turn::default());
             true
@@ -841,7 +865,23 @@ impl CodexProtocol {
 
     fn queue_compaction(&mut self, id: InputId) -> bool {
         self.compaction = Some(id);
-        self.queue_input(id)
+        self.queue_input(id, 0)
+    }
+
+    fn discard_input(&mut self, id: InputId) {
+        self.pending.retain(|(pending, _)| *pending != id);
+        if self.compaction == Some(id) {
+            self.compaction = None;
+        }
+        if self.pending.is_empty()
+            && self.requests.is_empty()
+            && self
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.id.is_none() && turn.accepted.is_empty())
+        {
+            self.turn = None;
+        }
     }
 
     fn turn_started(&mut self, id: &str) {
@@ -854,12 +894,15 @@ impl CodexProtocol {
     }
 
     fn accept(&mut self, id: InputId, out: &mut Out) {
-        if let Some(index) = self.pending.iter().position(|pending| *pending == id) {
-            self.pending.remove(index);
+        if let Some(index) = self.pending.iter().position(|(pending, _)| *pending == id) {
+            let (_, bytes) = self.pending.remove(index);
             if let Some(turn) = &mut self.turn {
                 turn.accepted.push(id);
             }
             out.events.push(AgentEvent::InputAccepted { input: id });
+            if bytes > 0 {
+                out.events.push(AgentEvent::ContextAdded { bytes });
+            }
         }
     }
 
@@ -869,13 +912,13 @@ impl CodexProtocol {
             self.completed_turns.insert(id.clone());
         }
         let mut inputs = turn.accepted;
-        if let Some(compaction) = self.compaction.take() {
-            self.pending.retain(|id| *id != compaction);
-            if !inputs.contains(&compaction) {
-                inputs.push(compaction);
-            }
+        if let Some(compaction) = self.compaction.take()
+            && !inputs.contains(&compaction)
+        {
+            inputs.push(compaction);
         }
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
+        self.pending.clear();
         self.requests.clear();
         self.items.clear();
         out.events.push(AgentEvent::TurnEnded {
@@ -1001,6 +1044,19 @@ impl CodexProtocol {
             return;
         };
         let kind = item["type"].as_str().unwrap_or_default();
+        if kind == "contextCompaction"
+            && let Some(turn) = &mut self.turn
+        {
+            turn.saw_compaction_item = true;
+            if !self.completed_items.contains(id)
+                && turn
+                    .context_compaction
+                    .as_ref()
+                    .is_none_or(|(active, _)| active != id)
+            {
+                turn.context_compaction = Some((id.into(), None));
+            }
+        }
         if TOOL_ITEMS.contains(&kind) {
             self.items.insert(id.to_owned(), item.clone());
             let (name, input) = tool_view(item);
@@ -1062,12 +1118,26 @@ impl CodexProtocol {
                     .filter_map(|part| part["text"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
+                // The follow-through prompt has no client input ID. Its echo
+                // can come after a compaction that precedes the new input.
+                if item["clientId"].is_null()
+                    && text == IMPLEMENT_PLAN
+                    && self
+                        .turn
+                        .as_mut()
+                        .is_some_and(|turn| std::mem::take(&mut turn.awaiting_plan_echo))
+                {
+                    out.events.push(AgentEvent::ContextAdded {
+                        bytes: text.len() as u64,
+                    });
+                    return;
+                }
                 let bound = item["clientId"]
                     .as_str()
                     .and_then(|client| uuid::Uuid::parse_str(client).ok())
                     .map(InputId)
-                    .filter(|input| self.pending.contains(input));
-                let input = bound.or_else(|| self.pending.first().copied());
+                    .filter(|input| self.pending.iter().any(|(pending, _)| pending == input));
+                let input = bound.or_else(|| self.pending.first().map(|(id, _)| *id));
                 if let Some(input) = input {
                     self.accept(input, out);
                     out.events.push(AgentEvent::Message {
@@ -1099,7 +1169,16 @@ impl CodexProtocol {
             "contextCompaction" => {
                 if let Some(turn) = &mut self.turn {
                     turn.saw_compaction_item = true;
-                    self.compacted(out);
+                    let usage = turn
+                        .context_compaction
+                        .take_if(|(active, _)| active == id)
+                        .and_then(|(_, usage)| usage);
+                    if !std::mem::take(&mut turn.legacy_compaction) {
+                        self.compacted(out);
+                    }
+                    if let Some(usage) = usage {
+                        out.events.push(AgentEvent::Usage(usage));
+                    }
                 }
             }
             _ if TOOL_ITEMS.contains(&kind) => {
@@ -1158,9 +1237,6 @@ impl CodexProtocol {
             self.item_completed(item, out);
         }
         let Some(current) = &self.turn else { return };
-        if current.legacy_compaction && !current.saw_compaction_item {
-            self.compacted(out);
-        }
         let outcome = match turn["status"].as_str() {
             Some("completed") => TurnOutcome::Completed,
             Some("interrupted") => TurnOutcome::Interrupted,
@@ -1191,7 +1267,11 @@ impl CodexProtocol {
                     self.completed_turns.insert(native);
                 }
                 turn.last_text = None;
+                turn.saw_compaction_item = false;
+                turn.legacy_compaction = false;
+                turn.context_compaction = None;
             }
+            self.pending.clear();
             self.items.clear();
             self.requests.insert(
                 id.clone(),
@@ -1258,10 +1338,25 @@ impl Protocol for CodexProtocol {
 }
 
 impl CodexProtocol {
+    fn is_current_turn(&self, id: &str) -> bool {
+        !self.completed_turns.contains(id)
+            && self
+                .turn
+                .as_ref()
+                .is_some_and(|turn| turn.id.as_deref().is_none_or(|current| current == id))
+    }
+
     fn notification(&mut self, method: &str, params: &Value, out: &mut Out) {
         if params["threadId"]
             .as_str()
             .is_some_and(|thread| Some(thread) != self.thread.as_deref())
+        {
+            return;
+        }
+        if (params["item"]["type"] == "contextCompaction" || method == "thread/compacted")
+            && params["turnId"]
+                .as_str()
+                .is_some_and(|id| !self.is_current_turn(id))
         {
             return;
         }
@@ -1338,17 +1433,12 @@ impl CodexProtocol {
                 let Some(reported_turn) = params["turnId"].as_str() else {
                     return;
                 };
-                if self.completed_turns.contains(reported_turn)
-                    || self
-                        .turn
-                        .as_ref()
-                        .is_none_or(|turn| turn.id.as_deref().is_some_and(|id| id != reported_turn))
-                {
+                if !self.is_current_turn(reported_turn) {
                     return;
                 }
                 let usage = &params["tokenUsage"];
                 let last = &usage["last"];
-                out.events.push(AgentEvent::Usage(Usage {
+                let sample = Usage {
                     input_tokens: last["inputTokens"].as_u64(),
                     output_tokens: last["outputTokens"].as_u64(),
                     cache_read_tokens: last["cachedInputTokens"].as_u64(),
@@ -1356,7 +1446,16 @@ impl CodexProtocol {
                     context_tokens: last["totalTokens"].as_u64(),
                     context_window: usage["modelContextWindow"].as_u64(),
                     cost_usd: None,
-                }));
+                };
+                if let Some((_, after_compaction)) = self
+                    .turn
+                    .as_mut()
+                    .and_then(|t| t.context_compaction.as_mut())
+                {
+                    *after_compaction = Some(sample);
+                } else {
+                    out.events.push(AgentEvent::Usage(sample));
+                }
             }
             "account/rateLimits/updated" => {
                 for (window, limit) in rate_limits(params) {
@@ -1379,10 +1478,14 @@ impl CodexProtocol {
             }
             "turn/completed" => self.turn_completed(params, out),
             "thread/compacted" => {
-                // Older servers only sent this notification. Prefer completed
-                // items so distinct compactions in one turn each get a marker.
-                if let Some(turn) = &mut self.turn {
+                // A legacy notification marks the boundary immediately, so
+                // usage arriving after it belongs to the compacted context.
+                if let Some(turn) = &mut self.turn
+                    && !turn.saw_compaction_item
+                    && !turn.legacy_compaction
+                {
                     turn.legacy_compaction = true;
+                    self.compacted(out);
                 }
             }
             "serverRequest/resolved" => {

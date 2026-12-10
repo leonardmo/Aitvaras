@@ -506,20 +506,25 @@ impl Agent for ClaudeAdapter {
         let frame = self
             .user_frame(Some(input.id), &text_to_send, &input.attachments)
             .await?;
-        let started = self
-            .link
-            .with(|p| p.queue_input(input.id, control.then(|| text.clone())));
+        let started = self.link.with(|p| {
+            if added > 0 {
+                p.pending_context_bytes.insert(input.id, added as u64);
+            }
+            p.queue_input(input.id, control.then_some(text))
+        });
         if started {
             self.link.emit([AgentEvent::TurnStarted {
                 origin: TurnOrigin::User,
             }]);
         }
-        if added > 0 {
-            self.link.emit([AgentEvent::ContextAdded {
-                bytes: added as u64,
-            }]);
+        if let Err(error) = self.link.send(&frame).await {
+            self.link.with(|p| {
+                p.pending_context_bytes.remove(&input.id);
+                p.pending.retain(|id| *id != input.id);
+                p.control_inputs.remove(&input.id);
+            });
+            return Err(error);
         }
-        self.link.send(&frame).await?;
         Ok(catch_up)
     }
 
@@ -661,6 +666,7 @@ struct ClaudeProtocol {
     turn: Option<Turn>,
     /// Sent but not yet acknowledged, oldest first.
     pending: Vec<InputId>,
+    pending_context_bytes: HashMap<InputId, u64>,
     /// Pending inputs that are control commands, with their text.
     control_inputs: HashMap<InputId, String>,
     requests: HashMap<String, PendingRequest>,
@@ -731,6 +737,9 @@ impl ClaudeProtocol {
                 turn.accepted.push(id);
             }
             out.events.push(AgentEvent::InputAccepted { input: id });
+            if let Some(bytes) = self.pending_context_bytes.remove(&id) {
+                out.events.push(AgentEvent::ContextAdded { bytes });
+            }
         }
     }
 

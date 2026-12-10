@@ -168,6 +168,7 @@ fn claude_sink() -> Arc<Sink> {
                 ]
             }}
         })],
+        Some("user") => vec![frame.clone()],
         _ => vec![],
     }))
 }
@@ -275,7 +276,23 @@ fn codex_sink() -> Arc<Sink> {
             "turn/start" => json!({ "turn": { "id": "turn1" } }),
             _ => json!({}),
         };
-        vec![json!({ "id": id, "result": result })]
+        let mut reply = vec![json!({ "id": id, "result": result })];
+        if method == "turn/start" {
+            reply.push(json!({
+                "method": "item/completed",
+                "params": {
+                    "threadId": "t1",
+                    "turnId": "turn1",
+                    "item": {
+                        "id": "echo",
+                        "type": "userMessage",
+                        "clientId": frame["params"]["clientUserMessageId"],
+                        "content": frame["params"]["input"]
+                    }
+                }
+            }));
+        }
+        reply
     }))
 }
 
@@ -360,6 +377,153 @@ async fn context_additions_count_the_utf8_sent_to_each_cli() {
             "{kind:?}"
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_sends_do_not_count_context_additions() {
+    use aitvaras_agents::{Transport, TransportError};
+    use async_trait::async_trait;
+
+    #[derive(Debug)]
+    struct RefuseUserFrame(Arc<Sink>);
+
+    #[async_trait]
+    impl Transport for RefuseUserFrame {
+        async fn send_line(&self, line: &str) -> Result<(), TransportError> {
+            let frame: Value = serde_json::from_str(line).unwrap();
+            if frame["type"] == "user" {
+                return Err(TransportError::Closed);
+            }
+            self.0.send_line(line).await
+        }
+
+        async fn recv_line(&self) -> Result<Option<String>, TransportError> {
+            self.0.recv_line().await
+        }
+
+        async fn close(&self) {
+            self.0.close().await;
+        }
+
+        async fn exit_code(&self) -> Option<i32> {
+            self.0.exit_code().await
+        }
+    }
+
+    let claude = ClaudeAdapter::new(Arc::new(RefuseUserFrame(claude_sink())), PROJECT, None);
+    let refused = std::sync::atomic::AtomicBool::new(false);
+    let codex = Arc::new(Sink::new(move |frame| {
+        let Some(id) = frame.get("id") else {
+            return vec![];
+        };
+        let result = match frame["method"].as_str() {
+            Some("account/read") => json!({ "account": { "type": "chatgpt" } }),
+            Some("thread/start") => json!({ "thread": { "id": "test-thread" } }),
+            Some("turn/start") => {
+                if !refused.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return vec![json!({
+                        "id": id, "error": { "code": -32602, "message": "Input refused" }
+                    })];
+                }
+                // Omit clientId to exercise the adapter's ordered echo fallback.
+                return vec![
+                    json!({ "id": id, "result": { "turn": { "id": "turn1" } } }),
+                    json!({
+                        "method": "item/completed",
+                        "params": {
+                            "threadId": "test-thread", "turnId": "turn1",
+                            "item": { "id": "echo", "type": "userMessage", "content": frame["params"]["input"] }
+                        }
+                    }),
+                ];
+            }
+            _ => json!({}),
+        };
+        vec![json!({ "id": id, "result": result })]
+    }));
+    let codex = CodexAdapter::new(codex, codex_spec(PermissionPolicy::Auto));
+
+    for agent in [&claude as &dyn Agent, &codex] {
+        agent.start(SessionStart::New).await.unwrap();
+        let mut input = TurnInput::text(input_id(1), "Hello");
+        input.facts = Some("Example project.".into());
+        assert!(agent.send(input).await.is_err());
+        let next_facts = "Another fact.";
+        let mut expected = Vec::new();
+        if agent.kind() == Codex {
+            let mut input = TurnInput::text(input_id(2), "Try again");
+            input.facts = Some(next_facts.into());
+            agent.send(input).await.unwrap();
+            expected.push(AgentEvent::InputAccepted { input: input_id(2) });
+            expected.push(AgentEvent::ContextAdded {
+                bytes: next_facts.len() as u64 + 2,
+            });
+        }
+        agent.shutdown().await;
+        let mut actual = Vec::new();
+        while let Some(event) = agent.next_event().await {
+            if matches!(
+                event,
+                AgentEvent::InputAccepted { .. } | AgentEvent::ContextAdded { .. }
+            ) {
+                actual.push(event);
+            }
+        }
+        assert_eq!(actual, expected, "{:?}", agent.kind());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn codex_counts_plan_follow_through_after_pre_turn_compaction() {
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+
+    let mut fixture = Fixture::named("codex", "plan");
+    let (index, echo) = fixture
+        .entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| {
+            let Entry::Recv(frame) = entry else {
+                return None;
+            };
+            (frame["method"] == "item/started"
+                && frame["params"]["item"]["content"][0]["text"] == "Implement the approved plan.")
+                .then_some((index, frame.clone()))
+        })
+        .unwrap();
+    fixture.entries.splice(
+        index..index,
+        ["item/started", "item/completed"].map(|method| {
+            Entry::Recv(json!({
+                "method": method,
+                "params": {
+                    "threadId": echo["params"]["threadId"],
+                    "turnId": echo["params"]["turnId"],
+                    "item": { "id": "pre-turn-compaction", "type": "contextCompaction" }
+                }
+            }))
+        }),
+    );
+    let scenario = scenario::find(Codex, "plan").unwrap();
+    let run = common::replay_fixture(Codex, &fixture, &scenario).await;
+    let after_boundary = run
+        .events
+        .iter()
+        .skip_while(|event| !matches!(event, AgentEvent::Compacted { .. }));
+    let additions: Vec<_> = after_boundary
+        .filter_map(|event| match event {
+            AgentEvent::ContextAdded { bytes } => Some(*bytes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(additions, ["Implement the approved plan.".len() as u64]);
+    assert!(
+        !run.transcript
+            .rows()
+            .iter()
+            .any(|row| matches!(row, Row::User { text, .. }
+        if text == "Implement the approved plan."))
+    );
 }
 
 /// A usage-limit stop ends the turn as a usage limit with the reset time,
