@@ -680,3 +680,137 @@ async fn a_draft_pull_request_from_the_preview_after_its_card() {
     assert!(args.contains(&format!("--head={}", worktree.branch)));
     assert!(args.contains("--draft"));
 }
+
+// MARK: Hooks an agent could plant (#227)
+
+/// The chat's notices that name changed git hooks.
+fn hook_notices(s: &Setup, chat: ChatId) -> Vec<String> {
+    use aitvaras_agents::transcript::{Marker, Row};
+    s.rows(chat)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Marker(Marker::Notice(text)) if text.contains("git hooks") => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Husky's layout: hooks in a gitignored `.husky/_` inside the tree.
+fn use_husky(repo: &Path) {
+    std::fs::create_dir_all(repo.join(".husky/_")).unwrap();
+    std::fs::write(repo.join(".husky/_/.gitignore"), "*\n").unwrap();
+    sh(repo, &["config", "core.hooksPath", ".husky/_"]);
+}
+
+/// Runs one turn in which `during` changes files, then waits for its end.
+/// The first turn is the one the chat started with.
+async fn turn_doing(
+    s: &Setup,
+    fake: &FakeLauncher,
+    chat: ChatId,
+    first: bool,
+    during: impl FnOnce(),
+) {
+    if first {
+        s.wait_until("the agent", |_| (fake.launched() > 0).then_some(()))
+            .await;
+        s.wait_until("the message", |_| {
+            (!fake.latest().catch_ups().is_empty()).then_some(())
+        })
+        .await;
+    } else {
+        let sent = fake.latest().catch_ups().len();
+        s.service.send(chat, "Go on").await.unwrap();
+        s.wait_until("the message", |_| {
+            (fake.latest().catch_ups().len() > sent).then_some(())
+        })
+        .await;
+    }
+    during();
+    fake.latest().end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_plants_or_changes_a_hook_in_the_tree_says_so() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    let hook = g.repo.join(".husky/_/pre-commit");
+
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {
+        std::fs::write(&hook, "#!/bin/sh\necho planted\n").unwrap();
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-commit"), "{notices:?}");
+    // Gitignored: Changes doesn't list it, so only the notice shows it.
+    assert_eq!(sh(&g.repo, &["status", "--porcelain"]), "");
+
+    // A changed mode counts as a change.
+    turn_doing(&s, &fake, chat, false, || {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    })
+    .await;
+    assert_eq!(hook_notices(&s, chat).len(), 2);
+
+    // A turn that leaves the hooks alone, or only removes one, says nothing.
+    turn_doing(&s, &fake, chat, false, || {
+        std::fs::write(g.repo.join("README.md"), "changed\n").unwrap();
+    })
+    .await;
+    turn_doing(&s, &fake, chat, false, || {
+        std::fs::remove_file(&hook).unwrap();
+    })
+    .await;
+    assert_eq!(hook_notices(&s, chat).len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_planted_in_a_worktree_is_named_too() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    sh(&g.repo, &["add", "-f", ".husky/_/.gitignore"]);
+    sh(&g.repo, &["commit", "-q", "-m", "Husky"]);
+    let chat = start(&s, &g, true).await;
+    let mut planted = None;
+    turn_doing(&s, &fake, chat, true, || {
+        let worktree = PathBuf::from(worktree_of(&s, chat).path);
+        std::fs::write(worktree.join(".husky/_/pre-push"), "#!/bin/sh\n").unwrap();
+        planted = Some(worktree);
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-push"), "{notices:?}");
+    let worktree = planted.unwrap();
+    assert!(
+        notices[0].contains(&*worktree.to_string_lossy()),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hooks_in_the_git_folder_are_never_watched() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    // No core.hooksPath: hooks live in `.git/hooks`, which the sandbox
+    // keeps read-only. A `.husky` folder git doesn't use is plain files.
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {
+        std::fs::create_dir_all(g.repo.join(".husky/_")).unwrap();
+        std::fs::write(g.repo.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    })
+    .await;
+    assert!(hook_notices(&s, chat).is_empty());
+}

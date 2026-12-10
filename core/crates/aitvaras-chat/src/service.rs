@@ -145,6 +145,9 @@ struct Session {
     shell: Mutex<Shell>,
     /// The fact line's note when the chat works in a worktree.
     worktree_note: Mutex<Option<String>>,
+    /// The hooks folder inside the working tree as the turn began, to say
+    /// when the turn created or changed a hook there (#227).
+    hooks: Mutex<Option<crate::git::HooksSnapshot>>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -576,6 +579,9 @@ impl ChatService {
                 .await
                 .map(|_| ())
                 .map_err(ChatError::GitState);
+        }
+        if can_run.is_ok() {
+            self.note_hooks(&session, &record).await;
         }
         let (input, turn) = {
             let mut state = session.state.lock().await;
@@ -1032,6 +1038,44 @@ impl ChatService {
             )
             .await;
         }
+    }
+
+    /// Remembers the hooks folder inside the working tree as the turn
+    /// begins (#227), before it shows as running. Nothing when the hooks
+    /// live in the git folder or the chat's folder isn't a repository.
+    async fn note_hooks(&self, session: &Session, record: &ChatRecord) {
+        let snapshot = match self.chat_folder(record.id, record.project).await {
+            Ok(folder) => match self.git.open(&folder).await {
+                Ok(repo) => repo.hooks_snapshot(&folder).await,
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
+        *lock(&session.hooks) = snapshot;
+    }
+
+    /// The notice for hook files the turn created or changed, if any.
+    async fn hooks_notice(&self, session: &Session) -> Option<Marker> {
+        let before = lock(&session.hooks).take()?;
+        let now = before.again().await?;
+        let changed = now.changed_since(&before);
+        if changed.is_empty() {
+            return None;
+        }
+        let shown: Vec<&str> = changed.iter().take(5).map(String::as_str).collect();
+        let more = changed.len().saturating_sub(shown.len());
+        Some(Marker::Notice(format!(
+            "This turn changed git hooks in {}: {}{}. Hooks there run with your rights when \
+             you commit or push in a terminal or another git client, outside the sandbox. \
+             Look at them first; Aitvaras's own Commit and Push skip them.",
+            before.dir().display(),
+            shown.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )))
     }
 
     /// The stored catch-up note (after a Move), until the agent got it.
@@ -1509,6 +1553,7 @@ impl ChatService {
                 if status != ChatStatus::Idle {
                     session.stop_tool_calls();
                 }
+                let hooks = self.hooks_notice(session).await;
                 let queued = {
                     let mut state = session.state.lock().await;
                     let queued = {
@@ -1519,6 +1564,9 @@ impl ChatService {
                         live.compact_queued
                     };
                     state.transcript.apply(&event);
+                    if let Some(hooks) = hooks {
+                        state.transcript.add_marker(hooks);
+                    }
                     self.finish_edits(session, &mut state, Some(status));
                     let _ = self.flush(session, &mut state).await;
                     queued
@@ -1624,6 +1672,7 @@ impl ChatService {
         session.stop_tool_calls();
         self.stop_approvals(session, None).await;
         lock(&session.live).open_requests.clear();
+        let hooks = self.hooks_notice(session).await;
         {
             let mut state = session.state.lock().await;
             state.pending_context = None;
@@ -1635,6 +1684,9 @@ impl ChatService {
             }
             if let Some(marker) = marker {
                 state.transcript.add_marker(marker);
+            }
+            if let Some(hooks) = hooks {
+                state.transcript.add_marker(hooks);
             }
             self.finish_edits(session, &mut state, Some(status));
             let _ = self.flush(session, &mut state).await;
@@ -1818,6 +1870,7 @@ impl ChatService {
                     cwd: Mutex::new(None),
                     shell: Mutex::default(),
                     worktree_note: Mutex::new(None),
+                    hooks: Mutex::new(None),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),
