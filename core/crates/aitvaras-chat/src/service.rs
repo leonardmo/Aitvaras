@@ -145,9 +145,10 @@ struct Session {
     shell: Mutex<Shell>,
     /// The fact line's note when the chat works in a worktree.
     worktree_note: Mutex<Option<String>>,
-    /// The hooks folder inside the working tree as the turn began, to say
-    /// when the turn created or changed a hook there (#227).
-    hooks: Mutex<Option<crate::git::HooksSnapshot>>,
+    /// The hooks folder inside the working tree as the previous turn ended
+    /// (or the first began), to say when a hook there was created or
+    /// changed since (#227).
+    hooks: Mutex<Vec<crate::git::HooksSnapshot>>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -581,7 +582,7 @@ impl ChatService {
                 .map_err(ChatError::GitState);
         }
         if can_run.is_ok() {
-            self.note_hooks(&session, &record).await;
+            self.note_hooks(&session, record.id, record.project).await;
         }
         let (input, turn) = {
             let mut state = session.state.lock().await;
@@ -1040,42 +1041,84 @@ impl ChatService {
         }
     }
 
-    /// Remembers the hooks folder inside the working tree as the turn
-    /// begins (#227), before it shows as running. Nothing when the hooks
-    /// live in the git folder or the chat's folder isn't a repository.
-    async fn note_hooks(&self, session: &Session, record: &ChatRecord) {
-        let snapshot = match self.chat_folder(record.id, record.project).await {
-            Ok(folder) => match self.git.open(&folder).await {
-                Ok(repo) => repo.hooks_snapshot(&folder).await,
-                Err(_) => None,
-            },
-            Err(_) => None,
-        };
-        *lock(&session.hooks) = snapshot;
+    /// Makes sure the session has a baseline of each hooks folder inside a
+    /// working tree the agent can write (#227): the chat's folder's and the
+    /// project checkout's (a chat in a worktree may write the checkout
+    /// too, D31), before a turn shows as running. The baseline is
+    /// otherwise the state at the previous turn's end, so writes between
+    /// turns (a background shell) and autonomous turns are compared too. A
+    /// folder no longer used (a removed worktree) is dropped and a new one
+    /// starts its own baseline. Hooks in the git folder aren't watched.
+    async fn note_hooks(&self, session: &Session, chat: ChatId, project: ProjectId) {
+        let mut folders = Vec::new();
+        if let Ok(folder) = self.chat_folder(chat, project).await {
+            folders.push(folder);
+        }
+        if let Ok(checkout) = self.folder(project).await
+            && !folders.contains(&checkout)
+        {
+            folders.push(checkout);
+        }
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for folder in folders {
+            let Ok(repo) = self.git.open(&folder).await else {
+                continue;
+            };
+            if let Some(dir) = repo.hooks_skipped(&folder).await
+                && !dirs.contains(&dir)
+            {
+                dirs.push(dir);
+            }
+        }
+        // Only a folder without a baseline is read now.
+        let before = lock(&session.hooks).clone();
+        let mut next = Vec::new();
+        for dir in dirs {
+            match before.iter().find(|snapshot| snapshot.dir() == dir) {
+                Some(kept) => next.push(kept.clone()),
+                None => {
+                    if let Some(snapshot) = crate::git::HooksSnapshot::take(dir).await {
+                        next.push(snapshot);
+                    }
+                }
+            }
+        }
+        *lock(&session.hooks) = next;
     }
 
-    /// The notice for hook files the turn created or changed, if any.
-    async fn hooks_notice(&self, session: &Session) -> Option<Marker> {
-        let before = lock(&session.hooks).take()?;
-        let now = before.again().await?;
-        let changed = now.changed_since(&before);
-        if changed.is_empty() {
-            return None;
-        }
-        let shown: Vec<&str> = changed.iter().take(5).map(String::as_str).collect();
-        let more = changed.len().saturating_sub(shown.len());
-        Some(Marker::Notice(format!(
-            "This turn changed git hooks in {}: {}{}. Hooks there run with your rights when \
-             you commit or push in a terminal or another git client, outside the sandbox. \
-             Look at them first; Aitvaras's own Commit and Push skip them.",
-            before.dir().display(),
-            shown.join(", "),
-            if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
+    /// The notices for hook files created or changed since the baseline,
+    /// one per hooks folder; now is the next turn's baseline.
+    async fn hooks_notices(&self, session: &Session) -> Vec<Marker> {
+        let baseline = lock(&session.hooks).clone();
+        let mut next = Vec::new();
+        let mut notices = Vec::new();
+        for before in baseline {
+            let Some(now) = before.again().await else {
+                continue;
+            };
+            let changed = now.changed_since(&before);
+            next.push(now);
+            if changed.is_empty() {
+                continue;
             }
-        )))
+            let shown: Vec<&str> = changed.iter().take(5).map(String::as_str).collect();
+            let more = changed.len().saturating_sub(shown.len());
+            notices.push(Marker::Notice(format!(
+                "New or changed git hooks since the previous turn ended, in {}: {}{}. Hooks \
+                 there run with your rights when you commit or push in a terminal or another \
+                 git client, outside the sandbox. Look at them first; Aitvaras's own Commit \
+                 and Push skip them.",
+                before.dir().display(),
+                shown.join(", "),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                }
+            )));
+        }
+        *lock(&session.hooks) = next;
+        notices
     }
 
     /// The stored catch-up note (after a Move), until the agent got it.
@@ -1421,6 +1464,10 @@ impl ChatService {
                 if let Ok(record) = self.record(chat).await {
                     session.set_tool_mode(record.mode);
                 }
+                // The previous turn's end left a baseline; this adds one for
+                // a hooks folder git uses now (core.hooksPath changed).
+                self.note_hooks(session, session.chat, session.project)
+                    .await;
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
                 let trigger = if *reason == WakeReason::Scheduled {
@@ -1553,7 +1600,7 @@ impl ChatService {
                 if status != ChatStatus::Idle {
                     session.stop_tool_calls();
                 }
-                let hooks = self.hooks_notice(session).await;
+                let hooks = self.hooks_notices(session).await;
                 let queued = {
                     let mut state = session.state.lock().await;
                     let queued = {
@@ -1564,7 +1611,7 @@ impl ChatService {
                         live.compact_queued
                     };
                     state.transcript.apply(&event);
-                    if let Some(hooks) = hooks {
+                    for hooks in hooks {
                         state.transcript.add_marker(hooks);
                     }
                     self.finish_edits(session, &mut state, Some(status));
@@ -1672,7 +1719,7 @@ impl ChatService {
         session.stop_tool_calls();
         self.stop_approvals(session, None).await;
         lock(&session.live).open_requests.clear();
-        let hooks = self.hooks_notice(session).await;
+        let hooks = self.hooks_notices(session).await;
         {
             let mut state = session.state.lock().await;
             state.pending_context = None;
@@ -1685,7 +1732,7 @@ impl ChatService {
             if let Some(marker) = marker {
                 state.transcript.add_marker(marker);
             }
-            if let Some(hooks) = hooks {
+            for hooks in hooks {
                 state.transcript.add_marker(hooks);
             }
             self.finish_edits(session, &mut state, Some(status));
@@ -1870,7 +1917,7 @@ impl ChatService {
                     cwd: Mutex::new(None),
                     shell: Mutex::default(),
                     worktree_note: Mutex::new(None),
-                    hooks: Mutex::new(None),
+                    hooks: Mutex::new(Vec::new()),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),

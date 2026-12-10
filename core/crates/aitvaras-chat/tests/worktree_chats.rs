@@ -814,3 +814,109 @@ async fn hooks_in_the_git_folder_are_never_watched() {
     .await;
     assert!(hook_notices(&s, chat).is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_planted_by_an_autonomous_turn_is_named() {
+    use aitvaras_agents::{AgentEvent, TurnOrigin, WakeReason};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {}).await;
+
+    // A background task wakes the agent; it plants a hook.
+    let agent = fake.latest();
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    s.wait_until("the autonomous turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    std::fs::write(g.repo.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-commit"), "{notices:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_in_a_worktree_planting_a_hook_in_the_checkout_is_named() {
+    // D31 lets a chat in a worktree write the project checkout too.
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    sh(&g.repo, &["add", "-f", ".husky/_/.gitignore"]);
+    sh(&g.repo, &["commit", "-q", "-m", "Husky"]);
+    let chat = start(&s, &g, true).await;
+    turn_doing(&s, &fake, chat, true, || {
+        std::fs::write(g.repo.join(".husky/_/pre-commit"), "#!/bin/sh\n").unwrap();
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains(&format!(
+            "{}: pre-commit",
+            g.repo.join(".husky/_").display()
+        )),
+        "{notices:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_autonomous_turn_watches_the_hooks_folder_git_uses_now() {
+    use aitvaras_agents::{AgentEvent, TurnOrigin, WakeReason};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    std::fs::create_dir(g.repo.join(".githooks")).unwrap();
+    sh(&g.repo, &["config", "core.hooksPath", ".githooks"]);
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {}).await;
+
+    // Between turns the user moves the repository to Husky.
+    use_husky(&g.repo);
+    let agent = fake.latest();
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    s.wait_until("the autonomous turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    std::fs::write(g.repo.join(".husky/_/pre-push"), "#!/bin/sh\n").unwrap();
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-push"), "{notices:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_planted_between_turns_is_named_at_the_next_turns_end() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    use_husky(&g.repo);
+    let chat = start(&s, &g, false).await;
+    turn_doing(&s, &fake, chat, true, || {}).await;
+    // A background shell the agent left running writes after the turn.
+    std::fs::write(g.repo.join(".husky/_/pre-push"), "#!/bin/sh\n").unwrap();
+    turn_doing(&s, &fake, chat, false, || {}).await;
+    let notices = hook_notices(&s, chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("pre-push"), "{notices:?}");
+    // Named once: the next quiet turn says nothing.
+    turn_doing(&s, &fake, chat, false, || {}).await;
+    assert_eq!(hook_notices(&s, chat).len(), 1);
+}

@@ -526,8 +526,10 @@ command comes with something they can judge.
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
     call) are project code, the user's to review like any other. Because
     such a hooks folder is often gitignored, and so missing from diffs, a
-    chat says when a turn created or changed a file in the hooks folder git
-    uses, if that folder lies inside a working tree (#227). This is a
+    chat says when a file in the hooks folder git uses was created or
+    changed since its previous turn ended, if that folder lies inside a
+    working tree it can write (its own and the project checkout) (#227).
+    This is a
     notice, not protection: it can't tell the agent's writes from the
     user's, and Aitvaras's own Commit and Push skip those hooks anyway; a
     repository or submodule the agent creates is the agent's own;
