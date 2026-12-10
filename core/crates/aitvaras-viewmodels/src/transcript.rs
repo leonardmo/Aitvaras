@@ -353,6 +353,9 @@ pub(crate) struct TranscriptScreen {
     pub(crate) metrics: Arc<Metrics>,
     /// The streaming text, parsed up to its last checkpoint.
     pub(crate) stream: StreamParser,
+    /// The row count the streaming text follows: when it changes, the text
+    /// is a new segment, even if it starts like the last one.
+    pub(crate) stream_after: u64,
 }
 
 /// What a row's view depends on besides the row.
@@ -484,6 +487,12 @@ fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
             ..
         }
     ) || missing_picture(item)
+}
+
+/// Whether an answer's view can change: only a picture that may still
+/// appear inside the chat's folder.
+fn may_change(row: &Row, item: &TranscriptItem, folder: Option<&std::path::Path>) -> bool {
+    depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some())
 }
 
 fn missing_picture(item: &TranscriptItem) -> bool {
@@ -659,7 +668,7 @@ impl TranscriptScreen {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
                     let item = context.item(stored.seq, &row)?;
-                    if depends_on_context(&row, &item) {
+                    if may_change(&row, &item, context.folder.as_deref()) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
                         cards.remove(&stored.seq);
@@ -734,6 +743,10 @@ impl Screen for TranscriptScreen {
                 context: ContextGauge::from_live(&live),
             };
             let stream = if !live.streaming.is_empty() && live.streaming_after == total {
+                if live.streaming_after != self.stream_after {
+                    self.stream.restart();
+                    self.stream_after = live.streaming_after;
+                }
                 let folder = context.folder.as_deref();
                 let step = self
                     .stream
@@ -832,11 +845,16 @@ impl Screen for TranscriptScreen {
                 let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
                 let mut settled = Vec::new();
                 for (seq, (row, item)) in cards.iter_mut() {
-                    if done.contains(seq) {
+                    // A missing picture can only appear after a stored row
+                    // changed (a tool wrote it) or the turn moved on: not
+                    // on every streaming frame.
+                    let card = matches!(row, Row::Card { .. });
+                    let moved = rev != previous.rev || next_live.state != previous.live.state;
+                    if done.contains(seq) || (!card && !moved) {
                         continue;
                     }
                     let fresh = context.item(*seq, row)?;
-                    if !depends_on_context(row, &fresh) {
+                    if !may_change(row, &fresh, context.folder.as_deref()) {
                         settled.push(*seq);
                     }
                     if fresh != *item {

@@ -15,9 +15,11 @@
 //! once ("committed"); only the last top-level block, the tail, is parsed
 //! on every update.
 //!
-//! One thing can still differ from the stored message, which is parsed
-//! whole: a link whose `[label]: target` definition comes after it.
-//! Definitions before a link carry across checkpoints.
+//! Link definitions can still differ from the stored message, which is
+//! parsed whole: a link whose `[label]: target` definition comes after
+//! it, or a label defined twice in different pieces (the later one wins
+//! while streaming, the first one in the stored row). Definitions before
+//! a link carry across checkpoints.
 //!
 //! The tail is shown as if its open formatting were already closed
 //! ([`for_display`]): `**bol` shows as bold "bol", not as two asterisks
@@ -58,6 +60,15 @@ impl StreamParser {
     /// the committed blocks started over.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Starts over even if the next text begins like the last one: a new
+    /// segment after a stored message.
+    pub fn restart(&mut self) {
+        *self = StreamParser {
+            generation: self.generation + 1,
+            ..StreamParser::default()
+        };
     }
 
     /// Forgets the text: the next one starts over.

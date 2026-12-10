@@ -1040,6 +1040,7 @@ impl Core {
                 listener,
                 metrics: self.metrics.clone(),
                 stream: crate::streaming::StreamParser::default(),
+                stream_after: 0,
             },
             self.store.clone(),
             request,

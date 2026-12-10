@@ -69,7 +69,9 @@ final class StreamingAnswer {
     private var starts: [Int] = []
     /// Bumped whenever parts are rebuilt, for view reuse.
     private var versions: [Int] = []
-    private var nextVersion = 0
+    /// Shared by every answer: a row view recycled from another answer
+    /// must never find a key it knows.
+    private static var nextVersion = 0
     private var heights: [Int: CGFloat] = [:]
     private var heightWidth: CGFloat = 0
     var color: SwiftUI.Color
@@ -111,8 +113,8 @@ final class StreamingAnswer {
             starts.append((starts.last ?? 0) + (units.last ?? 0))
             parts.append(part)
             units.append(Self.units(of: blocks[index], part: part))
-            nextVersion += 1
-            versions.append(nextVersion)
+            Self.nextVersion += 1
+            versions.append(Self.nextVersion)
         }
         reveal.available = (starts.last ?? 0) + (units.last ?? 0)
     }

@@ -8,8 +8,8 @@ use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatu
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::{ImageSource, Markdown, MdBlockKind};
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
-    TranscriptPatch, WindowRequest,
+    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, StreamChange, ToolRowState,
+    TranscriptItem, TranscriptPatch, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, message, open_chats};
 
@@ -898,4 +898,56 @@ async fn a_long_streaming_answer_costs_the_same_per_update() {
         mirror.window().streaming_blocks().unwrap(),
         aitvaras_viewmodels::markdown::parse(&text)
     );
+}
+
+/// A new answer segment after a stored message starts a new stream, even
+/// when it begins like the last one, so the app reveals it from the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_segment_after_a_stored_message_starts_a_new_stream() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let first = "Let me look at the files first.";
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: first.into(),
+    });
+    mirror
+        .deliveries
+        .until(|| mirror.window().streaming_text().as_deref() == Some(first))
+        .await;
+    // Stored, and the next segment starts with the same words.
+    agent.emit(message("m1", first));
+    let next = format!("{first} Found it.");
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: next.clone(),
+    });
+    mirror
+        .deliveries
+        .until(|| mirror.window().streaming_text().as_deref() == Some(next.as_str()))
+        .await;
+    let patches = mirror.patches();
+    let stored = patches
+        .iter()
+        .rposition(|p| matches!(p, TranscriptPatch::Append { .. }))
+        .expect("the message was stored");
+    let after = patches[stored..]
+        .iter()
+        .find_map(|p| match p {
+            TranscriptPatch::Stream { change } if !matches!(change, StreamChange::End) => {
+                Some(change)
+            }
+            _ => None,
+        })
+        .expect("the new segment streams");
+    assert!(matches!(after, StreamChange::Start { .. }), "{after:?}");
 }

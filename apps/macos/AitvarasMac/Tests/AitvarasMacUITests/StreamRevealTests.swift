@@ -152,6 +152,22 @@ final class StreamRevealTests: XCTestCase {
         XCTAssertFalse(h.controller.needsFrames)
     }
 
+    func testTheStoredRowShowsItsOwnBlocksInARecycledView() {
+        let h = harness()
+        let stream = MarkdownStream()
+        h.apply([.stream(change: stream.update(text: "Alpha para.\n\nBravo"))])
+        let full = "Alpha para.\n\nBravo para.\n\nCharlie.\n\n" + String(repeating: "Delta long text ", count: 60)
+        h.apply([.stream(change: stream.update(text: full))])
+        run(h, seconds: 0.2)
+        h.apply([
+            .append(rows: [answer(21, full)]), .counts(total: 21, newer: 0), .stream(change: .end),
+        ])
+        run(h, seconds: frame)
+        let view = h.table.view(atColumn: 0, row: 20, makeIfNecessary: false)!
+        let texts = view.subviews.compactMap { ($0 as? MarkdownPartView)?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.first }
+        XCTAssertEqual(Array(texts.prefix(3)), ["Alpha para.", "Bravo para.", "Charlie."])
+    }
+
     func testStoppingFinishesTheRevealOfTheKeptText() {
         let h = harness()
         let partial = String(mixedAnswer.prefix(400))
