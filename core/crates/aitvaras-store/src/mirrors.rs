@@ -52,7 +52,8 @@ pub struct Head {
     pub rev: u64,
     /// Transcript rows.
     pub rows: u64,
-    /// The branch the owner's clone was on, in a git project.
+    /// The branch the chat worked on, in a git project: its worktree's, or
+    /// the one the owner's clone was on.
     pub branch: Option<String>,
     /// The chat this one continues, and the device that owned it.
     pub continued_from: Option<(ChatId, String)>,
@@ -220,7 +221,7 @@ pub fn own_heads(
     conn: &Connection,
     owner: &str,
     owner_name: &str,
-    branch: &dyn Fn(ProjectId) -> Option<String>,
+    branch: &dyn Fn(ChatId, ProjectId) -> Option<String>,
 ) -> Result<Vec<Head>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(
         "SELECT {}, hops, continued_from, continued_owner, handovers FROM chats \
@@ -245,7 +246,7 @@ pub fn own_heads(
             updated_ms: record.updated_ms,
             rev: record.rev,
             rows: record.rows,
-            branch: branch(record.project),
+            branch: branch(record.id, record.project),
             continued_from: link(row.get(14)?, row.get(15)?),
             proof: Proof {
                 handovers: row

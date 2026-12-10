@@ -5112,7 +5112,8 @@ public struct MirroredChat: Equatable, Hashable {
      */
     public var ownerName: String
     /**
-     * The branch the owner's clone was on, in a git project.
+     * The branch the chat worked on, in a git project: its worktree's, or
+     * the one the owner's clone was on.
      */
     public var branch: String?
 
@@ -5126,7 +5127,8 @@ public struct MirroredChat: Equatable, Hashable {
          * The owner's name when it was mirrored.
          */ownerName: String, 
         /**
-         * The branch the owner's clone was on, in a git project.
+         * The branch the chat worked on, in a git project: its worktree's, or
+         * the one the owner's clone was on.
          */branch: String?) {
         self.chat = chat
         self.owner = owner
