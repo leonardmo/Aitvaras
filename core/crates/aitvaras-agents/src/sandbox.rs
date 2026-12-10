@@ -78,6 +78,9 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     // Codex's project skills (and other CLIs' that share the folder).
     (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
+    // Codex's command rules: an allow rule there runs a command without
+    // asking Aitvaras, even with `untrusted` (#251).
+    (".codex/rules", Missing::Folder),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
