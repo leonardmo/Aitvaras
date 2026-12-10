@@ -84,6 +84,32 @@ Decisions: D2, D11, D22.
 - **Later:** remote editing (through policy, with versions), and showing
   remote project folders in Finder and the Files app.
 
+## Linked projects
+
+Planned for M1.1. A chat can use another project's files without copying
+them, so there is one version to maintain.
+
+- **Table of contents.** Each device indexes the projects whose folders it
+  has: files and headings, kept on the device.
+- **Finding a match.** An agent can ask whether another project fits its
+  task. The search runs on the device and tells the agent only the matching
+  projects' names.
+- **Approval.** The user gets a card naming both projects. Until they allow
+  it, the agent sees nothing else of the other project, table of contents
+  included. Ignoring the card is fine: the chat goes on without it.
+- **The link.** Once allowed, chats in the first project can read the second
+  one's files and table of contents, but not change them, and not its
+  memories or chats. It works in that direction only and stays until the user
+  removes it on the project page. Links can be added there too.
+- **Where:** the linked project's folder has to be on the device the chat
+  runs on. Reading it from another device comes later.
+- **A new chat there.** An agent can propose to continue work in the other
+  project. The card shows the full first message before it's sent.
+- **Local-only projects** are a project setting that comes with local models:
+  their chats run on local models only. Other projects' chats can't find
+  them or ask for them, and aren't told they exist. Only another local-only
+  project can.
+
 ## Agent setup per project
 
 Project chats pick up what the folder defines: instructions files, skills,

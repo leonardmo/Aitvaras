@@ -182,8 +182,9 @@ issues from that app that are still wanted.
   - Today they only inform. Asking in Auto (D30) and the one-sentence
     explanation (#126) aren't built.
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
-  "Searched knowledge (5 passages)". They expand to show details, and saves
-  offer an undo.
+  "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
+  expand to show details. Every memory operation has one, and changes offer
+  an undo.
 - **Readable answers:**
   - Markdown, tables, code, and LaTeX math (inline and display).
   - A comfortable reading width for prose.

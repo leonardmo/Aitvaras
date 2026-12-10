@@ -648,18 +648,22 @@ are hostile input.
   metadata, not from model summaries of external text.
 
 ### D20: Memory ✅
-Four record kinds, all in the sync log (D8):
-- **Facts:** small typed statements with entities, source and dates.
-- **Episodes:** a summary per finished conversation.
-- **Profiles:** a few always-loaded summaries, regenerated from facts.
-- **Entities:** people, projects, places.
+Memory holds what has no file to live in; detailed knowledge stays in the
+user's own files and is never copied into memory.
+- **Small and useful.** Short paragraphs, general or for one project, with a
+  cap. A part of them, limited to about a page, is in every chat.
+- **The chat's own agent** saves and finds them. The first build has no extra
+  model for memory, and skills are never created automatically.
+- **No work for the user.** Memories save and clean up by themselves; every
+  operation is visible and can be undone. Unused ones are archived, never
+  deleted; trashed ones are erased after 30 days.
+- **Sensitive memories** are saved but restricted to local models, unless
+  the user lifts it.
+- **Synced** through the op log (D8), the same on every device. Search
+  indexes are rebuilt locally on each one.
 
-Facts carry a creation date, valid-from and an optional expiry. Expired facts
-stay searchable at lower rank, and a cleanup model decides what to remove.
-Memories save automatically. A periodic digest shows what was learned so the
-user can correct it. Sensitive facts are saved but restricted to local
-models. Memory is the same on every device; embeddings are rebuilt locally
-on each one.
+Episodes (a summary per finished conversation), profiles, entities,
+consolidation and a digest come after the first build.
 → [features/memory-and-knowledge.md](features/memory-and-knowledge.md)
 
 ### D21: Knowledge ✅
