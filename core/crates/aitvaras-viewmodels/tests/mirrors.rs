@@ -275,6 +275,44 @@ async fn a_mirror_reaches_a_device_that_meets_the_owner_only_through_the_server(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn renaming_an_idle_chat_updates_its_mirror_without_new_rows() {
+    let (server, mac, _, _, project) = three().await;
+    let changes = server.store().subscribe();
+    let chat = mac.chat(&project, "Fix login", vec![user("Fix it")]).await;
+    let wait = |title: &'static str| {
+        let server = &server;
+        let mut changes = changes.resubscribe();
+        async move {
+            server.core.pull_mirrors().await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(copy) = server.mirror(chat)
+                        && copy.head.title == title
+                    {
+                        return copy;
+                    }
+                    changes.recv().await.unwrap();
+                }
+            })
+            .await
+            .expect("the owner's title should reach its mirror")
+        }
+    };
+    let before = wait("Fix login").await;
+    let rows = server.mirror_rows(chat);
+
+    mac.core
+        .rename_chat(&chat.to_string(), "Login notes")
+        .await
+        .unwrap();
+
+    let updated = wait("Login notes").await;
+    assert_eq!(updated.head.rows, before.head.rows);
+    assert_eq!(updated.head.updated_ms, before.head.updated_ms);
+    assert_eq!(server.mirror_rows(chat), rows);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn long_tool_output_is_shortened_in_mirrors_and_kept_whole_at_the_owner() {
     let (server, mac, _phone, _net, project) = three().await;
     let output = format!("{}THE END", "x".repeat(40 * 1024));

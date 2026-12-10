@@ -117,6 +117,33 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(session.openChat)
     }
 
+    func testRenamingAndArchivingKeepTheOpenChatSelected() async throws {
+        let started = await session.startChat(in: nil, agent: .codex, text: "Tidy the notes")
+        XCTAssertTrue(started)
+        let chat = try XCTUnwrap(session.openChat)
+        try await until("the idle chat after the failed launch") {
+            session.summary(of: chat.id, on: .mac)?.state == .failed
+        }
+
+        session.rename(chat.id, on: .mac, title: "Reference notes")
+        try await until("the new title") {
+            session.summary(of: chat.id, on: .mac)?.title == "Reference notes"
+        }
+        session.setArchived(true, for: chat.id, on: .mac)
+        try await until("the archive patch") {
+            session.summary(of: chat.id, on: .mac)?.archived == true
+        }
+        XCTAssertEqual(session.selection, .chat(chat.id, on: .mac))
+        XCTAssertTrue(session.openChat === chat)
+
+        session.setArchived(false, for: chat.id, on: .mac)
+        try await until("the unarchive patch") {
+            session.summary(of: chat.id, on: .mac)?.archived == false
+        }
+        XCTAssertEqual(session.summary(of: chat.id, on: .mac)?.title, "Reference notes")
+        XCTAssertNil(session.lastError)
+    }
+
     func testChatModeCrossesTheBridgeAndIsRememberedForTheProject() async throws {
         XCTAssertEqual(session.projectMode(in: nil, on: .mac), .auto)
         let started = await session.startChat(in: nil, agent: .codex, text: "Tidy the notes", mode: .ask)

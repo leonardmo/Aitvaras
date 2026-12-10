@@ -23,6 +23,9 @@ struct ChatPane: View {
             }
             if let mirror = openMirror {
                 MirrorBar(session: session, mirror: mirror)
+            } else if summary?.archived == true, let chat = session.openChat {
+                Button("Unarchive chat") { session.setArchived(false, for: chat.id, on: chat.place) }
+                    .padding(AitvarasTokens.Space.sm)
             } else {
                 Composer(session: session)
             }
@@ -68,14 +71,18 @@ struct ChatPane: View {
     private var header: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             if let summary {
-                ChatStateIcon(state: summary.state)
-                Text(summary.title)
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
-                    .lineLimit(1)
-                Text("\(summary.agentTitle) · \(projectName)\(whereSuffix)")
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .lineLimit(1)
+                ChatGlyph(chat: summary)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(summary.title)
+                        .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                        .animation(.easeIn(duration: 0.18), value: summary.title)
+                    Text("\(summary.agentTitle) · \(projectName)\(whereSuffix)")
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .lineLimit(1)
+                }
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
             } else {
                 Text("New chat")

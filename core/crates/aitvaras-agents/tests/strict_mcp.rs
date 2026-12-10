@@ -241,6 +241,27 @@ async fn codex_thread_keeps_the_gateway_and_drops_the_rest() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_the_chat_title_tool_skips_the_clis_approval() {
+    let mut launch = spec(PermissionPolicy::Ask, McpReach::default());
+    launch.allow_chat_title = true;
+    let codex_flags = codex::arguments(&launch);
+    assert!(codex_flags.iter().any(|flag| {
+        flag == "mcp_servers.aitvaras.tools.aitvaras_set_title.approval_mode=\"approve\""
+    }));
+    let claude_flags = claude::arguments(&launch, &SessionStart::New);
+    assert!(
+        claude_flags
+            .windows(2)
+            .any(|pair| { pair == ["--allowedTools", "mcp__aitvaras__aitvaras_set_title"] })
+    );
+    let (config, _) = codex_start(launch).await;
+    assert_eq!(
+        config["mcp_servers"]["aitvaras"]["tools"],
+        json!({ "aitvaras_set_title": { "approval_mode": "approve" } })
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn codex_reach_switches() {
     // Sensitive: the home's own servers and plugins stay on.
     let sensitive = McpReach {

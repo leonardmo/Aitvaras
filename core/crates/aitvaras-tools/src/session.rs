@@ -15,6 +15,7 @@ use crate::gateway::Inner;
 use crate::launch::Launch;
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
 use crate::own;
+use crate::title::{self, SET_TITLE};
 use crate::tool::shorten;
 use crate::{CALL_TOOL, FIND_TOOLS};
 
@@ -242,6 +243,9 @@ impl ServerHandler for Session {
             .map(|entry| entry.exposed)
             .collect();
         tools.extend(gateway_tools());
+        if self.launch.context.chat.is_some() && self.launch.context.title_input.is_some() {
+            tools.push(title::exposed());
+        }
         tools.extend(
             self.gateway
                 .own_tools(&self.launch)
@@ -261,6 +265,12 @@ impl ServerHandler for Session {
     ) -> Result<CallToolResponse, McpError> {
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
+            SET_TITLE => {
+                let input = request.arguments.map_or(Value::Null, Value::Object);
+                self.gateway
+                    .set_title(&self.launch, input, context.ct)
+                    .await
+            }
             RUN_OUTSIDE => {
                 self.run_outside(request.arguments.as_ref(), context.ct.clone())
                     .await

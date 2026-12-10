@@ -431,6 +431,16 @@ public final class AppSession {
         }
     }
 
+    func rename(_ chat: String, on place: Place, title: String) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.rename(chat: chat, title: title) }
+    }
+
+    func setArchived(_ archived: Bool, for chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        run(target) { try await $0.setArchived(chat: chat, archived: archived) }
+    }
+
     /// Sends a message to the open chat. False when it was refused (the
     /// composer keeps the text).
     public func send(_ text: String) async -> Bool {

@@ -10,6 +10,10 @@ struct SidebarView: View {
     let session: AppSession
     @State private var naming = false
     @State private var newName = ""
+    @State private var renaming = false
+    @State private var renameTarget: PlacedChat?
+    @State private var chatName = ""
+    @State private var expandedArchives: Set<String> = []
     /// Projects showing all their chats.
     @State private var expanded: Set<String> = []
 
@@ -60,41 +64,83 @@ struct SidebarView: View {
                 .keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
         }
+        .alert("Rename chat", isPresented: $renaming, presenting: renameTarget) { placed in
+            TextField("Title", text: $chatName)
+            Button("Rename") {
+                session.rename(placed.chat.id, on: placed.place, title: chatName)
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     @ViewBuilder
     private func projectChats(_ project: ProjectRow) -> some View {
         let all = session.chats(in: project.id)
+        let active = all.filter { !$0.chat.archived }
+        let archived = all.filter { $0.chat.archived }
         let shown = Self.visible(
-            all, showAll: expanded.contains(project.id), selected: session.selection)
-        ForEach(shown) { placed in
-            ChatRow(
-                chat: placed.chat,
-                device: placed.place.deviceId.flatMap { session.device($0) },
-                mirror: placed.mirror.map { MirrorLabel(owner: session.ownerName(of: $0), online: session.isOnline(owner: $0.owner)) }
-            )
-            .tag(placed.selection)
-            .contextMenu { chatMenu(placed) }
-        }
-        if all.count > Self.recentChats {
+            active, showAll: expanded.contains(project.id), selected: session.selection)
+        ForEach(shown, content: chatRow)
+        if active.count > Self.recentChats {
             let showingAll = expanded.contains(project.id)
-            Button(showingAll ? "Show less" : "Show more (\(all.count - shown.count))") {
+            Button(showingAll ? "Show less" : "Show more (\(active.count - shown.count))") {
                 if showingAll { expanded.remove(project.id) } else { expanded.insert(project.id) }
             }
             .buttonStyle(.plain)
             .font(.system(size: AitvarasTokens.Text.footnote))
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
+        if !archived.isEmpty {
+            let open = expandedArchives.contains(project.id)
+            Button {
+                if open {
+                    expandedArchives.remove(project.id)
+                } else {
+                    expandedArchives.insert(project.id)
+                }
+            } label: {
+                Label("Archived (\(archived.count))", systemImage: open ? "chevron.down" : "chevron.right")
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+
+            let visible = open ? archived : archived.filter { $0.selection == session.selection }
+            ForEach(visible, content: chatRow)
+        }
     }
 
-    /// Continue here for a mirror; Delete for a chat its device runs.
+    private func chatRow(_ placed: PlacedChat) -> some View {
+        ChatRow(
+            chat: placed.chat,
+            device: placed.place.deviceId.flatMap { session.device($0) },
+            mirror: placed.mirror.map {
+                MirrorLabel(owner: session.ownerName(of: $0), online: session.isOnline(owner: $0.owner))
+            }
+        )
+        .tag(placed.selection)
+        .contextMenu { chatMenu(placed) }
+    }
+
     @ViewBuilder
     private func chatMenu(_ placed: PlacedChat) -> some View {
+        let chat = placed.chat
         if let mirror = placed.mirror {
             Button("Continue Here") { Task { await session.continueHere(mirror) } }
         } else {
+            Button("Rename…") {
+                renameTarget = placed
+                chatName = chat.title
+                renaming = true
+            }
+            .disabled(chat.state == .moving)
+            Button(chat.archived ? "Unarchive" : "Archive") {
+                session.setArchived(!chat.archived, for: chat.id, on: placed.place)
+            }
+            .disabled([.running, .needsYou, .moving].contains(chat.state))
             Button("Delete Chat…", role: .destructive) { Task { await session.delete(placed) } }
-                .disabled([.running, .needsYou, .moving].contains(placed.chat.state))
+                .disabled([.running, .needsYou, .moving].contains(chat.state))
         }
     }
 
@@ -317,10 +363,13 @@ private struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
+            ChatGlyph(chat: chat)
             Text(chat.title)
                 .font(.system(size: AitvarasTokens.Text.body, weight: emphasis.weight))
                 .foregroundStyle(emphasis.color)
                 .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.easeIn(duration: 0.18), value: chat.title)
             Spacer(minLength: 0)
             if mirror != nil {
                 Image(systemName: "doc.on.doc")
@@ -338,8 +387,6 @@ private struct ChatRow: View {
                     .help("Keeping this Mac awake until the chat continues")
                     .accessibilityLabel("Keeping this Mac awake")
             }
-            ChatStateIcon(state: chat.state)
-                .font(.system(size: AitvarasTokens.Text.footnote))
         }
         .frame(height: AitvarasTokens.Layout.rowHeight)
         .opacity(mirror.map { $0.online ? 1 : 0.5 } ?? device.map { $0.isOnline ? 1 : 0.5 } ?? 1)
@@ -368,5 +415,23 @@ enum ProjectHeaderMirrors {
     static func toggled(_ id: String, in devices: [String], on: Bool) -> [String] {
         let rest = devices.filter { $0 != id }
         return on ? rest + [id] : rest
+    }
+}
+
+struct ChatGlyph: View {
+    let chat: ChatSummary
+
+    var body: some View {
+        let glyph = AitvarasGlyph(rawValue: chat.glyph) ?? .fallback
+        Image(systemName: glyph.sfSymbol)
+            .font(.system(size: 15))
+            .foregroundStyle(AitvarasTokens.Color.Text.primary)
+            .frame(width: AitvarasTokens.Icon.frameMd, height: AitvarasTokens.Icon.frameMd)
+            .overlay(alignment: .bottomTrailing) {
+                ChatStateIcon(state: chat.state)
+                    .font(.system(size: AitvarasTokens.Icon.badgeSm))
+            }
+            .contentTransition(.opacity)
+            .animation(.easeIn(duration: 0.18), value: chat.glyph)
     }
 }

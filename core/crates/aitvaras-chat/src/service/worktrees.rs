@@ -499,6 +499,28 @@ impl ChatService {
         chat: ChatId,
         confirmed: bool,
     ) -> Result<WorktreeRemoval, ChatError> {
+        let removal = self.remove_worktree_files(chat, confirmed, false).await?;
+        if removal == WorktreeRemoval::Removed {
+            self.relaunch_in_place(chat).await;
+        }
+        Ok(removal)
+    }
+
+    /// The caller already stopped the CLI and holds the chat's turn and
+    /// launch locks. Never force removal or guess about a changed branch.
+    pub(super) async fn remove_archived_worktree(&self, chat: ChatId) -> Result<(), ChatError> {
+        if self.worktree(chat).await?.is_some() {
+            self.remove_worktree_files(chat, false, true).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_worktree_files(
+        &self,
+        chat: ChatId,
+        confirmed: bool,
+        archiving: bool,
+    ) -> Result<WorktreeRemoval, ChatError> {
         let worktree = self
             .worktree(chat)
             .await?
@@ -515,10 +537,14 @@ impl ChatService {
             }
             drop(repo);
             self.forget_worktree(chat).await?;
-            self.relaunch_in_place(chat).await;
             return Ok(WorktreeRemoval::Removed);
         }
         let repo = repo?;
+        if archiving && disagreement_in(&repo, &path, &worktree).await.is_some() {
+            return Ok(WorktreeRemoval::NeedsConfirmation(
+                "The worktree no longer matches the chat's registered branch.".into(),
+            ));
+        }
         let status = repo.status(&path).await?;
         let state = repo.branch_state(&worktree.branch).await.ok();
         let ignored = repo.ignored_of_its_own(&path, 4).await?;
@@ -557,7 +583,6 @@ impl ChatService {
         repo.remove_worktree(&path, !status.is_clean()).await?;
         drop(repo);
         self.forget_worktree(chat).await?;
-        self.relaunch_in_place(chat).await;
         Ok(WorktreeRemoval::Removed)
     }
 

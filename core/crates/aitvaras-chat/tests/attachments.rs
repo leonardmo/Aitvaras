@@ -183,6 +183,34 @@ async fn a_small_image_is_never_enlarged() {
     assert!(!sent.note(true).contains("scaled"), "{}", sent.note(true));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_started_with_only_an_attachment_takes_its_title_from_the_first_text() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let staged = s
+        .service
+        .stage_attachment_data("icon.png".into(), screenshot(300, 200))
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "  ", options(vec![staged.id]))
+        .await
+        .unwrap();
+    accepted_user_row(&s, chat).await;
+    assert_eq!(s.chat(chat).title, "Attachment");
+    assert!(s.chat(chat).title_pending);
+    launcher.latest().emit(turn_ended(TurnOutcome::Completed));
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "Please fix the build").await.unwrap();
+    assert_eq!(s.chat(chat).title, "Fix the build");
+    assert!(!s.chat(chat).title_pending);
+}
+
 #[tokio::test]
 async fn a_photo_is_turned_upright_and_loses_its_metadata() {
     let launcher = Arc::new(FakeLauncher::default());

@@ -45,6 +45,7 @@ pub struct LaunchContext {
     /// ([`LaunchContext::new`]), so it can't disagree with the preset its
     /// adapter runs in.
     may_leave_sandbox: bool,
+    pub(crate) title_input: Option<String>,
 }
 
 impl LaunchContext {
@@ -69,7 +70,14 @@ impl LaunchContext {
             profile: spec.profile.name.clone(),
             state,
             may_leave_sandbox: may_leave_sandbox(spec),
+            title_input: None,
         }
+    }
+
+    /// Binds the title grant to one particular user input for this launch.
+    pub fn with_title_input(mut self, input: Option<String>) -> Self {
+        self.title_input = input;
+        self
     }
 
     /// Whether the launch may ask to run a command outside the sandbox.

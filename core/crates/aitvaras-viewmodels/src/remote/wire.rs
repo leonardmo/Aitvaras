@@ -244,6 +244,12 @@ pub struct MoveOffer {
     pub project: String,
     pub agent: String,
     pub title: String,
+    #[serde(default)]
+    pub glyph: String,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub title_pending: bool,
     pub mode: ChatMode,
     pub user_started: bool,
     pub created_ms: u64,
@@ -342,6 +348,14 @@ pub enum Action {
     SetChatMode {
         chat: String,
         mode: ChatMode,
+    },
+    RenameChat {
+        chat: String,
+        title: String,
+    },
+    SetChatArchived {
+        chat: String,
+        archived: bool,
     },
     SendMessage {
         chat: String,

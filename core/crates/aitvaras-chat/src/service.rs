@@ -32,7 +32,7 @@ use crate::bridge::{
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
 use crate::launcher::{LaunchMode, Launched, Launcher};
-use crate::title::placeholder_title;
+use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
 
 mod changes;
 mod worktrees;
@@ -588,10 +588,12 @@ impl ChatService {
         } else {
             None
         };
-        let title = if text.is_empty() {
+        let title = if has_title_text(&text) {
+            placeholder_title(&text)
+        } else if text.is_empty() {
             "Attachment".to_owned()
         } else {
-            placeholder_title(&text)
+            "New chat".to_owned()
         };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
         chat.mode = mode;
@@ -600,6 +602,7 @@ impl ChatService {
             .store
             .write(move |ctx| {
                 chats::create(ctx, &chat)?;
+                chats::request_initial_title(ctx, id)?;
                 if let Some(mode) = mode {
                     chats::set_mode(ctx, id, mode)?;
                 }
@@ -701,6 +704,11 @@ impl ChatService {
         let guarded = Arc::clone(&session);
         let _sending = guarded.sending.lock().await;
         let record = self.record(chat).await?;
+        if record.archived {
+            return Err(ChatError::Invalid(
+                "Unarchive this chat before sending.".into(),
+            ));
+        }
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
         }
@@ -883,8 +891,44 @@ impl ChatService {
             }
             turn
         };
-        let attachments = self.attachments().for_agent(record.id, &attachments);
-        self.spawn_turn(session, record, input, text, turn, attachments);
+        let mut turn_input = TurnInput::text(input, text);
+        if opening == Opening::User
+            && start.from_user
+            && (record.title_pending || turn_input.text.starts_with("/rename "))
+        {
+            let rename = turn_input
+                .text
+                .strip_prefix("/rename ")
+                .filter(|name| !name.trim().is_empty());
+            if has_title_text(&turn_input.text) || rename.is_some() {
+                let placeholder = placeholder_title(rename.unwrap_or(&turn_input.text));
+                let requested = rename.is_some();
+                let chat = record.id;
+                let title_rev = record.title_rev;
+                let offered = self
+                    .store
+                    .write(move |ctx| {
+                        chats::offer_title(
+                            ctx,
+                            chat,
+                            &input.0.to_string(),
+                            &placeholder,
+                            requested,
+                            title_rev,
+                        )
+                    })
+                    .await
+                    .unwrap_or(false);
+                if offered {
+                    if let Some(name) = rename {
+                        turn_input.text = format!("Rename this chat: {name}");
+                    }
+                    turn_input.facts = Some(aitvaras_tools::title::instructions());
+                }
+            }
+        }
+        turn_input.attachments = self.attachments().for_agent(record.id, &attachments);
+        self.spawn_turn(session, record, turn_input, turn);
         Ok(())
     }
 
@@ -892,16 +936,12 @@ impl ChatService {
         self: &Arc<Self>,
         session: Arc<Session>,
         record: ChatRecord,
-        input: InputId,
-        text: String,
+        turn_input: TurnInput,
         turn: u64,
-        attachments: Vec<aitvaras_agents::Attachment>,
     ) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
-            service
-                .run_turn(session, record, input, text, turn, attachments)
-                .await;
+            service.run_turn(session, record, turn_input, turn).await;
         });
     }
 
@@ -927,6 +967,10 @@ impl ChatService {
             }
             let stopped = session.cancel_turn();
             session.stop_tool_calls();
+            let _ = self
+                .store
+                .write(move |ctx| chats::revoke_title(ctx, chat))
+                .await;
             self.stop_approvals(&session, None).await;
             stopped
         };
@@ -1015,6 +1059,79 @@ impl ChatService {
             .write(move |ctx| chats::mark_seen(ctx, chat))
             .await?;
         Ok(())
+    }
+
+    pub async fn rename(self: &Arc<Self>, chat: ChatId, title: &str) -> Result<(), ChatError> {
+        let title = title.trim();
+        if title.is_empty() || title.chars().count() > 120 || title.chars().any(char::is_control) {
+            return Err(ChatError::Invalid(
+                "Enter a title of 1–120 characters on one line.".into(),
+            ));
+        }
+        self.edit_label(chat, LabelEdit::Rename(title.to_owned()))
+            .await
+    }
+
+    pub async fn set_archived(
+        self: &Arc<Self>,
+        chat: ChatId,
+        archived: bool,
+    ) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        let _sending = session.sending.lock().await;
+        if archived && self.record(chat).await?.status.is_active() {
+            return Err(ChatError::Busy);
+        }
+        let _launching = session.launching.lock().await;
+        self.edit_label(chat, LabelEdit::Archive(archived)).await
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Part of the archive policy invocation. The caller holds sending
+    /// and launching, so neither the removed folder nor its process can
+    /// be reused before unarchiving.
+    pub(crate) async fn cleanup_archived_chat(&self, chat: ChatId) -> Result<(), ChatError> {
+        let session = lock(&self.sessions).get(&chat).cloned();
+        if let Some(session) = session {
+            self.detach(&session).await;
+        }
+        self.remove_archived_worktree(chat).await
+    }
+
+    async fn edit_label(self: &Arc<Self>, chat: ChatId, edit: LabelEdit) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        let call = ToolCall {
+            tool: String::new(),
+            input: serde_json::Value::Null,
+            project: Some(record.project),
+            provenance: Provenance {
+                chat: Some(chat),
+                trigger: Trigger::User,
+                ..Provenance::default()
+            },
+            mode: Mode::Auto,
+        };
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        match self
+            .engine
+            .invoke_tool(
+                invocation,
+                Arc::new(EditLabel::new(chat, self.clone(), edit)),
+                call,
+            )
+            .await
+        {
+            Ok(CallResult::Succeeded(_)) => Ok(()),
+            Ok(result) => Err(ChatError::Invalid(result.message_for_agent())),
+            Err(error) => Err(ChatError::Invalid(error.to_string())),
+        }
     }
 
     /// Sets the project's folder on this device. It must be an existing
@@ -1233,10 +1350,8 @@ impl ChatService {
         self: Arc<Self>,
         session: Arc<Session>,
         record: ChatRecord,
-        input: InputId,
-        text: String,
+        mut turn_input: TurnInput,
         turn: u64,
-        attachments: Vec<aitvaras_agents::Attachment>,
     ) {
         let agent = {
             // A turn sent while an earlier (stopped) one still starts the
@@ -1249,12 +1364,27 @@ impl ChatService {
                 mode: record.mode,
                 user_started: record.user_started,
             };
-            if session.agent().is_some() && *lock(&session.launched) != Some(wanted) {
+            // The grant belongs to one input and one launch, even though
+            // the gateway's ordinary tools can carry over to another turn.
+            let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
+            if session.agent().is_some()
+                && (*lock(&session.launched) != Some(wanted) || new_title_grant)
+            {
                 self.detach(&session).await;
             }
             match session.agent() {
                 Some(agent) => agent,
-                None => match self.attach(&session, &record).await {
+                None => match self
+                    .attach(
+                        &session,
+                        &record,
+                        turn_input
+                            .facts
+                            .as_ref()
+                            .map(|_| turn_input.id.0.to_string()),
+                    )
+                    .await
+                {
                     Ok(agent) => agent,
                     Err(message) => {
                         if session.is_current(turn) {
@@ -1274,10 +1404,15 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
-        let mut turn_input = TurnInput::text(input, text);
-        turn_input.attachments = attachments;
         turn_input.catch_up = self.catch_up(&session).await;
-        turn_input.facts = self.facts(&session);
+        let instructions = turn_input
+            .facts
+            .take()
+            .filter(|_| lock(&session.tools).is_some());
+        turn_input.facts = match (self.facts(&session), instructions) {
+            (Some(facts), Some(instructions)) => Some(format!("{facts}\n{instructions}")),
+            (facts, instructions) => facts.or(instructions),
+        };
         if !session.is_current(turn) {
             return;
         }
@@ -1436,6 +1571,7 @@ impl ChatService {
         self: &Arc<Self>,
         session: &Arc<Session>,
         record: &ChatRecord,
+        title_input: Option<String>,
     ) -> Result<Arc<dyn Agent>, String> {
         let cwd = self.chat_folder(session.chat, session.project).await?;
         *lock(&session.worktree_note) = self.worktree_note(session.chat).await;
@@ -1464,6 +1600,7 @@ impl ChatService {
             chat: session.chat,
             project: session.project,
             state,
+            title_input,
         };
         let launch_cwd = tokio::fs::canonicalize(&cwd)
             .await
@@ -1747,6 +1884,9 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
+                if self.record(chat).await.is_ok_and(|record| record.archived) {
+                    return false;
+                }
                 let record = self.record(chat).await.ok();
                 // The mode may have changed during the turn before.
                 if let Some(record) = &record {

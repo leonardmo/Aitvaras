@@ -307,6 +307,14 @@ impl ScreenHost {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done
             }
+            Action::RenameChat { chat, title } => {
+                core.rename_chat(&chat, &title).await?;
+                Reply::Done
+            }
+            Action::SetChatArchived { chat, archived } => {
+                core.set_chat_archived(&chat, archived).await?;
+                Reply::Done
+            }
             Action::SendMessage { chat, text } => {
                 core.send_message(&chat, &text).await?;
                 Reply::Done

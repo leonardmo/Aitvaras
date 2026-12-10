@@ -68,8 +68,7 @@ marked `→ #n` moved into a new issue for the rewrite.
   and "use only this project's config" work everywhere. A failed native
   version falls back with a quiet note ("Caught up from kept messages"). A
   kept `/compact` stays a marker, never replayed as text.
-- → #208 **Short automatic titles** (#100; the placeholder is done in #122,
-  the model title is open): an instant placeholder without
+- [x] **Short automatic titles** (#100, #122, #208): an instant placeholder without
   filler words ("can you", "please", "bitte"), then a 2–4 word model title
   with a calm fade. Wait for real text if the first message is only a command
   or attachment. Manual rename stays.

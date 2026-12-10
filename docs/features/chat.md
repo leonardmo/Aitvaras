@@ -72,7 +72,10 @@ issues from that app that are still wanted.
   A collapsed project shows its most urgent hidden state. The Chat tab gets a
   badge when any chat needs the user.
 - **Archive** moves a chat into a collapsed "Archived (n)" row at the end of
-  its project. The open chat stays put until the user leaves it.
+  its project. Archive is available between turns, and the open chat stays
+  put until the user leaves it. Unarchive restores the chat to the active list.
+  Archiving ends the idle agent, clears pending wake-ups and auto-continue,
+  and removes an eligible worktree as described under "Git, worktrees, forge".
 - **Delete** removes an idle chat on its owning device, after an approval
   card, together with its mirrors on every device
   ([devices-and-sync.md](devices-and-sync.md)).
@@ -82,9 +85,12 @@ issues from that app that are still wanted.
   title and a glyph name (`design/components/shell-and-sidebar.md`). No
   separate model runs for titles, local or cloud.
   - The call needs no card; it changes only the chat's own label.
-  - If the agent never calls it, the placeholder stays.
+  - The tool is scoped to the chat and the first meaningful user message.
+    A command or attachment alone leaves the title at "New chat" until
+    there is text to use. If the agent never calls it, the placeholder stays.
   - Once set, title and glyph don't change on their own. A rename by the user
-    always wins; the agent changes them later only when the user asks.
+    always wins. The user can rename from the sidebar or send
+    `/rename <request>` to let the agent choose a new title and glyph.
   - The new title fades in without a layout jump.
 - **Several chats at once** (after M1). Chats can open side by side (split) or
   pop out into compact windows, so the user can watch agents run while
@@ -439,8 +445,9 @@ issues from that app that are still wanted.
   - Archiving a chat removes its worktree only when it's clean, has no
     ignored files only it has (a `.worktreeinclude` copy that matches the
     checkout doesn't count), and the branch is merged or pushed; otherwise
-    it asks. Removing a worktree keeps its branch. A squash-merged branch
-    doesn't count as merged, so it asks then too. An idle agent launched in
+    the chat is archived and its worktree stays, for now without saying
+    why. Removing a worktree keeps its branch. A squash-merged branch
+    doesn't count as merged, so it stays then too. An idle agent launched in
     a worktree that is removed, recreated or on another branch now stops,
     and the next turn launches it where the chat works.
   - A worktree's git folder lives inside the main checkout's `.git`, which

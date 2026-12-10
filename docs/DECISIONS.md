@@ -375,6 +375,9 @@ format (UUIDv7) and ownership and version fields from the start.
   tool it's the user's mark, starting from the server's annotations: an
   explicit `readOnlyHint` makes it a read, an explicit `destructiveHint`
   critical, anything else a change. Marks apply in every project.
+- A chat's title tool has a grant scoped to the chat and one user message.
+  It can update that chat's title and glyph once. It runs without a card
+  and logs the write. A manual rename revokes the outstanding grant.
 - **Some cards ignore the mode:** proposals (D16) and other hard rules ask
   in every mode, Full access included, and no grant covers them.
 - Every non-read action goes into the activity log with provenance: which

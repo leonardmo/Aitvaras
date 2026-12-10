@@ -25,7 +25,9 @@ use crate::event::{
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
-use crate::launch::{GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL};
+use crate::launch::{
+    GATEWAY_SERVER, Gateway, LaunchSpec, McpOrigin, McpReach, RUN_OUTSIDE_TOOL, SET_CHAT_TITLE_TOOL,
+};
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
 
@@ -142,6 +144,12 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     }
     if let Some(gateway) = spec.gateway.as_ref().filter(|_| !spec.one_shot) {
         args.extend(["--mcp-config".into(), mcp_config(gateway).to_string()]);
+        if spec.allow_chat_title {
+            args.extend([
+                "--allowedTools".into(),
+                format!("mcp__{GATEWAY_SERVER}__{SET_CHAT_TITLE_TOOL}"),
+            ]);
+        }
     }
     if !spec.mcp_reach().cli_servers {
         args.push("--strict-mcp-config".into());

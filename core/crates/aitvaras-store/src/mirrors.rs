@@ -106,6 +106,10 @@ impl Mirror {
             project: head.project,
             agent: head.agent.clone(),
             title: head.title.clone(),
+            glyph: "chat".into(),
+            archived: false,
+            title_pending: false,
+            title_rev: 0,
             session: None,
             status: head.status,
             unseen: false,
@@ -236,7 +240,7 @@ pub fn own_heads(
             chat: record.id,
             owner: owner.to_owned(),
             owner_name: owner_name.to_owned(),
-            hops: row.get(13)?,
+            hops: row.get("hops")?,
             project: record.project,
             agent: record.agent,
             title: record.title,
@@ -247,10 +251,10 @@ pub fn own_heads(
             rev: record.rev,
             rows: record.rows,
             branch: branch(record.id, record.project),
-            continued_from: link(row.get(14)?, row.get(15)?),
+            continued_from: link(row.get("continued_from")?, row.get("continued_owner")?),
             proof: Proof {
                 handovers: row
-                    .get::<_, Option<String>>(16)?
+                    .get::<_, Option<String>>("handovers")?
                     .unwrap_or_else(|| "[]".into()),
                 ..Proof::default()
             },

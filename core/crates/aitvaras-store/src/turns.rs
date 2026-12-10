@@ -346,6 +346,9 @@ pub fn add_trigger(
     kind: &TriggerKind,
     due_ms: Option<u64>,
 ) -> Result<Uuid, StoreError> {
+    if crate::chats::get(ctx.conn(), chat)?.is_some_and(|chat| chat.archived) {
+        return Err(StoreError::Refused("the chat is archived"));
+    }
     let id = ctx.ids().new_uuid();
     let now = ctx.now_ms() as i64;
     let (name, prompt, after_seq) = match kind {

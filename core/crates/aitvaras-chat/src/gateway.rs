@@ -32,6 +32,8 @@ pub struct ChatLaunch {
     /// The chat's mode and running turn, which the chat service keeps
     /// current.
     pub state: watch::Receiver<CallState>,
+    /// The only input this launch may name, independent of later turns.
+    pub title_input: Option<String>,
 }
 
 /// The gateway as chats use it.
@@ -78,7 +80,8 @@ impl ChatGateway {
             Some(launch.chat),
             Some(launch.project),
             launch.state.clone(),
-        );
+        )
+        .with_title_input(launch.title_input.clone());
         let connection = self
             .gateway
             .open_launch(&self.dir, context)

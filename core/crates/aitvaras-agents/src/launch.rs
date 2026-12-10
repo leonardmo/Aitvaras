@@ -238,6 +238,9 @@ pub const GATEWAY_SERVER: &str = "aitvaras";
 /// and their adapters refuse it by name as well.
 pub const RUN_OUTSIDE_TOOL: &str = "run_outside_sandbox";
 
+/// The gateway's one-turn chat label tool.
+pub const SET_CHAT_TITLE_TOOL: &str = "aitvaras_set_title";
+
 /// The variable that carries a launch's token to `aitvaras-mcp`. It is set
 /// in the CLI's environment, never on its command line, and the CLI passes
 /// it on to the helper.
@@ -377,6 +380,8 @@ pub struct LaunchSpec {
     pub policy: PermissionPolicy,
     /// Aitvaras's MCP gateway; `None` launches without it.
     pub gateway: Option<Gateway>,
+    /// Allow the CLI to send title calls to Aitvaras without a native prompt.
+    pub allow_chat_title: bool,
     /// Appended to the agent's own instructions, for example what the chat
     /// can display.
     pub instructions: Option<String>,
@@ -397,6 +402,7 @@ impl LaunchSpec {
             effort: None,
             policy: PermissionPolicy::Auto,
             gateway: None,
+            allow_chat_title: false,
             instructions: None,
             one_shot: false,
             extra_dirs: Vec::new(),

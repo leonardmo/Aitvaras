@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use aitvaras_model::{
     ApprovalCard, ApprovalScope, CardId, CardState, CommandWarning, DecidedBy, Grant, InvocationId,
-    Mode, Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Tool,
+    Mode, Notification, NotificationKind, Notifier, Outcome, ProjectId, Provenance, Risk, Tool,
     ToolOutput,
 };
 use aitvaras_store::activity::{self, NewActivity};
@@ -170,6 +170,24 @@ impl Engine {
         self.invoke_tool_with_approval(id, tool, call, None).await
     }
 
+    /// Runs a reversible write covered by a grant for this exact invocation.
+    /// The caller must enforce the grant's scope in the tool itself. This
+    /// does not grant anything to a future call or to a different tool.
+    pub async fn invoke_scoped_write(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+    ) -> Result<CallResult, PolicyError> {
+        let definition = tool.definition();
+        if definition.risk != Risk::ReversibleWrite || definition.always_asks {
+            return Ok(CallResult::Denied {
+                reason: Some("Outside the grant's scope.".into()),
+            });
+        }
+        self.invoke_with_grant(id, tool, call, true, None).await
+    }
+
     /// Sends the persisted card ID to the local UI when it presents its own
     /// confirmation dialog for this call.
     pub(crate) async fn invoke_tool_with_approval(
@@ -177,6 +195,18 @@ impl Engine {
         id: InvocationId,
         tool: Arc<dyn Tool>,
         call: ToolCall,
+        on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
+    ) -> Result<CallResult, PolicyError> {
+        self.invoke_with_grant(id, tool, call, false, on_approval)
+            .await
+    }
+
+    async fn invoke_with_grant(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+        scoped_grant: bool,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
     ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
@@ -232,18 +262,19 @@ impl Engine {
         let hash = definition.hash();
         // A grant matters only where the mode would ask.
         let could_ask = decide(call.mode, definition.risk, false, false) == Verdict::Ask;
-        let granted = match (could_ask && !definition.always_asks, call.project) {
-            (true, Some(project)) => {
-                let grant = Grant {
-                    project,
-                    tool: definition.name.clone(),
-                    definition_hash: hash.clone(),
-                };
-                self.read(move |store| store.read(|conn| has_grant(conn, &grant)))
-                    .await?
-            }
-            _ => false,
-        };
+        let granted = scoped_grant
+            || match (could_ask && !definition.always_asks, call.project) {
+                (true, Some(project)) => {
+                    let grant = Grant {
+                        project,
+                        tool: definition.name.clone(),
+                        definition_hash: hash.clone(),
+                    };
+                    self.read(move |store| store.read(|conn| has_grant(conn, &grant)))
+                        .await?
+                }
+                _ => false,
+            };
 
         // Stopped while the grant was read.
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
@@ -256,7 +287,11 @@ impl Engine {
                 if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
                     return Ok(self.finish_stopped(guard).await);
                 }
-                by
+                if scoped_grant && by == DecidedBy::Grant {
+                    DecidedBy::Policy
+                } else {
+                    by
+                }
             }
             Verdict::Ask => {
                 let card = ApprovalCard {

@@ -25,7 +25,7 @@ use crate::event::{
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
     GATEWAY_SERVER, GATEWAY_START_TIMEOUT, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, PROXY_ENV,
-    TOKEN_ENV,
+    SET_CHAT_TITLE_TOOL, TOKEN_ENV,
 };
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
@@ -78,6 +78,14 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
     if let Some(entry) = gateway_entry(spec) {
         for (field, value) in entry {
             set(format!("mcp_servers.{GATEWAY_SERVER}.{field}"), value);
+        }
+        // This tool is granted only for the input bound to the gateway
+        // launch. Every label write still runs through its policy engine.
+        if spec.allow_chat_title {
+            set(
+                format!("mcp_servers.{GATEWAY_SERVER}.tools.{SET_CHAT_TITLE_TOOL}.approval_mode"),
+                json!("approve"),
+            );
         }
     }
     // Codex's apps (the `codex_apps` server) are ChatGPT connectors on the
@@ -153,7 +161,13 @@ fn strict_overrides(spec: &LaunchSpec, config: &Value) -> Map<String, Value> {
     }
     let mut overrides = Map::new();
     if !servers.is_empty() {
-        if let Some(entry) = gateway_entry(spec) {
+        if let Some(mut entry) = gateway_entry(spec) {
+            if spec.allow_chat_title {
+                entry.insert(
+                    "tools".into(),
+                    json!({ SET_CHAT_TITLE_TOOL: { "approval_mode": "approve" } }),
+                );
+            }
             servers.insert(GATEWAY_SERVER.to_owned(), Value::Object(entry));
         }
         overrides.insert("mcp_servers".into(), Value::Object(servers));

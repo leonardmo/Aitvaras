@@ -7,6 +7,8 @@ expression: list.chats()
     "id": "00000000-0000-0000-0000-000000000004",
     "projectId": "00000000-0000-7000-8000-67656e657261",
     "title": "Fix the build",
+    "glyph": "chat",
+    "archived": false,
     "agentTitle": "Claude Code",
     "state": "needsYou",
     "unseen": false,

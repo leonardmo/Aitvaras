@@ -513,6 +513,8 @@ fn chats_and_transcripts_from_an_older_peer_still_load() {
     });
     let summary: aitvaras_viewmodels::ChatSummary = serde_json::from_value(old).unwrap();
     assert!(!summary.keep_awake);
+    assert!(!summary.archived);
+    assert!(summary.glyph.is_empty());
 
     let old = serde_json::json!({ "state": "running", "streaming": null });
     let live: TranscriptLive = serde_json::from_value(old).unwrap();

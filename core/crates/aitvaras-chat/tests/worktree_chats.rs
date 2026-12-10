@@ -363,7 +363,13 @@ async fn archive_removes_only_clean_merged_or_pushed_worktrees_without_asking() 
         panic!("removed a dirty worktree without asking");
     };
     assert!(reason.contains("uncommitted"), "{reason}");
+    s.service.set_archived(dirty, true).await.unwrap();
+    assert!(s.chat(dirty).archived);
     assert!(path.is_dir());
+    assert_eq!(
+        std::fs::read_to_string(path.join("draft.txt")).unwrap(),
+        "x\n"
+    );
     assert_eq!(
         s.service.remove_worktree(dirty, true).await.unwrap(),
         WorktreeRemoval::Removed
@@ -411,10 +417,16 @@ async fn archive_removes_only_clean_merged_or_pushed_worktrees_without_asking() 
         .await
         .unwrap();
     sh(&g.repo, &["merge", "-q", "--ff-only", &worktree.branch]);
-    assert_eq!(
-        s.service.remove_worktree(merged, false).await.unwrap(),
-        WorktreeRemoval::Removed
+    s.service.set_archived(merged, true).await.unwrap();
+    assert!(s.chat(merged).archived);
+    assert!(!Path::new(&worktree.path).exists());
+    assert!(
+        s.store
+            .read(|conn| worktrees::get(conn, merged))
+            .unwrap()
+            .is_none()
     );
+    sh(&g.repo, &["rev-parse", "--verify", &worktree.branch]);
 
     // Clean and merged, but with an ignored file only it has: asks, since
     // removing would delete it.
