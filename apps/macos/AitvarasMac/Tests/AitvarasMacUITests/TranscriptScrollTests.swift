@@ -22,7 +22,7 @@ func messages(_ range: ClosedRange<UInt64>) -> [TranscriptRow] {
     range.map { message($0, lines: Int($0 % 3) + 1) }
 }
 
-private let idle = TranscriptLive(state: .seen, streaming: nil)
+private let idle = TranscriptLive(state: .seen)
 
 /// The transcript in an offscreen window, fed patches as the core sends
 /// them, with the core's window requests recorded.
@@ -32,10 +32,10 @@ final class TranscriptHarness {
     let controller: TranscriptListController
     private(set) var requests: [WindowRequest] = []
 
-    init(width: CGFloat = 600, height: CGFloat = 400) {
+    init(width: CGFloat = 600, height: CGFloat = 400, motion: TranscriptMotion = .instant) {
         _ = NSApplication.shared
         var record: (WindowRequest) -> Void = { _ in }
-        controller = TranscriptListController { record($0) }
+        controller = TranscriptListController(request: { record($0) }, motion: motion)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -94,7 +94,7 @@ final class TranscriptHarness {
 final class TranscriptScrollTests: XCTestCase {
     func testFollowingKeepsAGrowingToolRowVisible() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...40) + [tool(41, outputLines: 1)], total: 41, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...40) + [tool(41, outputLines: 1)], total: 41, newer: 0, live: idle, streaming: nil)])
         XCTAssertTrue(h.lastRowFullyVisible)
         for lines in 2...12 {
             h.apply([.update(rows: [tool(41, outputLines: lines)])])
@@ -106,11 +106,12 @@ final class TranscriptScrollTests: XCTestCase {
 
     func testFollowingKeepsStreamingTextVisibleAndSwapsItForTheRow() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...30), total: 30, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...30), total: 30, newer: 0, live: idle, streaming: nil)])
         var text = ""
+        let stream = MarkdownStream()
         for word in 0..<200 {
             text += "word\(word) "
-            h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: text)))])
+            h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: stream.update(text: text))])
             XCTAssertTrue(h.lastRowFullyVisible, "word \(word)")
         }
         XCTAssertEqual(h.table.numberOfRows, 31)
@@ -118,7 +119,8 @@ final class TranscriptScrollTests: XCTestCase {
         h.apply([
             .append(rows: [TranscriptRow(seq: 31, item: .assistant(answer: parseMarkdown(text: text), commentary: false))]),
             .counts(total: 31, newer: 0),
-            .live(live: TranscriptLive(state: .finished, streaming: nil)),
+            .live(live: TranscriptLive(state: .finished)),
+            .stream(change: .end),
         ])
         XCTAssertEqual(h.table.numberOfRows, 31)
         XCTAssertTrue(h.lastRowFullyVisible)
@@ -129,7 +131,7 @@ final class TranscriptScrollTests: XCTestCase {
         var rows = messages(1...60)
         rows[9] = tool(10, outputLines: 1) // above the viewport
         rows[40] = tool(41, outputLines: 1) // below it
-        h.apply([.reset(rows: rows, total: 60, newer: 0, live: idle)])
+        h.apply([.reset(rows: rows, total: 60, newer: 0, live: idle, streaming: nil)])
         let top = h.table.rect(ofRow: 20).minY + 9 // mid-row
         h.userScroll(toTop: top)
         XCTAssertFalse(h.controller.state.isFollowing)
@@ -141,7 +143,7 @@ final class TranscriptScrollTests: XCTestCase {
             XCTAssertEqual(h.position(of: anchor), position, "\(lines) lines")
         }
         // Streaming and new rows at the end move nothing either.
-        h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Thinking about it")))])
+        h.apply([.stream(change: MarkdownStream().update(text: "Thinking about it"))])
         h.apply([.append(rows: messages(61...70)), .counts(total: 70, newer: 0)])
         XCTAssertEqual(h.position(of: anchor), position)
         // Rows trimmed and added above (the window moving) don't either.
@@ -151,7 +153,7 @@ final class TranscriptScrollTests: XCTestCase {
 
     func testWidthResizeWhileScrolledBackKeepsTheTopRow() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle, streaming: nil)])
         h.userScroll(toTop: h.table.rect(ofRow: 50).minY + 4)
         let anchor = h.firstVisibleSeq!
         let position = h.position(of: anchor)!
@@ -164,7 +166,7 @@ final class TranscriptScrollTests: XCTestCase {
 
     func testWidthResizeWhileFollowingKeepsTheBottom() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...120), total: 120, newer: 0, live: idle, streaming: nil)])
         for width in stride(from: 320.0, through: 1_400.0, by: 131.0) {
             h.resize(width: width)
             XCTAssertTrue(h.lastRowFullyVisible, "width \(width)")
@@ -176,7 +178,7 @@ final class TranscriptScrollTests: XCTestCase {
     /// only the changed row; scrolling measures nothing.
     func testMeasurementBudget() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...150), total: 150, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...150), total: 150, newer: 0, live: idle, streaming: nil)])
         let afterLoad = h.controller.measurements
         XCTAssertLessThanOrEqual(afterLoad, 150)
 
@@ -198,7 +200,7 @@ final class TranscriptScrollTests: XCTestCase {
     /// new row, not an update: it's measured again, not taken from the cache.
     func testARowThatChangedOutsideTheWindowIsMeasuredAgain() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: [tool(1, outputLines: 1)] + messages(2...60), total: 60, newer: 0, live: idle)])
+        h.apply([.reset(rows: [tool(1, outputLines: 1)] + messages(2...60), total: 60, newer: 0, live: idle, streaming: nil)])
         let short = h.table.rect(ofRow: 0).height
         h.apply([.trimFront(count: 1)])
         h.apply([.prepend(rows: [tool(1, outputLines: 12)])])
@@ -208,7 +210,7 @@ final class TranscriptScrollTests: XCTestCase {
 
     func testLeavingAndRejoiningTheBottom() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: messages(1...80), total: 80, newer: 0, live: idle)])
+        h.apply([.reset(rows: messages(1...80), total: 80, newer: 0, live: idle, streaming: nil)])
         h.userScroll(toTop: h.bottom - 100)
         XCTAssertFalse(h.controller.state.isFollowing)
         guard case .around = h.requests.last else { return XCTFail("\(h.requests)") }
@@ -226,7 +228,7 @@ final class TranscriptScrollTests: XCTestCase {
             item: .approval(
                 request: "r1", cardId: "card-1", tool: "Bash", summary: "make test",
                 detail: "{}", warnings: [], canAllowForProject: true, answered: false, actionable: true))
-        h.apply([.reset(rows: [card], total: 1, newer: 0, live: idle)])
+        h.apply([.reset(rows: [card], total: 1, newer: 0, live: idle, streaming: nil)])
         let view = h.table.view(atColumn: 0, row: 0, makeIfNecessary: true)!
         let buttons = Self.buttons(in: view)
         XCTAssertEqual(buttons.map(\.title), ["Allow once", "Always allow in this project", "Deny"])

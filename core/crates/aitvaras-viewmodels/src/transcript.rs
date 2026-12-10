@@ -31,8 +31,9 @@ use serde::{Deserialize, Serialize};
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
-use crate::markdown::{ImageSource, Markdown, MdBlockKind, resolve_images};
+use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_images};
 use crate::metrics::Metrics;
+use crate::streaming::StreamParser;
 use crate::subscription::Screen;
 use crate::window::{self, Range, WindowPlan};
 
@@ -216,12 +217,43 @@ impl ContextGauge {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptLive {
     pub state: ChatState,
-    /// Text streaming in after the last row, before its message is stored,
-    /// parsed like an answer (unclosed constructs keep their text).
-    pub streaming: Option<Markdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub context: Option<ContextGauge>,
+}
+
+/// Text streaming in after the last row, before its message is stored
+/// (chat.md, "Streaming answers"). Parsed like an answer, in two parts so
+/// that an update carries only what changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct Streaming {
+    /// Finished blocks. They never change; later updates only add to them.
+    pub committed: Vec<MdBlock>,
+    /// The blocks after them, still being written, with open formatting
+    /// shown as if closed. Replaced on every change.
+    pub tail: Vec<MdBlock>,
+}
+
+/// How the streaming text changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StreamChange {
+    /// Text started streaming, or replaced what streamed before.
+    Start { streaming: Streaming },
+    /// Blocks that finished (append them to `committed`), and the new tail.
+    Grow {
+        committed: Vec<MdBlock>,
+        tail: Vec<MdBlock>,
+    },
+    /// The text was stored as a row, or the turn ended without it.
+    End,
 }
 
 /// Applied in order. After each batch the app's rows equal the window.
@@ -241,6 +273,7 @@ pub enum TranscriptPatch {
         /// Rows after the window's last row.
         newer: u64,
         live: TranscriptLive,
+        streaming: Option<Streaming>,
     },
     /// Rows added after the last row.
     Append {
@@ -270,6 +303,9 @@ pub enum TranscriptPatch {
     Live {
         live: TranscriptLive,
     },
+    Stream {
+        change: StreamChange,
+    },
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
@@ -289,6 +325,16 @@ pub(crate) struct TranscriptState {
     /// ([`depends_on_context`]): unanswered cards, whose buttons depend on
     /// the agent and the policy, and answers with a missing picture.
     cards: BTreeMap<u64, (Row, TranscriptItem)>,
+    stream: Option<StreamShown>,
+}
+
+/// What the app holds of the streaming text: the screen's parser holds the
+/// committed blocks themselves.
+#[derive(Debug)]
+struct StreamShown {
+    generation: u64,
+    committed: usize,
+    tail: Vec<MdBlock>,
 }
 
 impl TranscriptState {
@@ -305,6 +351,8 @@ pub(crate) struct TranscriptScreen {
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
+    /// The streaming text, parsed up to its last checkpoint.
+    pub(crate) stream: StreamParser,
 }
 
 /// What a row's view depends on besides the row.
@@ -562,6 +610,42 @@ impl TranscriptScreen {
         }
     }
 
+    /// The streaming text's patch from what the app holds to `next`.
+    fn stream_change(
+        &self,
+        previous: Option<&StreamShown>,
+        next: Option<&StreamShown>,
+    ) -> Option<StreamChange> {
+        let change = match (previous, next) {
+            (None, None) => return None,
+            (Some(_), None) => StreamChange::End,
+            (Some(previous), Some(next))
+                if previous.generation == next.generation
+                    && previous.committed <= next.committed =>
+            {
+                if previous.committed == next.committed && previous.tail == next.tail {
+                    return None;
+                }
+                StreamChange::Grow {
+                    committed: self.stream.committed()[previous.committed..next.committed].to_vec(),
+                    tail: next.tail.clone(),
+                }
+            }
+            (_, Some(next)) => StreamChange::Start {
+                streaming: Streaming {
+                    committed: self.stream.committed().to_vec(),
+                    tail: next.tail.clone(),
+                },
+            },
+        };
+        self.metrics.stream_sent(match &change {
+            StreamChange::Start { streaming } => streaming.committed.len() + streaming.tail.len(),
+            StreamChange::Grow { committed, tail } => committed.len() + tail.len(),
+            StreamChange::End => 0,
+        });
+        Some(change)
+    }
+
     /// Reads rows and their views; unanswered cards also go into `cards`.
     fn rows(
         &self,
@@ -647,9 +731,22 @@ impl Screen for TranscriptScreen {
             let range = request.range(total);
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
-                streaming: (!live.streaming.is_empty() && live.streaming_after == total)
-                    .then(|| context.markdown(&live.streaming)),
                 context: ContextGauge::from_live(&live),
+            };
+            let stream = if !live.streaming.is_empty() && live.streaming_after == total {
+                let folder = context.folder.as_deref();
+                let step = self
+                    .stream
+                    .update(&live.streaming, |blocks| resolve_images(blocks, folder));
+                self.metrics.stream_parsed(step.parsed);
+                Some(StreamShown {
+                    generation: self.stream.generation(),
+                    committed: self.stream.committed().len(),
+                    tail: step.tail,
+                })
+            } else {
+                self.stream.clear();
+                None
             };
 
             let steps = match previous {
@@ -675,12 +772,22 @@ impl Screen for TranscriptScreen {
                     }
                     None => Vec::new(),
                 };
+                let streaming = stream.as_ref().map(|shown| Streaming {
+                    committed: self.stream.committed().to_vec(),
+                    tail: shown.tail.clone(),
+                });
+                self.metrics.stream_sent(
+                    streaming
+                        .as_ref()
+                        .map_or(0, |s| s.committed.len() + s.tail.len()),
+                );
                 let next = TranscriptState {
                     range,
                     total,
                     rev,
                     live: next_live.clone(),
                     cards,
+                    stream,
                 };
                 let newer = next.newer();
                 return Ok((
@@ -690,6 +797,7 @@ impl Screen for TranscriptScreen {
                         total,
                         newer,
                         live: next_live,
+                        streaming,
                     }],
                 ));
             };
@@ -766,6 +874,7 @@ impl Screen for TranscriptScreen {
                 rev,
                 live: next_live,
                 cards,
+                stream,
             };
             if total != previous.total || next.newer() != previous.newer() {
                 patches.push(TranscriptPatch::Counts {
@@ -777,6 +886,10 @@ impl Screen for TranscriptScreen {
                 patches.push(TranscriptPatch::Live {
                     live: next.live.clone(),
                 });
+            }
+            if let Some(change) = self.stream_change(previous.stream.as_ref(), next.stream.as_ref())
+            {
+                patches.push(TranscriptPatch::Stream { change });
             }
             Ok((next, patches))
         })

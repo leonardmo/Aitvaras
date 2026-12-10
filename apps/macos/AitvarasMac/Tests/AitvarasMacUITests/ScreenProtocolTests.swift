@@ -78,8 +78,8 @@ struct ScreenProtocolTests {
 
     @Test func transcriptRowsChangeInPlaceBySeq() {
         var window = TranscriptWindow()
-        let live = TranscriptLive(state: .running, streaming: nil)
-        window.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: live)])
+        let live = TranscriptLive(state: .running)
+        window.apply([.reset(rows: messages(1...5), total: 5, newer: 0, live: live, streaming: nil)])
         let change = window.apply([
             .trimFront(count: 2), .update(rows: [message(4, lines: 3), message(99)]),
             .append(rows: messages(6...6)),
@@ -93,12 +93,22 @@ struct ScreenProtocolTests {
 
     @Test func streamingShowsOnlyAtTheEnd() {
         var window = TranscriptWindow()
+        let stream = MarkdownStream()
+        guard case .start(let first) = stream.update(text: "Hel") else {
+            Issue.record("a stream starts with everything")
+            return
+        }
         window.apply([.reset(
             rows: messages(1...3), total: 3, newer: 0,
-            live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Hel")))])
-        #expect(window.streaming?.text == "Hel")
-        let change = window.apply([.counts(total: 3, newer: 0), .live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: "Hello")))])
-        #expect(change.liveChanged && !change.touchesRows)
+            live: TranscriptLive(state: .running), streaming: first)])
+        #expect(window.streaming?.tail == parseMarkdown(text: "Hel").blocks)
+        let change = window.apply([.counts(total: 3, newer: 0), .stream(change: stream.update(text: "Hello\n\nWorld\n"))])
+        #expect(change.streamChanged && !change.touchesRows)
+        #expect(window.streaming.map { $0.committed + $0.tail } == parseMarkdown(text: "Hello\n\nWorld").blocks)
+        #expect(window.streaming?.committed.count == 1)
+        let ended = window.apply([.stream(change: .end)])
+        #expect(ended.streamEnded && window.stream == nil)
+        window.apply([.stream(change: stream.update(text: "Next\n\nanswer"))])
         // Scrolled back to an older window: the text isn't after these rows.
         window.apply([.counts(total: 40, newer: 37)])
         #expect(window.streaming == nil)

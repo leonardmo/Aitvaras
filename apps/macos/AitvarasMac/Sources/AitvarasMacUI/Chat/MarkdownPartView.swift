@@ -25,6 +25,7 @@ final class MarkdownPartView: NSView {
         }
         markerLabel = part.marker.map(TranscriptRowView.label)
         super.init(frame: .zero)
+        content.alphaValue = part.opacity
         for _ in 0..<part.quote {
             let bar = NSView()
             bar.wantsLayer = true

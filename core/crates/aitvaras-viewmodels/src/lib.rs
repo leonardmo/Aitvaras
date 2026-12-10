@@ -34,6 +34,7 @@ pub mod mirrors;
 pub mod moves;
 pub mod projects;
 pub mod remote;
+pub mod streaming;
 mod subscription;
 pub mod transcript;
 mod window;
@@ -73,8 +74,9 @@ pub use remote::devices::{
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
-    ContextGauge, MarkerTone, QuestionOptionView, QuestionView, ToolRowState, TranscriptItem,
-    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
+    ContextGauge, MarkerTone, QuestionOptionView, QuestionView, StreamChange, Streaming,
+    ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch,
+    TranscriptRow,
 };
 
 #[cfg(feature = "ffi")]

@@ -303,24 +303,26 @@ final class MarkdownLayoutTests: XCTestCase {
 
 @MainActor
 final class MarkdownScrollTests: XCTestCase {
-    private let idle = TranscriptLive(state: .seen, streaming: nil)
+    private let idle = TranscriptLive(state: .seen)
 
     func testFollowingKeepsAStreamingMixedAnswerVisible() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...20).map { answer($0) }, total: 20, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...20).map { answer($0) }, total: 20, newer: 0, live: idle, streaming: nil)])
         XCTAssertTrue(h.lastRowFullyVisible)
         // Character chunks, including half-open fences, tables and math.
         var text = ""
+        let stream = MarkdownStream()
         for character in mixedAnswer {
             text.append(character)
             guard character == "\n" else { continue }
-            h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: text)))])
+            h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: stream.update(text: text))])
             XCTAssertTrue(h.lastRowFullyVisible, "after \(text.count) characters")
         }
         h.apply([
             .append(rows: [answer(21, text)]),
             .counts(total: 21, newer: 0),
-            .live(live: TranscriptLive(state: .finished, streaming: nil)),
+            .live(live: TranscriptLive(state: .finished)),
+            .stream(change: .end),
         ])
         XCTAssertEqual(h.table.numberOfRows, 21)
         XCTAssertTrue(h.lastRowFullyVisible)
@@ -329,7 +331,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testScrolledBackNothingMovesWhenMixedAnswersChange() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...40).map { answer($0) }, total: 40, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...40).map { answer($0) }, total: 40, newer: 0, live: idle, streaming: nil)])
         h.userScroll(toTop: h.table.rect(ofRow: 15).minY + 11)
         let anchor = h.firstVisibleSeq!
         let position = h.position(of: anchor)!
@@ -343,7 +345,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testMixedAnswersKeepTheMeasurementBudget() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...100).map { answer($0) }, total: 100, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...100).map { answer($0) }, total: 100, newer: 0, live: idle, streaming: nil)])
         let afterLoad = h.controller.measurements
         XCTAssertLessThanOrEqual(afterLoad, 100)
         h.resize(width: 1_000)
@@ -355,7 +357,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testRowHeightsMatchTheirLayoutAtEveryWidth() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...3).map { answer($0) }, total: 3, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...3).map { answer($0) }, total: 3, newer: 0, live: idle, streaming: nil)])
         for width in [340.0, 700, 1_250] as [CGFloat] {
             h.resize(width: width)
             let tableWidth = h.table.bounds.width

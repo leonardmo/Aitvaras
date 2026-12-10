@@ -525,6 +525,27 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(uint64_
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuffer device
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_MARKDOWNSTREAM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_MARKDOWNSTREAM
+uint64_t uniffi_aitvaras_ffi_fn_clone_markdownstream(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_MARKDOWNSTREAM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_MARKDOWNSTREAM
+void uniffi_aitvaras_ffi_fn_free_markdownstream(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CONSTRUCTOR_MARKDOWNSTREAM_NEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CONSTRUCTOR_MARKDOWNSTREAM_NEW
+uint64_t uniffi_aitvaras_ffi_fn_constructor_markdownstream_new(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MARKDOWNSTREAM_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MARKDOWNSTREAM_UPDATE
+RustBuffer uniffi_aitvaras_ffi_fn_method_markdownstream_update(uint64_t ptr, RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_NOTIFICATIONSINK
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_NOTIFICATIONSINK
 uint64_t uniffi_aitvaras_ffi_fn_clone_notificationsink(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -1255,6 +1276,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MARKDOWNSTREAM_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MARKDOWNSTREAM_UPDATE
+uint16_t uniffi_aitvaras_ffi_checksum_method_markdownstream_update(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 uint16_t uniffi_aitvaras_ffi_checksum_method_notificationsink_post(void
@@ -1438,6 +1465,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_AITVARASCORE_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_AITVARASCORE_OPEN
 uint16_t uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_MARKDOWNSTREAM_NEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_MARKDOWNSTREAM_NEW
+uint16_t uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new(void
     
 );
 #endif

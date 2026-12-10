@@ -116,11 +116,7 @@ async fn a_turn_streams_then_lands_as_rows() {
     });
     mirror
         .deliveries
-        .until(|| {
-            mirror.window().live.is_some_and(|live| {
-                live.streaming.as_ref().map(|m| m.text.as_str()) == Some("Tidying")
-            })
-        })
+        .until(|| mirror.window().streaming_text().as_deref() == Some("Tidying"))
         .await;
     assert_eq!(mirror.window().total, 1);
 
@@ -138,7 +134,7 @@ async fn a_turn_streams_then_lands_as_rows() {
         })
         .await;
     let w = mirror.window();
-    assert_eq!(w.live.unwrap().streaming, None);
+    assert_eq!(w.streaming, None);
     assert_eq!(
         w.rows[1].item,
         TranscriptItem::Assistant {
@@ -754,11 +750,12 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
     mirror
         .deliveries
         .until(|| {
-            mirror
-                .window()
-                .live
-                .and_then(|live| live.streaming)
-                .is_some_and(|streaming| shown(&images(&streaming)))
+            mirror.window().streaming_blocks().is_some_and(|blocks| {
+                shown(&images(&Markdown {
+                    text: String::new(),
+                    blocks,
+                }))
+            })
         })
         .await;
 
@@ -832,4 +829,73 @@ async fn a_picture_created_after_its_answer_shows_up() {
             )
         })
         .await;
+}
+
+/// A long answer streams in at a cost per update that doesn't grow with
+/// its length: finished blocks are parsed and sent once (chat.md,
+/// "Streaming answers"). The app's copy equals a fresh load.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_streaming_answer_costs_the_same_per_update() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Explain")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    let before = core.metrics();
+    let mut text = String::new();
+    let updates: u64 = 120;
+    for n in 0..updates {
+        // Each delta finishes the previous paragraph and starts the next.
+        let delta = format!("Paragraph {n} with **bold** words and `code` in it.\n\n");
+        text.push_str(&delta);
+        agent.emit(AgentEvent::TextDelta {
+            item: None,
+            text: delta,
+        });
+        let words = format!("Paragraph {n} with bold words and code in it.");
+        mirror
+            .deliveries
+            .until(|| {
+                mirror
+                    .window()
+                    .streaming_text()
+                    .is_some_and(|t| t.ends_with(&words))
+            })
+            .await;
+    }
+    let spent = core.metrics().since(before);
+    // Every paragraph is sent about twice (as the tail, then committed),
+    // never the whole answer again.
+    assert!(
+        spent.stream_blocks_sent <= 3 * updates,
+        "sent {} blocks for {updates} paragraphs",
+        spent.stream_blocks_sent
+    );
+    assert!(
+        spent.stream_bytes_parsed <= 4 * text.len() as u64,
+        "parsed {} bytes of a {} byte answer",
+        spent.stream_bytes_parsed,
+        text.len()
+    );
+
+    let fresh = TranscriptMirror::new();
+    let _fresh = core
+        .subscribe_transcript(&chat, TAIL, fresh.clone())
+        .unwrap();
+    fresh
+        .deliveries
+        .until(|| fresh.deliveries.count() >= 1)
+        .await;
+    assert_eq!(fresh.window().streaming, mirror.window().streaming);
+    assert_eq!(
+        mirror.window().streaming_blocks().unwrap(),
+        aitvaras_viewmodels::markdown::parse(&text)
+    );
 }

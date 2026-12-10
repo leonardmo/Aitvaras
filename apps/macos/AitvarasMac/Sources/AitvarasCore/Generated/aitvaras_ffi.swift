@@ -1858,6 +1858,146 @@ public func FfiConverterTypeAitvarasCore_lift(_ handle: UInt64) throws -> Aitvar
 
 
 /**
+ * The streaming patches a transcript sends for a growing text (chat.md,
+ * "Streaming answers"), for the apps' tests and previews.
+ */
+public protocol MarkdownStreamProtocol: AnyObject, Sendable {
+    
+    /**
+     * The change for `text`, the whole text so far.
+     */
+    func update(text: String)  -> StreamChange
+    
+}
+/**
+ * The streaming patches a transcript sends for a growing text (chat.md,
+ * "Streaming answers"), for the apps' tests and previews.
+ */
+open class MarkdownStream: MarkdownStreamProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_markdownstream(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_constructor_markdownstream_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_markdownstream(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The change for `text`, the whole text so far.
+     */
+open func update(text: String) -> StreamChange  {
+    return try!  FfiConverterTypeStreamChange_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_markdownstream_update(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMarkdownStream: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = MarkdownStream
+
+    public static func lift(_ handle: UInt64) throws -> MarkdownStream {
+        return MarkdownStream(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: MarkdownStream) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MarkdownStream {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: MarkdownStream, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMarkdownStream_lift(_ handle: UInt64) throws -> MarkdownStream {
+    return try FfiConverterTypeMarkdownStream.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMarkdownStream_lower(_ value: MarkdownStream) -> UInt64 {
+    return FfiConverterTypeMarkdownStream.lower(value)
+}
+
+
+
+
+
+
+/**
  * The app's notification capability (D5): the core decides what to post,
  * the app knows how.
  */
@@ -3433,6 +3573,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 25489) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_markdownstream_update() != 15094) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3524,6 +3667,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() != 22303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new() != 1125) {
         return InitializationResult.apiChecksumMismatch
     }
 

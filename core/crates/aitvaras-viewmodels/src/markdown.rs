@@ -16,9 +16,12 @@
 //!   [`resolve_images`].
 //! - A code block keeps at most [`MAX_CODE`] bytes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 use serde::{Deserialize, Serialize};
 
 /// Longest code block kept, in bytes; the rest is cut at a line end.
@@ -186,15 +189,46 @@ fn is_remote(target: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Vec<MdBlock> {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_MATH;
+    parse_with(text, &Definitions::new()).0
+}
+
+pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_MATH);
+
+/// Link reference definitions (`[label]: target`), by normalized label.
+pub(crate) type Definitions = HashMap<String, String>;
+
+/// Parses `text` with the link definitions of the text before it, and
+/// returns the blocks and the definitions `text` adds. Streaming answers
+/// are parsed in pieces; this keeps `[x]` working in a later piece.
+pub(crate) fn parse_with(text: &str, known: &Definitions) -> (Vec<MdBlock>, Definitions) {
+    let mut lookup = |link: BrokenLink<'_>| {
+        known
+            .get(&label(&link.reference))
+            .map(|target| (CowStr::from(target.clone()), CowStr::from("")))
+    };
+    let mut parser = Parser::new_with_broken_link_callback(text, OPTIONS, Some(&mut lookup));
     let mut builder = Builder::default();
-    for event in Parser::new_ext(text, options) {
+    for event in parser.by_ref() {
         builder.event(event);
     }
-    builder.finish()
+    let added = parser
+        .reference_definitions()
+        .iter()
+        .map(|(name, definition)| (label(name), definition.dest.to_string()))
+        .collect();
+    (builder.finish(), added)
+}
+
+/// A link label as CommonMark compares them: case and runs of white space
+/// don't matter.
+fn label(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Inline content before it becomes blocks: images are pulled out of

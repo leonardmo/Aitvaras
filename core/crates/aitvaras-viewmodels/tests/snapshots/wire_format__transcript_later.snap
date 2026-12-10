@@ -26,21 +26,21 @@ expression: later
     "newer": 3
   },
   {
-    "type": "live",
-    "live": {
-      "state": "running",
+    "type": "stream",
+    "change": {
+      "type": "start",
       "streaming": {
-        "text": "Adding the **",
-        "blocks": [
+        "committed": [
           {
             "quote": 0,
             "depth": 0,
             "marker": null,
             "kind": {
-              "type": "paragraph",
+              "type": "heading",
+              "level": 1,
               "spans": [
                 {
-                  "text": "Adding the **",
+                  "text": "Plan",
                   "kind": "text",
                   "bold": false,
                   "italic": false,
@@ -50,8 +50,113 @@ expression: later
               ]
             }
           }
+        ],
+        "tail": [
+          {
+            "quote": 0,
+            "depth": 0,
+            "marker": null,
+            "kind": {
+              "type": "paragraph",
+              "spans": [
+                {
+                  "text": "Adding the ",
+                  "kind": "text",
+                  "bold": false,
+                  "italic": false,
+                  "strike": false,
+                  "link": null
+                },
+                {
+                  "text": "bol",
+                  "kind": "text",
+                  "bold": true,
+                  "italic": false,
+                  "strike": false,
+                  "link": null
+                }
+              ]
+            }
+          }
         ]
-      },
+      }
+    }
+  },
+  {
+    "type": "stream",
+    "change": {
+      "type": "grow",
+      "committed": [
+        {
+          "quote": 0,
+          "depth": 0,
+          "marker": null,
+          "kind": {
+            "type": "paragraph",
+            "spans": [
+              {
+                "text": "Adding the ",
+                "kind": "text",
+                "bold": false,
+                "italic": false,
+                "strike": false,
+                "link": null
+              },
+              {
+                "text": "bold",
+                "kind": "text",
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "link": null
+              },
+              {
+                "text": " part.",
+                "kind": "text",
+                "bold": false,
+                "italic": false,
+                "strike": false,
+                "link": null
+              }
+            ]
+          }
+        }
+      ],
+      "tail": [
+        {
+          "quote": 0,
+          "depth": 1,
+          "marker": {
+            "label": "•",
+            "checked": null
+          },
+          "kind": {
+            "type": "paragraph",
+            "spans": [
+              {
+                "text": "one",
+                "kind": "text",
+                "bold": false,
+                "italic": false,
+                "strike": false,
+                "link": null
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "stream",
+    "change": {
+      "type": "end"
+    }
+  },
+  {
+    "type": "live",
+    "live": {
+      "state": "running",
       "context": {
         "usedTokens": 71000,
         "windowTokens": 100000,

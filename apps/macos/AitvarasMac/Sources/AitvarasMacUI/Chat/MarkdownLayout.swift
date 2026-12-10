@@ -33,6 +33,8 @@ struct MarkdownPart {
     var marker: NSAttributedString?
     /// Extra space above, before headings and between paragraphs.
     var spaceBefore: CGFloat = 0
+    /// Below 1 while a streaming block fades in.
+    var opacity: CGFloat = 1
 
     static let listIndent = AitvarasTokens.Space.xl + AitvarasTokens.Space.xs
     static let quoteIndent = AitvarasTokens.Space.md

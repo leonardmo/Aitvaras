@@ -211,8 +211,8 @@ expression: fresh.patches()
     "total": 6,
     "newer": 0,
     "live": {
-      "state": "needsYou",
-      "streaming": null
-    }
+      "state": "needsYou"
+    },
+    "streaming": null
   }
 ]
