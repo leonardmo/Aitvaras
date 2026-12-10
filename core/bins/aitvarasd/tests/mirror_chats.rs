@@ -457,12 +457,16 @@ async fn removed_devices_pair_again_with_a_new_key() {
             assert_eq!(mode.mode() & 0o777, 0o600);
         }
     }
+    // The server saves who it's paired with every now and then.
+    eventually("the new pairing is saved", || {
+        std::fs::read_to_string(env.root.path().join("state/peers.json"))
+            .is_ok_and(|peers| peers.contains(&mac_new))
+    })
+    .await;
     drop(server);
     // Killed, it left its socket behind; the next one's is waited for.
     let _ = std::fs::remove_file(env.root.path().join("state/control.sock"));
     let _server = env.start();
     let later = PairingLink::parse(&env.pairing_link()).expect("link");
     assert_eq!(later.listener.to_hex(), second);
-    let peers = std::fs::read_to_string(env.root.path().join("state/peers.json")).expect("peers");
-    assert!(peers.contains(&mac_new), "and its pairings: {peers}");
 }

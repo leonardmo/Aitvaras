@@ -207,7 +207,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     }
     let control = start_control(&state, mesh.clone(), host.clone(), core.clone()).await?;
 
-    let mut saved = peers;
+    let mut saved = (mesh_id(&mesh), peers);
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
     let can_check = options.check_updates && options.key.is_some();
@@ -259,7 +259,14 @@ async fn start_mesh(
     QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
 }
 
-fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut Peers) {
+/// Saves the paired devices when they changed since `saved`, or since this
+/// device's key did: a new key empties the file (D11), so a device that
+/// pairs again at once would look saved.
+fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut (DeviceId, Peers)) {
+    let (key, saved) = saved;
+    if *key != mesh_id(mesh) {
+        (*key, *saved) = (mesh_id(mesh), Peers::default());
+    }
     let current = Peers::from_trust(mesh.trust(), saved.addrs.clone());
     if current.pinned != saved.pinned {
         let added = current.pinned.len().saturating_sub(saved.pinned.len());
