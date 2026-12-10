@@ -29,8 +29,9 @@ scope:
   (part of #123).
 - **Server and mesh:** `aitvarasd`, Move, mirrors (#161), and a mesh built
   for any number of devices (#159).
-- **Memory and knowledge:** the new memory model and its sync
-  ([features/memory-and-knowledge.md](features/memory-and-knowledge.md)).
+- **Memory** (#224): the memory database and its sync, agent tools, chat cards and
+  the Memory page ([features/memory-and-knowledge.md](features/memory-and-knowledge.md),
+  "The first build").
 - **Settings registry,** before more features add settings their own way.
 - **Safe daily use:** a database backup before the Mac app migrates, and
   one-button updates on the Mac (#148).
@@ -47,6 +48,8 @@ Order decided as it starts, except that the design comes first:
   entry ([features/dispatcher.md](features/dispatcher.md)).
 - **Local models:** model router, built-in agent, MLX on the Mac; the
   `inference` capability.
+- **Linked projects** (#225): read another project's files after one approval, and
+  local-only projects ([features/projects.md](features/projects.md)).
 - **Copilot and opencode.**
 - **Accounts:** Apple Calendar/Reminders/Mail, Microsoft 365, Google
   Workspace, CalDAV, mail triage.

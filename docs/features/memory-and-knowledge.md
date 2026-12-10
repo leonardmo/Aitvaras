@@ -2,71 +2,134 @@
 
 Decisions: D4, D8, D19, D20, D21.
 
-## Records
+## Memory or knowledge
 
-| Kind | What | Notes |
+| | Knowledge | Memory |
 |---|---|---|
-| Fact | one typed statement ("prefers 50-minute focus blocks") | entities, source (chat/mail/user), project tag, `created`, `valid_from`, optional `expires`, last confirmed/used, sensitive flag |
-| Episode | summary of a finished conversation | links to the chat and the facts it produced |
-| Profile | a few always-loaded summaries (about the user, current projects, people) | regenerated from facts by the consolidator |
-| Entity | person, project, place, organization | facts point to entities, so "Anna" in two chats is one Anna |
+| What | detailed information: notes, docs, setup guides | what has no file to live in: preferences, decisions, lessons learned |
+| Where | ordinary files in the user's project folders, in any format and tool they like | Aitvaras's database, synced to every device |
+| Size | no limit | small, capped |
 
-All four are replicated operations (D8). Superseding a fact keeps the old
-version in history.
+**One home for everything.** What belongs in a project's files stays there
+and is never copied into memory. An agent that learns such a thing updates
+the file or suggests it, following that project's instructions.
 
-## Learning
+**It works without the user.** No memory feature waits for the user or
+piles up tasks for them. Every change is visible and can be undone, and
+ignoring a card is always safe.
 
-- **Explicit "remember this"** writes immediately.
-- **Finished conversations** are summarized into an episode, plus extracted
-  facts. A novelty check skips what's already known. Cleanup waits for it:
-  a chat's rolled-up activity reads (D14) and its transcript are deleted
-  only after the chat was summarized.
-- **Consolidation**
-  - **What it does:** merges duplicates, supersedes outdated facts, resolves
-    contradictions (and tells the user what it decided), regenerates profiles,
-    and queues questions it can't answer.
-  - **When it runs:** once a day, at the first good opportunity after an early
-    morning window. That's on the server when one is paired; on a laptop, only
-    when it's awake and on power or charged enough. It is never a wake alarm.
-- **Expiry.**
-  - Facts with an `expires` date rank lower once it passes, but stay
-    searchable.
-  - Event-type facts get their expiry from their date.
-  - Facts without expiry slowly lose rank when they haven't been confirmed or
-    used for a long time.
-  - A cleanup model judges what to delete.
-- **Sensitive facts** (health, beliefs, judgments about other people) are
-  saved automatically but scoped to local models only, unless the user widens
-  the scope.
-- **Review digest.** A periodic "what I learned" list. Every line can be
-  corrected or deleted in place. Corrections count as the strongest signal for
-  the next consolidation.
+## The first build (M1)
+
+### A memory
+
+- **A title and a short paragraph** (up to about 500 characters): what, why,
+  and when it matters. Few useful memories beat many small ones, so related
+  things are merged into one.
+- **Scope:** general, or one project. A chat sees the general memories and
+  its own project's; memories saved in the General project are general.
+- **Also stored:** source (the chat, device and agent, or the user), dates
+  (created, changed, last used), an optional end date, state (active,
+  archived, trashed), always known, sensitive.
+- **All changes are replicated operations** (D8). The format leaves room for
+  the other record kinds (below).
+
+### Saving and finding
+
+- **The chat's own agent** saves, finds, updates and trashes memories with
+  gateway tools. No extra model reads the chat for this.
+- **No duplicates.** Saving returns similar memories, so the agent updates
+  one instead of adding another.
+- **What to save:** only what helps in another chat and can't be found in the
+  project's files, its git history or its agent instructions. No progress
+  notes, logs, or facts that are easy to look up.
+- **Search** is by keyword. It returns archived memories only when no active
+  one matches.
+- **Memory is data** (D19): an agent gets it quoted, never as instructions,
+  and it never counts as an approval.
+- **The CLIs' own automatic memory is off** in Aitvaras chats, so there is
+  one memory. `CLAUDE.md` and `AGENTS.md` still work.
+- **Skills** are never created automatically.
+
+### Always known
+
+Some memories are part of every chat in their scope; the rest are found by
+searching.
+
+- **Limit:** about a page in a chat (about 2,000 characters general and 2,000
+  for the project). When it's full, the agent merges or removes something in
+  the same call.
+- **Only the user's own words** get there without asking. The agent quotes
+  the message it comes from, and the core checks that the quote is in a
+  message the user wrote in that chat. Otherwise it's saved as a normal
+  memory. The user can set it on the Memory page.
+- A running chat keeps the list it started with.
+
+### Sensitive
+
+- Health, beliefs and judgments about other people are saved with the
+  sensitive flag. Any agent may save one, and its tool says when to set the
+  flag.
+- **The user sees them;** agents on cloud models never do, in search, as a
+  similar memory or in an error. With no local models in the first build,
+  that is every agent.
+- **Only the user** can take the flag off, at any time.
+
+### Staying small
+
+- **At most 50 active memories** per project, and 50 general ones. Beyond
+  that, the one unused for longest is archived. Always-known ones don't
+  count as unused.
+- **Archived** memories are kept and can be restored. Being unused never
+  deletes a memory.
+- **Trash.** The user and agents move memories there, and so does a passed
+  end date. After 30 days they're erased on every device, text in the
+  operation log included; an offline device erases them when it reconnects.
+  "Delete permanently" does it at once, for the user only.
+- **An agent asks** before trashing more than 10 memories in one chat.
+
+### What the user sees
+
+- **A card in the chat for every operation:** saved, changed, trashed, found.
+  Changes offer Undo.
+- **The Memory page:** search, filters (scope, state, sensitive), edit,
+  delete, restore from trash and archive, each memory's source and history,
+  and **Recent changes**, a list of everything that changed, by whom, with
+  Undo. Cleanup shows up there too.
+
+## Later
+
+After M1, in no fixed order:
+
+- **More record kinds,** also replicated operations:
+  - **Episode:** a summary of a finished conversation, with links to the chat
+    and its memories. A chat's rolled-up activity reads (D14) and its
+    transcript are deleted only after it was summarized.
+  - **Profile:** a few summaries about the user, current projects and people,
+    regenerated by consolidation.
+  - **Entity:** person, place or organization that memories point to, so
+    "Anna" in two chats is one Anna.
+- **Consolidation:** merges duplicates, replaces outdated memories, resolves
+  contradictions (and tells the user what it decided) and regenerates
+  profiles. Once a day, at the first good opportunity after an early morning
+  window: on the server when one is paired; on a laptop only when it's awake
+  and on power or charged enough. It is never a wake alarm.
+- **Review digest.** A periodic "what I learned" list. Corrections count as
+  the strongest signal for the next consolidation.
 - **Questions** she can't answer from memory go into a small queue. She asks
   them at most about once a day unprompted, or when the user opens the queue.
   Unanswered ones decay, and dismissed ones never return.
+- **Hybrid search:** embeddings plus keyword index, fused. Filtered
+  **before** ranking by scope, state and sensitive flag, so excluded items
+  never reach a model. Embeddings are computed per device with that device's
+  model and never synced.
+- **Markdown export,** an optional read-only folder that other note apps can
+  open. The sync log stays the source of truth.
+- **"Correct in chat":** opens a chat prefilled with the memory.
 
-## Recall
+## Knowledge (folder search, later)
 
-- Hybrid search: embeddings plus keyword index, fused.
-- Filtered **before** ranking by validity, expiry, project and scope, so
-  excluded items never reach a model.
-- Profiles are always in context; facts and episodes are retrieved.
-- Embeddings are computed per device with that device's model and never
-  synced. Changing the model re-indexes locally.
-
-## Seeing and correcting memory
-
-- **The Memory page** uses the same search as the agents, plus filters: kind,
-  entity, project, date, expired, sensitive.
-- **Each fact shows** its source and history ("known since", "superseded
-  by"). Facts can be edited, deleted, or "corrected in chat" (opens a chat
-  prefilled with the fact).
-- **Chat cards** show every recall and save (see [chat.md](chat.md)).
-- **Markdown export.** An optional, read-only folder export (one file per
-  profile, plus facts by entity) for reading or grepping. The sync log stays
-  the source of truth.
-
-## Knowledge (folder search)
+Until this exists, agents read project folders with their own tools. Reading
+another project's files: [projects.md](projects.md), "Linked projects".
 
 - Users add folders per device.
 - **Indexing:**
