@@ -803,8 +803,9 @@ user's own files and is never copied into memory.
   cap. A part of them, limited to about a page, is in every chat.
 - **The chat's own agent** saves and finds them. The first build has no extra
   model for memory, and skills are never created automatically.
-- **No work for the user.** Memories save and clean up by themselves; every
-  operation is visible and can be undone. Unused ones are archived, never
+- **No work for the user.** Memories save and clean up by themselves (in Ask
+  and Plan, a change asks first); every operation is visible and can be
+  undone. Unused ones are archived, never
   deleted; trashed ones are erased after 30 days.
 - **Sensitive memories** are saved but restricted to local models, unless
   the user lifts it.

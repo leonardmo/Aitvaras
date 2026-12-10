@@ -153,6 +153,9 @@ impl Writer {
         match committed {
             Ok(()) => {
                 let quarantine_changed = changes.contains(&Change::SyncClock);
+                if changes.contains(&Change::Memories) {
+                    crate::memory::finish_erasing(&self.state.conn);
+                }
                 for change in changes {
                     // No receivers is fine: nobody is watching yet.
                     let _ = self.state.changes.send(change);

@@ -12,6 +12,7 @@
 //!   registers (projects, grants, MCP settings).
 //! - [`mcp`]: MCP servers, their per-project switches and tool marks
 //!   (replicated), and per-turn read roll-ups (owned).
+//! - [`memory`]: memories (replicated).
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
@@ -28,6 +29,7 @@ pub mod chats;
 pub mod devices;
 mod error;
 pub mod mcp;
+pub mod memory;
 mod migrate;
 pub mod mirrors;
 pub mod moves;

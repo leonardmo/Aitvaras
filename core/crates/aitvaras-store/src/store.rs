@@ -32,6 +32,8 @@ pub enum Change {
     SyncClock,
     /// The user's replicated list of devices ([`crate::devices`]).
     Devices,
+    /// Memories ([`crate::memory`]).
+    Memories,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -40,7 +42,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 8] = [
+    pub const ALL: [Change; 9] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -49,6 +51,7 @@ impl Change {
         Change::McpServers,
         Change::SyncClock,
         Change::Devices,
+        Change::Memories,
     ];
 }
 
@@ -397,6 +400,9 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
     // WAL with NORMAL survives app crashes; a power loss can drop the last
     // commit, never corrupt the file.
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // What is deleted is overwritten, so an erased memory's text doesn't
+    // stay behind in the file's free space.
+    conn.pragma_update(None, "secure_delete", true)?;
     Ok(())
 }
 
