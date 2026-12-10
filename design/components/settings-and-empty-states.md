@@ -13,7 +13,32 @@ Catalog: sections "Settings page layout" and "Empty states".
   hairline) with rows at least 44 pt high, divided by `line.separator`.
 - **A row:** label in primary text, an optional hint in secondary footnote
   text below it, the control on the right.
-- Every setting has one home; menus stay flat.
+
+### Rules for every setting
+
+Read these before adding a setting. Tests check rules 1, 3 and 8.
+
+1. **One place per setting.** Anything else only links there.
+2. **Two levels at most:** the sidebar, then one scrolling page. Opening one
+   item of a list (an MCP server) is the only step deeper.
+3. **At most about 10 settings on a page,** in small groups with headings.
+4. **No Save button.** Changes apply at once.
+5. **A popup only** to add something or to confirm what can't be undone.
+6. **The current value is always visible,** and a greyed-out control says
+   why.
+7. **What is used often** belongs where it's used, not in Settings.
+8. **Search finds every setting** and jumps to it.
+
+And before adding one at all: pick a good default first. It becomes a
+setting only if people really want different things.
+
+The rules follow these guidelines, which help with questions the rules
+don't answer. On a Mac, Apple's wins; on Android, Google's.
+
+- Apple: [Settings](https://developer.apple.com/design/human-interface-guidelines/settings)
+- Google: [Android settings](https://source.android.com/docs/core/settings/settings-guidelines),
+  [Settings pattern](https://developer.android.com/design/ui/mobile/guides/patterns/settings)
+- Microsoft: [App settings](https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings)
 
 ## Device and service rows
 

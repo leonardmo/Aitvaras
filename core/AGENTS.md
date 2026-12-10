@@ -41,5 +41,8 @@ never depends on a higher one.
 - Changing a screen type changes the protocol: update the insta snapshots
   in `aitvaras-viewmodels/tests/snapshots` on purpose, then regenerate the
   Swift bindings (`make bindings`) and commit both.
+- A new setting goes into the settings registry, once that exists. First read
+  `design/components/settings-and-empty-states.md`, "Rules for every
+  setting".
 - New dependencies must pass `cargo deny`. Don't widen `deny.toml`; add a
   named exception with its reason if a license needs one.

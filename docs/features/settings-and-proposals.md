@@ -4,21 +4,52 @@ Decisions: D14, D16, D24.
 
 ## Settings registry
 
-- **Each setting is registered** with a stable id, type, scope (device /
-  replicated / project / chat), exactly one route in the UI, and a class:
+One list in the core holds every setting. Features add entries to it and
+never store settings their own way.
+
+- **Each entry has** a stable id, type, default, name and search words, one
+  place in the UI, a kind and a class.
+- **Kind,** fixed per setting, so the user never chooses it:
+  - **All devices:** replicated (D8). The latest change wins.
+  - **This device:** stored only there, never synced.
+  - **Project:** replicated with the project, on the project's own page. It
+    may replace an all-devices default and shows "Default" until it's
+    changed.
+- **Class:** what an agent may do with it.
   - **Normal:** agents may propose changes.
-  - **Sensitive:** agents may propose, with an extra review step that shows
-    the consequence.
-  - **User only:** agents can't propose it (e.g. the global local-only switch,
-    device pairing).
-- **One Settings window** with a visible sidebar and no hidden pickers inside
-  pages. Context controls elsewhere link to the setting's one home. Choices
-  that belong to a single chat stay in the chat.
-- **Settings are searchable.**
+  - **Sensitive:** agents may propose, and the card says what gets less
+    secure ("Agents could then run commands without asking").
+  - **User only:** agents can't propose it (below).
+- **Changes apply at once,** and a running turn keeps what it started with.
+  Every change is in the activity log.
+- **A value from a newer version** that this one doesn't know is kept and
+  ignored; the default applies.
+- **Choices that belong to a single chat** stay in the chat.
+
+## The Settings window
+
+The sidebar shows where a setting applies:
+
+| Group | Page | Contains |
+|---|---|---|
+| All devices | Chats | defaults for new chats |
+| | MCP servers | servers, on or off |
+| | Permissions | what the user always allowed, per project, with Remove |
+| Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |
+| | Add device | pairing |
+
+- **Another device's page** works while that device is online, for example
+  for a server without a screen. The change passes that device's policy.
+  Offline, its settings are greyed out with the reason.
+- **Not in here:** project settings (the project page) and memory (the
+  Memory page). Search finds their settings too and opens them there.
+- **How pages are built:** the rules in
+  [settings-and-empty-states.md](../../design/components/settings-and-empty-states.md).
+  Read them before adding a setting.
 
 ## Activity retention
 
-In the Mac app's Settings, **Clear entries older than** offers 7, 30, 90, or
+On this device's Settings page, **Clear entries older than** offers 7, 30, 90, or
 365 days. After confirmation, it permanently removes entries older than
 that age from this device's activity log and search. Entries exactly at
 the cutoff stay. The activity log records how many entries were cleared.
@@ -32,6 +63,20 @@ the cutoff stay. The activity log records how many entries were cleared.
   server Notion (HTTPS, OAuth), this project only, writes need approval". It
   appears as a card in the chat that asked, in Home's attention list, and as a
   notification when the user isn't looking.
+- **One card per request,** however many changes it has, each as old → new.
+  The whole card is approved or rejected.
+- **A card is always needed.** Full access never skips it. The agent goes on
+  meanwhile, an ignored card changes nothing, and a card whose old values
+  changed in the meantime has to be reviewed again.
+- **Another device's settings** can be proposed too; they apply only while
+  it's online, and otherwise the card says so.
+- **Only the user** can:
+  - pair and remove devices
+  - enter passwords, keys and other secrets
+  - delete things permanently
+  - use the local-only switch
+- **Not repeated:** a rejected proposal isn't made again in that chat unless
+  the user asks.
 - **Approve applies, Reject records.** Both are logged with provenance.
   Approving a connection starts its sign-in, and the agent never sees
   credentials.
