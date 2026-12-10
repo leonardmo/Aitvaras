@@ -9,7 +9,7 @@ final class MirrorRowsTests: XCTestCase {
     private func chat(_ id: String, at ms: UInt64 = 1) -> ChatSummary {
         ChatSummary(
             id: id, projectId: "p", title: id, agentTitle: "Claude Code", state: .seen, unseen: false,
-            updatedMs: ms, mode: .auto, sandboxed: true, continuedFrom: nil, continuedAs: [])
+            updatedMs: ms, mode: .auto, sandboxed: true, continuedFrom: nil, continuedAs: [], worktree: nil)
     }
 
     private func mirror(_ id: String, of owner: String, at ms: UInt64 = 1) -> MirroredChat {
