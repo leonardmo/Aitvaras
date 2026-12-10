@@ -279,8 +279,9 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
    capsule: the two windows on top, the context fill below. */
 .usage { display: inline-flex; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
 .usage::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--palette-neutral-0) 40%, transparent), transparent 55%); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--palette-neutral-0) 55%, transparent); }
-.usage .seg { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; color: var(--palette-neutral-ink); white-space: nowrap; border-radius: 0; }
+.usage .seg { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; color: var(--palette-neutral-ink); white-space: nowrap; border-radius: 0; }
 /* The window name is small and medium weight, the number is the reading. */
+.usage .seg:first-child { padding-left: 10px; } .usage .seg:last-child { padding-right: 10px; }
 .usage .seg .k { font-size: var(--text-caption); font-weight: var(--font-weight-medium); letter-spacing: .02em; }
 .usage .seg .v { font-size: var(--text-footnote); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; }
 /* A clean straight divider between the two windows, full height. */

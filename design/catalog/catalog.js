@@ -168,7 +168,7 @@ const transcriptBody = ({ working = true } = {}) => h`
   ${working ? workingPill('Running the sync test 20 times', 38) : ''}`;
 
 const gauge = (pct) => (pct >= 85 ? 'g-high' : pct >= 50 ? 'g-elevated' : 'g-low');
-const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span>${icon('chevronDown', { size: 11, stroke: 2.5 })}</span></span>`;
+const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window ${five}%, weekly ${week}%"><span class="seg ${gauge(five)}"><span class="k">5h</span><span class="v">${five}%</span></span><span class="seg ${gauge(week)}"><span class="k">W</span><span class="v">${week}%</span></span></span>`;
 const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 

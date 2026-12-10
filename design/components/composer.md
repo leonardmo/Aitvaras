@@ -30,7 +30,9 @@ One capsule, two segments: the 5-hour window and the weekly window, each with
 its gauge gradient (low, elevated, high) under one gloss, divided by a straight
 full-height line (no rounded inner corners). In each segment the window name is
 small and medium weight ("5h", "W"), the number is bold with tabular digits.
-The weekly segment carries the chevron. Low is below 50%, high from 85%.
+Both stay tight (6 pt beside the divider, 10 pt at the round ends, 3 pt between
+name and number) and there is no chevron: the whole capsule opens the details.
+Low is below 50%, high from 85%.
 
 It shows the limits of the account the Model chip would use, from the last
 numbers that CLI reported. A limit whose reset time has passed since shows "–"
