@@ -93,6 +93,17 @@ impl MemoryNetwork {
         }
     }
 
+    /// Brings a device back online, reachable at once: no other device
+    /// still treats it as offline, as after it contacted them itself.
+    pub fn bring_back(&self, id: DeviceId) {
+        self.set_online(id, true);
+        if let Ok(nodes) = self.nodes.lock() {
+            for node in nodes.values() {
+                node.offline.clear(&id);
+            }
+        }
+    }
+
     fn lookup(&self, id: &DeviceId) -> Option<(mpsc::Sender<Incoming>, TrustStore, PairingState)> {
         let nodes = self.nodes.lock().ok()?;
         let node = nodes.get(id).filter(|n| n.online)?;
@@ -207,6 +218,10 @@ impl MemoryMesh {
         let me = self.id();
         if !self.trust.is_pinned(&to) {
             return Err(MeshError::NotPaired(to));
+        }
+        // A device that's offline reaches nobody either.
+        if self.net.lookup(&me).is_none() {
+            return Err(MeshError::Offline(to));
         }
         self.offline.check(&to)?;
         let Some((inbox, their_trust, _)) = self.net.lookup(&to) else {

@@ -22,6 +22,7 @@
 
 pub(crate) mod proof;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
@@ -36,7 +37,7 @@ use aitvaras_peer::PeerClient;
 use aitvaras_policy::{CallResult, ToolCall};
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
 use aitvaras_store::mirrors::{self as stored, Head, MirrorRow, Plan};
-use aitvaras_store::{Change, Store, StoreError, approvals, devices, ops};
+use aitvaras_store::{Change, Store, StoreError, approvals, devices, ops, worktrees};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, broadcast};
@@ -386,25 +387,49 @@ impl Mirrorer {
         }
     }
 
-    /// The branch of each git project's clone here.
-    async fn branches(&self) -> std::collections::HashMap<ProjectId, String> {
-        let folders = self
-            .read(|conn| {
-                let mut out = Vec::new();
+    /// The branches chats here work on, or only what `chat` needs.
+    async fn branches(&self, chat: Option<ChatId>) -> Branches {
+        let (folders, worktrees) = self
+            .read(move |conn| {
+                let mut worktrees = match chat {
+                    Some(chat) => worktrees::get(conn, chat)?.into_iter().collect(),
+                    None => worktrees::list(conn)?,
+                };
+                // A deleted chat's worktree stays registered.
+                let mut there = HashMap::new();
+                for record in chats::list(conn)? {
+                    there.insert(record.id, record.project);
+                }
+                worktrees.retain(|w| there.contains_key(&w.chat));
+                let mut folders = Vec::new();
                 for (project, folder) in chats::folders(conn)? {
-                    if ops::project_settings(conn, project)?.storage == StorageMode::Git {
-                        out.push((project, folder));
+                    let needed = chat.is_none_or(|chat| {
+                        worktrees.is_empty() && there.get(&chat) == Some(&project)
+                    });
+                    if needed && ops::project_settings(conn, project)?.storage == StorageMode::Git {
+                        folders.push((project, folder));
                     }
                 }
-                Ok(out)
+                Ok((folders, worktrees))
             })
             .await
             .unwrap_or_default();
-        let mut branches = std::collections::HashMap::new();
+        let mut branches = Branches::default();
         for (project, folder) in folders {
             if let Some(branch) = git::current_branch(std::path::Path::new(&folder)).await {
-                branches.insert(project, branch);
+                branches.projects.insert(project, branch);
             }
+        }
+        for worktree in worktrees {
+            // Git's state wins; the registered branch is left when the
+            // worktree is gone or on no branch.
+            let branch = if worktree.gone {
+                None
+            } else {
+                git::current_branch(std::path::Path::new(&worktree.path)).await
+            };
+            let branch = branch.unwrap_or(worktree.branch);
+            branches.worktrees.insert(worktree.chat, branch);
         }
         branches
     }
@@ -414,12 +439,12 @@ impl Mirrorer {
             Some(after) => Some(after.parse().map_err(|_| invalid("malformed cursor"))?),
             None => None,
         };
-        let branches = self.branches().await;
+        let branches = self.branches(None).await;
         let (me, name) = (self.me(), self.my_name());
         let asker = from.to_hex();
         let entries = self
             .read(move |conn| {
-                let branch = |project: ProjectId| branches.get(&project).cloned();
+                let branch = |chat, project| branches.of(chat, project);
                 let may = |project| may_have(conn, project, &asker);
                 let mut entries: Vec<(ChatId, Entry)> = Vec::new();
                 for head in stored::own_heads(conn, &me, &name, &branch)? {
@@ -493,12 +518,12 @@ impl Mirrorer {
         since: u64,
         after_seq: u64,
     ) -> Result<Reply, CoreError> {
-        let branches = self.branches().await;
+        let branches = self.branches(Some(chat)).await;
         let (me, name) = (self.me(), self.my_name());
         let asker = from.to_hex();
         let (own, head, rows) = self
             .read(move |conn| {
-                let branch = |project: ProjectId| branches.get(&project).cloned();
+                let branch = |chat, project| branches.of(chat, project);
                 let refused = StoreError::Refused("this project's chats aren't mirrored there");
                 if stored::owns(conn, chat)? {
                     let Some(head) = stored::own_heads(conn, &me, &name, &branch)?
@@ -991,6 +1016,22 @@ impl Mirrorer {
     }
 }
 
+/// The branches this device's chats work on.
+#[derive(Default)]
+struct Branches {
+    /// The branch of each git project's clone.
+    projects: HashMap<ProjectId, String>,
+    /// The branch of each chat that has a worktree of its own.
+    worktrees: HashMap<ChatId, String>,
+}
+
+impl Branches {
+    fn of(&self, chat: ChatId, project: ProjectId) -> Option<String> {
+        let shared = self.projects.get(&project);
+        self.worktrees.get(&chat).or(shared).cloned()
+    }
+}
+
 /// Whether the project's mirror setting lets `asker` have its chats'
 /// mirrors. An unknown project or setting lets no one.
 fn may_have(
@@ -1388,7 +1429,8 @@ pub struct MirroredChat {
     pub owner: String,
     /// The owner's name when it was mirrored.
     pub owner_name: String,
-    /// The branch the owner's clone was on, in a git project.
+    /// The branch the chat worked on, in a git project: its worktree's, or
+    /// the one the owner's clone was on.
     pub branch: Option<String>,
 }
 
