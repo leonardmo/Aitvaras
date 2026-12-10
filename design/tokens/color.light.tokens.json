@@ -18,6 +18,10 @@
         "$value": "rgba(255, 255, 255, 0.95)",
         "$description": "Specular rim on the lit (top) edge of glass."
       },
+      "cardWell": {
+        "$value": "rgba(0, 0, 0, 0.045)",
+        "$description": "Inset panel inside a card: an answer option, a field, a value that changes."
+      },
       "card": {
         "$value": "{palette.neutral.50}",
         "$description": "Cards inside the transcript (approval, proposal, memory)."

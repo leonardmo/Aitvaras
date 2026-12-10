@@ -26,19 +26,45 @@ All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
 on top, a gloss fading down, a hairline inner edge, `shadow.card`. No border
 line. 14 pt below each card.
 
-A card that **needs you** gets the quiet amber tint (`state.needsYouCard` to
-`state.needsYouCardEnd`) with the row's slow drift and breathing, no entry
-flashes, and "Needs you" with an amber dot in its header. Its text is in the
-contrast check at the breathing's brightest moment.
+Every card reads the same way, top to bottom:
 
-| Card | Content | Actions |
-|---|---|---|
-| Approval | what runs (a mono detail block), the agent's reason, and a warning in the risk color for each thing that makes it risky | Always allow in this project (plain; left out where it must ask every time), Deny (secondary), Allow once (primary) |
-| Plan | the steps as a pending step list, in full-contrast text | Keep planning (secondary), Approve plan (primary) |
-| Question | the question; options as selectable rows (selected: selection tint and a 1.5 pt focus ring), and "Something else…" | Answer (primary) |
-| Proposal | what changes, as old → new pairs; for an MCP server, its name, command and the proposed icon with alternatives; a secret goes into a secure field only the user sees; a change that makes something less secure says so in the risk color | Reject (secondary), Approve (primary) |
-| Memory | one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card comes first. The full card: the fact, where it came from and when; "Only local models" when it's sensitive | Forget (plain), Edit (secondary) |
-| Result | what changed in one or two sentences, file chips | none |
+1. **Head:** a 36 pt tile (`radius.sm`) with the card's glyph, then a headline
+   (`text.title3`, semibold) that says what it wants, and one secondary line with
+   the reason or the place. For a question, the headline *is* the question.
+2. **Body:** the thing itself, drawn as what it is (below). Left out when the
+   headline says it all.
+3. **Foot**, behind a hairline: the answer on the right, primary last. "Always
+   allow in this project" sits alone on the left.
+
+**The tile says what kind of card it is:** needs-you gradient with ink (waits for
+you), `risk.fill` (waits for you and is risky), finished gradient (a result),
+neutral (nothing to decide). A card that waits also has the quiet amber tint
+(`state.needsYouCard` to `state.needsYouCardEnd`) with the row's slow drift and
+breathing, no entry flashes. Its text is in the contrast check at the
+breathing's brightest moment. VoiceOver reads "Needs you".
+
+**No tables and no label columns.** A value sits under or inside the thing it
+belongs to, never across a gap.
+
+| Body | Looks like |
+|---|---|
+| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files · Rewrites git history") |
+| Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
+| Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
+| Branch or commit | from → to, as two chips |
+| Options | one well per option, with a radio mark; picked: selection tint and a 1.5 pt focus ring |
+| Own text ("Something else…", a key) | the well itself is the field: glyph, then the text, centered. Never a box inside a box |
+
+A **well** is `surface.cardWell`, `radius.sm`.
+
+| Card | Actions |
+|---|---|
+| Approval | Always allow in this project (plain; left out where it must ask every time), Deny (secondary), Allow once (primary) |
+| Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
+| Question: options, and "Something else…" | Answer (primary) |
+| Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
+| Memory: one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
+| Result: what changed, then file chips | none |
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 "Allowed: …" in secondary text; the same line says Denied, Answered on another

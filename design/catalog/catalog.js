@@ -5,7 +5,8 @@ import { icon, dotGlyph, addGlyphs } from './icons.js';
 import { useTokens, animate, animateHeight } from './motion.js';
 import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
-import { addSurfaces, surfaceClick, navGroups, referenceViews, moreCards } from './surfaces.js';
+import { addSurfaces, surfaceClick, navGroups, referenceViews, allCards } from './surfaces.js';
+import { card, command } from './cards.js';
 
 const state = {
   appearance: 'both',
@@ -259,37 +260,7 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
-section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you gets a lighter amber than its chat row and only the slow drift and breathing, no entry flashes; Once decided it becomes a quiet line.', () => panes(() => h`
-  <div class="stack">
-    <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Bash<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-      <div class="detail">npm run build &amp;&amp; npm test</div>
-      <div class="actions"><button class="btn plain">Always allow in this project</button><button class="btn secondary">Deny</button><button class="btn primary">Allow once</button></div></div>
-    <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Allowed: npm run build &amp;&amp; npm test</div></div>
-    <div class="card needs needs-row"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-      <ul class="steps" style="padding:0 0 8px"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>
-      <div class="actions"><button class="btn secondary">Keep planning</button><button class="btn primary">Approve plan</button></div></div>
-    <div class="card needs needs-row"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-      <p>Which timeout should the test use?</p>
-      <div class="option picked">${icon('check', { size: 14 })}<div><b>5 seconds</b><div class="label">Fails fast on CI</div></div></div>
-      <div class="option"><span style="width:14px"></span><div><b>30 seconds</b><div class="label">Tolerates slow runners</div></div></div>
-      <div class="option"><span style="width:14px"></span><span class="s-field grow"><span class="ph">Something else…</span></span></div>
-      <div class="actions"><button class="btn primary">Answer</button></div></div>
-    <div class="card needs needs-row"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-      <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
-      <div class="actions"><button class="btn secondary">Reject</button><button class="btn primary">Approve</button></div></div>
-    <div class="card needs needs-row"><div class="card-head">${icon('server', { size: 15 })}Proposal: add an MCP server<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-      <div class="diff"><span class="label">Name</span><span></span><span>Calendar</span><span class="label">Command</span><span></span><span style="font-family:var(--font-mono)">calendar-mcp --read-only</span></div>
-      <div class="icon-pick"><span class="label">Icon in the tool bar</span>${['calendar', 'clock', 'mail', 'globe', 'server', 'doc'].map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="${n}">${icon(n, { size: 15 })}</button>`).join('')}<span class="label">proposed by the agent; pick another</span></div>
-      <div class="actions"><button class="btn secondary">Reject</button><button class="btn primary">Approve</button></div></div>
-    <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
-      <p>Prefers short answers with the result first.</p>
-      <div class="row" style="gap:8px"><span class="label">From the chat “Plan the week”, 2 days ago</span><span class="grow" style="flex:1"></span><button class="btn plain sm">Forget</button><button class="btn secondary sm">Edit</button></div></div>
-    <div class="card"><div class="card-head">${icon('check', { size: 15 })}Result<span class="kind">2 files changed</span></div>
-      <p>The sync test waits for the merged event. All 20 CI runs passed.</p>
-      <div class="row" style="gap:6px"><span class="chip" style="height:22px">sync_test.rs</span><span class="chip" style="height:22px">ci.yml</span></div></div>
-    <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
-    ${moreCards()}
-  </div>`));
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Every card reads the same way: what it wants, the thing itself, the answer. An amber tile waits for you, a red one is also risky. Once decided, a card becomes a quiet line.', () => panes(() => h`<div class="stack">${allCards()}</div>`));
 
 section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The collapse button in the header turns the panel into the working pill, which keeps showing the current sentence and the time; click the pill to open the panel again. The panel opens by default whenever a run has one. It sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
   ${panes(() => h`<div class="act-frame">
@@ -327,28 +298,18 @@ const popovers = () => `
     ${inboxItem('calendar', 'Meeting finished', 'Weekly planning · summary and 3 action items', 'today, 11:30')}
     ${inboxItem('exclamation', 'Automation failed', 'Nightly backup · exit code 1', 'today, 02:14', 'failed')}</div>`;
 
-const field = (label, value) => `<div class="dl-field"><span class="label">${label}</span>${value}</div>`;
-const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => h`
-  <div class="card needs needs-row delegation">
-    <div class="card-head">${icon('send', { size: 15 })}Delegate to ${project}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-    <div class="dl-grid">
-      ${field('Project', `<span class="chip">${icon('folder', { size: 13, cls: 'dim' })}${project}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
-      ${field('Chat', `<div class="seg dl-seg"><button aria-pressed="${mode === 'new'}">New chat</button><button aria-pressed="${mode === 'continue'}">${mode === 'continue' ? `Continue in “${chatName}”` : 'Continue in…'}</button></div>`)}
-      ${field('Agent', `<span class="chip"><span class="agent-mark">${icon(agentGlyph, { stroke: 2.25 })}</span>${agent}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
-      ${field('Device', `<span class="chip">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`)}
-      ${field('Permissions', `<span class="chip ${risky ? 'risk' : ''} static">${icon(risky ? 'shieldAlert' : 'shield', { size: 13, cls: risky ? '' : 'dim' })}${policy}</span><span class="label">the project’s policy; changing it is a separate proposal</span>`)}
-    </div>
-    <div class="label" style="margin:10px 0 4px">Brief, the first message in the chat (editable)</div>
-    <div class="brief" contenteditable="true" spellcheck="false">${brief}</div>
-    <div class="actions"><button class="btn plain">Dismiss</button><button class="btn primary">Start</button></div>
-  </div>`;
+const delegationCard = ({ project, mode, chatName, agent, agentGlyph, device, deviceIcon, policy, risky, brief }) => {
+  const down = icon('chevronsUpDown', { size: 12, cls: 'dim' });
+  return card('send', `Delegate to ${project}`, h`
+    <div class="seg dl-seg"><button aria-pressed="${mode === 'new'}">New chat</button><button aria-pressed="${mode === 'continue'}">${mode === 'continue' ? `Continue in “${chatName}”` : 'Continue in…'}</button></div>
+    <div class="brief" contenteditable="true" spellcheck="false" aria-label="The first message in the chat">${brief}</div>
+    <div class="ask-chips"><span class="chip">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${down}</span><span class="chip"><span class="agent-mark">${icon(agentGlyph, { stroke: 2.25 })}</span>${agent}${down}</span><span class="chip ${risky ? 'risk' : ''} static">${icon(risky ? 'shieldAlert' : 'shield', { size: 13, cls: risky ? '' : 'dim' })}${policy}</span></div>`,
+  '<button class="btn plain">Dismiss</button><button class="btn primary">Start</button>', { sub: 'You can edit the first message', cls: 'delegation' });
+};
 // An approval from another chat, shown inside an answer: the same card as in
 // its own chat, with where it comes from.
-const approvalInAnswer = (where, title, detail) => `<div class="card needs needs-row">
-  <div class="card-head">${icon('shield', { size: 15 })}${title}<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
-  <div class="label" style="margin:-2px 0 8px">${where}</div>
-  <div class="detail">${detail}</div>
-  <div class="actions"><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>`;
+const approvalInAnswer = (where, title, detail) => card(title === 'Run a command' ? 'terminal' : 'calendar', title, title === 'Run a command' ? command(detail) : `<p>${detail}</p>`,
+  '<button class="btn secondary">Deny</button><button class="btn primary">Approve</button>', { sub: where });
 
 const queuedMsg = (text, device) => `<div class="user-msg queued"><div>${text}</div><span class="queued-note">${icon('clock', { size: 12 })}Queued, delivers when ${device} is online</span></div>`;
 const sharedMsg = () => `<div class="user-msg shared"><div><span class="shared-from">${icon('shareOut', { size: 12 })}Shared from Safari</span><span class="shared-card"><b>Spring planting calendar for small gardens</b><span>example.org</span></span>Add this to the garden project’s reading list.</div></div>`;
@@ -630,7 +591,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell, .s-tile, .s-x';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell, .s-tile, .s-x, .ask-tile';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;

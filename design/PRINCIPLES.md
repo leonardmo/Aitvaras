@@ -31,7 +31,7 @@ in `components/`.
   for anything else, including brand or provider colors.
 - **Risk** (full access and other risky grants) has its own color.
 - **Gradients only within the budget:** backdrop, primary buttons, state dots
-  and rows, gauges, brand marks, the agent and working washes, empty states.
+  and rows, the tile of a card that waits or reports, gauges, brand marks, the agent and working washes, empty states.
   Never on text, glyphs in lists, borders, bubbles or headers.
 - **Contrast is checked for every new pair**, over everything beneath it:
   translucent layers, the brightest frame of an animation, every stop of a

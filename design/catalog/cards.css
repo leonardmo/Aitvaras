@@ -1,0 +1,57 @@
+/* Cards that ask or report (cards.js, design/components/transcript-and-cards.md). */
+.card.ask { padding: 0; overflow: hidden; }
+.card.ask > * { position: relative; z-index: 1; }
+.ask-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.ask-tile { flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm); display: grid; place-items: center; color: var(--color-text-primary); background: var(--color-fill-secondary); }
+.ask-tile.needs { color: var(--palette-neutral-ink); background: linear-gradient(135deg, var(--gradient-needs-you)); box-shadow: inset 0 1px 0 var(--color-surface-gloss); }
+.ask-tile.risk { color: var(--color-risk-text); background: var(--color-risk-fill); }
+.ask-tile.done { color: var(--color-text-on-accent); background: linear-gradient(135deg, var(--gradient-finished)); }
+.ask-title { min-width: 0; display: flex; flex-direction: column; }
+.ask-title b { font-size: var(--text-title3); line-height: 20px; font-weight: var(--font-weight-semibold); }
+.ask-title span, .ask-title code { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
+.ask-title code { font-family: var(--font-mono); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-body { padding: 0 16px 14px; display: grid; gap: 10px; }
+.ask-body > p { margin: 0; }
+.ask-body .ask-lead { font-size: var(--text-body); line-height: 20px; }
+.ask-body .chip { height: var(--control-height-sm); justify-self: start; }
+.ask-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--color-line-separator); }
+.ask-foot .lead { margin: 0 auto 0 -10px; }
+
+.ask-cmd { border-radius: var(--radius-sm); overflow: hidden; }
+.ask-cmd .terminal { margin: 0; border-radius: 0; padding: 12px 14px; line-height: 18px; overflow-wrap: anywhere; }
+.ask-risk { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: var(--text-footnote); line-height: 16px; font-weight: var(--font-weight-medium); color: var(--color-risk-text); background: var(--color-risk-fill); }
+.ask-cmd .ask-risk { border-radius: 0; }
+
+.ask-changes { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-change { flex: 1 1 200px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
+.ask-change > span { font-size: var(--text-footnote); line-height: 16px; }
+.ask-change > div { display: flex; align-items: center; gap: 8px; margin-top: 2px; line-height: 20px; font-size: var(--text-title3); }
+.ask-change s { color: var(--color-text-secondary); }
+.ask-change .icon { color: var(--color-text-secondary); flex: none; }
+
+.ask-thing { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
+.ask-thing .svc-icon { flex: none; }
+.ask-thing .ask-title b { font-size: var(--text-body); line-height: 18px; }
+.ask .icon-pick { margin: 0; } .ask .icon-pick .label { width: 32px; }
+.ask-route { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.ask-options { display: grid; gap: 6px; }
+.ask-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 14px; border: 0; border-radius: var(--radius-sm); text-align: left; font: inherit; font-size: var(--text-body); line-height: 18px; color: var(--color-text-primary); background: var(--color-surface-card-well); cursor: pointer; }
+.ask-option:hover { box-shadow: inset 0 0 0 1px var(--color-line-border); }
+.ask-option.on { background: var(--color-surface-selection); box-shadow: inset 0 0 0 1.5px var(--color-line-focus); }
+.ask-option > span { display: flex; flex-direction: column; }
+.ask-option > span > span { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
+.ask-option b { font-weight: var(--font-weight-medium); }
+.ask-radio { flex: none; width: 16px; height: 16px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1.5px var(--color-text-secondary); }
+.ask-option.on .ask-radio { box-shadow: inset 0 0 0 5px var(--color-line-focus); }
+/* The row itself is the text field: no box inside a box. */
+.ask-option.own { cursor: text; min-height: 40px; }
+.ask-option.own:focus-within { background: var(--color-surface-selection); box-shadow: inset 0 0 0 1.5px var(--color-line-focus); }
+.ask-option.own .icon { flex: none; color: var(--color-text-secondary); }
+.ask-option.own input { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; outline: 0; background: none; font: inherit; color: inherit; }
+.ask-option.own input::placeholder { color: var(--color-text-secondary); opacity: 1; }
+
+.ask .steps { margin: 0; padding: 0; }
+.ask-after { display: grid; gap: 2px; }
+.ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.delegation .brief { background: var(--color-surface-card-well); }

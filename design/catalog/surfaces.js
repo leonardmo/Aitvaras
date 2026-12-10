@@ -3,6 +3,8 @@
 // Sample content is fictional. Specs: design/components/*.md; the list of
 // every screen with its spec is the "Every screen" section.
 
+import { allow, card, cardsView } from './cards.js';
+
 // The catalog's navigation, in reading order.
 export const navGroups = [
   ['Start here', ['inventory']],
@@ -49,10 +51,7 @@ const menu = (items, { width = 250 } = {}) => `<div class="s-menu glass" style="
 const sheet = (title, body, actions, { width = 480, sub = '', left = '' } = {}) => `<div class="s-stage"><div class="s-sheet" style="width:${width}px"><h3>${title}</h3>${sub ? `<p class="s-sub">${sub}</p>` : ''}${body}<div class="s-actions">${left}<span class="grow"></span>${actions}</div></div></div>`;
 const dialog = (title, text, actions, iconHtml = '') => `<div class="s-dialog">${iconHtml}<h3>${title}</h3><p>${text}</p><div class="s-actions">${actions}</div></div>`;
 const bar = (name, text, actions = '', cls = '') => `<div class="s-bar ${cls}">${ic(name, 15)}<span class="text">${text}</span>${actions}</div>`;
-const need = '<span class="kind"><span class="needs-dot"></span>Needs you</span>';
-const card = (iconName, title, body, actions, { needs = true, kind = '' } = {}) => `<div class="card ${needs ? 'needs needs-row' : ''}"><div class="card-head">${ic(iconName)}${title}${needs ? need : `<span class="kind">${kind}</span>`}</div>${body}${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
 const resolved = (text, name = 'check') => `<div class="card resolved"><div class="resolution">${ic(name, 14)}${text}</div></div>`;
-const allow = (always = true) => `${always ? btn('Always allow in this project', 'plain', { size: '' }) : ''}${btn('Deny', 'secondary', { size: '' })}${btn('Allow once', 'primary', { size: '' })}`;
 const warn = (text) => `<div class="s-warn">${ic('shieldAlert', 13)}${text}</div>`;
 const lbl = (text) => `<div class="label s-lbl">${text}</div>`;
 const badge = (kind) => d.badgeHtml(kind);
@@ -186,7 +185,7 @@ const memoryPage = () => mainWindow(`${header(`${ic('memory')}Memory<span class=
 const activityRow = (name, tone, title, sub, time, extra = '') => `<div class="s-act"><span class="s-tile ${tone}">${ic(name, 12)}</span><div class="text">${title}<div class="hint">${sub}</div></div>${extra}<span class="label num">${time}</span></div>`;
 const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
   <div class="s-page s-scroll"><div class="s-col">
-    <div class="group-title">Waiting for you</div>${card('shield', 'Update this device', '<div class="label" style="margin:-2px 0 8px">Home server</div><p>Update aitvarasd from 1.3 to the newest release.</p>', allow(false))}
+    <div class="group-title">Waiting for you</div>${card('download', 'Update this device', '<p>aitvarasd 1.3 to the newest release</p>', allow(false), { sub: 'Home server' })}
     <div class="group-title" style="margin-top:16px">Today</div><div class="group">
       ${activityRow('check', 'ok', 'Ran 14 commands', 'Claude Code · Website · without asking (Full access)', '14:32', tag('shieldAlert', '3 deleted files'))}
       ${activityRow('check', 'ok', 'Commit 3 files: “Wait for the merged event”', 'Fix flaky sync test · Website · after you allowed it once', '14:10')}
@@ -294,7 +293,7 @@ export function addSurfaces(helpers) {
     ${lbl('Above the sidebar icons: at most one, the most important')}<div class="s-duo even">${sideBox(`<div class="s-notice">${ic('download', 14)}<span class="text">Aitvaras 1.4 is ready</span>${btn('Update')}</div>`)}${sideBox(`<div class="s-notice">${ic('server', 14)}<span class="text">Home server needs an update</span>${btn('Show')}</div>`)}</div>
     ${lbl('System notification: only when a chat needs you and you aren’t looking at it. It disappears once answered.')}<div class="s-note"><span class="s-app">${d.dragon('head', 26, { fill: 'ember' })}</span><div class="text"><b>Approval needed</b><div>Fix flaky sync test: Run a command</div></div><span class="label">now</span></div>
     ${lbl('In the browser after signing in an agent')}<div class="s-browser">${mark(40)}<h3>Signed in</h3><p>You can close this tab.</p></div>
-    ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete a chat', '<p>Delete the chat “Draft release notes” on all devices.</p>', allow(false))}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div></div>
+    ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete “Draft release notes”', '', allow(false), { tone: 'risk', sub: 'On all devices' })}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div></div>
   </div>`));
 
   const tool = (name, title, detail, state = '', body = '') => `<div class="s-tool"><div class="line">${state === 'run' ? '<span class="spin-dot"></span>' : ic(name, 13)}<span class="t1">${title}</span><span class="t2">${detail}</span>${state === 'bad' ? '<span class="s-bad">Failed</span>' : state === 'denied' ? '<span class="label">You denied it</span>' : state === 'wait' ? '<span class="label">Waiting for you</span>' : ''}</div>${body}</div>`;
@@ -377,7 +376,7 @@ export function addSurfaces(helpers) {
 
   const login = (body) => `<div class="group"><div class="setting">${tile('cloud')}<div class="text">Codex<div class="hint">on Home server</div></div></div><div class="s-pad line">${body}</div></div>`;
   section('signin', 'Signing in on another device', 'Opens in the row of that agent on the device’s page. The site you’ll visit is named before the browser opens.', () => two(() => h`<div class="stack">
-    ${lbl('1. Allow it')}${card('shield', 'Sign in an agent CLI', '<div class="label" style="margin:-2px 0 8px">Home server</div><p>Sign in Codex on Home server with your account.</p>', allow(false))}
+    ${lbl('1. Allow it')}${card('shield', 'Sign in Codex', '', allow(false), { sub: 'On Home server, with your account' })}
     ${lbl('2. Open the site')}${login(`<div class="s-host">auth.example.com</div><p>Sign in there, then come back.</p><div class="row" style="gap:8px">${btn('Open in Browser', 'primary', { size: '' })}${btn('Use a Code Instead', 'plain', { size: '' })}<span class="grow"></span>${btn('Cancel', 'plain', { size: '' })}</div><div class="label" style="margin-top:8px">Expires in 9 minutes</div>`)}
     ${lbl('With a code to type there')}${login(`<div class="s-host">auth.example.com</div><div class="row" style="gap:8px"><span class="s-devcode">WDJB-MJHT</span>${btn('Copy')}</div><div class="row" style="gap:8px;margin-top:10px">${btn('Open in Browser', 'primary', { size: '' })}<span class="grow"></span>${btn('Cancel', 'plain', { size: '' })}</div>`)}
     ${lbl('With a code to paste back')}${login(`<div class="row" style="gap:8px;flex-wrap:nowrap">${field('', 'Code from the website', 'grow')}${btn('Continue', 'primary', { size: '', disabled: true })}</div>`)}
@@ -385,19 +384,8 @@ export function addSurfaces(helpers) {
   </div>`));
 }
 
-// The cards section's newer cards (catalog.js renders them after the first
-// ones).
-export const moreCards = () => `
-  ${lbl('Outside the sandbox: asks every time')}${card('shieldAlert', 'Run a command outside the sandbox', '<div class="s-said">Claude: the tests need the network</div><div class="detail">npm install</div>', allow(false))}
-  ${lbl('A command with a warning')}${card('terminal', 'Bash', `<div class="detail">rm -rf target &amp;&amp; git push --force</div>${warn('Deletes files')}${warn('Rewrites git history')}`, allow())}
-  ${lbl('A new site')}${card('globe', 'Reach registry.example.com', '<p>Claude Code wants to connect to a site this project hasn’t used.</p>', allow())}
-  ${lbl('Auto: the reviewer stopped something')}${card('sparkle', 'Auto wasn’t sure', '<p>Deletes a folder the task doesn’t mention.</p><div class="detail">rm -rf ~/Documents/old-site</div>', allow(false))}
-  ${lbl('Push and pull request: ask every time')}${card('branch', 'Push', '<p>Push aitvaras/chat-7f3a to origin.</p>', allow(false))}${card('pullRequest', 'Open a pull request', '<p><b>Wait for the merged event in the sync test</b></p><div class="label">Draft · aitvaras/chat-7f3a into main</div>', allow(false))}
-  ${lbl('A proposal that makes something less secure, and one that needs a secret')}${card('wrench', 'Change settings', `<div class="diff"><span class="label">Mode for new chats</span><span class="old">Ask</span><span>Auto</span><span class="label">Full access ends after</span><span class="old">60 minutes</span><span>Never</span></div>${warn('Chats could run commands without asking for as long as they like.')}`, btn('Reject', 'secondary', { size: '' }) + btn('Approve', 'primary', { size: '' }))}
-  ${card('sparkle', 'Add an MCP server', `<div class="diff"><span class="label">Name</span><span></span><span>Issue tracker</span><span class="label">Address</span><span></span><span>https://mcp.example.com</span><span class="label">Projects</span><span></span><span>Website</span></div><div class="s-form"><span>Key</span>${field('', 'Only you see this', 'grow')}</div>`, btn('Reject', 'secondary', { size: '' }) + btn('Approve', 'primary', { size: '' }))}
-  ${lbl('Memory: one quiet line each, Undo where something changed')}<div class="s-mem-lines">${[['bulb', 'Saved: The tomatoes are sown in the first week of April', 'Undo'], ['pencil', 'Changed: Answers start with the result', 'Undo'], ['trash', 'Moved to trash: The trip starts on May 3', 'Undo'], ['search', 'Recalled 3 memories', 'Show']].map(([n, t, a]) => `<div class="s-note-row">${ic(n, 13)}<span>${t}</span>${btn(a, 'plain')}</div>`).join('')}</div>
-  ${lbl('In Ask, saving a memory asks first')}${card('bulb', 'Save to memory', '<p>The tomatoes are sown in the first week of April.</p><div class="label" style="margin-bottom:10px">Used in Garden planner</div>', allow())}
-  ${lbl('Afterwards')}${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}`;
+// The whole cards section.
+export const allCards = () => cardsView(ui, { lbl, resolved, memoryLines: `<div class="s-mem-lines">${[['bulb', 'Saved: The tomatoes are sown in the first week of April', 'Undo'], ['pencil', 'Changed: Answers start with the result', 'Undo'], ['trash', 'Moved to trash: The trip starts on May 3', 'Undo'], ['search', 'Recalled 3 memories', 'Show']].map(([n, t, a]) => `<div class="s-note-row">${ic(n, 13)}<span>${t}</span>${btn(a, 'plain')}</div>`).join('')}</div>` });
 
 // Full-window references (scripts/references.mjs).
 export const referenceViews = {

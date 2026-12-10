@@ -80,6 +80,12 @@ function pairs(get, mode) {
     const layers = [content, get('color.surface.card'), tint, withAlpha(tint, 0.9)];
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on card with state.${end}`, get(`color.text.${fg}`), layers, TEXT]);
     list.push([`text.primary on fill.secondary on card with state.${end}`, get('color.text.primary'), [...layers, get('color.fill.secondary')], TEXT]);
+    for (const fg of ['primary', 'secondary']) {
+      const well = [...layers, get('color.surface.cardWell')];
+      list.push([`text.${fg} on surface.cardWell on card with state.${end}`, get(`color.text.${fg}`), well, TEXT]);
+      list.push([`text.${fg} on the picked option, state.${end}`, get(`color.text.${fg}`), [...layers, get('color.surface.selection')], TEXT]);
+    }
+    list.push([`risk.text on risk.fill on card with state.${end}`, get('color.risk.text'), [...layers, get('color.risk.fill')], TEXT]);
   }
   // The working pill: the running gradient at workingWash over the content,
   // checked at every stop of the loop.

@@ -152,6 +152,7 @@
   --color-surface-sidebar-tint: rgba(246, 246, 248, 0.62);
   --color-surface-glass: rgba(255, 255, 255, 0.62);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.95);
+  --color-surface-card-well: rgba(0, 0, 0, 0.045);
   --color-surface-card: #F7F7F8;
   --color-surface-user-bubble: #EFEFF1;
   --color-surface-code: #F7F7F8;
@@ -197,6 +198,7 @@
   --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
   --color-surface-glass: rgba(44, 44, 48, 0.58);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
+  --color-surface-card-well: rgba(0, 0, 0, 0.24);
   --color-surface-card: #2A2A2D;
   --color-surface-user-bubble: #303034;
   --color-surface-code: #1F1F22;
@@ -243,6 +245,7 @@
     --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
     --color-surface-glass: rgba(44, 44, 48, 0.58);
     --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
+    --color-surface-card-well: rgba(0, 0, 0, 0.24);
     --color-surface-card: #2A2A2D;
     --color-surface-user-bubble: #303034;
     --color-surface-code: #1F1F22;

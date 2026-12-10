@@ -322,6 +322,8 @@ public enum AitvarasTokens {
             public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.62), dark: (0.1725, 0.1725, 0.1882, 0.58))
             /// Specular rim on the lit (top) edge of glass.
             public static let glassEdge = SwiftUI.Color.token(light: (1, 1, 1, 0.95), dark: (1, 1, 1, 0.22))
+            /// Inset panel inside a card: an answer option, a field, a value that changes.
+            public static let cardWell = SwiftUI.Color.token(light: (0, 0, 0, 0.045), dark: (0, 0, 0, 0.24))
             /// Cards inside the transcript (approval, proposal, memory).
             public static let card = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1647, 0.1647, 0.1765, 1))
             public static let userBubble = SwiftUI.Color.token(light: (0.9373, 0.9373, 0.9451, 1), dark: (0.1882, 0.1882, 0.2039, 1))
