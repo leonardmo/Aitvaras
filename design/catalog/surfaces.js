@@ -304,8 +304,8 @@ export function addSurfaces(helpers) {
     ${lbl('Tools: done, running, waiting, failed, denied')}${tool('doc', 'Read', 'sync_test.rs')}${tool('terminal', 'Bash', 'cargo test sync', 'run')}${tool('terminal', 'Bash', 'rm -rf target', 'wait', warn('Deletes files'))}${tool('terminal', 'Bash', 'cargo test merge', 'bad', '<div class="terminal"><div class="cmd"><span class="prompt">$</span> cargo test merge</div><div>running 4 tests</div><div class="bad">test merges_both_logs ... FAILED</div></div>')}${tool('globe', 'Fetch', 'example.com', 'denied')}${tool('pencil', 'Edited 3 files', 'sync_test.rs, timeout.rs, ci.yml')}
     ${lbl('Notes')}${note('lines', 'Context compacted')}${note('moveTo', 'Caught up on 14 messages', btn('Show', 'plain'))}${note('clock', 'Started on its own, for a wake-up it scheduled')}${note('lines', 'Plan the week is also changing sync.rs')}${note('shieldAlert', 'New git hooks appeared in .githooks: pre-commit')}${note('question', 'This message can’t be shown. A newer version of Aitvaras wrote it.')}
     ${lbl('Stopped turns')}<div class="stopped-row"><span class="glyph">${ic('pause', 12)}</span>Stopped${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
-    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 12)}</span>Connection lost${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
-    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 12)}</span>Signed out of Claude${btn('Sign In…', 'plain')}</div>
+    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Connection lost${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
+    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Signed out of Claude${btn('Sign In…', 'plain')}</div>
     ${lbl('Pictures and code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div><div class="s-picture missing">${ic('image', 18)}<span>chart.png isn’t there</span></div>
     ${lbl('Scrolled up while new text arrives')}<div class="row" style="justify-content:center"><span class="s-jump glass">${ic('arrowDown', 13)}Jump to latest <span class="dim">(3 new)</span></span></div>
   </div>`));
@@ -326,10 +326,10 @@ export function addSurfaces(helpers) {
   </div>`));
 
   const thumb = (name, cls = '', x = true) => `<span class="s-thumb ${cls}" title="${name}">${cls ? '' : ic('doc', 20)}${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
-  const fileChip = (name, sub, x = true) => `<span class="s-att">${ic('doc', 16)}<span class="text">${name}<span class="hint">${sub}</span></span>${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
+  const fileChip = (name, sub, x = true, bad = false) => `<span class="s-att ${bad ? 'bad' : ''}">${ic(bad ? 'exclamation' : 'doc', 18)}<span class="text">${name}<span class="hint">${sub}</span></span>${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
   section('attachments', 'Attachments', 'Paste, drop or use the paperclip. Pictures show as thumbnails, other files as a name; Space opens Quick Look. A message can be only attachments.', () => two(() => h`<div class="stack">
     ${lbl('In the composer')}${strip('Send me the screenshots.', { height: 250, text: 'The chart is cut off on the right', files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${thumb('Garden.jpg', 'photo')}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB')}</div>` })}
-    ${lbl('Too big')}${strip('Send me the recording.', { height: 220, files: `<div class="s-bad-line">${ic('exclamation', 13)}recording.mov is 240 MB. The limit is 100 MB.</div>`, text: 'Here it is' })}
+    ${lbl('Too big')}${strip('Send me the recording.', { height: 250, files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${fileChip('recording.mov', '240 MB is too big. The limit is 100 MB.', true, true)}</div>`, text: 'Here it is' })}
     ${lbl('While you drag a file over the chat')}<div class="transcript s-strip s-drop" style="height:150px"><div class="s-drop-label">${ic('paperclip', 18)}Drop to attach</div></div>
     ${lbl('Sent')}<div class="column"><div class="user-msg s-sent"><div><div class="s-files-row">${thumb('Screenshot.png', 'shot', false)}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB', false)}</div>The chart is cut off on the right</div></div></div>
     ${lbl('In a copy of a chat the files stay on their device')}<div class="column"><div class="user-msg"><div>${fileChip('Screenshot.png', 'On Home server', false)}</div></div></div>

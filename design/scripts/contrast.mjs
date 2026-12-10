@@ -116,6 +116,7 @@ function pairs(get, mode) {
   list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);
   list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
   list.push(['accent.destructive on surface.card', get('color.accent.destructive'), [content, get('color.surface.card')], TEXT]);
+  list.push(['accent.destructive on surface.cardWell on surface.glass', get('color.accent.destructive'), [content, get('color.surface.glass'), get('color.surface.cardWell')], TEXT]);
   list.push(['text.onAccent on accent.destructiveFill', get('color.text.onAccent'), [get('color.accent.destructiveFill')], TEXT]);
   for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on surface.cardWell on card`, get(`color.text.${fg}`), [content, get('color.surface.card'), get('color.surface.cardWell')], TEXT]);
   // Warnings sit on plain content (the chat header) and on cards, which can
