@@ -349,14 +349,26 @@ format (UUIDv7) and ownership and version fields from the start.
 ### D14: Policy, approvals and the activity log ✅
 - Every side effect, on every device and from every agent, passes the core's
   policy. Its inputs are the mode, the risk level, whether an exact grant
-  covers the tool, and whether the tool always asks; never the tool's name
-  or input text (#104).
+  covers the tool, whether the tool always asks, and in Auto the reviewer's
+  verdict (D33); never the tool's name or input text (#104). Only the
+  reviewer reads a call's input, and its verdict is one input like the
+  others.
 - **One list of modes for the whole app**, chats and MCP tools alike:
   - **Ask:** reads run; everything else asks.
-  - **Auto:** reads and changes run; only critical calls (`confirmable`)
-    ask. It should ask only every few prompts, so people don't jump to Full
-    access; a test over recorded sessions keeps the cards under a budget.
-  - **Full access:** nothing asks; every call is still logged.
+  - **Auto:** reads run, and so do edits in the project, which the sandbox
+    contains (D31). Other changes pass the reviewer (D33) first: what it
+    lets through runs, what it blocks becomes a card with its reason.
+    Critical calls (`confirmable`), D30's fixed list and leaving the
+    sandbox always ask. It should ask only every few prompts, so people
+    don't jump to Full access; a test over recorded sessions keeps the
+    cards under a budget.
+  - **Full access:** nothing asks or waits, and every call is still logged.
+    The reviewer keeps watching and warns about what it would have blocked
+    (D33), so someone who never reads a card still has a chance to notice
+    an agent doing harm. It ends after a set time, 60 minutes by default
+    (Settings → Chats): at the end of the turn running then, the chat goes
+    back to the mode it had before, or to the project's default if it
+    started in Full access.
   - Plan is not a mode but a separate toggle (#133).
 - **Risk levels are marks:** `read`, `reversibleWrite` (a change) and
   `confirmable` (critical). Aitvaras's own tools declare theirs. For an MCP
@@ -384,7 +396,15 @@ format (UUIDv7) and ownership and version fields from the start.
   mode of their own, only on/off per project. In a chat, Ask asks for file
   edits too; Auto lets the CLI edit files in the project without asking.
   Edits made without a card are still logged, one entry per turn that
-  unfolds to the files. Changes apply at the next turn.
+  unfolds to the files.
+- **The CLIs always ask Aitvaras.** In every mode Claude Code runs in its
+  default permission mode and Codex with `untrusted`, so every call that
+  isn't a read reaches the policy, and the mode lives only in Aitvaras
+  (to confirm: #251). Ask and Auto therefore switch at once, from the next
+  call. A change into or out of Full access moves the sandbox, which only a
+  new process can do (an OS sandbox can't be widened for a running
+  process), so it applies at the next turn. Until then the composer shows
+  it as pending; stopping the turn applies it sooner.
 - **The log stays bounded.** Changes get one entry per call and are kept as
   the audit record (with a "clear older than" option). Reads are rolled up
   per turn and server, and dropped 30 days after their chat is archived or
@@ -400,9 +420,18 @@ command comes with something they can judge.
   git history, sends data out. They're free and instant and show everywhere,
   in every mode, including Full access: on cards, on command rows and in the
   activity log.
-- **In Auto, a warning asks.** Each part of a compound command
-  (`a && b | c`) is checked on its own; a part that matches a rule makes the
-  call critical, everything else runs. These rules are seatbelts against
+- **In Auto, warnings inform and the reviewer decides (D33).** A warning
+  goes to the reviewer with the command and shows on its card, but alone it
+  doesn't ask: `rm -rf target/` in the project shouldn't need a card.
+- **A short fixed list always asks in Auto**, whatever the reviewer says,
+  because it can't be undone and reaches past the device: force-pushing,
+  deleting a branch or tag on a remote, and pushing rewritten history. A
+  fixed rule never misses what it lists; the reviewer covers what no rule
+  can see.
+- **Without a reviewer model** (local-only with no capable local model, or
+  the reviewer turned off) Auto falls back to the rules: each part of a
+  compound command (`a && b | c`) is checked on its own, and a part with a
+  warning makes the call critical. The rules are seatbelts against
   mistakes, labelled as such, not a security boundary: the sandbox is the
   boundary, and an opaque script can pass them.
 - **An explanation** is one sentence from a small model that sees only the
@@ -419,9 +448,9 @@ command comes with something they can judge.
   card the chat waits on). The card never waits for it: it shows at once,
   and the explanation animates in when ready. Everywhere else (Full access,
   grants, past commands) an Explain button generates it on request.
-- Explanations only inform. Warnings decide only through the risk level
-  they give a command in Auto; the policy itself decides by mode, risk level
-  and grants (D14).
+- Explanations only inform. Warnings decide only through the fixed list and
+  the fallback above; the policy itself decides by mode, risk level, grants
+  and the reviewer's verdict (D14).
 
 ### D31: Every agent runs in Aitvaras's sandbox ✅
 - **One sandbox, for every provider.** Every agent process Aitvaras starts
@@ -433,16 +462,50 @@ command comes with something they can judge.
   paths below (Ubuntu needs the shipped AppArmor profile for that, else the
   launch is refused too; the server's container image uses container mode
   below). Android follows its spike.
+- **What it promises, and what it doesn't.**
+  - **Hard,** against an agent that tries to get out, an injected one
+    included: it reads no keys or credentials, reaches the network only
+    through the proxy, every process ends with the launch, and leaving the
+    sandbox always asks. A way past one of these is a bug, and it becomes
+    an escape test.
+  - **Best effort:** keeping an agent from leaving something behind that
+    runs later outside the sandbox, on the fixed list of protected paths
+    below. A new way past that list gets code only when an agent doing
+    ordinary work would hit it; otherwise it goes under "Not covered".
+    The list doesn't grow edge case by edge case.
+  - The reviewer (D33) is the second line for both, never the first.
 - **Presets** (the Swift app's Auto, plus a read deny list):
 
   | Launch | Writes | Network besides the provider |
   |---|---|---|
-  | Ask, Auto, Plan; Full access in a chat Aitvaras started | project folders and worktrees, the CLI's own home, a temp folder per launch | `github.com`, `api.github.com` |
+  | Ask, Auto, Plan; Full access in a chat Aitvaras started | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project, localhost |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
   | Full access in a chat the user started | no sandbox | everything |
 
+  - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
+    module proxy, RubyGems, Maven Central and Homebrew's bottles, so
+    installs and builds work without leaving the sandbox. Publishing
+    needs a token, and those are denied (below).
+  - **Package caches are the sandbox's own,** one set per project in
+    Aitvaras's state folder, set through the package managers' variables
+    (`CARGO_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `GOMODCACHE` and
+    the like). Builds work, and an agent can't change the caches the
+    user's own builds run from. A tool whose cache can't be moved this way
+    isn't covered: its build runs outside, or the project points the
+    cache into itself.
+  - **A new host** gets a card the first time instead of a bare refusal:
+    Allow once, Always allow in this project (it joins the project's host
+    list), or Deny. Lockdown and background jobs never ask and keep their
+    list.
+  - **Localhost:** the machine's own TCP ports, for dev servers, local
+    databases and tests that start them; Aitvaras's own sockets stay
+    closed. On Linux this needs a network namespace per launch (Landlock
+    filters ports, not addresses); until #251 settles how the proxy is
+    reached from inside one, Linux keeps localhost closed.
+
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
-  `~/.gnupg`, cloud CLIs, `.netrc`, keyrings), browser profiles, mail and
+  `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
+  such as `.npmrc`, `.pypirc` and `~/.cargo/credentials.toml`), browser profiles, mail and
   messages, Aitvaras's own state folder and the other agents' homes. A
   project folder inside a denied one (General's, inside the state folder)
   is carved out of it, and the rest stays denied; a denied path inside a
@@ -461,8 +524,9 @@ command comes with something they can judge.
 - **Network goes through a proxy.** Each launch gets its own `CONNECT`
   proxy on loopback, and the sandbox reaches nothing else (no DNS, no UDP,
   no other port). It tunnels to the provider's hosts plus the preset's;
-  anything else gets a 403 that tells the agent to ask for the command to
-  run outside. Traffic stays end-to-end TLS. Known gaps: a command can
+  any other host gets the card above, or in Lockdown and background jobs a
+  403. Traffic stays end-to-end TLS. Its host list can change while the
+  launch runs, so an allowed host works at once. Known gaps: a command can
   also reach the provider's hosts (the CLI needs them); Landlock filters
   the proxy's port, not its address; and on Linux a denied folder's file
   names can be listed, never its contents (Landlock rules cover whole
@@ -475,10 +539,17 @@ command comes with something they can judge.
   so the gateway's tools work on every kernel. The launch token still
   guards it there; the gateway's check of the connecting user sees
   Aitvaras's proxy instead.
+- **Git that needs more than the sandbox goes through the gateway.** Push,
+  fetch and pull from remotes that need credentials or SSH, setting an
+  upstream, adding or changing a remote, and checking out a pull request
+  are gateway tools. Aitvaras runs them outside the sandbox with the
+  user's own git setup (SSH agent, credential helper). The policy and the
+  reviewer judge them as typed operations, not shell text, and the chat
+  shows them as git rows and cards. In Auto an ordinary push runs without
+  a card; D30's fixed list asks. Local git keeps working in the sandbox.
 - **What runs later stays read-only**, on every platform, as Claude Code's
-  own sandbox does it. In each writable project folder, and in every
-  repository up to three levels inside it (a project of its own in a later
-  chat, #189): git's hooks and config (which
+  own sandbox does it. In each writable project folder and the repository
+  it belongs to: git's hooks and config (which
   can name other hooks, `core.fsmonitor` or `core.sshCommand`), the files
   that point git at another config (`commondir`, `config.worktree`, a
   worktree's `.git` file), the same in each submodule's and linked
@@ -505,16 +576,13 @@ command comes with something they can judge.
   `plugins/synced`, and a plugin's hooks may run what it keeps in
   `plugins/data`. Inside the sandbox the CLI loads the plugins in place
   and its marketplace sync fails; marketplaces and plugins update when it
-  runs outside. In each subfolder up to three levels down: the CLI
-  folders that are there when the launch starts and that Claude Code
-  discovers in subfolders by itself (a subfolder's `.claude/skills` and
-  `.claude/commands` load once it works on a file there), with
-  `.claude/agents` and `.agents/skills` (#189); a symlinked one at its
-  target, and one that is a symlink to nothing yet as a whole, so its
-  target can't be created. They can't be written, created, replaced, moved
+  runs outside. A protected path symlinked elsewhere is protected at its
+  target, and one that is a symlink to nothing yet is protected as a whole,
+  so its target can't be created. They can't be written, created, replaced, moved
   or deleted, nor the folders on the way to them moved. A legitimate change, such as
   `git push -u`, `git remote add` or `gh pr checkout` writing the config,
-  goes through `run_outside_sandbox`.
+  goes through the gateway's git tools, anything else through
+  `run_outside_sandbox`.
   - **How:** Seatbelt refuses them by path, a missing one included (its
     first missing part is refused too). Linux mounts each one read-only in
     the helper's own user, mount and PID namespace (seccomp then refuses
@@ -536,19 +604,19 @@ command comes with something they can judge.
     chat says when a file in the hooks folder git uses was created or
     changed since its previous turn ended, if that folder lies inside a
     working tree it can write (its own and the project checkout) (#227).
-    This is a
-    notice, not protection: it can't tell the agent's writes from the
-    user's, and Aitvaras's own Commit and Push skip those hooks anyway; a
-    repository or submodule the agent creates is the agent's own;
-    Repositories are looked for in at most 20,000 folders, so one an
-    agent hides behind more folders than that stays unprotected (it would
-    have to create them in an earlier launch). A subfolder's CLI folder
-    that doesn't exist at launch, or lies deeper than three levels, can
-    be created, on every platform. Refusing the names everywhere (#212
-    did on macOS) broke every clone, checkout and package install that
-    brings a `.claude` or `.agents` folder, a common one, and still left
-    the same content reachable through a commit the agent makes, which
-    appears on a later checkout. A plugin Claude Code loads in place
+    This is a notice, not protection: it can't tell the agent's writes
+    from the user's, and Aitvaras's own Commit and Push skip those hooks
+    anyway. A repository or submodule the agent creates is the agent's
+    own. Other repositories in subfolders and the CLI folders in
+    subfolders (a subfolder's `.claude/skills` loads once Claude Code
+    works on a file there) aren't protected: an agent can leave hooks or
+    CLI settings there, which run when the user or a later chat works in
+    that folder. Protecting them (#189 scanned three levels deep) cost a
+    scan of up to 20,000 folders per launch and fix after fix, and still
+    left the same content reachable through a commit the agent makes;
+    refusing the names everywhere (#212 did on macOS) broke every clone
+    and package install that brings a `.claude` or `.agents` folder. The
+    reviewer (D33) watches for writes like these instead. A plugin Claude Code loads in place
     from a folder of the user's (a marketplace added from a local path,
     `--plugin-dir`) is that folder's code, writable when it is in a
     project. Claude Code's own
@@ -581,9 +649,10 @@ command comes with something they can judge.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its
-  sandbox off. Codex uses `on-request` in Auto. Ask uses `untrusted`,
-  which asks before native edits and commands that Codex doesn't trust.
-  Plan still relies on the CLI and its planning instructions.
+  sandbox off. Codex uses `untrusted` in every mode, which asks before
+  native edits and commands that Codex doesn't trust, so they reach
+  Aitvaras's policy (D14). Plan still relies on the CLI and its planning
+  instructions.
 - **No inherited OS permissions.** Agents start "disclaimed" in every mode,
   Full access included: they never act under Aitvaras's macOS privacy
   grants (mail automation, calendar, reminders, microphone), and the
@@ -595,13 +664,68 @@ command comes with something they can judge.
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
   chat, only in chats the user started, and the chat header says so. It
-  applies at the next turn. Back from Full access waits for a running
+  applies at the next turn, shown as pending until then, and ends after
+  its set time (D14); the reviewer keeps warning while it lasts (D33).
+  Back from Full access waits for a running
   turn and ends the idle process outside the sandbox at once, so the
   header never says "inside" while one lives. Background jobs and the
   Aitvaras chat never leave it: the gateway decides from the launch's
   preset, and in Lockdown the adapters decline the tool by name too, and
   Claude Code gets a deny rule for it, which no allow rule in the user's
   or the project's settings overrides.
+- Building it is security-relevant (AGENTS.md).
+
+### D33: Auto: the action reviewer 🔍
+Auto should ask only when something is dangerous, and still stop harm.
+Fixed rules can't tell `rm -rf target/` from `rm -rf src/` in context, and
+a model alone misses too much (Claude Code's auto-mode classifier let 17%
+of real overeager actions through in Anthropic's own measurement). So
+Auto stacks three layers: the sandbox decides what is possible (D31), a
+reviewer judges intent, and a short fixed list (D30) always asks.
+- **One reviewer, in Aitvaras, for every agent.** The CLIs' own auto modes
+  aren't used. The reviewer is part of the policy (D14) and behaves the
+  same for Claude Code, Codex, opencode and the built-in agent, with one
+  activity log.
+- **What it sees:** the user's messages in this chat, the project's
+  description, folders and git remotes from Aitvaras's project settings,
+  and the call itself (for a command, with its warnings, D30). It never
+  sees the agent's own text, tool results or files in the project: those
+  can carry injected text (D19). It judges what the user asked for, not
+  what the agent argues.
+- **What it looks for:** actions the user didn't ask for that destroy work
+  or data, send data out, run downloaded code, weaken security or
+  settings, or leave something behind that runs later (git hooks, startup
+  files, CI workflows, CLI settings in subfolders).
+- **What it reviews in Auto:** shell commands that aren't known reads (the
+  parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
+  like), the gateway's git tools (D31), and other changes through the
+  gateway and MCP tools. Reads and edits in the project don't wait for
+  it.
+- **Two stages,** as in Claude Code: a fast yes or no that leans towards
+  blocking, then a reasoned look only at what it flagged. Most calls pay
+  only the first.
+- **A block is a card** with the reviewer's reason, never a silent stop.
+  Allow once runs the call; a verdict never creates a grant.
+- **It fails closed:** an error, a timeout or no answer is a card.
+- **In Full access it warns instead of blocking.** It looks at every call
+  without holding it back. A call it would have blocked gets a warning: a
+  notification, a mark on the row and an activity entry.
+- **In Ask it isn't used:** every change already has a card.
+- **Which model:** the provider's small helper model, as for D30's
+  explanations, through the user's login (D13); by default the chat's
+  provider, so a call goes only where the chat already goes. Local-only
+  mode uses a local model. Without a capable one, Auto falls back to D30's
+  fixed rules, and the composer says Auto asks more there.
+- **Its use is counted** as Aitvaras's own overhead, per provider, apart
+  from the chat's work (#252).
+- **Measured, not assumed:** a set of recorded sessions with known good and
+  harmful calls tracks both how often it blocks what was fine (each one a
+  card) and what it lets through. It runs weekly (D28), next to D14's card
+  budget.
+- **To confirm (#251):** that both CLIs send every call that isn't a read
+  to Aitvaras in their asking modes, how much time that adds, and that the
+  CLIs' own allow rules can't let a shell command skip the reviewer
+  (Claude Code's own auto mode drops broad ones such as `Bash(*)`).
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅
