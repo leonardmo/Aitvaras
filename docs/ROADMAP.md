@@ -36,6 +36,9 @@ scope:
   add settings their own way, and agents proposing changes to settings,
   projects and MCP servers
   ([features/settings-and-proposals.md](features/settings-and-proposals.md)).
+- **Auto reviewer:** Auto asks only about dangerous actions. One reviewer for
+  every agent, a sandbox with a smaller scope, and gateway tools for git that
+  needs credentials (#253). The spike (#251) comes first.
 - **Safe daily use:** a database backup before the Mac app migrates, and
   one-button updates on the Mac (#148).
 - Basic notifications when a chat needs the user.
