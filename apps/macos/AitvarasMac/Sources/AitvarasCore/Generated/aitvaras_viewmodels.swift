@@ -3052,6 +3052,209 @@ public func FfiConverterTypeApprovalCardView_lift(_ buf: RustBuffer) throws -> A
 }
 
 
+public struct ChangedFileRow: Equatable, Hashable {
+    /**
+     * Relative to the folder.
+     */
+    public var path: String
+    public var change: FileChangeKind
+    /**
+     * The old path of a renamed file.
+     */
+    public var from: String?
+    public var staged: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Relative to the folder.
+         */path: String, change: FileChangeKind, 
+        /**
+         * The old path of a renamed file.
+         */from: String?, staged: Bool) {
+        self.path = path
+        self.change = change
+        self.from = from
+        self.staged = staged
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChangedFileRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangedFileRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangedFileRow {
+        return
+            try ChangedFileRow(
+                path: FfiConverterString.read(from: &buf), 
+                change: FfiConverterTypeFileChangeKind.read(from: &buf), 
+                from: FfiConverterOptionString.read(from: &buf), 
+                staged: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChangedFileRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterTypeFileChangeKind.write(value.change, into: &buf)
+        FfiConverterOptionString.write(value.from, into: &buf)
+        FfiConverterBool.write(value.staged, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangedFileRow_lift(_ buf: RustBuffer) throws -> ChangedFileRow {
+    return try FfiConverterTypeChangedFileRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChangedFileRow_lower(_ value: ChangedFileRow) -> RustBuffer {
+    return FfiConverterTypeChangedFileRow.lower(value)
+}
+
+
+/**
+ * The Changes view of one chat.
+ */
+public struct ChangesView: Equatable, Hashable {
+    /**
+     * The chat's worktree or the project's checkout.
+     */
+    public var folder: String
+    public var inWorktree: Bool
+    /**
+     * `None` for a detached HEAD.
+     */
+    public var branch: String?
+    public var upstream: String?
+    public var ahead: UInt32
+    public var behind: UInt32
+    /**
+     * Conflicts first, then by path.
+     */
+    public var files: [ChangedFileRow]
+    /**
+     * Git's state disagrees with what Aitvaras recorded (a branch switched
+     * or rebased by hand, a worktree deleted): actions wait until the user
+     * accepts it (`accept_git_state`) or recreates the worktree.
+     */
+    public var disagreement: String?
+    /**
+     * Why Push isn't offered, if it isn't.
+     */
+    public var pushRefusal: String?
+    /**
+     * The forge whose CLI can open a request, if `origin` is on one.
+     */
+    public var forge: ForgeName?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The chat's worktree or the project's checkout.
+         */folder: String, inWorktree: Bool, 
+        /**
+         * `None` for a detached HEAD.
+         */branch: String?, upstream: String?, ahead: UInt32, behind: UInt32, 
+        /**
+         * Conflicts first, then by path.
+         */files: [ChangedFileRow], 
+        /**
+         * Git's state disagrees with what Aitvaras recorded (a branch switched
+         * or rebased by hand, a worktree deleted): actions wait until the user
+         * accepts it (`accept_git_state`) or recreates the worktree.
+         */disagreement: String?, 
+        /**
+         * Why Push isn't offered, if it isn't.
+         */pushRefusal: String?, 
+        /**
+         * The forge whose CLI can open a request, if `origin` is on one.
+         */forge: ForgeName?) {
+        self.folder = folder
+        self.inWorktree = inWorktree
+        self.branch = branch
+        self.upstream = upstream
+        self.ahead = ahead
+        self.behind = behind
+        self.files = files
+        self.disagreement = disagreement
+        self.pushRefusal = pushRefusal
+        self.forge = forge
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChangesView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangesView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangesView {
+        return
+            try ChangesView(
+                folder: FfiConverterString.read(from: &buf), 
+                inWorktree: FfiConverterBool.read(from: &buf), 
+                branch: FfiConverterOptionString.read(from: &buf), 
+                upstream: FfiConverterOptionString.read(from: &buf), 
+                ahead: FfiConverterUInt32.read(from: &buf), 
+                behind: FfiConverterUInt32.read(from: &buf), 
+                files: FfiConverterSequenceTypeChangedFileRow.read(from: &buf), 
+                disagreement: FfiConverterOptionString.read(from: &buf), 
+                pushRefusal: FfiConverterOptionString.read(from: &buf), 
+                forge: FfiConverterOptionTypeForgeName.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChangesView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.folder, into: &buf)
+        FfiConverterBool.write(value.inWorktree, into: &buf)
+        FfiConverterOptionString.write(value.branch, into: &buf)
+        FfiConverterOptionString.write(value.upstream, into: &buf)
+        FfiConverterUInt32.write(value.ahead, into: &buf)
+        FfiConverterUInt32.write(value.behind, into: &buf)
+        FfiConverterSequenceTypeChangedFileRow.write(value.files, into: &buf)
+        FfiConverterOptionString.write(value.disagreement, into: &buf)
+        FfiConverterOptionString.write(value.pushRefusal, into: &buf)
+        FfiConverterOptionTypeForgeName.write(value.forge, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesView_lift(_ buf: RustBuffer) throws -> ChangesView {
+    return try FfiConverterTypeChangesView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChangesView_lower(_ value: ChangesView) -> RustBuffer {
+    return FfiConverterTypeChangesView.lower(value)
+}
+
+
 /**
  * A link to another chat and the device that owns it.
  */
@@ -3143,6 +3346,10 @@ public struct ChatSummary: Equatable, Hashable {
      * Chats that continue this one, here or on other devices.
      */
     public var continuedAs: [ChatLink]
+    /**
+     * The chat's own worktree, when it has one. Absent on older peers.
+     */
+    public var worktree: ChatWorktree?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3162,7 +3369,10 @@ public struct ChatSummary: Equatable, Hashable {
          */continuedFrom: ChatLink?, 
         /**
          * Chats that continue this one, here or on other devices.
-         */continuedAs: [ChatLink]) {
+         */continuedAs: [ChatLink], 
+        /**
+         * The chat's own worktree, when it has one. Absent on older peers.
+         */worktree: ChatWorktree?) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -3174,6 +3384,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.sandboxed = sandboxed
         self.continuedFrom = continuedFrom
         self.continuedAs = continuedAs
+        self.worktree = worktree
     }
 
     
@@ -3202,7 +3413,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 mode: FfiConverterTypeChatMode.read(from: &buf), 
                 sandboxed: FfiConverterBool.read(from: &buf), 
                 continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
-                continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf)
+                continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf), 
+                worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf)
         )
     }
 
@@ -3218,6 +3430,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterBool.write(value.sandboxed, into: &buf)
         FfiConverterOptionTypeChatLink.write(value.continuedFrom, into: &buf)
         FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
+        FfiConverterOptionTypeChatWorktree.write(value.worktree, into: &buf)
     }
 }
 
@@ -3234,6 +3447,73 @@ public func FfiConverterTypeChatSummary_lift(_ buf: RustBuffer) throws -> ChatSu
 #endif
 @Sendable public func FfiConverterTypeChatSummary_lower(_ value: ChatSummary) -> RustBuffer {
     return FfiConverterTypeChatSummary.lower(value)
+}
+
+
+/**
+ * A chat's worktree, as the chat header shows it.
+ */
+public struct ChatWorktree: Equatable, Hashable {
+    public var path: String
+    public var branch: String
+    /**
+     * The folder is gone: the chat offers "Recreate from branch".
+     */
+    public var gone: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, branch: String, 
+        /**
+         * The folder is gone: the chat offers "Recreate from branch".
+         */gone: Bool) {
+        self.path = path
+        self.branch = branch
+        self.gone = gone
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatWorktree: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatWorktree: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatWorktree {
+        return
+            try ChatWorktree(
+                path: FfiConverterString.read(from: &buf), 
+                branch: FfiConverterString.read(from: &buf), 
+                gone: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatWorktree, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.branch, into: &buf)
+        FfiConverterBool.write(value.gone, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatWorktree_lift(_ buf: RustBuffer) throws -> ChatWorktree {
+    return try FfiConverterTypeChatWorktree.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatWorktree_lower(_ value: ChatWorktree) -> RustBuffer {
+    return FfiConverterTypeChatWorktree.lower(value)
 }
 
 
@@ -5061,6 +5341,76 @@ public func FfiConverterTypeProjectRow_lift(_ buf: RustBuffer) throws -> Project
 
 
 /**
+ * A pull or merge request as the preview card shows it; the user edits
+ * it before opening.
+ */
+public struct PullRequestDraft: Equatable, Hashable {
+    public var title: String
+    public var description: String
+    public var base: String
+    public var head: String
+    public var draft: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, description: String, base: String, head: String, draft: Bool) {
+        self.title = title
+        self.description = description
+        self.base = base
+        self.head = head
+        self.draft = draft
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PullRequestDraft: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePullRequestDraft: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PullRequestDraft {
+        return
+            try PullRequestDraft(
+                title: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                base: FfiConverterString.read(from: &buf), 
+                head: FfiConverterString.read(from: &buf), 
+                draft: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PullRequestDraft, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterString.write(value.base, into: &buf)
+        FfiConverterString.write(value.head, into: &buf)
+        FfiConverterBool.write(value.draft, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePullRequestDraft_lift(_ buf: RustBuffer) throws -> PullRequestDraft {
+    return try FfiConverterTypePullRequestDraft.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePullRequestDraft_lower(_ value: PullRequestDraft) -> RustBuffer {
+    return FfiConverterTypePullRequestDraft.lower(value)
+}
+
+
+/**
  * One question's answer.
  */
 public struct QuestionAnswer: Equatable, Hashable {
@@ -6304,6 +6654,13 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
      */
     case Unreachable(message: String
     )
+    /**
+     * Git's state disagrees with what Aitvaras recorded for a chat's
+     * worktree (a branch switched or rebased by hand). The app offers to
+     * accept git's state (`accept_git_state`) and try again.
+     */
+    case GitStateChanged(message: String
+    )
 
     
 
@@ -6348,6 +6705,9 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
         case 5: return .Unreachable(
             message: try FfiConverterString.read(from: &buf)
             )
+        case 6: return .GitStateChanged(
+            message: try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -6382,6 +6742,11 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
         
         case let .Unreachable(message):
             writeInt(&buf, Int32(5))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .GitStateChanged(message):
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -6794,6 +7159,185 @@ public func FfiConverterTypeDevicesPatch_lift(_ buf: RustBuffer) throws -> Devic
 #endif
 @Sendable public func FfiConverterTypeDevicesPatch_lower(_ value: DevicesPatch) -> RustBuffer {
     return FfiConverterTypeDevicesPatch.lower(value)
+}
+
+
+
+/**
+ * How a file changed.
+ */
+
+public enum FileChangeKind: Equatable, Hashable {
+    
+    case added
+    case modified
+    case deleted
+    case renamed
+    case typeChanged
+    case untracked
+    case conflicted
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FileChangeKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFileChangeKind: FfiConverterRustBuffer {
+    typealias SwiftType = FileChangeKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileChangeKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .added
+        
+        case 2: return .modified
+        
+        case 3: return .deleted
+        
+        case 4: return .renamed
+        
+        case 5: return .typeChanged
+        
+        case 6: return .untracked
+        
+        case 7: return .conflicted
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FileChangeKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .added:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .modified:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .deleted:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .renamed:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .typeChanged:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .untracked:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .conflicted:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileChangeKind_lift(_ buf: RustBuffer) throws -> FileChangeKind {
+    return try FfiConverterTypeFileChangeKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFileChangeKind_lower(_ value: FileChangeKind) -> RustBuffer {
+    return FfiConverterTypeFileChangeKind.lower(value)
+}
+
+
+
+/**
+ * Which forge CLI opens requests.
+ */
+
+public enum ForgeName: Equatable, Hashable {
+    
+    /**
+     * `gh`
+     */
+    case gitHub
+    /**
+     * `glab`
+     */
+    case gitLab
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ForgeName: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeForgeName: FfiConverterRustBuffer {
+    typealias SwiftType = ForgeName
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ForgeName {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .gitHub
+        
+        case 2: return .gitLab
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ForgeName, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .gitHub:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .gitLab:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeForgeName_lift(_ buf: RustBuffer) throws -> ForgeName {
+    return try FfiConverterTypeForgeName.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeForgeName_lower(_ value: ForgeName) -> RustBuffer {
+    return FfiConverterTypeForgeName.lower(value)
 }
 
 
@@ -8871,6 +9415,85 @@ public func FfiConverterTypeWindowRequest_lift(_ buf: RustBuffer) throws -> Wind
 }
 
 
+
+/**
+ * What removing a chat's worktree did.
+ */
+
+public enum WorktreeRemovalResult: Equatable, Hashable {
+    
+    /**
+     * Removed; its branch stays.
+     */
+    case removed
+    /**
+     * Not removed: ask the user with this reason, then call again with
+     * `confirmed`.
+     */
+    case needsConfirmation(reason: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WorktreeRemovalResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorktreeRemovalResult: FfiConverterRustBuffer {
+    typealias SwiftType = WorktreeRemovalResult
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorktreeRemovalResult {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .removed
+        
+        case 2: return .needsConfirmation(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WorktreeRemovalResult, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .removed:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .needsConfirmation(reason):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorktreeRemovalResult_lift(_ buf: RustBuffer) throws -> WorktreeRemovalResult {
+    return try FfiConverterTypeWorktreeRemovalResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorktreeRemovalResult_lower(_ value: WorktreeRemovalResult) -> RustBuffer {
+    return FfiConverterTypeWorktreeRemovalResult.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -9018,6 +9641,30 @@ fileprivate struct FfiConverterOptionTypeChatLink: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeChatWorktree: FfiConverterRustBuffer {
+    typealias SwiftType = ChatWorktree?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeChatWorktree.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeChatWorktree.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeContextGauge: FfiConverterRustBuffer {
     typealias SwiftType = ContextGauge?
 
@@ -9130,6 +9777,30 @@ fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeChatMode.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeForgeName: FfiConverterRustBuffer {
+    typealias SwiftType = ForgeName?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeForgeName.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeForgeName.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -9302,6 +9973,31 @@ fileprivate struct FfiConverterSequenceTypeApprovalCardView: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeApprovalCardView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeChangedFileRow: FfiConverterRustBuffer {
+    typealias SwiftType = [ChangedFileRow]
+
+    public static func write(_ value: [ChangedFileRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChangedFileRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChangedFileRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChangedFileRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChangedFileRow.read(from: &buf))
         }
         return seq
     }

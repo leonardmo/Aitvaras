@@ -14,7 +14,7 @@ use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::backup::{MigrationOutcome, migrate_with_backup};
 use aitvaras_store::{SCHEMA_VERSION, StoreError};
-use aitvaras_viewmodels::{Core, CoreConfig, MeshSetup};
+use aitvaras_viewmodels::{Core, CoreConfig, GatewayHelper, MeshSetup};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -143,6 +143,11 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let mut config = CoreConfig::new(state.database());
     config.workspace = home.as_ref().map(|h| h.join("Aitvaras").join("Projects"));
     config.home = home;
+    // This binary is the helper too, so an update replaces both at once.
+    config.gateway_helper = Some(GatewayHelper {
+        program: options.exe.clone(),
+        args: vec!["mcp".into()],
+    });
     let core = Core::open(config, Arc::new(NoNotifier))
         .await
         .map_err(|e| DaemonError::Core(e.to_string()))?;

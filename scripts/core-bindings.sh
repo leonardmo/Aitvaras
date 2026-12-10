@@ -80,4 +80,6 @@ done
 
 mkdir -p "$root/apps/macos/.build-rust"
 cp "$core/target/$target/$profile/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
+cargo build --quiet -p aitvaras-tools --bin aitvaras-mcp --target "$target" "${cargo_profile[@]}"
+cp "$core/target/$target/$profile/aitvaras-mcp" "$root/apps/macos/.build-rust/aitvaras-mcp"
 echo "Bindings written; library ($profile) in apps/macos/.build-rust/."

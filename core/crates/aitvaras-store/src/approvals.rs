@@ -3,7 +3,7 @@
 //! click has exactly one winner.
 
 use aitvaras_model::{
-    ApprovalCard, CardId, CardState, CommandWarning, DefinitionHash, InvocationId,
+    ApprovalCard, CardId, CardState, ChatId, CommandWarning, DefinitionHash, InvocationId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -133,6 +133,13 @@ pub fn pending(conn: &Connection) -> Result<Vec<ApprovalCard>, StoreError> {
         cards.push(row?.into_card()?);
     }
     Ok(cards)
+}
+
+/// Whether a card waits for a call made in `chat`.
+pub fn waits_in_chat(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(pending(conn)?
+        .iter()
+        .any(|card| card.provenance.chat == Some(chat)))
 }
 
 /// Marks every pending card as interrupted and returns them. Called once at

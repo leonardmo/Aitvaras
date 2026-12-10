@@ -2402,3 +2402,167 @@ async fn forged_handovers_are_refused_and_the_move_still_completes() {
         .unwrap();
     assert_eq!(kept, "[]");
 }
+
+/// A chat in a worktree on the Mac with one commit and uncommitted work
+/// there; worktrees of both devices go under their test folders.
+async fn worktree_chat(mac: &Peer, server: &Peer, project: &str) -> (String, PathBuf) {
+    for peer in [mac, server] {
+        let root = peer.dir.path().join("worktrees");
+        peer.core
+            .set_project_worktree_root(project, Some(root.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let before = mac.launcher.launched();
+    let chat = mac
+        .core
+        .start_chat_with(project, ChatAgent::ClaudeCode, "Fix it", None, true)
+        .await
+        .unwrap();
+    eventually(|| mac.launcher.launched() > before).await;
+    mac.launcher.latest().await.end_turn();
+    eventually(|| mac.status(&chat) == Some(chats::ChatStatus::Idle)).await;
+    let path = PathBuf::from(registered(mac, &chat).unwrap().path);
+    std::fs::write(path.join("done.txt"), "done\n").unwrap();
+    git(&path, &["add", "done.txt"]);
+    git(&path, &["commit", "-q", "-m", "chat work"]);
+    std::fs::write(path.join("wip.txt"), "half\n").unwrap();
+    (chat, path)
+}
+
+fn registered(peer: &Peer, chat: &str) -> Option<aitvaras_store::worktrees::WorktreeRecord> {
+    let c: aitvaras_model::ChatId = chat.parse().unwrap();
+    peer.store()
+        .read(|conn| aitvaras_store::worktrees::get(conn, c))
+        .unwrap()
+}
+
+/// The server's clone of the Mac's repository, as the project's folder.
+async fn server_clone(server: &Peer, project: &str, repo: &Path) -> PathBuf {
+    let clone = server.dir.path().join("clone");
+    git(
+        server.dir.path(),
+        &["clone", "-q", &repo.to_string_lossy(), "clone"],
+    );
+    server
+        .core
+        .set_project_folder(project, Some(clone.to_string_lossy().into()))
+        .await
+        .unwrap();
+    clone
+}
+
+/// A Mac repository whose checkout is clean, so a worktree chat can start.
+async fn clean_repo(mac: &Peer, project: &str) -> PathBuf {
+    let repo = mac_repo(mac);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "second"]);
+    mac.core
+        .set_project_folder(project, Some(repo.to_string_lossy().into()))
+        .await
+        .unwrap();
+    repo
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worktree_chat_moving_into_a_busy_checkout_gets_a_worktree_there() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = clean_repo(&mac, &project).await;
+    let clone = server_clone(&server, &project, &repo).await;
+    let (chat, mac_worktree) = worktree_chat(&mac, &server, &project).await;
+    let branch = registered(&mac, &chat).unwrap().branch;
+
+    // A chat runs in the server's checkout and has changes there.
+    let busy = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Work here")
+        .await
+        .unwrap();
+    eventually(|| server.status(&busy) == Some(chats::ChatStatus::Running)).await;
+    std::fs::write(clone.join("app.txt"), "the other chat's edit\n").unwrap();
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+
+    // The server gave it a worktree on its own branch, work uncommitted.
+    let there = registered(&server, &chat).expect("a worktree on the server");
+    let path = PathBuf::from(&there.path);
+    let root = server.dir.path().canonicalize().unwrap().join("worktrees");
+    assert!(path.starts_with(&root), "{path:?}");
+    assert_eq!(there.branch, branch);
+    assert_eq!(git(&path, &["branch", "--show-current"]), branch);
+    assert_eq!(git(&path, &["log", "-1", "--format=%s"]), "chat work");
+    assert_eq!(git(&path, &["status", "--porcelain"]), "?? wip.txt");
+    let note = server.catch_up(&chat).unwrap();
+    assert!(note.contains("worktree of its own"), "{note}");
+    // The busy checkout is as the other chat left it.
+    assert_eq!(git(&clone, &["branch", "--show-current"]), "feature");
+    assert_eq!(
+        std::fs::read_to_string(clone.join("app.txt")).unwrap(),
+        "the other chat's edit\n"
+    );
+    assert_eq!(git(&clone, &["for-each-ref", "refs/aitvaras"]), "");
+
+    // The Mac removed its worktree once the Move committed; the branch stays.
+    eventually(|| registered(&mac, &chat).is_none()).await;
+    assert!(!mac_worktree.exists());
+    git(&repo, &["rev-parse", "--verify", &branch]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worktree_chat_moving_into_an_idle_checkout_continues_there() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = clean_repo(&mac, &project).await;
+    let clone = server_clone(&server, &project, &repo).await;
+    let (chat, mac_worktree) = worktree_chat(&mac, &server, &project).await;
+    let branch = registered(&mac, &chat).unwrap().branch;
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+
+    // No worktree there: the chat continues in the checkout on its branch.
+    assert!(registered(&server, &chat).is_none());
+    assert_eq!(git(&clone, &["branch", "--show-current"]), branch);
+    assert_eq!(git(&clone, &["status", "--porcelain"]), "?? wip.txt");
+    eventually(|| registered(&mac, &chat).is_none()).await;
+    assert!(!mac_worktree.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_moved_worktree_with_ignored_files_of_its_own_stays_on_the_source() {
+    let (server, mac, _net, project) = pair().await;
+    set_storage(&mac, &server, &project, ProjectStorage::Git).await;
+    let repo = clean_repo(&mac, &project).await;
+    server_clone(&server, &project, &repo).await;
+    let (chat, mac_worktree) = worktree_chat(&mac, &server, &project).await;
+    // Ignored, so it doesn't move, and only this worktree has it.
+    std::fs::write(mac_worktree.join(".env"), "TOKEN=only-here\n").unwrap();
+
+    mac.core
+        .move_chat(&chat, &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| server.owns(&chat)).await;
+    eventually(|| server.catch_up(&chat).is_some()).await;
+    eventually(|| registered(&mac, &chat).is_none()).await;
+    assert_eq!(
+        std::fs::read_to_string(mac_worktree.join(".env")).unwrap(),
+        "TOKEN=only-here\n"
+    );
+    // Listed for cleanup, never deleted on its own.
+    let unowned = mac.core.unowned_worktrees(&project).await.unwrap();
+    assert!(
+        unowned.iter().any(|p| Path::new(p) == mac_worktree),
+        "{unowned:?}"
+    );
+}

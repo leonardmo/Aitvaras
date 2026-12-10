@@ -10,6 +10,9 @@
 //!   `confirmable` call through the policy engine: an approval card, an
 //!   exact grant for "Always allow in this project", and an activity entry.
 //!   Deny gives the agent the reason and its turn goes on.
+//! - **Tools.** Each launch gets Aitvaras's tools and the user's MCP servers
+//!   through the MCP gateway, with a token that ends with it
+//!   ([`ChatGateway`]).
 //! - **Live state.** Streaming text isn't stored; it's announced to the
 //!   screens, which coalesce it per frame.
 //!
@@ -18,13 +21,18 @@
 
 mod bridge;
 mod edit_audit;
+mod gateway;
+pub mod git;
 mod launcher;
 mod service;
 mod title;
 
 pub use bridge::{agent_name, agent_title, summarize};
-pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launcher};
+pub use gateway::{ChatGateway, ChatLaunch, Helper};
+pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
 pub use service::{
-    ChatError, ChatService, Live, MAX_MESSAGE_BYTES, OpenRequest, TurnContext, parse_agent,
+    BRANCH_PREFIX, COMMIT_TOOL, Changes, ChatError, ChatService, DISCARD_TOOL, Disagreement, Live,
+    MAX_MESSAGE_BYTES, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL, RunningChat, StartOptions,
+    TurnContext, WorktreeRemoval, ordered_files, parse_agent, short_id,
 };
 pub use title::placeholder_title;

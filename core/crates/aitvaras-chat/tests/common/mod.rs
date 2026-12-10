@@ -1,7 +1,8 @@
 //! Test harness: a store, the policy engine and the chat service, with
 //! agents from recorded CLI sessions or a scripted fake.
 
-#![allow(dead_code, clippy::unwrap_used)]
+// Each test binary uses part of the harness.
+#![allow(dead_code, unused_imports, clippy::unwrap_used)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -19,7 +20,6 @@ use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::chats::{self, ChatRecord};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 pub use aitvaras_testkit::FakeAgent;
-pub use aitvaras_testkit::agent::turn_ended;
 use aitvaras_testkit::record::CODEX_MODEL;
 use aitvaras_testkit::replay::Process;
 use aitvaras_testkit::scenario::{self, PROJECT, Step};
@@ -273,6 +273,8 @@ pub struct FakeLauncher {
     pub agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub starts: Mutex<Vec<SessionStart>>,
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
+    /// The folder each agent started in.
+    pub cwds: Mutex<Vec<std::path::PathBuf>>,
 }
 
 impl FakeLauncher {
@@ -290,10 +292,11 @@ impl Launcher for FakeLauncher {
     async fn launch(
         &self,
         _kind: AgentKind,
-        _cwd: &Path,
+        cwd: &Path,
         start: SessionStart,
         mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
+        self.cwds.lock().unwrap().push(cwd.to_path_buf());
         self.starts.lock().unwrap().push(start);
         self.modes.lock().unwrap().push(mode);
         let agent = FakeAgent::new();

@@ -17,9 +17,8 @@ use aitvaras_chat::ChatError;
 use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
-use common::{
-    FakeLauncher, GatedLauncher, Missing, ReplayLauncher, reopen, sent_text, setup, turn_ended,
-};
+use aitvaras_testkit::agent::turn_ended;
+use common::{FakeLauncher, GatedLauncher, Missing, ReplayLauncher, reopen, sent_text, setup};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const CODEX: AgentKind = AgentKind::Codex;

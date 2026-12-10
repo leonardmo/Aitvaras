@@ -254,6 +254,11 @@ pub const PROXY_ENV: &str = "AITVARAS_MCP_PROXY";
 /// would fail a call while its card is still open.
 pub const GATEWAY_TOOL_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long a CLI waits for the gateway to start and list its tools. The
+/// gateway starts the user's servers for the first listing, which a first
+/// `npx` download can make slow; a CLI that gives up loses every tool.
+pub const GATEWAY_START_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// The random token that binds one launch to its chat, project, agent and
 /// profile at the gateway. It never appears in `Debug` output or logs.
 #[derive(Clone, PartialEq, Eq)]
@@ -404,6 +409,21 @@ impl LaunchSpec {
         !crate::sandbox::leaves_sandbox(self)
     }
 
+    /// Whether the gateway's policy alone decides on its tools, so the CLI
+    /// doesn't ask for them too (a second card for one call). Only in a
+    /// chat's modes, where the gateway gets the same mode. Not while the
+    /// CLI's own servers load as well (Sensitive), so none of them can
+    /// pass for the gateway; not in Plan, where the CLI's own rules hold.
+    pub fn gateway_decides(&self) -> bool {
+        self.gateway.is_some()
+            && !self.one_shot
+            && !self.mcp_reach().cli_servers
+            && matches!(
+                self.policy,
+                PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::FullAccess
+            )
+    }
+
     /// The MCP reach this launch actually gets: lockdown and one-shot runs
     /// load only the gateway, whatever the profile says.
     pub fn mcp_reach(&self) -> McpReach {
@@ -450,6 +470,10 @@ pub fn child_env(
         env.push((
             "MCP_TOOL_TIMEOUT".to_owned(),
             GATEWAY_TOOL_TIMEOUT.as_millis().to_string(),
+        ));
+        env.push((
+            "MCP_TIMEOUT".to_owned(),
+            GATEWAY_START_TIMEOUT.as_millis().to_string(),
         ));
     }
     for (key, value) in &profile.env {

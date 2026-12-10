@@ -16,12 +16,13 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChatAgent, ChatMode,
-    ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
-    DevicesListener, FolderListing, LoginRequest, McpServerInput, McpServersListener,
-    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, QuestionAnswer, RemoteDevice,
-    SignInCli, Subscription, TranscriptListener, WindowRequest, WindowSubscription,
+    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChangesView, ChatAgent,
+    ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
+    DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
+    McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
+    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
+    QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener, WindowRequest,
+    WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -138,6 +139,17 @@ impl AitvarasCore {
     }
 }
 
+/// The MCP gateway's helper, which the app ships next to its own
+/// executable.
+fn bundled_helper() -> GatewayHelper {
+    GatewayHelper {
+        program: std::env::current_exe()
+            .unwrap_or_default()
+            .with_file_name("aitvaras-mcp"),
+        args: Vec::new(),
+    }
+}
+
 #[uniffi::export]
 impl AitvarasCore {
     /// Opens the core. Blocks while the database opens and migrates; call
@@ -164,6 +176,7 @@ impl AitvarasCore {
         } else {
             AgentSource::Disabled
         };
+        config.gateway_helper = Some(bundled_helper());
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
@@ -258,6 +271,132 @@ impl AitvarasCore {
     pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.send_message(&chat_id, &text).await })
+            .await
+    }
+
+    /// Starts a chat, in a worktree of its own when `worktree` is set (git
+    /// projects only). `mode` `None` takes the project's.
+    pub async fn start_chat_with(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        worktree: bool,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.start_chat_with(&project_id, agent, &text, mode, worktree)
+                .await
+        })
+        .await
+    }
+
+    /// The composer's default for "Work in a worktree".
+    pub async fn suggests_worktree(&self, project_id: String) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.suggests_worktree(&project_id).await })
+            .await
+    }
+
+    /// The Changes view of a chat. Ask again when a turn ends.
+    pub async fn chat_changes(&self, chat_id: String) -> Result<ChangesView, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.chat_changes(&chat_id).await })
+            .await
+    }
+
+    pub async fn chat_diff(&self, chat_id: String, path: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.chat_diff(&chat_id, &path).await })
+            .await
+    }
+
+    /// Commits (all changes when `paths` is empty). Returns the commit.
+    pub async fn commit_changes(
+        &self,
+        chat_id: String,
+        message: String,
+        paths: Vec<String>,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.commit_changes(&chat_id, &message, paths).await })
+            .await
+    }
+
+    /// Discards after the card; returns once it was answered.
+    pub async fn discard_changes(
+        &self,
+        chat_id: String,
+        paths: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.discard_changes(&chat_id, paths).await })
+            .await
+    }
+
+    /// Pushes after the card; returns once it was answered.
+    pub async fn push_chat_branch(&self, chat_id: String) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.push_chat_branch(&chat_id).await })
+            .await
+    }
+
+    pub async fn pull_request_preview(
+        &self,
+        chat_id: String,
+    ) -> Result<PullRequestDraft, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.pull_request_preview(&chat_id).await })
+            .await
+    }
+
+    /// Opens the request after its card. Returns its URL.
+    pub async fn open_pull_request(
+        &self,
+        chat_id: String,
+        request: PullRequestDraft,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.open_pull_request(&chat_id, request).await })
+            .await
+    }
+
+    pub async fn accept_git_state(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.accept_git_state(&chat_id).await })
+            .await
+    }
+
+    pub async fn recreate_worktree(&self, chat_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.recreate_worktree(&chat_id).await })
+            .await
+    }
+
+    pub async fn remove_chat_worktree(
+        &self,
+        chat_id: String,
+        confirmed: bool,
+    ) -> Result<WorktreeRemovalResult, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_chat_worktree(&chat_id, confirmed).await })
+            .await
+    }
+
+    pub async fn unowned_worktrees(&self, project_id: String) -> Result<Vec<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.unowned_worktrees(&project_id).await })
+            .await
+    }
+
+    pub async fn set_project_worktree_root(
+        &self,
+        project_id: String,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_project_worktree_root(&project_id, folder).await })
             .await
     }
 

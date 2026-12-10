@@ -1,0 +1,110 @@
+//! The MCP gateway in chat launches (agents.md, "MCP gateway").
+//!
+//! Each launch gets a token and a socket of its own ([`ChatGateway::open`]);
+//! both end when the returned connection drops. A launch the gateway can't
+//! serve still starts, and the chat says what it's missing.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use aitvaras_agents::launch::{self, GATEWAY_SERVER, LaunchSpec, LaunchToken, McpOrigin};
+use aitvaras_agents::{AgentKind, McpServerInfo};
+use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_tools::{CallState, Gateway, LaunchConnection, LaunchContext};
+use tokio::sync::watch;
+
+use crate::bridge::agent_name;
+use crate::launcher::is_executable;
+
+/// The stdio helper a CLI starts as its `aitvaras` MCP server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Helper {
+    pub program: PathBuf,
+    /// What comes before `--socket`, such as `mcp` for `aitvarasd mcp`.
+    pub args: Vec<String>,
+}
+
+/// The chat a launch is for, and what its tool calls run under.
+#[derive(Clone, Debug)]
+pub struct ChatLaunch {
+    pub chat: ChatId,
+    pub project: ProjectId,
+    /// The chat's mode and running turn, which the chat service keeps
+    /// current.
+    pub state: watch::Receiver<CallState>,
+}
+
+/// The gateway as chats use it.
+#[derive(Debug)]
+pub struct ChatGateway {
+    gateway: Arc<Gateway>,
+    /// Where the launches' sockets are.
+    dir: PathBuf,
+    helper: Helper,
+}
+
+impl ChatGateway {
+    /// `dir` is made, private to the user, when the first launch needs it.
+    pub fn new(gateway: Arc<Gateway>, dir: PathBuf, helper: Helper) -> Self {
+        // Only tidying up; whatever stops it stops `open` too, which says so.
+        let _ = aitvaras_tools::socket::prepare(&dir);
+        ChatGateway {
+            gateway,
+            dir,
+            helper,
+        }
+    }
+
+    /// The program the CLI starts to reach the gateway.
+    pub fn helper(&self) -> &std::path::Path {
+        &self.helper.program
+    }
+
+    /// A token and a socket for the launch `spec` describes, and the spec's
+    /// entry for them. `spec` must otherwise be final. The error says why
+    /// in words for the chat.
+    pub fn open(
+        &self,
+        spec: &LaunchSpec,
+        kind: AgentKind,
+        launch: &ChatLaunch,
+    ) -> Result<(launch::Gateway, LaunchConnection), String> {
+        if !is_executable(&self.helper.program) {
+            return Err("the aitvaras-mcp helper isn't installed".into());
+        }
+        let context = LaunchContext::new(
+            spec,
+            agent_name(kind),
+            Some(launch.chat),
+            Some(launch.project),
+            launch.state.clone(),
+        );
+        let connection = self
+            .gateway
+            .open_launch(&self.dir, context)
+            .map_err(|error| format!("the tool gateway didn't start ({error})"))?;
+        let mut args = self.helper.args.clone();
+        args.push("--socket".into());
+        args.push(connection.socket().to_string_lossy().into_owned());
+        let entry = launch::Gateway {
+            helper: self.helper.program.clone(),
+            args,
+            token: LaunchToken::new(connection.registration().token().expose()),
+        };
+        Ok((entry, connection))
+    }
+}
+
+/// What the chat says when a launch runs without Aitvaras's tools.
+pub(crate) fn missing_notice(reason: &str) -> String {
+    format!("Aitvaras's tools aren't available in this chat: {reason}.")
+}
+
+/// Whether the CLI reports that it couldn't start the gateway's helper.
+pub(crate) fn failed_to_connect(servers: &[McpServerInfo]) -> bool {
+    servers.iter().any(|server| {
+        server.name == GATEWAY_SERVER
+            && server.origin == McpOrigin::Aitvaras
+            && server.status.eq_ignore_ascii_case("failed")
+    })
+}
