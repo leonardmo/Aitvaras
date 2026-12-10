@@ -188,6 +188,9 @@ impl Network for Faulty {
     fn revoke(&self, id: &DeviceId) {
         self.inner.trust().revoke(id);
     }
+    fn pinned(&self) -> Vec<DeviceId> {
+        self.inner.trust().pinned()
+    }
     fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
 }
 

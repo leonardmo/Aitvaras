@@ -30,6 +30,8 @@ pub trait Network: Mesh {
     async fn pair(&self, link: &PairingLink) -> Result<(), MeshError>;
     /// Stops trusting `id` and drops its connections.
     fn revoke(&self, id: &DeviceId);
+    /// Every device trusted now.
+    fn pinned(&self) -> Vec<DeviceId>;
     /// Remembers where `id` can be reached.
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
     /// Closes every connection and stops answering, so other devices see
@@ -44,6 +46,9 @@ impl Network for QuicMesh {
     }
     fn revoke(&self, id: &DeviceId) {
         QuicMesh::revoke(self, id);
+    }
+    fn pinned(&self) -> Vec<DeviceId> {
+        self.trust().pinned()
     }
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
         self.set_peer_addrs(id, addrs);
@@ -60,6 +65,9 @@ impl Network for MemoryMesh {
     }
     fn revoke(&self, id: &DeviceId) {
         self.trust().revoke(id);
+    }
+    fn pinned(&self) -> Vec<DeviceId> {
+        self.trust().pinned()
     }
     fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
 }

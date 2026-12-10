@@ -375,7 +375,7 @@ impl RemoteClient {
                 () = tick => {}
                 () = self.kick.notified() => {}
                 change = changes.recv() => match change {
-                    Ok(Change::Projects | Change::Grants | Change::McpServers)
+                    Ok(Change::Projects | Change::Grants | Change::McpServers | Change::Devices)
                     | Err(broadcast::error::RecvError::Lagged(_)) => {
                         tokio::time::sleep(Duration::from_millis(200)).await;
                         while changes.try_recv().is_ok() {}

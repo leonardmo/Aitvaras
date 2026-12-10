@@ -62,6 +62,11 @@ impl Peer {
         self.core.store()
     }
 
+    /// Whether the saved pairings hold this device.
+    fn core_lists(&self, id: &str) -> bool {
+        std::fs::read_to_string(self.dir.path().join("peers.json")).is_ok_and(|t| t.contains(id))
+    }
+
     fn mirror(&self, chat: ChatId) -> Option<mirrors::Mirror> {
         self.store().read(|conn| mirrors::get(conn, chat)).unwrap()
     }
@@ -80,6 +85,17 @@ impl Peer {
         self.store()
             .read(|conn| mirrors::is_deleted(conn, chat))
             .unwrap()
+    }
+
+    /// Syncs with `other` now, rather than at the next minute.
+    async fn sync(&self, other: &Peer) {
+        let _ = aitvaras_peer::PeerClient::new(
+            Arc::new(self.mesh.clone()),
+            other.mesh.local_id(),
+            Duration::from_secs(2),
+        )
+        .sync(self.store())
+        .await;
     }
 
     /// Adds a chat with these rows, as a finished turn leaves it.
@@ -269,6 +285,7 @@ async fn long_tool_output_is_shortened_in_mirrors_and_kept_whole_at_the_owner() 
             vec![
                 user("Build it"),
                 Row::Tool {
+                    warnings: Vec::new(),
                     call: "c1".into(),
                     name: "Bash".into(),
                     input: serde_json::json!({"command": big_input}),
@@ -518,7 +535,9 @@ async fn the_mirror_setting_decides_who_keeps_copies() {
         .await
         .unwrap();
     let p: ProjectId = project.parse().unwrap();
-    eventually(|| {
+    eventually_async(async || {
+        mac.sync(&server).await;
+        phone.sync(&server).await;
         phone
             .store()
             .read(|c| aitvaras_store::ops::project_settings(c, p))
@@ -1094,6 +1113,7 @@ async fn with_mirrors_off_the_owner_serves_no_rows() {
 async fn a_row_changed_in_place_reaches_an_open_mirror_transcript() {
     let (server, mac, _phone, _net, project) = three().await;
     let tool = |state: ToolState, output: &str| Row::Tool {
+        warnings: Vec::new(),
         call: "c1".into(),
         name: "Bash".into(),
         input: serde_json::json!({"command": "make"}),
@@ -1307,7 +1327,9 @@ async fn a_relay_serves_selected_mirrors_only_to_the_selected_devices() {
             aitvaras_model::MirrorSetting::Selected { .. }
         )
     };
-    eventually(|| selected(&server) && selected(&phone)).await;
+    eventually(|| selected(&server)).await;
+    phone.sync(&server).await;
+    assert!(selected(&phone));
     let chat = mac
         .chat(&project, "Private", vec![user("secret plan")])
         .await;
@@ -1449,8 +1471,9 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
-    mac.core
-        .pair(&laptop.mesh.open_pairing().encode())
+    laptop
+        .core
+        .pair(&mac.mesh.open_pairing().encode())
         .await
         .unwrap();
     let p: ProjectId = project.parse().unwrap();
@@ -1475,7 +1498,9 @@ async fn removed_and_unknown_devices_mirror_nothing() {
             .unwrap()
             == aitvaras_store::devices::Standing::Removed
     };
-    eventually(|| removed(&laptop) && removed(&phone)).await;
+    laptop.sync(&server).await;
+    phone.sync(&server).await;
+    assert!(removed(&laptop) && removed(&phone));
     let after = mac.chat(&project, "After", vec![user("Hi")]).await;
     laptop.core.pull_mirrors().await.unwrap();
     phone.core.pull_mirrors().await.unwrap();
@@ -1490,19 +1515,58 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         "copies from before stay readable"
     );
 
-    // The laptop still trusts the Mac, but gives it no one's chats.
+    // The laptop stops trusting it on its own.
+    eventually(|| {
+        !laptop.mesh.trust().is_pinned(&mac.mesh.local_id()) && !laptop.core_lists(&mac.id())
+    })
+    .await;
     let body = Envelope::new(Request::App {
         body: serde_json::json!({"type": "mirrorRows", "chat": before.to_string(),
             "hops": 0, "since": 0, "afterSeq": 0}),
     })
     .encode();
-    let reply = mac
-        .mesh
-        .request(laptop.mesh.local_id(), body, Duration::from_secs(2))
-        .await
-        .unwrap();
-    let reply = String::from_utf8(reply).unwrap();
-    assert!(reply.contains("this device was removed"), "{reply}");
+    let asks = || {
+        mac.mesh
+            .request(laptop.mesh.local_id(), body.clone(), Duration::from_secs(2))
+    };
+    assert!(asks().await.is_err());
+
+    // Attack: the Mac invents a device and "removes" the phone, and gets
+    // itself pinned again with a fresh link, its key being what it was.
+    let (invented, phone_id) = ("ee".repeat(32), phone.id());
+    {
+        let (invented, phone_id) = (invented.clone(), phone_id.clone());
+        mac.store()
+            .write(move |ctx| {
+                ctx.record_paired(&invented)?;
+                ctx.record_removed(&phone_id)
+            })
+            .await
+            .unwrap();
+    }
+    mac.mesh.pair(&laptop.mesh.open_pairing()).await.unwrap();
+    let sync = aitvaras_peer::PeerClient::new(
+        Arc::new(mac.mesh.clone()),
+        laptop.mesh.local_id(),
+        Duration::from_secs(2),
+    );
+    assert!(sync.sync(mac.store()).await.is_err());
+    assert!(asks().await.is_err());
+    assert!(!laptop.mesh.trust().is_pinned(&mac.mesh.local_id()));
+    let standing = |id: String| {
+        laptop
+            .store()
+            .read(move |c| aitvaras_store::devices::standing(c, &id))
+            .unwrap()
+    };
+    assert_eq!(
+        standing(invented),
+        aitvaras_store::devices::Standing::Unknown
+    );
+    assert_eq!(
+        standing(phone_id),
+        aitvaras_store::devices::Standing::Paired
+    );
 
     // The Mac records itself as paired again; the laptop, which still
     // trusts it, syncs that on. The removal still stands everywhere.
@@ -1525,7 +1589,10 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         .pair(&mac.mesh.open_pairing().encode())
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("new device key"), "{refused}");
+    assert!(
+        refused.to_string().contains("removed for good"),
+        "{refused}"
+    );
 
     // The phone forgets the laptop was ever recorded: its chats count for
     // nothing there.
