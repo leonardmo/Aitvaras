@@ -15,8 +15,8 @@ Carry-over: #35.
   attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
   model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
   with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
-  context pill · usage capsule (after the first build) · Send (36 pt Dusk
-  capsule). While a turn runs: Stop (36 pt secondary), and Send beside it once
+  context pill · usage capsule (after the first build) · Send (40 pt Dusk
+  capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
   there is text, which queues it.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
@@ -33,7 +33,7 @@ small and medium weight ("5h", "W"), the number is bold with tabular digits.
 The weekly segment carries the chevron that opens usage details.
 
 The **context pill** (44 pt) fills from the left with the share of the context
-window used. The **mini capsule** (52 × 28 pt, the chip height) shows both in
+window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in
 one: the two windows on top, the context fill below.
 
 ## When the row runs out of room

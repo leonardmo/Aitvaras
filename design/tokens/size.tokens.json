@@ -125,6 +125,14 @@
     "editorMin": {
       "$value": "38px"
     },
+    "sendSize": {
+      "$value": "40px",
+      "$description": "Send and Stop."
+    },
+    "usageMiniWidth": {
+      "$value": "64px",
+      "$description": "The compact usage figure (mini capsule)."
+    },
     "autoGrowMin": {
       "$value": "94px",
       "$description": "Lower bound of the auto-grow limit (small windows)."

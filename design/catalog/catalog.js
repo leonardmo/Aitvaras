@@ -113,8 +113,8 @@ section('buttons', 'Buttons', 'Exactly four kinds. One primary per surface. Icon
       <button class="btn secondary sm">Small</button><button class="btn secondary">Regular</button><button class="btn secondary lg">Large</button>
     </div>
     <div class="row" style="margin-top:14px">
-      <button class="btn primary send" title="Send">${icon('arrowUp', { size: 16, stroke: 2.25 })}</button>
-      <button class="btn secondary send" title="Stop">${icon('stop', { size: 14 })}</button>
+      <button class="btn primary send" title="Send">${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>
+      <button class="btn secondary send" title="Stop">${icon('stop', { size: 16 })}</button>
       <button class="btn plain icon-only" title="Attach files">${icon('paperclip')}</button>
       <button class="btn secondary icon-only" title="New chat">${icon('compose')}</button>
       <button class="btn destructive confirm">Delete chat</button>
@@ -193,7 +193,7 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
       ${contextPill(35)}${usageShown ? usage(five, week) + usageMini(five, week, 35) : ''}
-      ${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 15 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>` : ''}
+      ${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
     </div>
   </div>`;
 
@@ -241,7 +241,7 @@ section('transcript', 'Message and prose column', 'One centered column for prose
   </div>
   ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
 
-section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow the chips drop to icons. Send is the large size; while a turn runs, Stop stands beside it and Send queues.', () => panes(() => h`
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow the chips drop to icons. Send is the largest control; while a turn runs, Stop stands beside it and Send queues.', () => panes(() => h`
   <div class="stack">
     <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
     <div class="row" style="gap:8px">

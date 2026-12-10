@@ -95,7 +95,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .btn:focus-visible, .btn.is-focus { outline: 2px solid var(--color-line-focus); outline-offset: 2px; }
 .btn.icon-only { width: var(--h); padding: 0; }
 .btn.capsule { border-radius: var(--radius-full); }
-.send { width: var(--control-height-lg); height: var(--control-height-lg); padding: 0; border-radius: var(--radius-full); flex: none; }
+.send { width: var(--composer-send-size); height: var(--composer-send-size); padding: 0; border-radius: var(--radius-full); flex: none; }
 .btn-table { display: grid; grid-template-columns: 90px repeat(5, auto); gap: 10px 14px; align-items: center; justify-items: start; }
 
 /* ---------- state indicators ---------- */
@@ -290,7 +290,7 @@ section.block > p.lead { margin: 0 0 16px; color: var(--color-text-secondary); m
 .g-high { background: linear-gradient(90deg, var(--gradient-gauge-high)); }
 .usage .seg.g-high { color: #fff; }
 .usage .seg.g-high + .seg, .usage .seg + .seg.g-high { border-left-color: color-mix(in srgb, var(--palette-neutral-ink) 35%, transparent); }
-.usage-mini { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 52px; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
+.usage-mini { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: var(--composer-usage-mini-width); height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; position: relative; box-shadow: inset 0 0 0 .5px var(--color-surface-glass-shade); }
 .usage-mini::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, color-mix(in srgb, var(--palette-neutral-0) 40%, transparent), transparent 55%); }
 .usage-mini .ctx { grid-column: 1 / -1; background: linear-gradient(90deg, var(--gradient-dusk)) 0 0 / var(--fill) 100% no-repeat, var(--color-fill-pressed); }
 .context-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: var(--control-height-md); border-radius: var(--radius-full); overflow: hidden; color: var(--color-text-primary);

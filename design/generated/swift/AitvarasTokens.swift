@@ -202,6 +202,10 @@ public enum AitvarasTokens {
     }
     public enum Composer {
         public static let editorMin: CGFloat = 38
+        /// Send and Stop.
+        public static let sendSize: CGFloat = 40
+        /// The compact usage figure (mini capsule).
+        public static let usageMiniWidth: CGFloat = 64
         /// Lower bound of the auto-grow limit (small windows).
         public static let autoGrowMin: CGFloat = 94
         /// Upper bound of the auto-grow limit (tall windows).
