@@ -463,6 +463,16 @@ pub fn request_recovery(ctx: &mut WriteCtx<'_>, peer: &str) -> Result<(), StoreE
     Ok(())
 }
 
+/// [`request_recovery`] for every peer's arrivals.
+pub fn request_all_recovery(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chat_moves SET recovery_requested = 1 \
+         WHERE role = 'target' AND state IN ('staged', 'ready')",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Takes ownership after commit, or under a new ID after explicit unpair.
 /// The Move record keeps the original chat ID and source as provenance.
 pub fn own(

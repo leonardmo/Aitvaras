@@ -98,8 +98,6 @@ pub(crate) struct Mirrorer {
     store: Store,
     mesh: Arc<dyn Mesh>,
     client: Arc<RemoteClient>,
-    /// This device's mesh ID (hex): the owner of its chats.
-    me: String,
     name: Arc<OnceLock<(String, Vec<String>)>>,
     kick: Notify,
     /// Devices that asked this one about mirrors. The mesh proved each is
@@ -149,7 +147,6 @@ impl Mirrorer {
         Arc::new(Mirrorer {
             core: Arc::downgrade(core),
             store: core.store().clone(),
-            me: mesh.local_id().to_hex(),
             mesh,
             client,
             name,
@@ -160,6 +157,12 @@ impl Mirrorer {
         })
     }
 
+    /// This device's mesh ID (hex): the owner of its chats. Asked each
+    /// time, since it changes with the device's key.
+    fn me(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
     fn my_name(&self) -> String {
         self.name
             .get()
@@ -168,15 +171,22 @@ impl Mirrorer {
             .unwrap_or_else(|| "this device".to_owned())
     }
 
-    /// Forgets a device that was unpaired.
     /// Starts a pull round soon.
     pub(crate) fn kick(&self) {
         self.kick.notify_one();
     }
 
+    /// Forgets a device that was unpaired.
     pub(crate) fn forget(&self, device: &DeviceId) {
         if let Ok(mut seen) = self.seen.lock() {
             seen.remove(device);
+        }
+    }
+
+    /// Forgets every device: this one has a new key none of them knows.
+    pub(crate) fn forget_all(&self) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.clear();
         }
     }
 
@@ -297,9 +307,12 @@ impl Mirrorer {
     /// Drops mirrors of chats this device owns now, and of projects whose
     /// setting no longer includes it.
     async fn prune(&self) -> Result<(), CoreError> {
-        let me = self.me.clone();
+        let me = self.me();
         let drop: Vec<ChatId> = self
             .read(move |conn| {
+                // The setting names the key a device uses now, and while
+                // this one changes its own the mesh still has the old one.
+                let me = devices::successor(conn, &me)?;
                 let mut out = Vec::new();
                 for mirror in stored::list(conn)? {
                     let keeps = ops::project_settings(conn, mirror.head.project)?
@@ -427,7 +440,7 @@ impl Mirrorer {
             None => None,
         };
         let branches = self.branches(None).await;
-        let (me, name) = (self.me.clone(), self.my_name());
+        let (me, name) = (self.me(), self.my_name());
         let asker = from.to_hex();
         let entries = self
             .read(move |conn| {
@@ -478,7 +491,7 @@ impl Mirrorer {
                 Entry::Held(head) => Some(MirrorEntry::Chat(Box::new(to_wire(&head)))),
                 Entry::Deleted(mut tomb) => {
                     if tomb.owner.is_none() {
-                        proof::sign_tombstone(self.mesh.as_ref(), &mut tomb, &self.me)?;
+                        proof::sign_tombstone(self.mesh.as_ref(), &mut tomb, &self.me())?;
                     }
                     Some(tombstone_to_wire(&tomb))
                 }
@@ -506,7 +519,7 @@ impl Mirrorer {
         after_seq: u64,
     ) -> Result<Reply, CoreError> {
         let branches = self.branches(Some(chat)).await;
-        let (me, name) = (self.me.clone(), self.my_name());
+        let (me, name) = (self.me(), self.my_name());
         let asker = from.to_hex();
         let (own, head, rows) = self
             .read(move |conn| {
@@ -623,16 +636,17 @@ impl Mirrorer {
             }
             MirrorEntry::Chat(head) => from_wire(&head)?,
         };
-        if head.owner == self.me {
+        if head.owner == self.me() {
             // This device's own chat (or one it gave away): never a mirror.
             return Ok(false);
         }
         let Some(line) = proof::checked_head(&head) else {
             return Ok(false);
         };
-        let (check, me) = (head.clone(), self.me.clone());
+        let (check, me) = (head.clone(), self.me());
         let plan = self
             .read(move |conn| {
+                let me = devices::successor(conn, &me)?;
                 let keeps = ops::known_mirror_setting(conn, check.project)?
                     .is_some_and(|setting| setting.keeps(&me));
                 if !keeps || !counts(conn, &line)? || buried(conn, check.chat, &line)? {
@@ -665,7 +679,7 @@ impl Mirrorer {
     /// Keeps a tombstone that its owner signed, and removes the mirror it
     /// buries: one on the tombstone's own line of owners.
     async fn bury(&self, tomb: stored::Tombstone) -> Result<bool, CoreError> {
-        if tomb.owner.as_deref() == Some(self.me.as_str()) {
+        if tomb.owner.as_deref() == Some(self.me().as_str()) {
             return Ok(false);
         }
         let Some(line) = proof::checked_tombstone(&tomb) else {
@@ -847,7 +861,7 @@ impl Mirrorer {
             .read(move |conn| ops::project_settings(conn, project))
             .await?;
         if let StorageMode::OneDevice { device } = &settings.storage
-            && *device != self.me
+            && *device != self.me()
         {
             return Err(invalid(
                 "This project's files live on another device, so its chats run only there.",

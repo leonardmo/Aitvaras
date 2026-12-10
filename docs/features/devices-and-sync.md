@@ -24,13 +24,36 @@ Decisions: D1, D5, D7, D8, D9, D11.
   user's devices, also those it never met. A removal is final: a removed
   key never counts again, whatever is recorded after it, so a removed
   device can't put itself back through a device that still trusts it.
-  Pairing that device again needs a new device key (there's no way to make
-  one yet), and pairing its old key is refused. Chat mirrors are taken only from
+  Pairing its old key is refused; the device comes back with a new key
+  ("Coming back"). Chat mirrors are taken only from
   devices that count (see "Mirrors"), so a removed device's new chats
   reach no one. Devices paired before this list existed record
   themselves and their paired devices once at startup; a recorded
   removal still wins. A device that knows of a removal answers nothing
   from that key.
+- **Coming back.** A removed device can be paired again; it gets a new
+  device key when it is, with a fresh link as for any device.
+  - On a Mac nothing more is needed: it makes the key itself, because its
+    own list says it was removed, or because the other device says so once
+    the Mac proved that it has the link. On the server, the user runs
+    `aitvarasd pair --new-key` (plain `aitvarasd pair` is enough when the
+    server heard of its removal); the app says so when they paste a link
+    for a removed key.
+  - It loses its pairings with every other device, and pairs again with
+    each one it should reach directly.
+  - It keeps its chats, projects and everything else. The old key signs each
+    chat over to the new one, like a Move to another device, so copies on
+    other devices go on updating (a chat that already changed owners 32
+    times doesn't, and stays readable there). Settings that name the old
+    key ("Only on", "New chats run on", "Files live on this device") mean
+    the new one.
+  - The old key stays removed. A device that heard of the removal neither
+    pairs with nor answers whoever holds a copy of it, and copies of chats it signs are refused: a copy counts only
+    from a device that wasn't removed, and only its owner can sign a chat
+    over.
+  - The swap can break off at any point (a crash, a locked Keychain). One
+    database commit decides which key counts, and the rest is finished at
+    the next start or pairing.
 - **Addresses** come from the pairing link, a manual entry or the user's
   VPN, and paired devices tell each other new addresses over the mesh.
   Nothing announces Aitvaras on the network, there's no discovery, no relay

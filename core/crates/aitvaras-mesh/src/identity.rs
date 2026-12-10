@@ -8,6 +8,9 @@ use crate::{DeviceId, MeshError, SecretStore};
 /// Name of the device identity in the [`SecretStore`].
 const SECRET_NAME: &str = "device-identity";
 const FORMAT_VERSION: u8 = 1;
+/// The stored form while a key is being replaced: the key in use, then
+/// the next one. One value, so the two can't come apart.
+const REPLACING_VERSION: u8 = 2;
 
 /// This device's key pair and self-signed certificate.
 ///
@@ -36,6 +39,8 @@ impl DeviceIdentity {
     }
 
     /// Loads this device's identity, creating and storing one on first use.
+    /// Fails while a replaced key is unfinished: [`Self::load_replaced`]
+    /// settles that first.
     pub fn load_or_create(store: &dyn SecretStore) -> Result<Self, MeshError> {
         if let Some(bytes) = store.load(SECRET_NAME)? {
             return Self::decode(&bytes);
@@ -43,6 +48,57 @@ impl DeviceIdentity {
         let identity = Self::generate()?;
         store.store(SECRET_NAME, &identity.encode())?;
         Ok(identity)
+    }
+
+    /// Makes the key that replaces this device's stored one (`self`) and
+    /// stores both, until [`Self::save`] keeps only the new one. The caller
+    /// records in between, in its database, that the new one counts.
+    pub fn stage_next(&self, store: &dyn SecretStore) -> Result<Self, MeshError> {
+        let next = Self::generate()?;
+        let mine = self.encode();
+        let mut out = Zeroizing::new(vec![REPLACING_VERSION]);
+        let len = u32::try_from(mine.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&mine);
+        out.extend_from_slice(&next.encode());
+        store.store(SECRET_NAME, &out)?;
+        Ok(next)
+    }
+
+    /// Stores this key alone; a key it replaced is gone for good.
+    pub fn save(&self, store: &dyn SecretStore) -> Result<(), MeshError> {
+        store.store(SECRET_NAME, &self.encode())
+    }
+
+    /// The stored identity and, when a key was being replaced, whether the
+    /// new one counts: it does if `in_use`, what the database recorded,
+    /// names it. Changes nothing; `None` without a stored one.
+    pub fn load_replaced(
+        store: &dyn SecretStore,
+        in_use: Option<DeviceId>,
+    ) -> Result<Option<(Self, Replacing)>, MeshError> {
+        let Some(bytes) = store.load(SECRET_NAME)? else {
+            return Ok(None);
+        };
+        let bad = || MeshError::SecretStore("stored device identity is corrupt".into());
+        let Some((&REPLACING_VERSION, rest)) = bytes.split_first() else {
+            return Ok(Some((Self::decode(&bytes)?, Replacing::No)));
+        };
+        if rest.len() < 4 {
+            return Err(bad());
+        }
+        let (len, rest) = rest.split_at(4);
+        let len = u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize;
+        if rest.len() <= len {
+            return Err(bad());
+        }
+        let (current, next) = rest.split_at(len);
+        let (current, next) = (Self::decode(current)?, Self::decode(next)?);
+        Ok(Some(if in_use == Some(next.id) {
+            (next, Replacing::Replaced)
+        } else {
+            (current, Replacing::NotYet)
+        }))
     }
 
     pub fn id(&self) -> DeviceId {
@@ -108,6 +164,17 @@ impl DeviceIdentity {
     }
 }
 
+/// How far replacing the stored key got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Replacing {
+    /// There's one key.
+    No,
+    /// It broke off before the new key counted: the old one still does.
+    NotYet,
+    /// The new key counts; the old one is still stored.
+    Replaced,
+}
+
 impl fmt::Debug for DeviceIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DeviceIdentity")
@@ -133,6 +200,37 @@ mod tests {
         assert!(DeviceIdentity::load_or_create(&store).is_err());
         store.store(SECRET_NAME, b"").expect("store");
         assert!(DeviceIdentity::load_or_create(&store).is_err());
+    }
+
+    #[test]
+    fn a_replaced_key_counts_once_recorded_and_only_then() {
+        let store = MemorySecretStore::new();
+        let old = DeviceIdentity::load_or_create(&store).expect("create");
+        let loaded = |in_use| {
+            let (id, state) = DeviceIdentity::load_replaced(&store, in_use)
+                .expect("load")
+                .expect("stored");
+            (id.id(), state)
+        };
+        assert_eq!(loaded(None), (old.id(), Replacing::No));
+        let new = old.stage_next(&store).expect("stage");
+        assert_eq!(loaded(None), (old.id(), Replacing::NotYet));
+        // What the database says of some other key changes nothing.
+        assert_eq!(loaded(Some(old.id())), (old.id(), Replacing::NotYet));
+        assert_eq!(loaded(Some(new.id())), (new.id(), Replacing::Replaced));
+        // A caller that can't tell which counts gets neither.
+        assert!(DeviceIdentity::load_or_create(&store).is_err());
+        new.save(&store).expect("save");
+        assert_eq!(loaded(None), (new.id(), Replacing::No));
+        let bytes = store.load(SECRET_NAME).expect("load").expect("stored");
+        assert!(
+            !bytes.windows(old.key.len()).any(|w| w == &old.key[..]),
+            "the old key is gone"
+        );
+        store
+            .store(SECRET_NAME, &[2, 0, 0, 0, 9, 1])
+            .expect("store");
+        assert!(DeviceIdentity::load_replaced(&store, None).is_err());
     }
 
     #[test]

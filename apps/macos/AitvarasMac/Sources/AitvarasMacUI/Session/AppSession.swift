@@ -641,6 +641,8 @@ public final class AppSession {
             lastError = devicesProblem ?? "This Mac isn't connected to other devices yet."
             return false
         }
+        // A removed Mac comes back with a new key, and so a new id.
+        defer { deviceId = core.deviceId() }
         do {
             _ = try await core.pair(link: link)
             return true

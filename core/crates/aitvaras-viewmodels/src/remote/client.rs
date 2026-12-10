@@ -209,6 +209,27 @@ impl RemoteClient {
         Ok(())
     }
 
+    /// Forgets every paired device: this one has a new key none of them
+    /// knows, so each pairs again. Not a removal.
+    pub(crate) fn forget_all(&self) -> Result<(), CoreError> {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        *peers = Peers::default();
+        let saved = peers.save(&self.peers_file);
+        drop(peers);
+        self.devices.send_modify(Vec::clear);
+        self.routes().clear();
+        if let Ok(mut reports) = self.reports.lock() {
+            reports.clear();
+        }
+        saved.map_err(|e| CoreError::Storage {
+            message: e.to_string(),
+        })
+    }
+
+    pub(crate) fn peers_file(&self) -> &std::path::Path {
+        &self.peers_file
+    }
+
     fn set_link(&self, device: &DeviceId, link: DeviceLink) {
         let hex = device.to_hex();
         let changed =

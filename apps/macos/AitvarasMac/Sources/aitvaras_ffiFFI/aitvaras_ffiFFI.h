@@ -390,6 +390,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_deny(uint64_t ptr, RustBuffe
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_device(uint64_t ptr, RustBuffer device, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ID
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DEVICE_ID
+RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_device_id(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DISCARD_ATTACHMENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DISCARD_ATTACHMENT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_attachment(uint64_t ptr, RustBuffer id
@@ -1211,6 +1216,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_device(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ID
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DEVICE_ID
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_id(void
     
 );
 #endif

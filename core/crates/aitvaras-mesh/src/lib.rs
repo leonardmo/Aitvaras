@@ -29,7 +29,7 @@ mod trust;
 pub use addresses::{AddressKind, LocalAddress, local_addresses};
 pub use error::{MeshError, PairingError};
 pub use id::DeviceId;
-pub use identity::DeviceIdentity;
+pub use identity::{DeviceIdentity, Replacing};
 pub use memory::{MemoryMesh, MemoryNetwork};
 pub use mesh::{CONNECT_TIMEOUT, Incoming, MAX_MESSAGE_BYTES, Mesh, OFFLINE_BACKOFF, Signature};
 pub use pairing::{PAIRING_WINDOW, PairingLink};

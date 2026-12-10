@@ -153,7 +153,13 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         .map_err(|e| DaemonError::Core(e.to_string()))?;
     core.register_tool(UpdateTool::new(updater.clone()));
 
-    let identity = DeviceIdentity::load_or_create(&FileSecretStore::new(state.secrets()))?;
+    let identity = core
+        .device_identity(
+            Arc::new(FileSecretStore::new(state.secrets())),
+            &state.peers_file(),
+        )
+        .await
+        .map_err(|e| DaemonError::Core(e.to_string()))?;
     let me = identity.id();
     let peers = state.load_peers();
     let trust = peers.trust();
@@ -186,14 +192,6 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             (false, None) => tracing::warn!(cli = %tool.name, docs = %tool.docs, "missing"),
         }
     }
-    if peers.pinned.is_empty() {
-        // First start (features/devices-and-sync.md): a window right away.
-        tracing::info!("no device paired yet; later windows: `aitvarasd pair`");
-        if let Err(e) = open_pairing(&mesh) {
-            tracing::warn!(error = %e, "can't open a pairing window");
-        }
-    }
-
     let host = Arc::new(Host {
         updater: updater.clone(),
     });
@@ -205,9 +203,16 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         serve_screens: true,
     })
     .map_err(|e| DaemonError::Core(e.to_string()))?;
+    if peers.pinned.is_empty() {
+        // First start (features/devices-and-sync.md): a window right away.
+        tracing::info!("no device paired yet; later windows: `aitvarasd pair`");
+        if let Err(e) = open_pairing(&mesh, &core, false).await {
+            tracing::warn!(error = %e, "can't open a pairing window");
+        }
+    }
     let control = start_control(&state, mesh.clone(), host.clone(), core.clone()).await?;
 
-    let mut saved = peers;
+    let mut saved = (mesh_id(&mesh), peers);
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
     let can_check = options.check_updates && options.key.is_some();
@@ -259,7 +264,14 @@ async fn start_mesh(
     QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
 }
 
-fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut Peers) {
+/// Saves the paired devices when they changed since `saved`, or since this
+/// device's key did: a new key empties the file (D11), so a device that
+/// pairs again at once would look saved.
+fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut (String, Peers)) {
+    let (key, saved) = saved;
+    if *key != mesh_id(mesh) {
+        (*key, *saved) = (mesh_id(mesh), Peers::default());
+    }
     let current = Peers::from_trust(mesh.trust(), saved.addrs.clone());
     if current.pinned != saved.pinned {
         let added = current.pinned.len().saturating_sub(saved.pinned.len());
@@ -295,9 +307,15 @@ async fn shutdown_signal() {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "camelCase")]
 pub enum Control {
-    Pair,
+    Pair {
+        /// Give this device a new key first, even if it wasn't removed.
+        #[serde(default)]
+        new_key: bool,
+    },
     Status,
-    Unpair { device: String },
+    Unpair {
+        device: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -306,6 +324,9 @@ pub enum ControlReply {
     Pairing {
         link: String,
         seconds: u64,
+        /// This device has a new key: all others pair with it again.
+        #[serde(default)]
+        new_key: bool,
     },
     Status {
         device: String,
@@ -363,14 +384,13 @@ async fn start_control(
 
 async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) -> ControlReply {
     match command {
-        Control::Pair => match open_pairing(mesh) {
-            Ok(link) => ControlReply::Pairing {
+        Control::Pair { new_key } => match open_pairing(mesh, core, new_key).await {
+            Ok((link, new_key)) => ControlReply::Pairing {
                 link,
                 seconds: aitvaras_mesh::PAIRING_WINDOW.as_secs(),
+                new_key,
             },
-            Err(e) => ControlReply::Error {
-                message: e.to_string(),
-            },
+            Err(message) => ControlReply::Error { message },
         },
         Control::Status => ControlReply::Status {
             device: mesh_id(mesh),
@@ -402,12 +422,25 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
 }
 
 /// Opens the pairing window (ten minutes, one use) and, as D9 says, prints
-/// its link and QR code in the log.
-fn open_pairing(mesh: &QuicMesh) -> Result<String, MeshError> {
-    let link = mesh.open_pairing(mesh.reachable_addrs()?).encode();
+/// its link and QR code in the log. A removed device gets a new key first
+/// (D11). Returns the link and whether the key is new.
+async fn open_pairing(
+    mesh: &QuicMesh,
+    core: &Core,
+    new_key: bool,
+) -> Result<(String, bool), String> {
+    let new_key = core
+        .prepare_pairing(new_key)
+        .await
+        .map_err(|e| e.to_string())?;
+    if new_key {
+        tracing::info!(device = %mesh_id(mesh), "new device key; pair every device with it again");
+    }
+    let addrs = mesh.reachable_addrs().map_err(|e| e.to_string())?;
+    let link = mesh.open_pairing(addrs).encode();
     tracing::info!(link = %link, "pairing window open for ten minutes, one use");
     tracing::info!("\n{}", crate::qr::render(&link));
-    Ok(link)
+    Ok((link, new_key))
 }
 
 fn mesh_id(mesh: &QuicMesh) -> String {

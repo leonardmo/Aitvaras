@@ -46,6 +46,7 @@ use crate::projects::{
 use crate::remote::client::RemoteClient;
 use crate::remote::devices::{DeviceListener, DevicePatch, DevicesListener, DevicesPatch};
 use crate::remote::host::ScreenHost;
+use crate::remote::rekey;
 use crate::remote::wire::{Action, Reply, ScreenSpec};
 use crate::remote::{AppRouter, Network};
 use crate::subscription::{Subscription, WindowSubscription, spawn};
@@ -177,6 +178,10 @@ pub struct Core {
     home: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// Where this device's key is kept, for a new one when it was removed.
+    device_keys: OnceLock<Arc<dyn aitvaras_mesh::SecretStore>>,
+    /// One pairing (and change of keys) at a time.
+    pairing: tokio::sync::Mutex<()>,
     /// Where Moves keep what they send and receive.
     moves_dir: PathBuf,
     move_timeout: Duration,
@@ -353,6 +358,8 @@ impl Core {
             demo_count: AtomicU64::new(0),
             logins,
             link: OnceLock::new(),
+            device_keys: OnceLock::new(),
+            pairing: tokio::sync::Mutex::new(()),
             home,
             moves_dir,
             move_timeout,
@@ -462,6 +469,12 @@ impl Core {
             setup.info.app_version(),
             setup.peers_file,
         );
+        // Removed keys never pair again, from before the first connection.
+        for id in self.store.read(devices::removed)? {
+            if let Some(id) = DeviceId::from_hex(&id) {
+                setup.network.remove(&id);
+            }
+        }
         for (id, addrs) in &client.peers().addrs {
             if let Some(id) = DeviceId::from_hex(id) {
                 setup.network.set_addrs(id, addrs.clone());
@@ -607,15 +620,19 @@ impl Core {
         trusted.extend(mesh.client.paired());
         trusted.sort();
         trusted.dedup();
-        let removed = self.store.read(move |conn| {
-            let mut removed = Vec::new();
-            for id in trusted {
-                if devices::standing(conn, &id.to_hex())? == devices::Standing::Removed {
-                    removed.push(id);
-                }
-            }
-            Ok(removed)
-        })?;
+        let removed: Vec<DeviceId> = self
+            .store
+            .read(devices::removed)?
+            .iter()
+            .filter_map(|id| DeviceId::from_hex(id))
+            .collect();
+        for id in &removed {
+            mesh.network.remove(id);
+        }
+        let removed: Vec<DeviceId> = removed
+            .into_iter()
+            .filter(|id| trusted.contains(id))
+            .collect();
         let mut result = Ok(());
         for id in removed {
             result = result.and(self.cut_off(&id).await);
@@ -627,7 +644,7 @@ impl Core {
     /// removal.
     async fn cut_off(&self, id: &DeviceId) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        mesh.network.revoke(id);
+        mesh.network.remove(id);
         let removed = if mesh.client.paired().contains(id) {
             mesh.client.remove_device(id)
         } else {
@@ -646,18 +663,12 @@ impl Core {
         peers_file: PathBuf,
         info: Arc<dyn PeerHost>,
     ) -> Result<String, CoreError> {
-        use aitvaras_mesh::{DeviceIdentity, QuicConfig, QuicMesh};
+        use aitvaras_mesh::{QuicConfig, QuicMesh};
         let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
             message: format!("Can't connect to other devices: {e}"),
         };
-        let secrets = crate::remote::keys::AppSecrets(keys);
-        let identity =
-            tokio::task::spawn_blocking(move || DeviceIdentity::load_or_create(&secrets))
-                .await
-                .map_err(|_| CoreError::Storage {
-                    message: "cancelled".into(),
-                })?
-                .map_err(failed)?;
+        let secrets = Arc::new(crate::remote::keys::AppSecrets(keys));
+        let identity = self.device_identity(secrets, &peers_file).await?;
         let me = identity.id().to_hex();
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
         let bind = std::net::SocketAddr::from(([0u16; 8], 0));
@@ -674,6 +685,80 @@ impl Core {
         Ok(me)
     }
 
+    /// This device's key from `secrets`, made on first use. Finishes a
+    /// change of keys that broke off, and remembers `secrets` for the next
+    /// one. `peers_file` is the one [`MeshSetup`] gets.
+    pub async fn device_identity(
+        &self,
+        secrets: Arc<dyn aitvaras_mesh::SecretStore>,
+        peers_file: &std::path::Path,
+    ) -> Result<aitvaras_mesh::DeviceIdentity, CoreError> {
+        let (store, peers_file) = (self.store.clone(), peers_file.to_owned());
+        let keys = secrets.clone();
+        // Anything left unfinished is tried again before the next pairing.
+        let (identity, _) =
+            rekey::blocking(move || rekey::settle(&store, secrets.as_ref(), &peers_file)).await?;
+        let _ = self.device_keys.set(keys);
+        Ok(identity)
+    }
+
+    /// For a device that shows a pairing link (the server): gives it a new
+    /// key if it was removed, or with `new_key` in any case, which every
+    /// device paired with it must then pair with again. Whether it did.
+    pub async fn prepare_pairing(&self, new_key: bool) -> Result<bool, CoreError> {
+        let _one = self.pairing.lock().await;
+        self.ready_key(new_key).await
+    }
+
+    /// Makes sure this device's key can pair: a new one if it was removed,
+    /// or with `renew` in any case (D11). Whether the key changed. The
+    /// caller holds `pairing`.
+    async fn ready_key(&self, renew: bool) -> Result<bool, CoreError> {
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id();
+        let hex = me.to_hex();
+        let renew = renew
+            || self.store.read(move |conn| devices::standing(conn, &hex))?
+                == devices::Standing::Removed;
+        let Some(secrets) = self.device_keys.get().cloned() else {
+            return if renew {
+                Err(CoreError::Invalid {
+                    message: "This device was removed and can't make a new key.".into(),
+                })
+            } else {
+                Ok(false)
+            };
+        };
+        let settled = || {
+            let (store, secrets) = (self.store.clone(), secrets.clone());
+            let peers_file = mesh.client.peers_file().to_owned();
+            rekey::blocking(move || {
+                let (identity, settled) = rekey::settle(&store, secrets.as_ref(), &peers_file)?;
+                settled.map(|()| identity)
+            })
+        };
+        let mut identity = settled().await?;
+        // Another ID here is an earlier change of keys that broke off
+        // before the mesh took the new one: that one is used.
+        if identity.id() == me {
+            if !renew {
+                return Ok(false);
+            }
+            rekey::replace(&self.store, secrets.clone(), mesh.network.clone(), identity).await?;
+            identity = settled().await?;
+        }
+        mesh.network.remove(&me);
+        mesh.network
+            .replace_identity(identity)
+            .map_err(rekey::failed)?;
+        mesh.mirrorer.forget_all();
+        if let Some(host) = &mesh.host {
+            host.forget_all();
+        }
+        mesh.client.forget_all()?;
+        Ok(true)
+    }
+
     fn mesh_link(&self) -> Result<&MeshLink, CoreError> {
         self.link.get().ok_or_else(|| CoreError::Invalid {
             message: "This device isn't connected to other devices.".into(),
@@ -686,38 +771,36 @@ impl Core {
         let parsed = PairingLink::parse(link.trim()).map_err(|_| CoreError::Invalid {
             message: "That isn't a pairing link.".into(),
         })?;
-        // A removed device stays removed (D9): its key never counts again,
-        // so pairing it would look like it worked and mirror nothing.
-        let (listener, me) = (parsed.listener.to_hex(), mesh.network.local_id().to_hex());
-        let removed = {
-            let (listener, me) = (listener.clone(), me.clone());
-            self.store.read(move |conn| {
-                let gone =
-                    |id: &str| devices::standing(conn, id).map(|s| s == devices::Standing::Removed);
-                Ok((gone(&listener)?, gone(&me)?))
-            })?
-        };
-        match removed {
-            (true, _) => {
-                return Err(CoreError::Invalid {
-                    message: "That device was removed for good, so it can't be paired again."
-                        .into(),
-                });
-            }
-            (_, true) => {
-                return Err(CoreError::Invalid {
-                    message: "This device was removed for good, so it can't be paired again."
-                        .into(),
-                });
-            }
-            _ => {}
+        let _one = self.pairing.lock().await;
+        // A removed key never counts again (D11), so pairing it would look
+        // like it worked and mirror nothing.
+        let listener = parsed.listener.to_hex();
+        let gone = listener.clone();
+        if self
+            .store
+            .read(move |conn| devices::standing(conn, &gone))?
+            == devices::Standing::Removed
+        {
+            return Err(CoreError::Invalid {
+                message: "That device was removed, and this link is for its old key. Run \
+                          `aitvarasd pair --new-key` on it and paste the new link."
+                    .into(),
+            });
         }
-        mesh.network
-            .pair(&parsed)
-            .await
-            .map_err(|e| CoreError::Invalid {
-                message: format!("Pairing didn't work: {e}"),
-            })?;
+        self.ready_key(false).await?;
+        let paired = match mesh.network.pair(&parsed).await {
+            // Removed on another device without hearing of it: the
+            // listener says so, and the link still works for a new key.
+            Err(aitvaras_mesh::MeshError::Pairing(aitvaras_mesh::PairingError::Removed)) => {
+                self.ready_key(true).await?;
+                mesh.network.pair(&parsed).await
+            }
+            paired => paired,
+        };
+        paired.map_err(|e| CoreError::Invalid {
+            message: format!("Pairing didn't work: {e}"),
+        })?;
+        let me = mesh.network.local_id().to_hex();
         mesh.network
             .set_addrs(parsed.listener, parsed.addrs.clone());
         // Both devices join the user's replicated list of devices, so every
@@ -747,6 +830,7 @@ impl Core {
     /// failure cannot keep the device trusted.
     pub async fn forget_device(&self, device: &DeviceId) -> Result<(), CoreError> {
         if let Some(link) = self.link.get() {
+            link.network.remove(device);
             link.mirrorer.forget(device);
             if let Some(host) = &link.host {
                 host.forget(device);

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -37,6 +37,8 @@ const CLOSE_REVOKED: u32 = 3;
 const CLOSE_SHUTDOWN: u32 = 4;
 const RESET_PROTOCOL: u32 = 5;
 const CLOSE_DUPLICATE: u32 = 6;
+/// The joiner proved the pairing secret with a key removed for good.
+const CLOSE_REMOVED: u32 = 7;
 
 /// A server-side handshake that takes longer than this is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -126,7 +128,9 @@ fn bump(c: &AtomicU64) {
 
 struct Inner {
     endpoint: Endpoint,
-    identity: DeviceIdentity,
+    /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
+    identity: RwLock<Arc<DeviceIdentity>>,
+    listen: bool,
     trust: TrustStore,
     pairing: PairingState,
     peers: Mutex<HashMap<DeviceId, Vec<SocketAddr>>>,
@@ -152,7 +156,7 @@ pub struct QuicMesh {
 impl fmt::Debug for QuicMesh {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QuicMesh")
-            .field("id", &self.inner.identity.id())
+            .field("id", &self.inner.identity().id())
             .finish_non_exhaustive()
     }
 }
@@ -215,8 +219,30 @@ fn connection_error(peer: DeviceId, e: &ConnectionError) -> MeshError {
         {
             MeshError::Pairing(PairingError::WrongSecret)
         }
+        ConnectionError::ApplicationClosed(c)
+            if c.error_code == VarInt::from_u32(CLOSE_REMOVED) =>
+        {
+            MeshError::Pairing(PairingError::Removed)
+        }
         _ => MeshError::Offline(peer),
     }
+}
+
+fn server_config(
+    identity: &DeviceIdentity,
+    trust: &TrustStore,
+    pairing: &PairingState,
+    transport: &Arc<TransportConfig>,
+) -> Result<quinn::ServerConfig, MeshError> {
+    let tls = tls::server_config(identity, trust.clone(), pairing.clone())?;
+    let crypto = QuicServerConfig::try_from(tls).map_err(setup_err)?;
+    let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    server.transport_config(transport.clone());
+    server
+        .max_incoming(256)
+        .incoming_buffer_size(64 * 1024)
+        .incoming_buffer_size_total(4 << 20);
+    Ok(server)
 }
 
 impl QuicMesh {
@@ -229,14 +255,7 @@ impl QuicMesh {
         let pairing = PairingState::default();
         let transport = Arc::new(transport_config());
         let endpoint = if config.listen {
-            let tls = tls::server_config(&identity, trust.clone(), pairing.clone())?;
-            let crypto = QuicServerConfig::try_from(tls).map_err(setup_err)?;
-            let mut server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
-            server.transport_config(transport.clone());
-            server
-                .max_incoming(256)
-                .incoming_buffer_size(64 * 1024)
-                .incoming_buffer_size_total(4 << 20);
+            let server = server_config(&identity, &trust, &pairing, &transport)?;
             Endpoint::server(server, config.bind)
         } else {
             Endpoint::client(config.bind)
@@ -246,7 +265,8 @@ impl QuicMesh {
         let (tx, rx) = mpsc::channel(INBOX);
         let inner = Arc::new(Inner {
             endpoint: endpoint.clone(),
-            identity,
+            identity: RwLock::new(Arc::new(identity)),
+            listen: config.listen,
             trust,
             pairing,
             peers: Mutex::new(HashMap::new()),
@@ -292,7 +312,7 @@ impl QuicMesh {
     /// Opens the pairing window (ten minutes, one use) and returns the link
     /// for the QR code.
     pub fn open_pairing(&self, addrs: Vec<SocketAddr>) -> PairingLink {
-        self.inner.pairing.open(self.inner.identity.id(), addrs)
+        self.inner.pairing.open(self.inner.identity().id(), addrs)
     }
 
     pub fn close_pairing(&self) {
@@ -318,6 +338,45 @@ impl QuicMesh {
         {
             conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
         }
+    }
+
+    /// Unpins a device for good: no pairing brings its key back.
+    pub fn remove(&self, id: &DeviceId) {
+        self.inner.trust.remove(id);
+        self.revoke(id);
+    }
+
+    /// Goes on with a new key, on the same socket and port. Every device
+    /// this one was paired with knows the old key, so all pins,
+    /// connections and the pairing window go; each device pairs again.
+    pub fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
+        let inner = &self.inner;
+        // Built first: on a failure the old key stays in use whole.
+        let server = inner
+            .listen
+            .then(|| server_config(&identity, &inner.trust, &inner.pairing, &inner.transport))
+            .transpose()?;
+        inner.pairing.close();
+        inner.trust.unpin_all();
+        match inner.identity.write() {
+            Ok(mut slot) => *slot = Arc::new(identity),
+            Err(poisoned) => *poisoned.into_inner() = Arc::new(identity),
+        }
+        if let Some(server) = server {
+            inner.endpoint.set_server_config(Some(server));
+        }
+        let open: Vec<Connection> = inner
+            .conns
+            .lock()
+            .map(|mut c| c.drain().map(|(_, (conn, _))| conn).collect())
+            .unwrap_or_default();
+        for conn in open {
+            conn.close(VarInt::from_u32(CLOSE_SHUTDOWN), b"");
+        }
+        if let Ok(mut peers) = inner.peers.lock() {
+            peers.clear();
+        }
+        Ok(())
     }
 
     pub fn stats(&self) -> QuicStats {
@@ -347,7 +406,7 @@ impl QuicMesh {
     /// Pairs with the device that showed `link`.
     pub async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
         let inner = &self.inner;
-        let me = inner.identity.id();
+        let me = inner.identity().id();
         let listener = link.listener;
         let conn = inner
             .connect_any(listener, &link.addrs)
@@ -476,13 +535,14 @@ impl QuicMesh {
 #[async_trait]
 impl Mesh for QuicMesh {
     fn local_id(&self) -> DeviceId {
-        self.inner.identity.id()
+        self.inner.identity().id()
     }
 
     fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
+        let identity = self.inner.identity();
         Some(crate::Signature {
-            certificate: self.inner.identity.certificate_der(),
-            signature: self.inner.identity.sign(message)?,
+            certificate: identity.certificate_der(),
+            signature: identity.sign(message)?,
         })
     }
 
@@ -538,8 +598,15 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
 }
 
 impl Inner {
+    fn identity(&self) -> Arc<DeviceIdentity> {
+        self.identity
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     fn client_config(&self, expected: DeviceId) -> Result<quinn::ClientConfig, MeshError> {
-        let tls = tls::client_config(&self.identity, expected)?;
+        let tls = tls::client_config(&self.identity(), expected)?;
         let crypto = QuicClientConfig::try_from(tls).map_err(setup_err)?;
         let mut config = quinn::ClientConfig::new(Arc::new(crypto));
         config.transport_config(self.transport.clone());
@@ -610,7 +677,7 @@ impl Inner {
         }
         // The dial we waited for failed: fail the same way, at once.
         self.offline.check(&to)?;
-        let me = self.identity.id();
+        let me = self.identity().id();
         let addrs = self
             .peers
             .lock()
@@ -637,7 +704,7 @@ impl Inner {
             return;
         };
         if self.trust.is_pinned(&peer) {
-            let initiator = if inbound { peer } else { self.identity.id() };
+            let initiator = if inbound { peer } else { self.identity().id() };
             self.register(peer, conn, initiator);
         } else if inbound && self.pairing.is_open() {
             let Ok(slot) = self.pairing_slots.clone().try_acquire_owned() else {
@@ -710,17 +777,29 @@ impl Inner {
                 return None;
             };
             let binding = exporter(&conn).ok()?;
+            // A key removed for good never pairs again. Its device learns
+            // that once it proved the secret, and the window stays open
+            // for its new key.
+            if self.trust.is_removed(&joiner) {
+                return self
+                    .pairing
+                    .proves(&binding, &joiner, candidate)
+                    .then_some((send, None));
+            }
             let reply = self.pairing.verify(&binding, &joiner, candidate).ok()?;
-            Some((send, reply))
+            Some((send, Some(reply)))
         };
         match timeout(PROOF_WAIT, exchange).await {
-            Ok(Some((mut send, reply))) => {
+            Ok(Some((mut send, Some(reply)))) => {
                 // Pin before answering, so the joiner's first request finds
                 // it pinned.
                 self.trust.pin(joiner);
                 self.register(joiner, conn, joiner);
                 send_reply(&mut send, &reply).await;
             }
+            // The stream is kept open until the close: dropped first, it
+            // would end the answer, as if there were none.
+            Ok(Some((_open, None))) => conn.close(VarInt::from_u32(CLOSE_REMOVED), b""),
             _ => {
                 bump(&self.counters.pairing_failures);
                 conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");

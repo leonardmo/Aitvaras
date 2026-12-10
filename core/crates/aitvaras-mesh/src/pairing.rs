@@ -260,6 +260,27 @@ impl PairingState {
         }
     }
 
+    /// Whether `candidate` proves the open window's secret, without using
+    /// the window up.
+    pub(crate) fn proves(&self, binding: &Binding, joiner: &DeviceId, candidate: &[u8]) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        let Ok(w) = self.window.lock() else {
+            return false;
+        };
+        w.as_ref().is_some_and(|win| {
+            verify_proof(
+                &win.secret,
+                Role::Joiner,
+                binding,
+                joiner,
+                &win.listener,
+                candidate,
+            )
+        })
+    }
+
     /// Checks the joiner's proof. On success the window closes (one use)
     /// and the listener's proof is returned. Wrong proofs don't close it:
     /// a 256-bit secret can't be guessed, and closing on failures would only

@@ -38,7 +38,7 @@ struct DevicesPane: View {
         ) { device in
             Button("Unpair", role: .destructive) { session.unpair(device) }
         } message: { device in
-            Text("This is final: \(device.name) is removed from all your devices and can't be paired again. Its chats stay on it, and the copies you have stay readable.")
+            Text("\(device.name) is removed from all your devices. To bring it back, pair it again. Its chats stay on it, and the copies you have stay readable.")
         }
     }
 

@@ -300,6 +300,19 @@ impl Store {
         Ok(())
     }
 
+    /// Makes every commit so far survive a power loss (normally only an
+    /// app crash is certain, see [`configure`]). Blocking.
+    pub fn make_durable(&self) -> Result<(), StoreError> {
+        let conn = Connection::open(&self.inner.path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "checkpoint_fullfsync", true)?;
+        let busy: bool = conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| row.get(0))?;
+        if busy {
+            return Err(StoreError::Corrupt("the database is busy".into()));
+        }
+        Ok(())
+    }
+
     /// Queues `f` on the writer thread and waits for its commit.
     pub async fn write<T, F>(&self, f: F) -> Result<T, StoreError>
     where

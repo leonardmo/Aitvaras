@@ -12,11 +12,12 @@ pub mod devices;
 pub mod host;
 pub mod keys;
 pub(crate) mod outbox;
+pub(crate) mod rekey;
 pub mod wire;
 
 use std::sync::Arc;
 
-use aitvaras_mesh::{DeviceId, MemoryMesh, Mesh, MeshError, PairingLink, QuicMesh};
+use aitvaras_mesh::{DeviceId, DeviceIdentity, MemoryMesh, Mesh, MeshError, PairingLink, QuicMesh};
 use aitvaras_peer::AppHandler;
 use async_trait::async_trait;
 
@@ -31,6 +32,15 @@ pub trait Network: Mesh {
     async fn pair(&self, link: &PairingLink) -> Result<(), MeshError>;
     /// Stops trusting `id` and drops its connections.
     fn revoke(&self, id: &DeviceId);
+    /// Stops trusting `id` for good: no pairing brings its key back.
+    fn remove(&self, id: &DeviceId) {
+        self.revoke(id);
+    }
+    /// Goes on with a new key that no other device trusts yet, trusting
+    /// none of them either.
+    fn replace_identity(&self, _identity: DeviceIdentity) -> Result<(), MeshError> {
+        Err(MeshError::Setup("this mesh keeps its key".into()))
+    }
     /// Every device trusted now.
     fn pinned(&self) -> Vec<DeviceId>;
     /// Remembers where `id` can be reached.
@@ -47,6 +57,12 @@ impl Network for QuicMesh {
     }
     fn revoke(&self, id: &DeviceId) {
         QuicMesh::revoke(self, id);
+    }
+    fn remove(&self, id: &DeviceId) {
+        QuicMesh::remove(self, id);
+    }
+    fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
+        QuicMesh::replace_identity(self, identity)
     }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()
@@ -66,6 +82,13 @@ impl Network for MemoryMesh {
     }
     fn revoke(&self, id: &DeviceId) {
         self.trust().revoke(id);
+    }
+    fn remove(&self, id: &DeviceId) {
+        self.trust().remove(id);
+    }
+    fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
+        MemoryMesh::replace_identity(self, identity);
+        Ok(())
     }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()

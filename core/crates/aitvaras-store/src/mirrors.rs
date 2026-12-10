@@ -650,6 +650,42 @@ pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError
     Ok(())
 }
 
+/// Hands every chat and deletion of this device's own over to its new key
+/// (`devices::replace_key`): one more change of owners, with the handovers
+/// `hand_over` signs for it. Arriving chats aren't this device's yet.
+pub(crate) fn hand_over_own(
+    ctx: &mut WriteCtx<'_>,
+    hand_over: &mut dyn FnMut(ChatId, u32, &str) -> Option<String>,
+) -> Result<(), StoreError> {
+    for (select, update) in [
+        (
+            "SELECT id, hops, handovers FROM chats WHERE arriving IS NULL",
+            "UPDATE chats SET hops = ?2 + 1, handovers = ?3 WHERE id = ?1 AND hops = ?2",
+        ),
+        // The latest first: one chat's deletions stay apart.
+        (
+            "SELECT id, hops, handovers FROM chat_tombstones WHERE owner = '' \
+             ORDER BY hops DESC",
+            "UPDATE OR IGNORE chat_tombstones SET hops = ?2 + 1, handovers = ?3 \
+             WHERE id = ?1 AND owner = '' AND hops = ?2",
+        ),
+    ] {
+        let own: Vec<(Vec<u8>, u32, Option<String>)> = ctx
+            .conn()
+            .prepare_cached(select)?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        for (key, hops, held) in own {
+            let held = held.as_deref().unwrap_or("[]");
+            if let Some(handovers) = hand_over(chat_id(&key)?, hops, held) {
+                ctx.conn().execute(update, params![key, hops, handovers])?;
+            }
+        }
+    }
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
 /// Sets how often a chat of this device's own changed owners.
 pub fn set_hops(ctx: &mut WriteCtx<'_>, chat: ChatId, hops: u32) -> Result<(), StoreError> {
     ctx.conn().execute(
