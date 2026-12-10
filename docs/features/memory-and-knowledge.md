@@ -87,13 +87,15 @@ searching.
 - **Trash.** The user and agents move memories there, and so does a passed
   end date. After 30 days they're erased on every device, text in the
   operation log included; an offline device erases them when it reconnects.
+  One restored in time stays, also when another device didn't know.
   "Delete permanently" does it at once, for the user only.
 - **What erasing covers:** every copy Aitvaras keeps. Cards in chats and
   entries in the activity log only point to the memory, and say "Erased"
   afterwards. What was said in the conversation, the CLIs' own session files
   and older database backups keep what they have.
 - **An agent asks** before trashing more than 10 memories in one chat, in
-  every mode. Each approval covers 10 more.
+  every mode. Each approval covers 10 more. Giving a memory an end date
+  counts too, since that trashes it later.
 - **Deleting a project** moves its memories to the trash. The confirmation
   says how many ("12 memories will be deleted with this project").
 

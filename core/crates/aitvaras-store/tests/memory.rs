@@ -506,3 +506,55 @@ fn an_erased_memorys_text_isnt_kept_even_while_it_waits_for_the_clock() {
     pull(&a, &b);
     assert!(gone(&a, id) && !in_files(da.path(), "zebra-crossing-4712"));
 }
+
+#[test]
+fn a_restore_the_erasing_device_never_saw_survives() {
+    let (_da, a, _db, b) = pair();
+    let id = save(&a, new("Title", "still needed"), By::user());
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    sync(&a, &b);
+    // B is closed for a month; meanwhile the user restores it on A.
+    run(&a.store, move |ctx| memory::restore(ctx, id, &By::user()));
+    a.clock.advance_ms(31 * DAY);
+    b.clock.advance_ms(31 * DAY);
+    run(&b.store, memory::cleanup);
+    sync(&a, &b);
+    for peer in [&a, &b] {
+        let all = peer.store.read(memory::all).unwrap();
+        let [kept] = &all[..] else {
+            panic!("one memory: {all:?}");
+        };
+        assert_eq!(kept.text, "still needed");
+        assert_eq!(kept.state, State::Active);
+    }
+}
+
+#[test]
+fn a_device_that_never_saw_the_trashing_erases_too() {
+    let (_da, a, _db, b) = pair();
+    let id = save(&a, new("Title", "text"), By::user());
+    sync(&a, &b);
+    // A trashes and erases it while B is away, so B hears of both at once.
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    a.clock.advance_ms(31 * DAY);
+    run(&a.store, memory::cleanup);
+    b.clock.advance_ms(31 * DAY);
+    sync(&a, &b);
+    for peer in [&a, &b] {
+        assert!(peer.store.read(memory::all).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn deleting_permanently_wins_over_a_restore() {
+    let (_da, a, _db, b) = pair();
+    let id = save(&a, new("Title", "text"), By::user());
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    sync(&a, &b);
+    run(&a.store, move |ctx| memory::restore(ctx, id, &By::user()));
+    run(&b.store, move |ctx| memory::erase(ctx, id));
+    sync(&a, &b);
+    for peer in [&a, &b] {
+        assert!(peer.store.read(memory::all).unwrap().is_empty());
+    }
+}

@@ -348,14 +348,20 @@ impl Bound {
     }
 
     /// Trashes memories inside another write, within the chat's limit.
-    fn trasher(&self) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<(), StoreError> + use<> {
+    /// With `ending`, the write also gives a memory an end date, which
+    /// counts like trashing it.
+    fn trasher(
+        &self,
+        ending: bool,
+    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<(), StoreError> + use<> {
         let (by, chat, up_to) = (self.by.clone(), self.chat.clone(), self.trash_up_to);
         move |ctx, ids| {
-            if ids.is_empty() {
+            let count = ids.len() + usize::from(ending);
+            if count == 0 {
                 return Ok(());
             }
             // Counted again here: calls can run at the same time.
-            if memory::trashed_in_chat(ctx.conn(), &chat)? + ids.len() > up_to {
+            if memory::trashed_in_chat(ctx.conn(), &chat)? + count > up_to {
                 return Err(StoreError::Invalid(format!(
                     "This chat moved many memories to the trash. Move them one at a time \
                      with {}trash, which asks the user.",
@@ -367,7 +373,7 @@ impl Bound {
     }
 
     async fn trash(&self, ids: Vec<Uuid>) -> Result<(), ToolError> {
-        let trash = self.trasher();
+        let trash = self.trasher(false);
         self.write(move |ctx| trash(ctx, &ids)).await
     }
 
@@ -383,7 +389,7 @@ impl Bound {
                 Some(date) => Some(self.coming(&date)?),
             },
         };
-        let (by, trash) = (self.by.clone(), self.trasher());
+        let (by, trash) = (self.by.clone(), self.trasher(false));
         let id = self
             .write(move |ctx| {
                 trash(ctx, &input.replaces)?;
@@ -440,7 +446,8 @@ impl Bound {
                 Some(Some(date)) => Some(Some(self.coming(&date)?)),
             },
         };
-        let (by, trash) = (self.by.clone(), self.trasher());
+        let ending = matches!(edit.end_ms, Some(Some(_)));
+        let (by, trash) = (self.by.clone(), self.trasher(ending));
         self.write(move |ctx| {
             trash(ctx, &input.replaces)?;
             memory::edit(ctx, id, &edit, &by)

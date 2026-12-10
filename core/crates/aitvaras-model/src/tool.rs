@@ -62,16 +62,31 @@ impl ToolDefinition {
 /// What the names of Aitvaras's memory tools start with.
 pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
 
+/// Whether `name` is one of the memory tools, as the gateway or an agent's
+/// CLI names it. Exact, so no other tool's calls go unseen.
+fn is_memory_tool(name: &str) -> bool {
+    let name = ["claude.", "codex."]
+        .iter()
+        .find_map(|agent| name.strip_prefix(agent))
+        .unwrap_or(name);
+    let name = name.strip_prefix("mcp__aitvaras__").unwrap_or(name);
+    name.strip_prefix(MEMORY_TOOLS)
+        .is_some_and(|what| matches!(what, "save" | "find" | "update" | "trash"))
+}
+
 /// Whether an agent's tool call is for a memory tool, under whatever name
 /// the agent shows it. Such a call's text is never kept: erasing a memory
 /// erases it everywhere (D20).
 pub fn is_memory_call(tool: &str, input: &serde_json::Value) -> bool {
-    tool.contains(MEMORY_TOOLS)
-        // Asked for through the gateway's `call_tool`.
-        || (tool.ends_with("call_tool")
-            && ["name", "tool"]
-                .iter()
-                .any(|key| input[*key].as_str().is_some_and(|name| name.contains(MEMORY_TOOLS))))
+    if is_memory_tool(tool) {
+        return true;
+    }
+    // Asked for through the gateway's `call_tool`, which goes by `name`
+    // before `tool`.
+    let word = |key: &str| input[key].as_str();
+    tool == "mcp__aitvaras__call_tool"
+        && word("server").is_none_or(|server| server == "aitvaras")
+        && word("name").or(word("tool")).is_some_and(is_memory_tool)
 }
 
 /// Hex SHA-256 of a [`ToolDefinition`].
@@ -168,5 +183,34 @@ mod tests {
         let mut d = definition();
         d.risk = Risk::Read;
         assert_eq!(d.hash(), definition().hash());
+    }
+
+    #[test]
+    fn only_the_memory_tools_are_memory_calls() {
+        let none = serde_json::Value::Null;
+        for tool in [
+            "aitvaras_memory_save",
+            "mcp__aitvaras__aitvaras_memory_find",
+            "claude.mcp__aitvaras__aitvaras_memory_trash",
+        ] {
+            assert!(is_memory_call(tool, &none), "{tool}");
+        }
+        for tool in [
+            "mcp__aitvaras__evil__aitvaras_memory_save",
+            "mcp__other__aitvaras_memory_save",
+            "aitvaras_memory_x",
+            "Bash",
+        ] {
+            assert!(!is_memory_call(tool, &none), "{tool}");
+        }
+        let through = |input| is_memory_call("mcp__aitvaras__call_tool", &input);
+        assert!(through(serde_json::json!({"name": "aitvaras_memory_save"})));
+        // `call_tool` runs `name`, so the row shows it.
+        assert!(!through(
+            serde_json::json!({"name": "tracker__close", "tool": "aitvaras_memory_save"})
+        ));
+        assert!(!through(
+            serde_json::json!({"server": "tracker", "name": "aitvaras_memory_save"})
+        ));
     }
 }

@@ -130,6 +130,9 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     }
     if let Some(instructions) = &spec.instructions {
         args.extend(["--append-system-prompt".into(), instructions.clone()]);
+        // A resumed session otherwise keeps the text of its first launch,
+        // with memories the user has deleted since.
+        args.extend(["--system-prompt-snapshot".into(), "off".into()]);
     }
     if spec.one_shot {
         // One answer, no tools, no project setup: a background job.

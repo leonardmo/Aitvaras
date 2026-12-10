@@ -9,7 +9,9 @@
 //! **Erasing** writes the field `erased` and removes every other op and
 //! register of the memory, here and on each device that receives it. After
 //! that the memory takes no op at all ([`refuses`]), so a device that was
-//! offline can't bring its text back.
+//! offline can't bring its text back. Erasing after 30 days in the trash
+//! names the trashing it acts on: a device where the memory was restored
+//! since keeps it as a new memory ([`keep_if_restored`]).
 //!
 //! **Sensitive** memories don't exist for agents on cloud models: every
 //! lookup for an agent goes through an [`Access`], which decides what
@@ -18,9 +20,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use aitvaras_model::ProjectId;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::StoreError;
@@ -228,10 +231,14 @@ pub(crate) fn refuses(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
     if op.kind != EntityKind::Memory || op.field == ERASED {
         return Ok(false);
     }
+    refuses_all(conn, op.entity)
+}
+
+fn refuses_all(conn: &Connection, id: Uuid) -> Result<bool, StoreError> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM registers
-         WHERE kind = 'memory' AND entity = ?1 AND field = ?2 AND value = 'true')",
-        params![op.entity.as_bytes().as_slice(), ERASED],
+         WHERE kind = 'memory' AND entity = ?1 AND field = ?2)",
+        params![id.as_bytes().as_slice(), ERASED],
         |row| row.get(0),
     )?)
 }
@@ -243,7 +250,83 @@ pub(crate) fn only_newest(op: &Op) -> bool {
 }
 
 pub(crate) fn erases(op: &Op) -> bool {
-    op.kind == EntityKind::Memory && op.field == ERASED && op.value == Value::Bool(true)
+    op.kind == EntityKind::Memory && op.field == ERASED
+}
+
+/// Before the trash's end (as another device sees it) erases a memory here:
+/// if it was restored since that trashing, it stays, as a memory with a new
+/// ID, because the old one is erased wherever that op arrived.
+pub(crate) fn keep_if_restored(ctx: &mut WriteCtx<'_>, op: &Op) -> Result<(), StoreError> {
+    if !erases(op) || refuses_all(ctx.conn(), op.entity)? {
+        return Ok(());
+    }
+    // "Delete permanently" names no trashing: it always erases.
+    let Ok(Trashing { trashing }) = serde_json::from_value(op.value.clone()) else {
+        return Ok(());
+    };
+    if state_written(ctx.conn(), op.entity)? <= Some(trashing) {
+        return Ok(());
+    }
+    let Some(memory) = get(ctx.conn(), op.entity)? else {
+        return Ok(());
+    };
+    // The same on every device that keeps the same state, so they merge.
+    let mut hasher = Sha256::new();
+    hasher.update(b"aitvaras/memory-kept\0");
+    hasher.update(memory.id.as_bytes());
+    hasher.update(memory.last_change.as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hasher.finalize()[..16]);
+    let id = uuid::Builder::from_custom_bytes(bytes).into_uuid();
+    // The sensitive flag first, as in `save`, and the change last.
+    let names = [
+        RECORD,
+        field::CREATED_MS,
+        SOURCE,
+        SCOPE,
+        SENSITIVE,
+        ALWAYS_KNOWN,
+        END_MS,
+        USED_MS,
+        CONTENT,
+        STATE,
+    ];
+    for name in names {
+        let value = register(ctx.conn(), memory.id, name)?;
+        ctx.local_op(EntityKind::Memory, id, name, value)?;
+    }
+    let last: StoredChange = serde_json::from_value(register(ctx.conn(), memory.id, CHANGE)?)?;
+    let change = StoredChange {
+        before: Map::new(),
+        ..last
+    };
+    ctx.local_op(
+        EntityKind::Memory,
+        id,
+        CHANGE,
+        serde_json::to_value(change)?,
+    )?;
+    Ok(())
+}
+
+/// The trashing an automatic erase acts on: when the state was written.
+#[derive(Serialize, Deserialize)]
+struct Trashing {
+    trashing: Written,
+}
+
+/// A write's place in the order of all writes.
+type Written = (i64, u32, String);
+
+fn state_written(conn: &Connection, id: Uuid) -> Result<Option<Written>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT wall, counter, lower(hex(device)) FROM registers
+             WHERE kind = 'memory' AND entity = ?1 AND field = ?2",
+            params![id.as_bytes().as_slice(), STATE],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?)
 }
 
 /// Removes everything but the tombstone of the memory `op` erases.
@@ -508,12 +591,14 @@ pub fn changes(
         .collect())
 }
 
-/// How many memories the agents of this chat trashed. From the replicated
-/// history, so it holds when the chat moves.
+/// How many memories the agents of this chat trashed, or gave an end date,
+/// which trashes them later. From the replicated history, so it holds when
+/// the chat moves.
 pub fn trashed_in_chat(conn: &Connection, chat: &str) -> Result<usize, StoreError> {
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM ops WHERE kind = 'memory' AND field = ?1
-         AND json_extract(value, '$.what') = 'trashed'
+         AND (json_extract(value, '$.what') = 'trashed'
+              OR json_type(value, '$.before.endMs') IS NOT NULL)
          AND json_extract(value, '$.by.kind') = 'agent'
          AND json_extract(value, '$.by.chat') = ?2",
         params![CHANGE, chat],
@@ -856,7 +941,11 @@ pub fn cleanup(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
         match memory.state {
             State::Trashed { at_ms } => {
                 if at_ms.saturating_add(TRASH_DAYS * DAY_MS) <= now {
-                    erase(ctx, memory.id)?;
+                    let Some(trashing) = state_written(ctx.conn(), memory.id)? else {
+                        continue;
+                    };
+                    let value = serde_json::to_value(Trashing { trashing })?;
+                    ctx.local_op(EntityKind::Memory, memory.id, ERASED, value)?;
                 }
             }
             _ if deleted.contains(&memory.scope) || memory.end_ms.is_some_and(|end| end <= now) => {

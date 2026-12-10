@@ -4,7 +4,7 @@
 
 use aitvaras_model::{
     ApprovalCard, CardId, CardState, ChatId, CommandWarning, DefinitionHash, InvocationId,
-    MEMORY_TOOLS,
+    is_memory_call,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -88,7 +88,7 @@ fn decide_where(
     let mut card = get_where(ctx.conn(), column, key)?;
     if updated == 1
         && let Some(card) = &mut card
-        && card.tool.contains(MEMORY_TOOLS)
+        && is_memory_call(&card.tool, &serde_json::Value::Null)
     {
         // The card showed a memory's text; it isn't kept (D20).
         card.detail.clear();

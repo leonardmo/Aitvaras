@@ -2150,6 +2150,11 @@ async fn the_eleventh_trashed_memory_waits_for_a_card_in_every_mode() {
             .read(|conn| aitvaras_store::memory::trashed_in_chat(conn, &chat))
             .unwrap()
     };
+    // An end date trashes it later, so it counts too.
+    let ending = json!({"id": ids[10], "end_date": "2999-01-01"});
+    let result = call(&agent.client, "aitvaras_memory_update", ending).await;
+    assert_eq!(result.is_error, Some(true));
+
     let pending = spawn_call(&agent.client, "aitvaras_memory_trash", trash(&ids[10]));
     let card = s.pending_card().await;
     s.engine.deny(card.id, None).await.unwrap();

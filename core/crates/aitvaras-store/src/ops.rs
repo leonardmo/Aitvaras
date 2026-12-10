@@ -315,6 +315,7 @@ impl WriteCtx<'_> {
     }
 
     fn apply_received(&mut self, op: &Op) -> Result<bool, StoreError> {
+        crate::memory::keep_if_restored(self, op)?;
         let changed = apply_op(self.conn(), op)?;
         if changed {
             self.changed(op.change());

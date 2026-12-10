@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,11 +19,16 @@ use aitvaras_tools::memory::MemoryTool;
 use aitvaras_tools::{Gateway, MemorySecrets};
 
 async fn turn(service: &Arc<ChatService>, store: &Store, kind: AgentKind, text: &str) -> ChatId {
-    let mut changes = store.subscribe();
     let id = service
         .start_chat_in_mode(ProjectId::GENERAL, kind, text, Some(Mode::Auto))
         .await
         .unwrap();
+    finish(store, id).await;
+    id
+}
+
+async fn finish(store: &Store, id: ChatId) {
+    let mut changes = store.subscribe();
     tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let cards = store.read(approvals::pending).unwrap();
@@ -41,7 +47,6 @@ async fn turn(service: &Arc<ChatService>, store: &Store, kind: AgentKind, text: 
     })
     .await
     .expect("the turn should finish");
-    id
 }
 
 fn rows(store: &Store, id: ChatId) -> Vec<Row> {
@@ -56,8 +61,14 @@ fn rows(store: &Store, id: ChatId) -> Vec<Row> {
         .collect()
 }
 
-async fn live_memory(kind: AgentKind, model: &str) {
-    let dir = tempfile::tempdir().unwrap();
+struct Live {
+    service: Arc<ChatService>,
+    store: Store,
+    _sockets: tempfile::TempDir,
+}
+
+/// A core in `dir`, as after the app starts.
+async fn open(dir: &Path, kind: AgentKind, model: &str) -> Live {
     let profile = Profile {
         name: "recording".into(),
         home: Some(profile_home(kind).expect("recording profile")),
@@ -65,7 +76,7 @@ async fn live_memory(kind: AgentKind, model: &str) {
         mcp: Default::default(),
     };
     let store = Store::open(StoreConfig {
-        path: dir.path().join("core.sqlite"),
+        path: dir.join("core.sqlite"),
         clock: ManualClock::new(),
         ids: Arc::new(RandomIds),
         readers: 2,
@@ -96,7 +107,7 @@ async fn live_memory(kind: AgentKind, model: &str) {
         },
     ));
     let launcher = CliLauncher::from_environment()
-        .with_denied(vec![dir.path().to_path_buf()])
+        .with_denied(vec![dir.to_path_buf()])
         .with_profile(profile, model)
         .with_gateway(gateway)
         .with_memory(store.clone());
@@ -104,11 +115,24 @@ async fn live_memory(kind: AgentKind, model: &str) {
         store.clone(),
         engine,
         Arc::new(launcher),
-        dir.path().join("workspace"),
+        dir.join("workspace"),
         Arc::new(RandomIds),
     );
     service.recover().await.unwrap();
+    Live {
+        service,
+        store,
+        _sockets: sockets,
+    }
+}
 
+async fn live_memory(kind: AgentKind, model: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let Live {
+        service,
+        store,
+        _sockets,
+    } = open(dir.path(), kind, model).await;
     let saved = turn(
         &service,
         &store,
@@ -143,6 +167,53 @@ async fn live_memory(kind: AgentKind, model: &str) {
     assert!(answer.contains("Quibblewick"), "{answer}");
 }
 
+/// A chat that goes on after the app restarts has the list of now.
+async fn live_resume(kind: AgentKind, model: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let known = |name: &str| memory::NewMemory {
+        title: "Build robot".into(),
+        text: format!("The user's build robot is called {name}."),
+        scope: ProjectId::GENERAL,
+        always_known: true,
+        sensitive: false,
+        end_ms: None,
+    };
+    let live = open(dir.path(), kind, model).await;
+    let new = known("Quibblewick");
+    let old = live
+        .store
+        .write(move |ctx| memory::save(ctx, &new, &memory::By::user()))
+        .await
+        .unwrap();
+    let chat = turn(&live.service, &live.store, kind, "Reply with: hello").await;
+    live.service.shutdown().await;
+    let new = known("Zanderpaw");
+    live.store
+        .write(move |ctx| {
+            memory::erase(ctx, old)?;
+            memory::save(ctx, &new, &memory::By::user())
+        })
+        .await
+        .unwrap();
+    drop(live);
+
+    let live = open(dir.path(), kind, model).await;
+    live.service
+        .send(
+            chat,
+            "Without using any tool: what is my build robot called?",
+        )
+        .await
+        .unwrap();
+    finish(&live.store, chat).await;
+    let answer = serde_json::to_string(&rows(&live.store, chat)).unwrap();
+    live.service.shutdown().await;
+    assert!(
+        answer.contains("Zanderpaw") && !answer.contains("Quibblewick"),
+        "{answer}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "live: uses a signed-in Claude Code profile"]
 async fn claude_remembers_across_chats() {
@@ -153,4 +224,16 @@ async fn claude_remembers_across_chats() {
 #[ignore = "live: uses a signed-in Codex profile"]
 async fn codex_remembers_across_chats() {
     live_memory(AgentKind::Codex, CODEX_MODEL).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "live: uses a signed-in Claude Code profile"]
+async fn claude_hears_of_changes_when_it_resumes() {
+    live_resume(AgentKind::Claude, CLAUDE_MODEL).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "live: uses a signed-in Codex profile"]
+async fn codex_hears_of_changes_when_it_resumes() {
+    live_resume(AgentKind::Codex, CODEX_MODEL).await;
 }
