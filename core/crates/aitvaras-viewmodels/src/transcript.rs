@@ -31,8 +31,9 @@ use serde::{Deserialize, Serialize};
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
-use crate::markdown::{Markdown, resolve_images};
+use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_images};
 use crate::metrics::Metrics;
+use crate::streaming::StreamParser;
 use crate::subscription::Screen;
 use crate::window::{self, Range, WindowPlan};
 
@@ -216,12 +217,43 @@ impl ContextGauge {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptLive {
     pub state: ChatState,
-    /// Text streaming in after the last row, before its message is stored,
-    /// parsed like an answer (unclosed constructs keep their text).
-    pub streaming: Option<Markdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub context: Option<ContextGauge>,
+}
+
+/// Text streaming in after the last row, before its message is stored
+/// (chat.md, "Streaming answers"). Parsed like an answer, in two parts so
+/// that an update carries only what changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct Streaming {
+    /// Finished blocks. They never change; later updates only add to them.
+    pub committed: Vec<MdBlock>,
+    /// The blocks after them, still being written, with open formatting
+    /// shown as if closed. Replaced on every change.
+    pub tail: Vec<MdBlock>,
+}
+
+/// How the streaming text changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StreamChange {
+    /// Text started streaming, or replaced what streamed before.
+    Start { streaming: Streaming },
+    /// Blocks that finished (append them to `committed`), and the new tail.
+    Grow {
+        committed: Vec<MdBlock>,
+        tail: Vec<MdBlock>,
+    },
+    /// The text was stored as a row, or the turn ended without it.
+    End,
 }
 
 /// Applied in order. After each batch the app's rows equal the window.
@@ -241,6 +273,7 @@ pub enum TranscriptPatch {
         /// Rows after the window's last row.
         newer: u64,
         live: TranscriptLive,
+        streaming: Option<Streaming>,
     },
     /// Rows added after the last row.
     Append {
@@ -270,6 +303,9 @@ pub enum TranscriptPatch {
     Live {
         live: TranscriptLive,
     },
+    Stream {
+        change: StreamChange,
+    },
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
@@ -285,9 +321,20 @@ pub(crate) struct TranscriptState {
     /// The chat's revision the rows were read at.
     rev: u64,
     live: TranscriptLive,
-    /// Unanswered cards in the window: whether their buttons work depends
-    /// on the agent and the policy, not only on the row.
+    /// Rows in the window whose view depends on more than the row
+    /// ([`depends_on_context`]): unanswered cards, whose buttons depend on
+    /// the agent and the policy, and answers with a missing picture.
     cards: BTreeMap<u64, (Row, TranscriptItem)>,
+    stream: Option<StreamShown>,
+}
+
+/// What the app holds of the streaming text: the screen's parser holds the
+/// committed blocks themselves.
+#[derive(Debug)]
+struct StreamShown {
+    generation: u64,
+    committed: usize,
+    tail: Vec<MdBlock>,
 }
 
 impl TranscriptState {
@@ -304,6 +351,11 @@ pub(crate) struct TranscriptScreen {
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
+    /// The streaming text, parsed up to its last checkpoint.
+    pub(crate) stream: StreamParser,
+    /// The row count the streaming text follows: when it changes, the text
+    /// is a new segment, even if it starts like the last one.
+    pub(crate) stream_after: u64,
 }
 
 /// What a row's view depends on besides the row.
@@ -424,15 +476,40 @@ impl Context<'_> {
     }
 }
 
-/// Whether a row's view can change without the row changing.
-fn depends_on_context(row: &Row) -> bool {
+/// Whether a row's view can change without the row changing: an
+/// unanswered card, or an answer with a local picture that isn't there
+/// (yet): agents often write the answer before the file.
+fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
     matches!(
         row,
         Row::Card {
             answered: false,
             ..
         }
-    )
+    ) || missing_picture(item)
+}
+
+/// Whether an answer's view can change: only a picture that may still
+/// appear inside the chat's folder.
+fn may_change(row: &Row, item: &TranscriptItem, folder: Option<&std::path::Path>) -> bool {
+    depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some())
+}
+
+fn missing_picture(item: &TranscriptItem) -> bool {
+    let markdown = match item {
+        TranscriptItem::Assistant { answer, .. } => answer,
+        TranscriptItem::Plan { plan, .. } => plan,
+        _ => return false,
+    };
+    markdown.blocks.iter().any(|block| {
+        matches!(
+            &block.kind,
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { .. },
+                ..
+            }
+        )
+    })
 }
 
 /// The command or path in one line, without the tool's name in front.
@@ -542,6 +619,42 @@ impl TranscriptScreen {
         }
     }
 
+    /// The streaming text's patch from what the app holds to `next`.
+    fn stream_change(
+        &self,
+        previous: Option<&StreamShown>,
+        next: Option<&StreamShown>,
+    ) -> Option<StreamChange> {
+        let change = match (previous, next) {
+            (None, None) => return None,
+            (Some(_), None) => StreamChange::End,
+            (Some(previous), Some(next))
+                if previous.generation == next.generation
+                    && previous.committed <= next.committed =>
+            {
+                if previous.committed == next.committed && previous.tail == next.tail {
+                    return None;
+                }
+                StreamChange::Grow {
+                    committed: self.stream.committed()[previous.committed..next.committed].to_vec(),
+                    tail: next.tail.clone(),
+                }
+            }
+            (_, Some(next)) => StreamChange::Start {
+                streaming: Streaming {
+                    committed: self.stream.committed().to_vec(),
+                    tail: next.tail.clone(),
+                },
+            },
+        };
+        self.metrics.stream_sent(match &change {
+            StreamChange::Start { streaming } => streaming.committed.len() + streaming.tail.len(),
+            StreamChange::Grow { committed, tail } => committed.len() + tail.len(),
+            StreamChange::End => 0,
+        });
+        Some(change)
+    }
+
     /// Reads rows and their views; unanswered cards also go into `cards`.
     fn rows(
         &self,
@@ -555,7 +668,7 @@ impl TranscriptScreen {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
                     let item = context.item(stored.seq, &row)?;
-                    if depends_on_context(&row) {
+                    if may_change(&row, &item, context.folder.as_deref()) {
                         cards.insert(stored.seq, (row, item.clone()));
                     } else {
                         cards.remove(&stored.seq);
@@ -627,9 +740,26 @@ impl Screen for TranscriptScreen {
             let range = request.range(total);
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
-                streaming: (!live.streaming.is_empty() && live.streaming_after == total)
-                    .then(|| context.markdown(&live.streaming)),
                 context: ContextGauge::from_live(&live),
+            };
+            let stream = if !live.streaming.is_empty() && live.streaming_after == total {
+                if live.streaming_after != self.stream_after {
+                    self.stream.restart();
+                    self.stream_after = live.streaming_after;
+                }
+                let folder = context.folder.as_deref();
+                let step = self
+                    .stream
+                    .update(&live.streaming, |blocks| resolve_images(blocks, folder));
+                self.metrics.stream_parsed(step.parsed);
+                Some(StreamShown {
+                    generation: self.stream.generation(),
+                    committed: self.stream.committed().len(),
+                    tail: step.tail,
+                })
+            } else {
+                self.stream.clear();
+                None
             };
 
             let steps = match previous {
@@ -655,12 +785,22 @@ impl Screen for TranscriptScreen {
                     }
                     None => Vec::new(),
                 };
+                let streaming = stream.as_ref().map(|shown| Streaming {
+                    committed: self.stream.committed().to_vec(),
+                    tail: shown.tail.clone(),
+                });
+                self.metrics.stream_sent(
+                    streaming
+                        .as_ref()
+                        .map_or(0, |s| s.committed.len() + s.tail.len()),
+                );
                 let next = TranscriptState {
                     range,
                     total,
                     rev,
                     live: next_live.clone(),
                     cards,
+                    stream,
                 };
                 let newer = next.newer();
                 return Ok((
@@ -670,6 +810,7 @@ impl Screen for TranscriptScreen {
                         total,
                         newer,
                         live: next_live,
+                        streaming,
                     }],
                 ));
             };
@@ -702,11 +843,20 @@ impl Screen for TranscriptScreen {
                     updated = self.rows(&context, stored, &mut cards)?;
                 }
                 let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
+                let mut settled = Vec::new();
                 for (seq, (row, item)) in cards.iter_mut() {
-                    if done.contains(seq) {
+                    // A missing picture can only appear after a stored row
+                    // changed (a tool wrote it) or the turn moved on: not
+                    // on every streaming frame.
+                    let card = matches!(row, Row::Card { .. });
+                    let moved = rev != previous.rev || next_live.state != previous.live.state;
+                    if done.contains(seq) || (!card && !moved) {
                         continue;
                     }
                     let fresh = context.item(*seq, row)?;
+                    if !may_change(row, &fresh, context.folder.as_deref()) {
+                        settled.push(*seq);
+                    }
                     if fresh != *item {
                         *item = fresh.clone();
                         updated.push(TranscriptRow {
@@ -714,6 +864,9 @@ impl Screen for TranscriptScreen {
                             item: fresh,
                         });
                     }
+                }
+                for seq in settled {
+                    cards.remove(&seq);
                 }
                 updated.sort_by_key(|row| row.seq);
             }
@@ -739,6 +892,7 @@ impl Screen for TranscriptScreen {
                 rev,
                 live: next_live,
                 cards,
+                stream,
             };
             if total != previous.total || next.newer() != previous.newer() {
                 patches.push(TranscriptPatch::Counts {
@@ -750,6 +904,10 @@ impl Screen for TranscriptScreen {
                 patches.push(TranscriptPatch::Live {
                     live: next.live.clone(),
                 });
+            }
+            if let Some(change) = self.stream_change(previous.stream.as_ref(), next.stream.as_ref())
+            {
+                patches.push(TranscriptPatch::Stream { change });
             }
             Ok((next, patches))
         })

@@ -232,7 +232,7 @@ final class MarkdownLayoutTests: XCTestCase {
 
         let block = MdBlock(
             quote: 0, depth: 0, marker: nil,
-            kind: .image(alt: "chart", source: .file(path: "/nonexistent/chart.png", width: 800, height: 400)))
+            kind: .image(alt: "chart", source: .file(path: "/nonexistent/chart.png", width: 800, height: 400), link: nil))
         let part = MarkdownLayouts.part(block, color: .primary)
         XCTAssertEqual(part.height(width: 400), 200)
         let view = ImageBlockView(alt: "chart", file: .init(path: "/nonexistent/chart.png", pixels: CGSize(width: 800, height: 400)))
@@ -257,6 +257,35 @@ final class MarkdownLayoutTests: XCTestCase {
         XCTAssertNil(ImageBlockView.thumbnail(path: "/nonexistent/picture.png"))
     }
 
+    func testABadgeLinksToItsTarget() throws {
+        let parts = markdownParts(layout(
+            "[![build](https://ci.example.org/badge.svg)](https://ci.example.org/job/42)"))
+        guard case .text(let note) = parts[0].content else { return XCTFail("\(parts[0].content)") }
+        var links: [URL] = []
+        note.enumerateAttribute(.link, in: NSRange(location: 0, length: note.length)) { value, _, _ in
+            if let url = value as? URL { links.append(url) }
+        }
+        XCTAssertEqual(links, [URL(string: "https://ci.example.org/job/42")!])
+
+        let block = MdBlock(
+            quote: 0, depth: 0, marker: nil,
+            kind: .image(alt: "chart", source: .file(path: "/nonexistent/c.png", width: 100, height: 50),
+                         link: "https://ci.example.org/job/42"))
+        guard case .image(_, let file) = MarkdownLayouts.part(block, color: .primary).content else { return XCTFail() }
+        let view = ImageBlockView(alt: "chart", file: file)
+        var opened: [URL] = []
+        view.open = { opened.append($0) }
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 50)
+        view.layoutSubtreeIfNeeded()
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 10, y: 10), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        view.mouseUp(with: click)
+        XCTAssertEqual(opened, [URL(string: "https://ci.example.org/job/42")!])
+    }
+
     func testRemoteAndMissingPicturesAreNotes() {
         let parts = markdownParts(layout("![logo](https://example.org/logo.png)\n\n![x](missing.png)"))
         XCTAssertEqual(parts.count, 2)
@@ -274,24 +303,26 @@ final class MarkdownLayoutTests: XCTestCase {
 
 @MainActor
 final class MarkdownScrollTests: XCTestCase {
-    private let idle = TranscriptLive(state: .seen, streaming: nil)
+    private let idle = TranscriptLive(state: .seen)
 
     func testFollowingKeepsAStreamingMixedAnswerVisible() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...20).map { answer($0) }, total: 20, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...20).map { answer($0) }, total: 20, newer: 0, live: idle, streaming: nil)])
         XCTAssertTrue(h.lastRowFullyVisible)
         // Character chunks, including half-open fences, tables and math.
         var text = ""
+        let stream = MarkdownStream()
         for character in mixedAnswer {
             text.append(character)
             guard character == "\n" else { continue }
-            h.apply([.live(live: TranscriptLive(state: .running, streaming: parseMarkdown(text: text)))])
+            h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: stream.update(text: text))])
             XCTAssertTrue(h.lastRowFullyVisible, "after \(text.count) characters")
         }
         h.apply([
             .append(rows: [answer(21, text)]),
             .counts(total: 21, newer: 0),
-            .live(live: TranscriptLive(state: .finished, streaming: nil)),
+            .live(live: TranscriptLive(state: .finished)),
+            .stream(change: .end),
         ])
         XCTAssertEqual(h.table.numberOfRows, 21)
         XCTAssertTrue(h.lastRowFullyVisible)
@@ -300,7 +331,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testScrolledBackNothingMovesWhenMixedAnswersChange() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...40).map { answer($0) }, total: 40, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...40).map { answer($0) }, total: 40, newer: 0, live: idle, streaming: nil)])
         h.userScroll(toTop: h.table.rect(ofRow: 15).minY + 11)
         let anchor = h.firstVisibleSeq!
         let position = h.position(of: anchor)!
@@ -314,7 +345,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testMixedAnswersKeepTheMeasurementBudget() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...100).map { answer($0) }, total: 100, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...100).map { answer($0) }, total: 100, newer: 0, live: idle, streaming: nil)])
         let afterLoad = h.controller.measurements
         XCTAssertLessThanOrEqual(afterLoad, 100)
         h.resize(width: 1_000)
@@ -326,7 +357,7 @@ final class MarkdownScrollTests: XCTestCase {
 
     func testRowHeightsMatchTheirLayoutAtEveryWidth() {
         let h = TranscriptHarness()
-        h.apply([.reset(rows: (1...3).map { answer($0) }, total: 3, newer: 0, live: idle)])
+        h.apply([.reset(rows: (1...3).map { answer($0) }, total: 3, newer: 0, live: idle, streaming: nil)])
         for width in [340.0, 700, 1_250] as [CGFloat] {
             h.resize(width: width)
             let tableWidth = h.table.bounds.width

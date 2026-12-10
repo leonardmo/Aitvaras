@@ -25,6 +25,7 @@ final class MarkdownPartView: NSView {
         }
         markerLabel = part.marker.map(TranscriptRowView.label)
         super.init(frame: .zero)
+        content.alphaValue = part.opacity
         for _ in 0..<part.quote {
             let bar = NSView()
             bar.wantsLayer = true
@@ -312,6 +313,20 @@ final class ImageBlockView: NSView {
         let size = MarkdownPart.imageSize(file.pixels, width: bounds.width)
         imageView.frame = NSRect(origin: .zero, size: size)
     }
+
+    override func resetCursorRects() {
+        if file.link != nil { addCursorRect(imageView.frame, cursor: .pointingHand) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let link = file.link,
+              imageView.frame.contains(convert(event.locationInWindow, from: nil))
+        else { return super.mouseUp(with: event) }
+        open(link)
+    }
+
+    /// Opens the picture's link; tests replace it.
+    var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
 }
 
 final class RuleView: NSView {

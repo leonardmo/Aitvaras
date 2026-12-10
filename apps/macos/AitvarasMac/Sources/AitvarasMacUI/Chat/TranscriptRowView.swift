@@ -12,6 +12,11 @@ final class TranscriptRowView: NSTableCellView {
     private var rowLayout = RowLayout(parts: [])
     /// One view per part, in order.
     private var partViews: [NSView] = []
+    /// Keys of parts whose views can be kept when the row shows again
+    /// (a streaming answer's finished blocks).
+    private var partKeys: [String?] = []
+    /// Part heights the caller measured already, if any.
+    private var partHeights: [CGFloat]?
 
     override var isFlipped: Bool { true }
 
@@ -26,11 +31,27 @@ final class TranscriptRowView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(_ layout: RowLayout, inputs: QuestionInputs) {
+    /// Shows `layout`. With `keys`, a part whose key matches one shown
+    /// before keeps its view; with `heights`, parts aren't measured again.
+    func show(
+        _ layout: RowLayout, inputs: QuestionInputs,
+        keys: [String?]? = nil, heights: [CGFloat]? = nil
+    ) {
         rowLayout = layout
-        partViews.forEach { $0.removeFromSuperview() }
+        partHeights = heights
+        var kept: [String: NSView] = [:]
+        let wanted = Set((keys ?? []).compactMap { $0 })
+        for (key, view) in zip(partKeys, partViews) {
+            if let key, wanted.contains(key) {
+                kept[key] = view
+            } else {
+                view.removeFromSuperview()
+            }
+        }
+        partKeys = keys ?? Array(repeating: nil, count: layout.parts.count)
         inputs.read = []
-        partViews = layout.parts.map { part in
+        partViews = zip(layout.parts, partKeys).map { part, key in
+            if let key, let view = kept[key] { return view }
             let view: NSView = switch part {
             case .text(let text): Self.label(text)
             case .buttons(let buttons): ButtonBar(buttons)
@@ -60,8 +81,8 @@ final class TranscriptRowView: NSTableCellView {
         } else {
             block.isHidden = true
         }
-        for (part, view) in zip(rowLayout.parts, partViews) {
-            let height = rowLayout.height(of: part, width: width)
+        for (index, (part, view)) in zip(rowLayout.parts, partViews).enumerated() {
+            let height = partHeights.map { $0[index] } ?? rowLayout.height(of: part, width: width)
             view.frame = NSRect(x: x, y: y, width: width, height: height)
             y += height + RowLayout.partGap
         }

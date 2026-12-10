@@ -1,5 +1,7 @@
 import AitvarasCore
+import AitvarasTokens
 import AppKit
+import QuartzCore
 import Observation
 
 /// What the chat pane shows around the transcript: "Jump to latest" and
@@ -10,7 +12,7 @@ public final class TranscriptFollowState {
     public internal(set) var isFollowing = true
     public internal(set) var newer: UInt64 = 0
     public internal(set) var total: UInt64 = 0
-    public internal(set) var live = TranscriptLive(state: .seen, streaming: nil)
+    public internal(set) var live = TranscriptLive(state: .seen)
     /// False until the first batch.
     public internal(set) var hasLoaded = false
 }
@@ -49,15 +51,30 @@ public final class TranscriptListController: NSObject {
     private var lastViewportSize: NSSize = .zero
     /// Heights at `measuredWidth`, by row `seq`.
     private var heights: [UInt64: CGFloat] = [:]
-    private var streamingHeight: CGFloat?
     private var measuredWidth: CGFloat = 0
+    /// How streaming text appears (chat.md, "Streaming answers").
+    let motion: TranscriptMotion
+    /// The streaming text, while there is any.
+    private(set) var answer: StreamingAnswer?
+    /// Committed blocks `answer` has.
+    var answerCommitted = 0
+    /// A stored answer whose reveal is still finishing, by row.
+    private(set) var revealing: (seq: UInt64, answer: StreamingAnswer)?
+    /// Heights the streaming row and a finishing row show while they ease
+    /// toward their measured height.
+    private var shownHeights: [RevealRow: CGFloat] = [:]
+    private var displayLink: CADisplayLink?
+    /// Off in tests, which call `tick` themselves.
+    var usesDisplayLink = true
+    private var lastFrame: CFTimeInterval?
     /// Row measurements so far (cache misses), for the resize budget.
     private(set) var measurements = 0
     /// Answers being typed in question cards, by row.
     private var inputs: [UInt64: QuestionInputs] = [:]
 
-    public init(request: @escaping (WindowRequest) -> Void) {
+    public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
         self.request = request
+        self.motion = motion
         lastRequest = .tail(rows: Self.tailRows)
 
         let table = TranscriptTableView()
@@ -112,6 +129,7 @@ public final class TranscriptListController: NSObject {
         let before = window.rows.count
         let hadStreaming = window.streaming != nil
         let change = window.apply(patches)
+        let streamRowChanged = updateAnswer(change)
         state.newer = window.newer
         state.total = window.total
         state.live = window.live
@@ -132,7 +150,6 @@ public final class TranscriptListController: NSObject {
             heights[seq] = nil
             inputs[seq] = nil
         }
-        streamingHeight = nil
         if heights.count > 3 * max(window.rows.count, 50) {
             let first = window.rows.first?.seq ?? 0
             let last = window.rows.last?.seq ?? 0
@@ -143,8 +160,11 @@ public final class TranscriptListController: NSObject {
             if change.reset {
                 tableView.reloadData()
             } else {
+                let hasStreaming = window.streaming != nil
                 tableView.beginUpdates()
-                if hadStreaming {
+                // The streaming row stays while it streams, so its finished
+                // blocks keep their views.
+                if hadStreaming, !hasStreaming || change.streamStarted {
                     tableView.removeRows(at: [before], withAnimation: [])
                 }
                 if change.removedFront > 0 {
@@ -163,8 +183,10 @@ public final class TranscriptListController: NSObject {
                     tableView.insertRows(
                         at: IndexSet((count - change.appended)..<count), withAnimation: [])
                 }
-                if window.streaming != nil {
+                if hasStreaming, !hadStreaming || change.streamStarted {
                     tableView.insertRows(at: [window.rows.count], withAnimation: [])
+                } else if hasStreaming, streamRowChanged {
+                    refresh(.streaming)
                 }
                 tableView.endUpdates()
                 let changed = IndexSet(change.updated.compactMap { window.index(of: $0) })
@@ -190,11 +212,14 @@ public final class TranscriptListController: NSObject {
     private var width: CGFloat { max(1, scrollView.contentView.bounds.width) }
 
     func layout(ofRow row: Int) -> RowLayout {
+        if let reveal = revealAnswer(ofRow: row) {
+            return reveal.layout().layout
+        }
         if row < window.rows.count {
             let entry = window.rows[row]
             return TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq))
         }
-        return TranscriptLayouts.streaming(window.streaming ?? Markdown(text: "", blocks: []))
+        return RowLayout(parts: [])
     }
 
     private func inputs(for seq: UInt64) -> QuestionInputs {
@@ -207,15 +232,17 @@ public final class TranscriptListController: NSObject {
     func height(ofRow row: Int) -> CGFloat {
         if width != measuredWidth {
             heights.removeAll()
-            streamingHeight = nil
             measuredWidth = width
         }
-        if row >= window.rows.count {
-            if let streamingHeight { return streamingHeight }
-            measurements += 1
-            let height = layout(ofRow: row).height(width: width)
-            streamingHeight = height
+        if let key = revealRow(ofRow: row), let answer = revealAnswer(ofRow: row) {
+            if let shown = shownHeights[key] { return shown }
+            let before = answer.measurements
+            let height = answer.height(width: width)
+            measurements += answer.measurements - before
             return height
+        }
+        if row >= window.rows.count {
+            return 0
         }
         let seq = window.rows[row].seq
         if let height = heights[seq] { return height }
@@ -345,6 +372,81 @@ public final class TranscriptListController: NSObject {
         body()
         adjusting -= 1
     }
+
+    // MARK: Reveal state (TranscriptReveal.swift)
+
+    func startAnswer() {
+        answer = StreamingAnswer(color: AitvarasTokens.Color.Text.secondary)
+        answerCommitted = 0
+        shownHeights[.streaming] = nil
+    }
+
+    func endAnswer() {
+        answer = nil
+        answerCommitted = 0
+        shownHeights[.streaming] = nil
+    }
+
+    func setRevealing(_ reveal: (seq: UInt64, answer: StreamingAnswer)) {
+        revealing = reveal
+    }
+
+    func endReveal() {
+        if let revealing { shownHeights[.row(revealing.seq)] = nil }
+        revealing = nil
+    }
+
+    func shownHeight(_ key: RevealRow) -> CGFloat? { shownHeights[key] }
+
+    func setShownHeight(_ height: CGFloat?, for key: RevealRow) {
+        shownHeights[key] = height
+    }
+
+    var hasShownHeights: Bool { !shownHeights.isEmpty }
+
+    func forgetHeight(_ seq: UInt64) {
+        heights[seq] = nil
+    }
+
+    func captureAnchorForReveal() -> (seq: UInt64, offset: CGFloat)? {
+        captureAnchor().map { ($0.seq, $0.offset) }
+    }
+
+    func adjustForReveal(_ body: () -> Void) {
+        adjust(body)
+    }
+
+    func restoreAfterReveal(_ anchor: (seq: UInt64, offset: CGFloat)?) {
+        tableView.tile()
+        if state.isFollowing {
+            scrollToBottom()
+        } else if let anchor, let index = window.index(of: anchor.seq) {
+            setTop(tableView.rect(ofRow: index).minY + anchor.offset)
+        }
+    }
+
+    var hasDisplayLink: Bool { displayLink != nil }
+
+    func startDisplayLink() {
+        let link = scrollView.displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        lastFrame = nil
+    }
+
+    func stopFrames() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastFrame = nil
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        // A long gap (the window was hidden) counts as one frame.
+        let seconds = lastFrame.map { min(0.05, max(0, now - $0)) } ?? 1.0 / 60
+        lastFrame = now
+        tick(seconds)
+    }
 }
 
 extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
@@ -361,6 +463,10 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
     ) -> NSView? {
         let view = tableView.makeView(withIdentifier: TranscriptRowView.identifier, owner: nil)
             as? TranscriptRowView ?? TranscriptRowView()
+        if let answer = revealAnswer(ofRow: row) {
+            show(answer, in: view)
+            return view
+        }
         let seq = row < window.rows.count ? window.rows[row].seq : nil
         view.show(layout(ofRow: row), inputs: seq.map { inputs(for: $0) } ?? QuestionInputs())
         return view

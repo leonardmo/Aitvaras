@@ -9,6 +9,7 @@ struct ActivitySettingsView: View {
     @State private var answering = false
     @State private var clearing = false
     @State private var feedback: String?
+    @State private var alwaysAnimate = Motion.alwaysAnimate
 
     private struct Confirmation {
         let cardId: String
@@ -17,6 +18,13 @@ struct ActivitySettingsView: View {
 
     var body: some View {
         Form {
+            Section("Motion") {
+                Toggle("Play animations even with Reduce Motion", isOn: $alwaysAnimate)
+                    .onChange(of: alwaysAnimate) { _, on in Motion.alwaysAnimate = on }
+                Text("With Reduce Motion on in System Settings, the chat still fades text in but doesn't glide. This brings the gliding back on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Activity") {
                 Picker("Clear entries older than", selection: $days) {
                     ForEach([7, 30, 90, 365] as [UInt32], id: \.self) { age in
@@ -46,7 +54,7 @@ struct ActivitySettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 240)
+        .frame(width: 440, height: 340)
     }
 
     private func requestClear(days: UInt32) {
