@@ -94,6 +94,8 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
         "features.apps".into(),
         json!(spec.mcp_reach().account_connectors),
     );
+    // One memory, Aitvaras's (D20). `AGENTS.md` still loads.
+    set("features.memories".into(), json!(false));
     if spec.one_shot || spec.policy == PermissionPolicy::Lockdown {
         set("features.shell_tool".into(), json!(false));
         set("features.unified_exec".into(), json!(false));

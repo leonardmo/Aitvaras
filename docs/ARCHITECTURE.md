@@ -37,7 +37,8 @@ core/                     Rust workspace
     aitvaras-tools/       tool registry, capability routing (local or remote), MCP gateway
     aitvaras-agents/      agent trait, built-in agent loop; adapters: claude, codex, copilot, opencode, acp
     aitvaras-models/      model router, engine trait (local engines are app capabilities)
-    aitvaras-memory/      facts, episodes, profiles, entities, recall, consolidation
+    aitvaras-memory/      (later) episodes, profiles, entities, consolidation; the
+                          memories themselves are in aitvaras-store
     aitvaras-knowledge/   folder indexing, chunking, retrieval
     aitvaras-accounts/    Microsoft, Google, CalDAV providers (Apple is an app capability)
     aitvaras-chat/        projects, chats, transcript, handover, queue, worktrees, forge

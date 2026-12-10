@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use aitvaras_model::CommandWarning;
+use aitvaras_model::{CommandWarning, is_memory_call};
+use uuid::Uuid;
 
 use crate::event::{
     AgentEvent, CompactTrigger, InputId, RequestId, RequestKind, Role, ToolStatus, TurnOrigin,
@@ -93,6 +94,33 @@ pub enum Row {
         warnings: Vec<CommandWarning>,
     },
     Marker(Marker),
+}
+
+/// The input a row keeps. A memory tool's row names the memories only, so a
+/// memory's text is gone once it is erased (D20).
+fn kept_input(tool: &str, input: &Value) -> Value {
+    if !is_memory_call(tool, input) {
+        return input.clone();
+    }
+    let mut kept = memory_ids(&input.to_string());
+    if let Some(name) = input["name"].as_str().or(input["tool"].as_str())
+        && is_memory_call(name, &Value::Null)
+    {
+        // Through `call_tool`: its result is recognized by this.
+        kept["name"] = Value::from(name);
+    }
+    kept
+}
+
+/// The IDs in a memory tool's input or result, and nothing else of it.
+fn memory_ids(text: &str) -> Value {
+    let mut ids: Vec<String> = Vec::new();
+    for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        if word.len() == 36 && Uuid::try_parse(word).is_ok() && !ids.iter().any(|id| id == word) {
+            ids.push(word.to_owned());
+        }
+    }
+    serde_json::json!({ "memories": ids })
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -251,7 +279,7 @@ impl Transcript {
                     self.push(Row::Tool {
                         call: call.clone(),
                         name: name.clone(),
-                        input: input.clone(),
+                        input: kept_input(name, input),
                         state: ToolState::Running,
                         output: String::new(),
                         warnings: Vec::new(),
@@ -260,7 +288,13 @@ impl Transcript {
             }
             AgentEvent::ToolOutput { call, text } => {
                 if let Some(index) = self.tool(call)
-                    && let Row::Tool { output, .. } = &mut self.rows[index]
+                    && let Row::Tool {
+                        name,
+                        input,
+                        output,
+                        ..
+                    } = &mut self.rows[index]
+                    && !is_memory_call(name, input)
                 {
                     output.push_str(text);
                     self.changed.insert(index);
@@ -280,6 +314,8 @@ impl Transcript {
                 };
                 if let Some(index) = self.tool(call)
                     && let Row::Tool {
+                        name,
+                        input,
                         state: current,
                         output: shown,
                         ..
@@ -289,7 +325,11 @@ impl Transcript {
                     // The final output is complete; live output can miss
                     // chunks (Codex doesn't stream the first one).
                     if let Some(text) = output_text(output) {
-                        *shown = text;
+                        *shown = if is_memory_call(name, input) {
+                            memory_ids(&text).to_string()
+                        } else {
+                            text
+                        };
                     }
                     self.changed.insert(index);
                 }
@@ -306,7 +346,7 @@ impl Transcript {
                         None => self.push(Row::Tool {
                             call: call.clone(),
                             name: tool.clone(),
-                            input: input.clone(),
+                            input: kept_input(tool, input),
                             state: ToolState::WaitingForApproval,
                             output: String::new(),
                             warnings: Vec::new(),
@@ -316,7 +356,13 @@ impl Transcript {
                 self.push(Row::Card {
                     request: id.clone(),
                     call: call.clone(),
-                    kind: kind.clone(),
+                    kind: match kind {
+                        RequestKind::Approval { tool, input } => RequestKind::Approval {
+                            tool: tool.clone(),
+                            input: kept_input(tool, input),
+                        },
+                        other => other.clone(),
+                    },
                     answered: false,
                     warnings: Vec::new(),
                 });
@@ -489,5 +535,50 @@ mod tests {
         // Accepting twice changes nothing.
         t.apply(&AgentEvent::InputAccepted { input });
         assert!(t.take_changed().is_empty());
+    }
+
+    #[test]
+    fn a_memory_calls_text_is_never_kept() {
+        let id = "01890a5d-ac96-774b-bcce-b302099a8057";
+        for (name, input) in [
+            (
+                "mcp__aitvaras__aitvaras_memory_update",
+                serde_json::json!({"id": id, "text": "a secret"}),
+            ),
+            (
+                "mcp__aitvaras__call_tool",
+                serde_json::json!({
+                    "name": "aitvaras_memory_update",
+                    "arguments": {"id": id, "text": "a secret"}
+                }),
+            ),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(&AgentEvent::ToolStarted {
+                call: "c1".into(),
+                name: name.into(),
+                input: input.clone(),
+            });
+            t.apply(&AgentEvent::Request {
+                id: RequestId("r1".into()),
+                call: Some("c1".into()),
+                kind: RequestKind::Approval {
+                    tool: name.into(),
+                    input,
+                },
+            });
+            t.apply(&AgentEvent::ToolOutput {
+                call: "c1".into(),
+                text: "a secret".into(),
+            });
+            t.apply(&AgentEvent::ToolFinished {
+                call: "c1".into(),
+                status: ToolStatus::Succeeded,
+                output: Value::String(format!("{{\"id\": \"{id}\", \"text\": \"a secret\"}}")),
+            });
+            let stored = serde_json::to_string(&t).unwrap_or_default();
+            assert!(!stored.contains("secret"), "{stored}");
+            assert!(stored.matches(id).count() >= 2, "{stored}");
+        }
     }
 }

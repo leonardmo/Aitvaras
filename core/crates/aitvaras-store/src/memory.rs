@@ -322,7 +322,7 @@ pub fn all(conn: &Connection) -> Result<Vec<Memory>, StoreError> {
         .iter()
         .filter_map(|(id, fields)| memory(*id, fields))
         .collect();
-    memories.sort_by(|a, b| (b.changed_ms, b.id).cmp(&(a.changed_ms, a.id)));
+    memories.sort_by_key(|m| std::cmp::Reverse((m.changed_ms, m.id)));
     Ok(memories)
 }
 
@@ -353,7 +353,10 @@ pub fn search(
             (wanted.is_empty() || score > 0).then_some((score, memory))
         })
         .collect();
-    if found.iter().any(|(_, memory)| memory.state == State::Active) {
+    if found
+        .iter()
+        .any(|(_, memory)| memory.state == State::Active)
+    {
         found.retain(|(_, memory)| memory.state == State::Active);
     }
     // Stable: equal scores stay newest first.
@@ -791,7 +794,7 @@ pub fn mark_used(ctx: &mut WriteCtx<'_>, ids: &[Uuid]) -> Result<(), StoreError>
     let today = ctx.now_ms() / DAY_MS * DAY_MS;
     for id in ids {
         // Once a day at most, so finding memories hardly writes.
-        if register(ctx.conn(), *id, USED_MS)? != Value::from(today) {
+        if register(ctx.conn(), *id, USED_MS)? != today {
             ctx.local_op(EntityKind::Memory, *id, USED_MS, Value::from(today))?;
         }
     }

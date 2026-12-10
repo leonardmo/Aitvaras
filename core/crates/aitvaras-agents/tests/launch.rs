@@ -260,6 +260,7 @@ fn child_environment_drops_keys_and_overrides() {
         [
             "AITVARAS_MCP_PROXY",
             "AITVARAS_MCP_TOKEN",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
             "CLAUDE_CONFIG_DIR",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
             "HOME",

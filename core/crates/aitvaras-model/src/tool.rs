@@ -59,6 +59,21 @@ impl ToolDefinition {
     }
 }
 
+/// What the names of Aitvaras's memory tools start with.
+pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
+
+/// Whether an agent's tool call is for a memory tool, under whatever name
+/// the agent shows it. Such a call's text is never kept: erasing a memory
+/// erases it everywhere (D20).
+pub fn is_memory_call(tool: &str, input: &serde_json::Value) -> bool {
+    tool.contains(MEMORY_TOOLS)
+        // Asked for through the gateway's `call_tool`.
+        || (tool.ends_with("call_tool")
+            && ["name", "tool"]
+                .iter()
+                .any(|key| input[*key].as_str().is_some_and(|name| name.contains(MEMORY_TOOLS))))
+}
+
 /// Hex SHA-256 of a [`ToolDefinition`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

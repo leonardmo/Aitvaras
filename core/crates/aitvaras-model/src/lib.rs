@@ -34,5 +34,7 @@ pub use record::{
     Outcome, Project, ProjectSettings, RunsOn, StorageMode,
 };
 pub use risk::Risk;
-pub use tool::{DefinitionHash, Tool, ToolDefinition, ToolError, ToolOutput};
+pub use tool::{
+    DefinitionHash, MEMORY_TOOLS, Tool, ToolDefinition, ToolError, ToolOutput, is_memory_call,
+};
 pub use warning::CommandWarning;

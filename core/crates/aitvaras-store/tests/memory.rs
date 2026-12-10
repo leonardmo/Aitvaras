@@ -430,7 +430,10 @@ fn end_dates_and_deleted_projects_lead_to_the_trash() {
     run(&peer.store, memory::cleanup);
     assert_eq!(get(&peer, ending).state, State::Active);
     let kept = get(&peer, mine);
-    assert_eq!((kept.state, kept.scope), (State::Active, ProjectId::GENERAL));
+    assert_eq!(
+        (kept.state, kept.scope),
+        (State::Active, ProjectId::GENERAL)
+    );
 }
 
 #[test]

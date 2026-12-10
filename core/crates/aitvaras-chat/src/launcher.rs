@@ -9,7 +9,9 @@ use aitvaras_agents::{
     Agent, AgentKind, PermissionPolicy, ProcessSpec, ProcessTransport, SessionStart, Transport,
     claude, codex,
 };
-use aitvaras_model::Mode;
+use aitvaras_model::{Mode, ProjectId};
+use aitvaras_store::Store;
+use aitvaras_store::memory::{self, Access};
 use aitvaras_tools::LaunchConnection;
 use async_trait::async_trait;
 
@@ -124,6 +126,8 @@ pub struct CliLauncher {
     model: Option<String>,
     /// The MCP gateway, for chats.
     gateway: Option<Arc<ChatGateway>>,
+    /// Where the memories are that every chat starts with.
+    memory: Option<Store>,
 }
 
 /// Folders added to the child's `PATH`: apps started from the Dock get a
@@ -143,7 +147,14 @@ impl CliLauncher {
             profile: Profile::default_home("default"),
             model: None,
             gateway: None,
+            memory: None,
         }
+    }
+
+    /// Starts every chat with its always-known memories.
+    pub fn with_memory(mut self, store: Store) -> Self {
+        self.memory = Some(store);
+        self
     }
 
     /// Gives every chat launch Aitvaras's tools through `gateway`.
@@ -261,6 +272,13 @@ impl CliLauncher {
         }
         let mut spec = chat_spec(cwd, mode, self.profile.clone());
         spec.model = self.model.clone();
+        if let (Some(store), Some(chat)) = (&self.memory, chat) {
+            let known = known_memories(store.clone(), chat.project).await;
+            if let (Some(known), Some(instructions)) = (known, &mut spec.instructions) {
+                instructions.push_str("\n\n");
+                instructions.push_str(&known);
+            }
+        }
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
         let read = match (&self.attachments, chat) {
@@ -356,6 +374,19 @@ code; it shows those as text. To show a picture, chart or diagram, save it as a 
 PNG or JPEG file inside the project folder and reference it with \
 ![description](relative/path.png); images from the web are not loaded.";
 
+/// The note about the always-known memories. Without it when they can't be
+/// read: the chat still starts.
+async fn known_memories(store: Store, project: ProjectId) -> Option<String> {
+    let access = Access {
+        project,
+        // Both CLIs' models run in the cloud.
+        local: false,
+    };
+    let read = move || store.read(|conn| memory::always_known(conn, access));
+    let known = tokio::task::spawn_blocking(read).await.ok()?.ok()?;
+    aitvaras_tools::memory::always_known_note(&known)
+}
+
 fn chat_spec(cwd: &Path, mode: LaunchMode, profile: Profile) -> LaunchSpec {
     let mut spec = LaunchSpec::new(cwd, profile);
     spec.policy = mode.policy();
@@ -385,6 +416,7 @@ mod tests {
             profile: Profile::default_home("default"),
             model: None,
             gateway: None,
+            memory: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
         assert_eq!(

@@ -18,9 +18,10 @@ use aitvaras_model::{
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
-use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices};
+use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices, memory};
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
+use aitvaras_tools::memory::MemoryTool;
 use aitvaras_tools::{Gateway, MemorySecrets};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -300,7 +301,8 @@ impl Core {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
-                    .with_attachments(attachments_dir.clone());
+                    .with_attachments(attachments_dir.clone())
+                    .with_memory(store.clone());
                 if let Some(helper) = config.gateway_helper {
                     // No secret store yet: a server that needs a secret
                     // doesn't start, and says which one is missing.
@@ -369,10 +371,31 @@ impl Core {
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
+            for tool in MemoryTool::all(&core.store) {
+                gateway.add_tool(Arc::new(tool));
+            }
         }
+        core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
         Ok(core)
+    }
+
+    /// Runs the memories' cleanup now and every hour.
+    fn keep_memories_tidy(self: &Arc<Self>) {
+        const EVERY: Duration = Duration::from_secs(60 * 60);
+        let core = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            loop {
+                let Some(store) = core.upgrade().map(|core| core.store.clone()) else {
+                    return;
+                };
+                // A failed run is tried again with the next one.
+                let _ = store.write(memory::cleanup).await;
+                drop(store);
+                tokio::time::sleep(EVERY).await;
+            }
+        });
     }
 
     pub fn store(&self) -> &Store {
