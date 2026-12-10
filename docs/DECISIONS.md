@@ -599,14 +599,19 @@ command comes with something they can judge.
     user's, and an agent can outrun it.
   - **Not covered:** hooks the project itself names in its own files
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
-    call) are project code, the user's to review like any other, and
-    Aitvaras's own Commit and Push skip those hooks anyway. A repository
-    or submodule the agent creates is the agent's own. Other repositories
-    in subfolders and the CLI folders in subfolders (a subfolder's
-    `.claude/skills` loads once Claude Code works on a file there) aren't
-    protected: an agent can leave hooks or CLI settings there, which run
-    when the user or a later chat works in that folder. Protecting them
-    (#189 scanned three levels deep, #227 announced changed hooks) cost a
+    call) are project code, the user's to review like any other. Because
+    such a hooks folder is often gitignored, and so missing from diffs, a
+    chat says when a file in the hooks folder git uses was created or
+    changed since its previous turn ended, if that folder lies inside a
+    working tree it can write (its own and the project checkout) (#227).
+    This is a notice, not protection: it can't tell the agent's writes
+    from the user's, and Aitvaras's own Commit and Push skip those hooks
+    anyway. A repository or submodule the agent creates is the agent's
+    own. Other repositories in subfolders and the CLI folders in
+    subfolders (a subfolder's `.claude/skills` loads once Claude Code
+    works on a file there) aren't protected: an agent can leave hooks or
+    CLI settings there, which run when the user or a later chat works in
+    that folder. Protecting them (#189 scanned three levels deep) cost a
     scan of up to 20,000 folders per launch and fix after fix, and still
     left the same content reachable through a commit the agent makes;
     refusing the names everywhere (#212 did on macOS) broke every clone
