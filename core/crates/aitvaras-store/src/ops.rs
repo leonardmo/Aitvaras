@@ -143,10 +143,10 @@ pub(crate) mod field {
 
 /// Stores `op` and updates its register if it's the newest write to that
 /// field. Idempotent: applying an op twice changes nothing the second time.
-/// Returns whether the register changed.
+/// Returns whether the register changed, or a memory was erased.
 ///
-/// An erased memory takes no further op: erasing it removed its text for
-/// good, and a device that was offline must not bring it back.
+/// An erased memory takes no op that would bring its text back
+/// ([`crate::memory`]).
 pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
     if crate::memory::refuses(conn, op)? {
         return Ok(false);
@@ -211,6 +211,9 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
     }
     if crate::memory::erases(op) {
         crate::memory::remove_text(conn, op)?;
+        // Also one that isn't the newest, so the writer empties the
+        // write-ahead log.
+        return Ok(true);
     }
     Ok(updated > 0)
 }
@@ -315,7 +318,6 @@ impl WriteCtx<'_> {
     }
 
     fn apply_received(&mut self, op: &Op) -> Result<bool, StoreError> {
-        crate::memory::keep_if_restored(self, op)?;
         let changed = apply_op(self.conn(), op)?;
         if changed {
             self.changed(op.change());
@@ -762,7 +764,7 @@ pub(crate) fn field_value<'a>(fields: &'a Fields, name: &str) -> Option<&'a Valu
         .map(|(_, value)| value)
 }
 
-fn wall(ts: Timestamp) -> Result<i64, StoreError> {
+pub(crate) fn wall(ts: Timestamp) -> Result<i64, StoreError> {
     i64::try_from(ts.wall_ms).map_err(|_| StoreError::Corrupt("wall time out of range".into()))
 }
 

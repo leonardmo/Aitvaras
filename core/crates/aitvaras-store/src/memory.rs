@@ -6,12 +6,12 @@
 //! the fields' values before. Those ops are the memory's history, and what
 //! Undo goes back to.
 //!
-//! **Erasing** writes the field `erased` and removes every other op and
-//! register of the memory, here and on each device that receives it. After
-//! that the memory takes no op at all ([`refuses`]), so a device that was
-//! offline can't bring its text back. Erasing after 30 days in the trash
-//! names the trashing it acts on: a device where the memory was restored
-//! since keeps it as a new memory ([`keep_if_restored`]).
+//! **Erasing** writes the field `erased`, here and on each device that
+//! receives it. "Delete permanently" removes every other op and register of
+//! the memory, which then takes no op at all ([`refuses`]). The trash's end
+//! names the trashing it acts on and removes the text (with its history)
+//! that wasn't written again by a later restore. Either way a device that
+//! was offline can't bring erased text back.
 //!
 //! **Sensitive** memories don't exist for agents on cloud models: every
 //! lookup for an agent goes through an [`Access`], which decides what
@@ -23,7 +23,6 @@ use aitvaras_model::ProjectId;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::StoreError;
@@ -61,6 +60,19 @@ const END_MS: &str = "endMs";
 const USED_MS: &str = "usedMs";
 const CHANGE: &str = "change";
 const ERASED: &str = "erased";
+/// The fields that never hold a memory's text. Any other, also one this
+/// version doesn't know, counts as text.
+const NO_TEXT: [&str; 9] = [
+    RECORD,
+    field::CREATED_MS,
+    SCOPE,
+    SOURCE,
+    STATE,
+    ALWAYS_KNOWN,
+    SENSITIVE,
+    END_MS,
+    USED_MS,
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -226,21 +238,81 @@ pub struct Edit {
 
 // Replication hooks for `ops`.
 
-/// Whether the op is for a memory that was erased.
+/// What was erased of a memory.
+enum Erased {
+    Nothing,
+    /// "Delete permanently": everything, for good.
+    Everything,
+    /// The trash's end: the text written before this restore, or all of it.
+    TextBefore(Option<Written>),
+}
+
+/// A write's place in the order of all writes.
+type Written = (i64, u32, String);
+
+/// What erasing at the trash's end says: the trashing it acts on, which is
+/// when the state was written.
+#[derive(Serialize, Deserialize)]
+struct Trashing {
+    trashing: Written,
+}
+
+fn written(op: &Op) -> Result<Written, StoreError> {
+    let device = format!("{:032x}", op.ts.device.0);
+    Ok((crate::ops::wall(op.ts)?, op.ts.counter, device))
+}
+
+/// Depends only on which ops are here, not on their order, so all devices
+/// agree.
+fn erased(conn: &Connection, id: Uuid) -> Result<Erased, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT value FROM ops WHERE kind = 'memory' AND entity = ?1 AND field = ?2",
+    )?;
+    let mut rows = statement.query(params![id.as_bytes().as_slice(), ERASED])?;
+    let mut last: Option<Written> = None;
+    while let Some(row) = rows.next()? {
+        let value = row.get::<_, String>(0)?;
+        match serde_json::from_str::<Trashing>(&value) {
+            Ok(Trashing { trashing }) => last = last.max(Some(trashing)),
+            Err(_) => return Ok(Erased::Everything),
+        }
+    }
+    let Some(last) = last else {
+        return Ok(Erased::Nothing);
+    };
+    // A restore writes `record` again, then the text.
+    let restored = conn
+        .query_row(
+            "SELECT wall, counter, lower(hex(device)) AS device FROM (
+                 SELECT wall, counter, device, kind, entity, field FROM ops
+                 UNION ALL
+                 SELECT wall, counter, device, kind, entity, field FROM quarantined_ops)
+             WHERE kind = 'memory' AND entity = ?1 AND field = ?2
+             AND (wall, counter, lower(hex(device))) > (?3, ?4, ?5)
+             ORDER BY wall, counter, device LIMIT 1",
+            params![id.as_bytes().as_slice(), RECORD, last.0, last.1, last.2],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    Ok(Erased::TextBefore(restored))
+}
+
+/// Whether the op is for a memory, or a text of one, that was erased.
 pub(crate) fn refuses(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
     if op.kind != EntityKind::Memory || op.field == ERASED {
         return Ok(false);
     }
-    refuses_all(conn, op.entity)
-}
-
-fn refuses_all(conn: &Connection, id: Uuid) -> Result<bool, StoreError> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM registers
-         WHERE kind = 'memory' AND entity = ?1 AND field = ?2)",
-        params![id.as_bytes().as_slice(), ERASED],
-        |row| row.get(0),
-    )?)
+    Ok(match erased(conn, op.entity)? {
+        Erased::Nothing => false,
+        Erased::Everything => true,
+        Erased::TextBefore(restored) => {
+            !NO_TEXT.contains(&op.field.as_str())
+                && match restored {
+                    Some(restored) => written(op)? < restored,
+                    None => true,
+                }
+        }
+    })
 }
 
 /// Whether only the newest op of this field stays: when a memory was last
@@ -253,70 +325,43 @@ pub(crate) fn erases(op: &Op) -> bool {
     op.kind == EntityKind::Memory && op.field == ERASED
 }
 
-/// Before the trash's end (as another device sees it) erases a memory here:
-/// if it was restored since that trashing, it stays, as a memory with a new
-/// ID, because the old one is erased wherever that op arrived.
-pub(crate) fn keep_if_restored(ctx: &mut WriteCtx<'_>, op: &Op) -> Result<(), StoreError> {
-    if !erases(op) || refuses_all(ctx.conn(), op.entity)? {
-        return Ok(());
+/// Removes what `op` erases, everywhere but in the write-ahead log.
+pub(crate) fn remove_text(conn: &Connection, op: &Op) -> Result<(), StoreError> {
+    let id = op.entity.as_bytes().as_slice();
+    let no_text = serde_json::to_string(&NO_TEXT)?;
+    for table in ["ops", "registers", "quarantined_ops"] {
+        match erased(conn, op.entity)? {
+            Erased::Nothing => {}
+            Erased::Everything => {
+                conn.execute(
+                    &format!(
+                        "DELETE FROM {table}
+                         WHERE kind = 'memory' AND entity = ?1 AND field != ?2"
+                    ),
+                    params![id, ERASED],
+                )?;
+            }
+            Erased::TextBefore(restored) => {
+                let (wall, counter, device) =
+                    restored.unwrap_or((i64::MAX, u32::MAX, String::new()));
+                conn.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE kind = 'memory' AND entity = ?1
+                         AND field != ?2
+                         AND field NOT IN (SELECT value FROM json_each(?3))
+                         AND (wall, counter, lower(hex(device))) < (?4, ?5, ?6)"
+                    ),
+                    params![id, ERASED, no_text, wall, counter, device],
+                )?;
+            }
+        }
     }
-    // "Delete permanently" names no trashing: it always erases.
-    let Ok(Trashing { trashing }) = serde_json::from_value(op.value.clone()) else {
-        return Ok(());
-    };
-    if state_written(ctx.conn(), op.entity)? <= Some(trashing) {
-        return Ok(());
-    }
-    let Some(memory) = get(ctx.conn(), op.entity)? else {
-        return Ok(());
-    };
-    // The same on every device that keeps the same state, so they merge.
-    let mut hasher = Sha256::new();
-    hasher.update(b"aitvaras/memory-kept\0");
-    hasher.update(memory.id.as_bytes());
-    hasher.update(memory.last_change.as_bytes());
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&hasher.finalize()[..16]);
-    let id = uuid::Builder::from_custom_bytes(bytes).into_uuid();
-    // The sensitive flag first, as in `save`, and the change last.
-    let names = [
-        RECORD,
-        field::CREATED_MS,
-        SOURCE,
-        SCOPE,
-        SENSITIVE,
-        ALWAYS_KNOWN,
-        END_MS,
-        USED_MS,
-        CONTENT,
-        STATE,
-    ];
-    for name in names {
-        let value = register(ctx.conn(), memory.id, name)?;
-        ctx.local_op(EntityKind::Memory, id, name, value)?;
-    }
-    let last: StoredChange = serde_json::from_value(register(ctx.conn(), memory.id, CHANGE)?)?;
-    let change = StoredChange {
-        before: Map::new(),
-        ..last
-    };
-    ctx.local_op(
-        EntityKind::Memory,
-        id,
-        CHANGE,
-        serde_json::to_value(change)?,
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
+        [ERASING],
     )?;
     Ok(())
 }
-
-/// The trashing an automatic erase acts on: when the state was written.
-#[derive(Serialize, Deserialize)]
-struct Trashing {
-    trashing: Written,
-}
-
-/// A write's place in the order of all writes.
-type Written = (i64, u32, String);
 
 fn state_written(conn: &Connection, id: Uuid) -> Result<Option<Written>, StoreError> {
     Ok(conn
@@ -329,18 +374,13 @@ fn state_written(conn: &Connection, id: Uuid) -> Result<Option<Written>, StoreEr
         .optional()?)
 }
 
-/// Removes everything but the tombstone of the memory `op` erases.
-pub(crate) fn remove_text(conn: &Connection, op: &Op) -> Result<(), StoreError> {
-    for table in ["ops", "registers", "quarantined_ops"] {
-        conn.execute(
-            &format!("DELETE FROM {table} WHERE kind = 'memory' AND entity = ?1 AND field != ?2"),
-            params![op.entity.as_bytes().as_slice(), ERASED],
-        )?;
+/// Before a trashed memory's state is restored: writes its text again, so
+/// it stays when another device, not knowing, erases that trashing.
+fn write_text_again(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<(), StoreError> {
+    for name in [RECORD, CONTENT] {
+        let value = register(ctx.conn(), id, name)?;
+        ctx.local_op(EntityKind::Memory, id, name, value)?;
     }
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
-        [ERASING],
-    )?;
     Ok(())
 }
 
@@ -591,8 +631,8 @@ pub fn changes(
         .collect())
 }
 
-/// How many memories the agents of this chat trashed, or gave an end date,
-/// which trashes them later. From the replicated history, so it holds when
+/// How many memories the agents of this chat trashed, or changed the end
+/// date of, which trashes them later. From the replicated history, so it holds when
 /// the chat moves.
 pub fn trashed_in_chat(conn: &Connection, chat: &str) -> Result<usize, StoreError> {
     let count: i64 = conn.query_row(
@@ -820,6 +860,9 @@ pub fn trash(ctx: &mut WriteCtx<'_>, id: Uuid, by: &By) -> Result<(), StoreError
 /// Makes a trashed or archived memory active again.
 pub fn restore(ctx: &mut WriteCtx<'_>, id: Uuid, by: &By) -> Result<(), StoreError> {
     let old = reach(ctx.conn(), id, by)?;
+    if matches!(old.state, State::Trashed { .. }) {
+        write_text_again(ctx, id)?;
+    }
     write(
         ctx,
         id,
@@ -841,11 +884,23 @@ pub fn undo(ctx: &mut WriteCtx<'_>, id: Uuid, change: Uuid, by: &By) -> Result<(
     if entry.what == What::Saved {
         return trash(ctx, id, by);
     }
-    let fields = entry
+    if matches!(old.state, State::Trashed { .. }) {
+        write_text_again(ctx, id)?;
+    }
+    let mut fields: Vec<(&str, Value)> = entry
         .before
         .iter()
         .map(|(name, value)| (name.as_str(), value.clone()))
         .collect();
+    for (name, value) in &mut fields {
+        let trashed =
+            |value: &Value| matches!(State::deserialize(value), Ok(State::Trashed { .. }));
+        if *name == STATE && trashed(value) {
+            // Back in the trash, for the full time.
+            let at_ms = ctx.now_ms();
+            *value = serde_json::to_value(State::Trashed { at_ms })?;
+        }
+    }
     write(ctx, id, What::Undone, &by.actor, fields)?;
     match get(ctx.conn(), id)? {
         Some(now) if now.state == State::Active && old.state != State::Active => stay(ctx, &now),

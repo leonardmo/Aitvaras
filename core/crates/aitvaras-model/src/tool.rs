@@ -69,7 +69,12 @@ fn is_memory_tool(name: &str) -> bool {
         .iter()
         .find_map(|agent| name.strip_prefix(agent))
         .unwrap_or(name);
-    let name = name.strip_prefix("mcp__aitvaras__").unwrap_or(name);
+    // Agents also write the gateway's name in their own ways, calls that
+    // fail among them.
+    let name = ["mcp__aitvaras__", "aitvaras__", "aitvaras.", "aitvaras/"]
+        .iter()
+        .find_map(|gateway| name.strip_prefix(gateway))
+        .unwrap_or(name);
     name.strip_prefix(MEMORY_TOOLS)
         .is_some_and(|what| matches!(what, "save" | "find" | "update" | "trash"))
 }
@@ -204,7 +209,13 @@ mod tests {
             assert!(!is_memory_call(tool, &none), "{tool}");
         }
         let through = |input| is_memory_call("mcp__aitvaras__call_tool", &input);
-        assert!(through(serde_json::json!({"name": "aitvaras_memory_save"})));
+        for name in [
+            "aitvaras_memory_save",
+            "aitvaras__aitvaras_memory_save",
+            "aitvaras.aitvaras_memory_save",
+        ] {
+            assert!(through(serde_json::json!({ "name": name })), "{name}");
+        }
         // `call_tool` runs `name`, so the row shows it.
         assert!(!through(
             serde_json::json!({"name": "tracker__close", "tool": "aitvaras_memory_save"})

@@ -173,7 +173,12 @@ fn an_erased_memorys_text_is_gone_everywhere_also_where_it_was_offline() {
         assert!(gone(peer, id));
         assert!(!in_files(dir.path(), secret), "text left in a file");
         let left = peer.store.read(all_ops).unwrap();
-        assert_eq!(left.len(), 1, "only the tombstone stays: {left:?}");
+        assert!(
+            !left
+                .iter()
+                .any(|op| ["content", "change"].contains(&op.field.as_str())),
+            "nothing that held text stays: {left:?}"
+        );
     }
     // A late copy of the edit changes nothing.
     sync(&b, &a);
@@ -556,5 +561,121 @@ fn deleting_permanently_wins_over_a_restore() {
     sync(&a, &b);
     for peer in [&a, &b] {
         assert!(peer.store.read(memory::all).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_restored_memory_keeps_its_later_changes_on_every_device() {
+    let (_da, a, _db, b) = pair();
+    let dd = tempfile::tempdir().unwrap();
+    let d = open(dd.path(), 3);
+    let id = save(&a, new("Title", "still needed"), By::user());
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    sync(&a, &b);
+    run(&a.store, move |ctx| memory::restore(ctx, id, &By::user()));
+    sync(&a, &d);
+    for peer in [&a, &b, &d] {
+        peer.clock.advance_ms(31 * DAY);
+    }
+    run(&b.store, memory::cleanup);
+    sync(&a, &b);
+    run(&a.store, move |ctx| {
+        let edit = Edit {
+            sensitive: Some(true),
+            ..Edit::default()
+        };
+        memory::edit(ctx, id, &edit, &By::user())
+    });
+    d.clock.advance_ms(1_000);
+    sync(&a, &d);
+    sync(&a, &b);
+    for peer in [&a, &b, &d] {
+        assert_eq!(peer.store.read(memory::all).unwrap().len(), 1);
+        assert!(get(peer, id).sensitive);
+        assert_eq!(get(peer, id).text, "still needed");
+    }
+}
+
+#[test]
+fn undoing_a_trashing_counts_as_a_restore() {
+    let (_da, a, _db, b) = pair();
+    let id = save(&a, new("Title", "still needed"), By::user());
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    sync(&a, &b);
+    let trashed = latest(&a);
+    run(&a.store, move |ctx| {
+        memory::undo(ctx, id, trashed.id, &By::user())
+    });
+    a.clock.advance_ms(31 * DAY);
+    b.clock.advance_ms(31 * DAY);
+    run(&b.store, memory::cleanup);
+    sync(&a, &b);
+    assert_eq!(get(&b, id).text, "still needed");
+    assert_eq!(get(&a, id).state, State::Active);
+
+    // Undoing the restore too gives it the trash's full time again.
+    let restored = latest(&a);
+    run(&a.store, move |ctx| {
+        memory::undo(ctx, id, restored.id, &By::user())
+    });
+    run(&a.store, memory::cleanup);
+    assert!(!gone(&a, id));
+    a.clock.advance_ms(30 * DAY);
+    run(&a.store, memory::cleanup);
+    b.clock.advance_ms(30 * DAY);
+    sync(&a, &b);
+    assert!(gone(&a, id) && gone(&b, id));
+}
+
+#[test]
+fn archiving_by_the_cap_brings_nothing_back_from_the_trash() {
+    let (da, a, db, b) = pair();
+    let secret = "zebra-crossing-4713";
+    let id = save(&a, new("Title", secret), By::user());
+    sync(&a, &b);
+    run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    // B never heard of it and archives it later, over the cap.
+    b.clock.advance_ms(DAY);
+    for n in 0..MAX_ACTIVE {
+        b.clock.advance_ms(1);
+        save(&b, new(&format!("Number {n}"), "more"), By::user());
+    }
+    assert_eq!(get(&b, id).state, State::Archived);
+    a.clock.advance_ms(31 * DAY);
+    b.clock.advance_ms(31 * DAY);
+    run(&a.store, memory::cleanup);
+    sync(&a, &b);
+    for (peer, dir) in [(&a, &da), (&b, &db)] {
+        assert!(gone(peer, id) && !in_files(dir.path(), secret));
+    }
+}
+
+#[test]
+fn deleting_permanently_wins_in_whatever_order_it_arrives() {
+    for automatic_first in [true, false] {
+        let (_da, a, _db, b) = pair();
+        let dir = tempfile::tempdir().unwrap();
+        let c = open(dir.path(), 3);
+        let secret = "zebra-crossing-4714";
+        let id = save(&a, new("Title", secret), By::user());
+        run(&a.store, move |ctx| memory::trash(ctx, id, &By::user()));
+        sync(&a, &b);
+        sync(&a, &c);
+        run(&c.store, move |ctx| memory::restore(ctx, id, &By::user()));
+        for peer in [&a, &b, &c] {
+            peer.clock.advance_ms(31 * DAY);
+        }
+        run(&a.store, move |ctx| memory::erase(ctx, id));
+        run(&b.store, memory::cleanup);
+        let (first, second) = if automatic_first { (&b, &a) } else { (&a, &b) };
+        sync(&c, first);
+        sync(&c, second);
+        sync(&c, first);
+        for peer in [&a, &b, &c] {
+            assert!(gone(peer, id));
+        }
+        assert!(!in_files(dir.path(), secret));
+        let left = c.store.read(all_ops).unwrap();
+        assert!(left.iter().all(|op| op.field == "erased"), "{left:?}");
     }
 }

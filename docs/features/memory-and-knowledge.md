@@ -94,7 +94,7 @@ searching.
   afterwards. What was said in the conversation, the CLIs' own session files
   and older database backups keep what they have.
 - **An agent asks** before trashing more than 10 memories in one chat, in
-  every mode. Each approval covers 10 more. Giving a memory an end date
+  every mode. Each approval covers 10 more. Changing a memory's end date
   counts too, since that trashes it later.
 - **Deleting a project** moves its memories to the trash. The confirmation
   says how many ("12 memories will be deleted with this project").

@@ -348,8 +348,8 @@ impl Bound {
     }
 
     /// Trashes memories inside another write, within the chat's limit.
-    /// With `ending`, the write also gives a memory an end date, which
-    /// counts like trashing it.
+    /// With `ending`, the write also changes a memory's end date, which
+    /// counts like trashing it, in `trashed_in_chat` too.
     fn trasher(
         &self,
         ending: bool,
@@ -446,7 +446,7 @@ impl Bound {
                 Some(Some(date)) => Some(Some(self.coming(&date)?)),
             },
         };
-        let ending = matches!(edit.end_ms, Some(Some(_)));
+        let ending = edit.end_ms.is_some();
         let (by, trash) = (self.by.clone(), self.trasher(ending));
         self.write(move |ctx| {
             trash(ctx, &input.replaces)?;
