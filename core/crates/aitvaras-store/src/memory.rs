@@ -884,7 +884,13 @@ pub fn undo(ctx: &mut WriteCtx<'_>, id: Uuid, change: Uuid, by: &By) -> Result<(
     if entry.what == What::Saved {
         return trash(ctx, id, by);
     }
-    if matches!(old.state, State::Trashed { .. }) {
+    // A trashed memory's latest change can also be an edit made elsewhere.
+    let leaves_trash = matches!(old.state, State::Trashed { .. })
+        && entry
+            .before
+            .get(STATE)
+            .is_some_and(|state| !matches!(State::deserialize(state), Ok(State::Trashed { .. })));
+    if leaves_trash {
         write_text_again(ctx, id)?;
     }
     let mut fields: Vec<(&str, Value)> = entry

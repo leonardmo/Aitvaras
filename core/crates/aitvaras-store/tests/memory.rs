@@ -679,3 +679,38 @@ fn deleting_permanently_wins_in_whatever_order_it_arrives() {
         assert!(left.iter().all(|op| op.field == "erased"), "{left:?}");
     }
 }
+
+#[test]
+fn undoing_an_edit_of_a_trashed_memory_is_no_restore() {
+    let (da, a, db, b) = pair();
+    let secret = "zebra-crossing-4715";
+    let id = save(&a, new("Title", secret), By::user());
+    sync(&a, &b);
+    run(&b.store, move |ctx| memory::trash(ctx, id, &By::user()));
+    // Without knowing, A's agent changes it; then the user takes that back.
+    a.clock.advance_ms(DAY);
+    b.clock.advance_ms(DAY);
+    run(&a.store, move |ctx| {
+        let edit = Edit {
+            text: Some("other".into()),
+            ..Edit::default()
+        };
+        memory::edit(ctx, id, &edit, &agent(ProjectId::GENERAL))
+    });
+    sync(&a, &b);
+    let change = latest(&a).id;
+    run(&a.store, move |ctx| {
+        memory::undo(ctx, id, change, &By::user())
+    });
+    for peer in [&a, &b] {
+        peer.clock.advance_ms(31 * DAY);
+    }
+    run(&a.store, memory::cleanup);
+    run(&a.store, memory::cleanup);
+    sync(&a, &b);
+    for (peer, dir) in [(&a, &da), (&b, &db)] {
+        assert!(gone(peer, id) && !in_files(dir.path(), secret));
+        let ops = peer.store.read(all_ops).unwrap();
+        assert_eq!(ops.iter().filter(|op| op.field == "erased").count(), 1);
+    }
+}
