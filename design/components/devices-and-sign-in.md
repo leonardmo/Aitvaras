@@ -30,9 +30,10 @@ left counts down in tabular digits.
 Opens in the agent's own row on the device's page:
 
 1. An approval card names the agent and the device.
-2. **The site is named before the browser opens.** Open in Browser (primary),
-   Use a Code Instead, Cancel, and when it expires. With a code to type there:
-   the code in large mono with Copy. With a code to bring back: a field and
-   Continue.
+2. **The site is named before the browser opens**, with when it expires. Below
+   it, 16 pt apart: a code to type there, large and mono in a well with Copy at
+   its right end; or a field for a code to bring back. The foot is a card's:
+   Use a Code Instead alone on the left, Cancel and Open in Browser (or
+   Continue) on the right.
 3. A bar says how it ended: signed in, expired (Try Again), or the browser
    couldn't reach this Mac (Use a Code Instead).

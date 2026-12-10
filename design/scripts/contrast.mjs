@@ -116,6 +116,7 @@ function pairs(get, mode) {
   list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
   list.push(['accent.destructive on surface.card', get('color.accent.destructive'), [content, get('color.surface.card')], TEXT]);
   list.push(['text.onAccent on accent.destructiveFill', get('color.text.onAccent'), [get('color.accent.destructiveFill')], TEXT]);
+  for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on surface.cardWell on card`, get(`color.text.${fg}`), [content, get('color.surface.card'), get('color.surface.cardWell')], TEXT]);
   // Warnings sit on plain content (the chat header) and on cards, which can
   // also be waiting for you.
   for (const [name, layers] of [['content', []], ['card', [get('color.surface.card')]], ['waiting card', [get('color.surface.card'), get('color.state.needsYouCard')]]]) {
