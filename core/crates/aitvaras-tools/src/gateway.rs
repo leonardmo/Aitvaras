@@ -372,6 +372,12 @@ impl Inner {
         lists.into_iter().flatten().flatten().collect()
     }
 
+    /// Whether the launch's project has a server of this name.
+    pub(crate) async fn has_server(&self, launch: &Launch, name: &str) -> bool {
+        let servers = self.servers_in(launch.context.project).await;
+        servers.iter().any(|record| record.definition.name == name)
+    }
+
     /// The tool `name` (`<server>__<tool>`) if this launch can call it now.
     pub(crate) async fn entry(&self, launch: &Launch, name: &str) -> Result<Entry, String> {
         let unknown = || {

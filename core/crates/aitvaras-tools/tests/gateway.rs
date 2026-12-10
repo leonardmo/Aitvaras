@@ -588,6 +588,123 @@ async fn new_tools_reach_running_sessions() {
     assert_eq!(looped.is_error, Some(true));
 }
 
+/// The forms models write instead of `{"name": "fake__echo"}`.
+#[tokio::test(flavor = "multi_thread")]
+async fn call_tool_takes_a_name_in_the_ways_agents_write_it() {
+    let s = setup().await;
+    let agent = s.connect(Mode::FullAccess).await;
+    for named in [
+        json!({"name": "fake__note"}),
+        json!({"name": "aitvaras__fake__note"}),
+        json!({"name": "mcp__aitvaras__fake__note"}),
+        // No agent's naming is built in, so a new one works too.
+        json!({"name": "connector__new_name__fake__note"}),
+        json!({"name": "tools.aitvaras.fake__note"}),
+        json!({"server": "aitvaras", "tool": "fake__note"}),
+        json!({"server": "fake", "tool": "note"}),
+        json!({"server": "fake", "name": "fake__note"}),
+    ] {
+        let mut input = named.clone();
+        input["arguments"] = json!({"text": "hi"});
+        let result = call(&agent.client, "call_tool", input).await;
+        assert_eq!(text(&result), "noted hi", "{named}");
+    }
+    // The gateway's own tools stay out of reach, however they're written.
+    for own in [
+        json!({"name": "mcp__aitvaras__run_outside_sandbox"}),
+        json!({"server": "aitvaras", "tool": "run_outside_sandbox"}),
+        json!({"server": "aitvaras", "tool": "call_tool"}),
+        // Not a whole name.
+        json!({"name": "note"}),
+        json!({"name": "myfake__note"}),
+        json!({"name": "my_fake__note"}),
+        json!({"tool": 1}),
+        json!({}),
+    ] {
+        let result = call(&agent.client, "call_tool", own.clone()).await;
+        assert_eq!(result.is_error, Some(true), "{own}");
+    }
+}
+
+/// A server of the user's that has the gateway's own name stays reachable.
+#[tokio::test(flavor = "multi_thread")]
+async fn call_tool_reaches_a_server_with_the_gateways_name() {
+    let s = setup().await;
+    let same = fake_server("aitvaras", &[], vec![]);
+    s.store
+        .write(move |ctx| ctx.put_mcp_server(None, &same, true))
+        .await
+        .unwrap();
+    let agent = s.connect(Mode::FullAccess).await;
+    for (named, tool) in [
+        (json!({"name": "aitvaras__note"}), "aitvaras__note"),
+        (
+            json!({"name": "mcp__aitvaras__aitvaras__note"}),
+            "aitvaras__note",
+        ),
+        (
+            json!({"server": "aitvaras", "tool": "note"}),
+            "aitvaras__note",
+        ),
+        (json!({"name": "mcp__aitvaras__fake__note"}), "fake__note"),
+        (json!({"name": "fake__note"}), "fake__note"),
+    ] {
+        let mut input = named.clone();
+        input["arguments"] = json!({"text": "hi"});
+        let result = call(&agent.client, "call_tool", input).await;
+        assert_eq!(text(&result), "noted hi", "{named}");
+        assert_eq!(s.entries().last().unwrap().tool, tool, "{named}");
+    }
+    // Naming that server never reaches another one's tool.
+    let other = call(
+        &agent.client,
+        "call_tool",
+        json!({"name": "aitvaras__fake__note", "arguments": {"text": "hi"}}),
+    )
+    .await;
+    assert_eq!(other.is_error, Some(true));
+}
+
+/// In Ask, a call that comes through `call_tool` still needs its card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_written_differently_still_needs_its_card() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let pending = spawn_call(
+        &agent.client,
+        "call_tool",
+        json!({"server": "fake", "tool": "note", "arguments": {"text": "hi"}}),
+    );
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "fake__note");
+    s.engine.deny(card.id, None).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+}
+
+/// All an agent may know of the tools before it looks one up.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_instructions_name_the_tools_and_how_to_call_them() {
+    let s = setup().await;
+    s.gateway
+        .add_tool(Arc::new(aitvaras_tools::devices::DevicesTool::new(
+            Arc::new(Directory),
+        )));
+    let agent = s.connect(Mode::Ask).await;
+    let info = agent.client.peer_info().unwrap();
+    let words = info.instructions.clone().unwrap();
+    // What Codex shows its model of them.
+    let words: String = words.chars().take(240).collect();
+    for word in [
+        "aitvaras_devices",
+        "run_outside_sandbox",
+        "copy the exact name",
+    ] {
+        assert!(words.contains(word), "{words}");
+    }
+    // No agent's naming, which changes without us.
+    assert!(!info.instructions.clone().unwrap().contains("__"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_settings_change_tells_running_sessions() {
     let s = setup().await;

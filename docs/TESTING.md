@@ -135,6 +135,7 @@ Jobs run in parallel and each is required:
 | `make e2e-mesh` | the multi-process mesh suite (`aitvarasd` as a real process) | ✅ (pair, sync, restart, remote update; Move per storage mode in `move_chats`; mirrors, Delete and Continue through the server, and removed devices coming back, in `mirror_chats`) |
 | `make e2e-mac-server` | the Mac app's session paired with a real `aitvarasd` (skipped in `make test-mac` without `AITVARASD_BIN`) | ✅ (pair by link, device page, project sync, server folder picker and default folder, reconnect, unpair) |
 | `make live` | live agent tests (spends a little usage, cheapest models) | Swift app today; core adapters later |
+| `make live-gateway` | real Claude Code and Codex chats use Aitvaras's tools through the MCP gateway (cheapest models; `AGENT=codex`, `RUNS=5`). Run it after a CLI update and before a release: how an agent names and finds tools changes with its versions | ✅ (by hand until the weekly run has its runner) |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
 Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest

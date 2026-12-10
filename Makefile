@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -71,6 +71,11 @@ live: ## Live provider checks against the installed CLIs
 		PATH=/usr/bin:/bin:/usr/sbin:/sbin AITVARAS_LIVE_AGENTS=1 \
 		"$$(xcrun -f swift)" test --skip-build --no-parallel --filter AgentLiveTests; \
 		s=$$?; scripts/sweep-test-leftovers.sh; exit $$s
+
+# How agents find the gateway's tools changes with their versions. AGENT=claude|codex|all,
+# RUNS=<n>. After a CLI update and before a release.
+live-gateway: ## Real Claude Code and Codex chats use Aitvaras's tools (cheapest models)
+	scripts/live-gateway.sh $(or $(AGENT),all) $(or $(RUNS),1)
 
 release: project ## Release app build into .build/DerivedData
 	$(call xcodebuild_logged,Release,.build/DerivedData)
