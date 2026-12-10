@@ -328,8 +328,12 @@ format (UUIDv7) and ownership and version fields from the start.
   (the old installer's `~/.claude/local`) is refused with that reason. A
   chat from before keeps its Claude Code session: on resume or fork that
   one session is copied over, never through a link and never over an
-  existing file. Codex keeps `~/.codex`: everything
-  it loads there is protected instead.
+  existing file. **Codex gets one too** (`~/.aitvaras/codex` as
+  `CODEX_HOME`, #251), with its own sign-in: command rules the user saved
+  in `~/.codex/rules` would otherwise run commands without asking
+  Aitvaras, and app-server can't ignore them. The user's `~/.codex` is out
+  of reach like `~/.claude`; a chat from before keeps its Codex session the
+  same way.
 - API keys are allowed when the user adds one for a model or an agent. They're
   never required and never a silent fallback.
 - All secrets live in the operating system's secret store (macOS Keychain,
@@ -400,11 +404,24 @@ format (UUIDv7) and ownership and version fields from the start.
   edits too; Auto lets the CLI edit files in the project without asking.
   Edits made without a card are still logged, one entry per turn that
   unfolds to the files.
-- **The CLIs always ask Aitvaras.** In every mode Claude Code runs in its
-  default permission mode and Codex with `untrusted`, so every call that
-  isn't a read reaches the policy, and the mode lives only in Aitvaras
-  (to confirm: #251). Ask and Auto therefore switch at once, from the next
-  call. A change into or out of Full access moves the sandbox, which only a
+- **The CLIs always ask Aitvaras.** In Ask, Auto and Plan, Claude Code
+  runs in its default permission mode (never `acceptEdits`) and Codex with
+  `untrusted` (never `on-request`), so the mode lives only in Aitvaras
+  (#251). Both CLIs approve some calls by themselves even then, so:
+  - Claude Code gets ask rules for `Bash`, `Edit`, `Write`,
+    `NotebookEdit` and `WebFetch` through `--settings`. They're checked
+    before the mode and any allow rule, and a hook's `allow` doesn't skip
+    them, so the user's saved rules, a skill's `allowed-tools` and its built-in read-only
+    commands can't skip Aitvaras. `useAutoModeDuringPlan` is off, so its
+    own classifier never judges a call during Plan.
+  - Codex asks for every command no rule allows, reads included, and its
+    rules come only from Aitvaras's own home (D13) and a project's
+    protected `.codex/rules` (D31).
+  - Aitvaras answers reads itself, from the command parser (D30), in about
+    a millisecond, and an answered call doesn't mark the chat as needing
+    the user.
+
+  Ask and Auto therefore switch at once, from the next call. A change into or out of Full access moves the sandbox, which only a
   new process can do (an OS sandbox can't be widened for a running
   process), so it applies at the next turn. Until then the composer shows
   it as pending; stopping the turn applies it sooner.
@@ -502,9 +519,13 @@ command comes with something they can judge.
     list.
   - **Localhost:** the machine's own TCP ports, for dev servers, local
     databases and tests that start them; Aitvaras's own sockets stay
-    closed. On Linux this needs a network namespace per launch (Landlock
-    filters ports, not addresses); until #251 settles how the proxy is
-    reached from inside one, Linux keeps localhost closed.
+    closed. On Linux each launch gets its own network namespace with only
+    loopback (Landlock filters ports, not addresses), and the proxy is
+    bridged in over an inherited socket pair, as Codex's Linux sandbox does
+    (#251). Ports opened inside the launch are reachable there, a dev
+    server and the tests against it; services already running on the
+    machine aren't, and need Full access. Container mode keeps localhost
+    closed.
 
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
@@ -520,7 +541,8 @@ command comes with something they can judge.
   hard link an agent planted in a project can't bring one in.
   Plan has Auto's sandbox because the session goes on to carry out the
   approved plan; until then the CLI's plan mode keeps it from changing
-  anything (Claude Code enforces it; Codex only follows instructions).
+  anything (Claude Code enforces it, with its plan classifier off, D14;
+  Codex only follows instructions, and its calls still reach the policy).
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it.
@@ -568,11 +590,9 @@ command comes with something they can judge.
   `skills/synced`, Codex installs its own into `skills/.system`): both
   load whatever is there and never remove a skill they didn't put there,
   so a writable part would let an agent's skill load in every later
-  launch, the user's own unsandboxed Codex included (Codex's home is
-  `~/.codex`). Inside the sandbox both CLIs start without writing there
+  launch, a Full access chat outside the sandbox included. Inside the sandbox both CLIs start without writing there
   and use the skills already in place; the skills update when the CLI
-  runs outside it (a Full access chat the user started, or the user's own
-  Codex). Claude Code's `plugins` folder is read-only as a whole too
+  runs outside it (a Full access chat the user started). Claude Code's `plugins` folder is read-only as a whole too
   (#191): an enabled plugin loads from the copy `installed_plugins.json`
   names (in `plugins/cache`), an update copies it from the marketplace's
   checkout (`plugins/marketplaces`), account plugins sync into
@@ -652,9 +672,8 @@ command comes with something they can judge.
 - **No sandbox in a sandbox.** Aitvaras's sandbox replaces the CLI's own
   for processes it launches (nested Seatbelt doesn't work on macOS):
   Codex runs with `danger-full-access` inside it, Claude Code with its
-  sandbox off. Codex uses `untrusted` in every mode, which asks before
-  native edits and commands that Codex doesn't trust, so they reach
-  Aitvaras's policy (D14). Plan still relies on the CLI and its planning
+  sandbox off. Both CLIs ask Aitvaras before every edit and command
+  (D14). Plan still relies on the CLI and its planning
   instructions.
 - **No inherited OS permissions.** Agents start "disclaimed" in every mode,
   Full access included: they never act under Aitvaras's macOS privacy
@@ -701,7 +720,7 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   files, CI workflows, CLI settings in subfolders).
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
-  like), the gateway's git tools (D31), and other changes through the
+  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Two stages,** as in Claude Code: a fast yes or no that leans towards
@@ -725,10 +744,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   harmful calls tracks both how often it blocks what was fine (each one a
   card) and what it lets through. It runs weekly (D28), next to D14's card
   budget.
-- **To confirm (#251):** that both CLIs send every call that isn't a read
-  to Aitvaras in their asking modes, how much time that adds, and that the
-  CLIs' own allow rules can't let a shell command skip the reviewer
-  (Claude Code's own auto mode drops broad ones such as `Bash(*)`).
+- **Every call reaches it (#251),** through the ask rules, modes and
+  Codex home in D14 and D13; neither CLI's defaults are enough alone. The
+  round trip without the reviewer is a few milliseconds. Still to
+  confirm: the reviewer's own time and block rate, from the eval set.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅
