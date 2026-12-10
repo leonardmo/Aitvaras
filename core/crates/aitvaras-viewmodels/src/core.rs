@@ -436,9 +436,11 @@ impl Core {
         );
         let mut inbox = setup.inbox;
         let (network, store) = (setup.network.clone(), self.store.clone());
+        let core = Arc::downgrade(self);
         let serve = self.runtime.spawn(async move {
             while let Some(incoming) = inbox.recv().await {
                 let (server, network, store) = (server.clone(), network.clone(), store.clone());
+                let core = core.clone();
                 tokio::spawn(async move {
                     // A removed device gets no answer, even in the moment
                     // before it's cut off or after it paired again here.
@@ -450,6 +452,9 @@ impl Core {
                     match standing {
                         Ok(Ok(devices::Standing::Removed)) => {
                             network.revoke(&incoming.from);
+                            if let Some(core) = core.upgrade() {
+                                let _ = core.cut_off(&incoming.from).await;
+                            }
                             return;
                         }
                         Ok(Ok(_)) => {}

@@ -1939,3 +1939,17 @@ async fn a_chat_moved_from_an_older_version_is_mirrored() {
     })
     .await;
 }
+
+/// Removing a device leaves the saved pairings of others alone, also ones
+/// saved since this core started (a server's listener saves them).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_device_keeps_pairings_saved_since() {
+    let (server, mac, _phone, _net, _project) = three().await;
+    let file = mac.dir.path().join("peers.json");
+    let newer = "ab".repeat(32);
+    let mut saved = aitvaras_peer::Peers::load(&file);
+    saved.pinned.push(newer.clone());
+    saved.save(&file).unwrap();
+    mac.core.unpair(&server.id()).await.unwrap();
+    assert_eq!(aitvaras_peer::Peers::load(&file).pinned, [newer]);
+}

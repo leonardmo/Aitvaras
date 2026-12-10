@@ -184,7 +184,12 @@ impl RemoteClient {
         let hex = id.to_hex();
         peers.pinned.retain(|p| p != &hex);
         peers.addrs.remove(&hex);
-        peers
+        // The file can hold pairings this copy lacks: those of devices
+        // that joined the server since it started.
+        let mut saved = Peers::load(&self.peers_file);
+        saved.pinned.retain(|p| p != &hex);
+        saved.addrs.remove(&hex);
+        saved
             .save(&self.peers_file)
             .map_err(|e| CoreError::Storage {
                 message: e.to_string(),
