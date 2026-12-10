@@ -642,7 +642,8 @@ public final class AppSession {
     static func describe(_ error: Error) -> String {
         switch error {
         case CoreError.NotFound(let message), CoreError.AlreadyDecided(let message),
-             CoreError.Invalid(let message), CoreError.Storage(let message):
+             CoreError.Invalid(let message), CoreError.Storage(let message),
+             CoreError.Unreachable(let message), CoreError.GitStateChanged(let message):
             message
         default:
             error.localizedDescription

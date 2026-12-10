@@ -34,6 +34,7 @@ pub mod moves;
 pub mod ops;
 pub mod replication;
 mod store;
+pub mod worktrees;
 mod writer;
 
 pub use error::StoreError;

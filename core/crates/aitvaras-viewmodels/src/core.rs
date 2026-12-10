@@ -26,6 +26,7 @@ use tokio::sync::watch;
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
+use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
 use crate::chats::{ChatAgent, ChatMode, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
@@ -318,6 +319,11 @@ impl Core {
         );
         chats.recover().await?;
         engine.register_tool(crate::mirrors::ChatTool::delete(&chats));
+        chats.set_worktree_home(home.join("Aitvaras").join("Worktrees"));
+        // Git's state wins: a worktree deleted while the app was closed
+        // shows as gone. A repository that can't be read now is checked
+        // again before each turn and git action, so this never blocks.
+        let _ = chats.reconcile_worktrees().await;
         let core = Arc::new(Core {
             store,
             engine,
@@ -1108,6 +1114,141 @@ impl Core {
             .to_string())
     }
 
+    /// Starts a chat, in a worktree of its own when `worktree` is set
+    /// (git projects only). `mode` `None` takes the project's.
+    pub async fn start_chat_with(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+        mode: Option<ChatMode>,
+        worktree: bool,
+    ) -> Result<String, CoreError> {
+        Ok(self
+            .chats
+            .start_chat_with(
+                project_id(project)?,
+                agent.kind(),
+                text,
+                aitvaras_chat::StartOptions {
+                    mode: mode.map(Into::into),
+                    worktree,
+                },
+            )
+            .await?
+            .to_string())
+    }
+
+    /// The composer's default for "Work in a worktree": on while another
+    /// chat runs in the project's checkout.
+    pub async fn suggests_worktree(&self, project: &str) -> Result<bool, CoreError> {
+        Ok(self.chats.suggests_worktree(project_id(project)?).await?)
+    }
+
+    /// The Changes view of a chat: status of its worktree or the
+    /// project's checkout.
+    pub async fn chat_changes(&self, chat: &str) -> Result<ChangesView, CoreError> {
+        Ok(self.chats.changes(chat_id(chat)?).await?.into())
+    }
+
+    /// One file's diff in the Changes view.
+    pub async fn chat_diff(&self, chat: &str, path: &str) -> Result<String, CoreError> {
+        Ok(self.chats.diff(chat_id(chat)?, path).await?)
+    }
+
+    /// Commits the chat's changes (all of them when `paths` is empty) with
+    /// the user's identity and hooks. Returns the commit.
+    pub async fn commit_changes(
+        &self,
+        chat: &str,
+        message: &str,
+        paths: Vec<String>,
+    ) -> Result<String, CoreError> {
+        Ok(self.chats.commit(chat_id(chat)?, message, paths).await?)
+    }
+
+    /// Discards changes after the user approves the card.
+    pub async fn discard_changes(&self, chat: &str, paths: Vec<String>) -> Result<(), CoreError> {
+        Ok(self.chats.discard(chat_id(chat)?, paths).await?)
+    }
+
+    /// Pushes the chat's branch after the user approves the card. Returns
+    /// git's report.
+    pub async fn push_chat_branch(&self, chat: &str) -> Result<String, CoreError> {
+        Ok(self.chats.push(chat_id(chat)?).await?)
+    }
+
+    /// The preview of a pull or merge request for the chat's branch.
+    pub async fn pull_request_preview(&self, chat: &str) -> Result<PullRequestDraft, CoreError> {
+        Ok(self
+            .chats
+            .pull_request_preview(chat_id(chat)?)
+            .await?
+            .into())
+    }
+
+    /// Opens the request as edited, after its card. Returns its URL.
+    pub async fn open_pull_request(
+        &self,
+        chat: &str,
+        request: PullRequestDraft,
+    ) -> Result<String, CoreError> {
+        Ok(self
+            .chats
+            .open_pull_request(chat_id(chat)?, request.into())
+            .await?)
+    }
+
+    /// The user accepts git's state for the chat's worktree (a branch
+    /// switched or rebased by hand).
+    pub async fn accept_git_state(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.accept_git_state(chat_id(chat)?).await?)
+    }
+
+    /// "Recreate from branch" for a chat whose worktree is gone.
+    pub async fn recreate_worktree(&self, chat: &str) -> Result<(), CoreError> {
+        Ok(self.chats.recreate_worktree(chat_id(chat)?).await?)
+    }
+
+    /// Removes the chat's worktree (on archive). Without `confirmed` only a
+    /// clean worktree whose branch is merged or pushed goes.
+    pub async fn remove_chat_worktree(
+        &self,
+        chat: &str,
+        confirmed: bool,
+    ) -> Result<WorktreeRemovalResult, CoreError> {
+        Ok(self
+            .chats
+            .remove_worktree(chat_id(chat)?, confirmed)
+            .await?
+            .into())
+    }
+
+    /// Aitvaras worktrees of the project's repository that no chat owns,
+    /// for the project settings' cleanup list.
+    pub async fn unowned_worktrees(&self, project: &str) -> Result<Vec<String>, CoreError> {
+        Ok(self
+            .chats
+            .unowned_worktrees(project_id(project)?)
+            .await?
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect())
+    }
+
+    /// Where the project's chat worktrees go on this device (`None`: the
+    /// default `~/Aitvaras/Worktrees/<project>`).
+    pub async fn set_project_worktree_root(
+        &self,
+        project: &str,
+        folder: Option<String>,
+    ) -> Result<(), CoreError> {
+        Ok(self
+            .chats
+            .set_worktree_root(project_id(project)?, folder)
+            .await?)
+    }
+
     /// Sends a message. Refused while a turn runs.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         Ok(self.chats.send(chat_id(chat)?, text).await?)
@@ -1415,6 +1556,7 @@ impl From<ChatError> for CoreError {
                 message: "This chat is moving to another device.".into(),
             },
             ChatError::Invalid(message) => CoreError::Invalid { message },
+            ChatError::GitState(message) => CoreError::GitStateChanged { message },
             ChatError::Store(error) => error.into(),
         }
     }

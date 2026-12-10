@@ -31,6 +31,23 @@ use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
 use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::placeholder_title;
 
+mod changes;
+mod worktrees;
+
+pub use changes::{
+    COMMIT_TOOL, Changes, DISCARD_TOOL, PULL_REQUEST_TOOL, PUSH_TOOL, ordered as ordered_files,
+};
+pub use worktrees::{BRANCH_PREFIX, Disagreement, RunningChat, WorktreeRemoval, short_id};
+
+/// How a chat starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartOptions {
+    /// `None` takes the project's mode.
+    pub mode: Option<Mode>,
+    /// Work in a worktree of its own (git projects only).
+    pub worktree: bool,
+}
+
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
 const FLUSH_EVERY: Duration = Duration::from_millis(100);
@@ -51,6 +68,10 @@ pub enum ChatError {
     Moving,
     #[error("{0}")]
     Invalid(String),
+    /// Git's state disagrees with what Aitvaras recorded for the chat; the
+    /// user accepts git's state before the action runs.
+    #[error("{0}")]
+    GitState(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -122,6 +143,8 @@ struct Session {
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
     shell: Mutex<Shell>,
+    /// The fact line's note when the chat works in a worktree.
+    worktree_note: Mutex<Option<String>>,
     /// The agent's event loop, ended at shutdown.
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Approval requests waiting on the policy, to stop them with the turn.
@@ -276,6 +299,12 @@ pub struct ChatService {
     runtime: Handle,
     sessions: Mutex<HashMap<ChatId, Arc<Session>>>,
     context: std::sync::OnceLock<Arc<dyn TurnContext>>,
+    /// Every git command of this device goes through its locks.
+    git: Arc<crate::git::Git>,
+    /// The default parent of projects' worktree folders.
+    worktree_home: std::sync::OnceLock<PathBuf>,
+    /// Where `gh` and `glab` are.
+    forge: Arc<Mutex<crate::git::Forge>>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -296,6 +325,11 @@ impl ChatService {
         workspace: PathBuf,
         input_ids: Arc<dyn IdSource>,
     ) -> Arc<Self> {
+        let git = crate::git::Git::new();
+        let forge = Arc::new(Mutex::new(crate::git::Forge::default()));
+        for tool in changes::tools(&store, &git, &forge) {
+            engine.register_tool(tool);
+        }
         Arc::new(ChatService {
             store,
             engine,
@@ -305,6 +339,9 @@ impl ChatService {
             runtime: Handle::current(),
             sessions: Mutex::new(HashMap::new()),
             context: std::sync::OnceLock::new(),
+            git,
+            worktree_home: std::sync::OnceLock::new(),
+            forge,
         })
     }
 
@@ -395,6 +432,26 @@ impl ChatService {
         text: &str,
         mode: Option<Mode>,
     ) -> Result<ChatId, ChatError> {
+        self.start_chat_with(
+            project,
+            kind,
+            text,
+            StartOptions {
+                mode,
+                worktree: false,
+            },
+        )
+        .await
+    }
+
+    /// Starts a chat, in a worktree of its own when `options` say so.
+    pub async fn start_chat_with(
+        self: &Arc<Self>,
+        project: ProjectId,
+        kind: AgentKind,
+        text: &str,
+        options: StartOptions,
+    ) -> Result<ChatId, ChatError> {
         let text = validate(text)?;
         let known = self
             .read(move |store| store.read(|conn| ops::get_project(conn, project)))
@@ -404,17 +461,34 @@ impl ChatService {
         }
         self.check_runs_here(project).await?;
         let id = ChatId::new(self.store.ids().as_ref());
+        let mode = options.mode;
+        let worktree = if options.worktree {
+            Some(self.create_worktree(id, project).await?.0)
+        } else {
+            None
+        };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
         chat.mode = mode;
-        self.store
+        let registered = worktree.clone();
+        let created = self
+            .store
             .write(move |ctx| {
                 chats::create(ctx, &chat)?;
                 if let Some(mode) = mode {
                     chats::set_mode(ctx, id, mode)?;
                 }
+                if let Some(worktree) = &registered {
+                    aitvaras_store::worktrees::insert(ctx, worktree)?;
+                }
                 Ok(())
             })
-            .await?;
+            .await;
+        if let Err(error) = created {
+            if let Some(worktree) = &worktree {
+                self.drop_worktree(worktree).await;
+            }
+            return Err(error.into());
+        }
         self.send(id, &text).await?;
         Ok(id)
     }
@@ -494,7 +568,15 @@ impl ChatService {
     ) -> Result<(), ChatError> {
         // The project may have become one device's after this chat began
         // here: its files are there now, so the agent doesn't run here.
-        let can_run = self.check_runs_here(record.project).await;
+        let mut can_run = self.check_runs_here(record.project).await;
+        // A worktree deleted by hand: the agent would work nowhere.
+        if can_run.is_ok() && self.worktree(record.id).await?.is_some() {
+            can_run = self
+                .chat_folder(record.id, record.project)
+                .await
+                .map(|_| ())
+                .map_err(ChatError::GitState);
+        }
         let (input, turn) = {
             let mut state = session.state.lock().await;
             let compacting = !note && text == COMPACT_COMMAND;
@@ -794,6 +876,9 @@ impl ChatService {
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
+            if let Some(chat) = chat {
+                self.release_moved_worktree(chat).await;
+            }
         }
         Ok(committed)
     }
@@ -960,9 +1045,13 @@ impl ChatService {
 
     /// The fact line every turn starts with: where the agent runs.
     fn facts(&self, session: &Session) -> Option<String> {
-        match (self.context.get(), lock(&session.cwd).clone()) {
+        let facts = match (self.context.get(), lock(&session.cwd).clone()) {
             (Some(context), Some(cwd)) => context.facts(&cwd),
             _ => None,
+        };
+        match (facts, lock(&session.worktree_note).clone()) {
+            (Some(facts), Some(note)) => Some(format!("{facts} {note}")),
+            (facts, note) => facts.or(note),
         }
     }
 
@@ -989,7 +1078,8 @@ impl ChatService {
         session: &Arc<Session>,
         record: &ChatRecord,
     ) -> Result<Arc<dyn Agent>, String> {
-        let cwd = self.folder(session.project).await?;
+        let cwd = self.chat_folder(session.chat, session.project).await?;
+        *lock(&session.worktree_note) = self.worktree_note(session.chat).await;
         let start = match &record.session {
             Some(native) => SessionStart::Resume {
                 session: native.clone(),
@@ -1727,6 +1817,7 @@ impl ChatService {
                     tools: Mutex::new(None),
                     cwd: Mutex::new(None),
                     shell: Mutex::default(),
+                    worktree_note: Mutex::new(None),
                     events: Mutex::new(None),
                     approvals: Mutex::new(PendingApprovals::default()),
                     turn: AtomicU64::new(0),
