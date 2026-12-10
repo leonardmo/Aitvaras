@@ -20,6 +20,10 @@ Claude Code and Codex chats good enough for daily use, with regular updates.
 The Swift app stays installed for everything else. M1 skips features that
 are easy to add later, never architecture that would have to be redone. In
 scope:
+- **The design system in the Mac app** (#176). It comes first, so new screens
+  aren't built plain and then redone: first the window, sidebar and settings,
+  then the chat. Screens for git (#235), attachments (#245), memory (#224) and
+  settings (#232) are built in the final design. Their core work doesn't wait.
 - **Chats with Claude Code and Codex:** turn flow (#202), readable answers
   and attachments (#203), git and worktrees (#204), chats in a project
   knowing about each other (#205), titles and archiving (#208), context
@@ -47,8 +51,7 @@ The first build has no local models, so it can't work in local-only mode.
 Nothing may be built in a way that prevents them (D4).
 
 ## M1.1: Replace the Swift app
-Order decided as it starts, except that the design comes first:
-- **The design system in the Mac app** (#176).
+Order decided as it starts:
 - **The Aitvaras chat (dispatcher):** cross-project reading, answers,
   delegation cards, the waiting count, share sheet and overlay
   entry ([features/dispatcher.md](features/dispatcher.md)).
