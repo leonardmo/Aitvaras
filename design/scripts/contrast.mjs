@@ -75,7 +75,7 @@ function pairs(get, mode) {
   }
   // A card that needs you: tint over the card, plus the breathing layer at
   // its peak (the same tint again at 0.9).
-  for (const end of ['needsYouCard', 'needsYouCardEnd']) {
+  for (const end of ['needsYouCard', 'needsYouCardEnd', 'riskCard', 'riskCardEnd']) {
     const tint = get(`color.state.${end}`);
     const layers = [content, get('color.surface.card'), tint, withAlpha(tint, 0.9)];
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on card with state.${end}`, get(`color.text.${fg}`), layers, TEXT]);
@@ -101,6 +101,7 @@ function pairs(get, mode) {
   // Counts on the needs-you gradient (the Aitvaras button's badge) use ink in
   // both appearances: amber is bright in both.
   for (const [i, stop] of get('gradient.needsYou').entries()) list.push([`neutral ink on needsYou stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
+  for (const [i, stop] of get('gradient.risk').entries()) list.push([`neutral ink on risk stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {

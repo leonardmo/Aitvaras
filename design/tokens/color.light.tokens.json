@@ -121,6 +121,13 @@
       "stopped": {
         "$value": "{palette.gray.base}"
       },
+      "riskCard": {
+        "$value": "rgba(244, 121, 84, 0.13)",
+        "$description": "Tint of a card that needs you and is risky: needsYouCard in the risk hue."
+      },
+      "riskCardEnd": {
+        "$value": "rgba(229, 72, 77, 0.06)"
+      },
       "needsYouCard": {
         "$value": "rgba(255, 196, 77, 0.13)",
         "$description": "Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options."
@@ -170,11 +177,11 @@
     },
     "risk": {
       "fill": {
-        "$value": "rgba(224, 34, 42, 0.12)",
+        "$value": "rgba(229, 72, 50, 0.13)",
         "$description": "Background of controls that grant risky access (Full access)."
       },
       "text": {
-        "$value": "#A21D17",
+        "$value": "#A0260F",
         "$description": "Label and icon on risk.fill."
       }
     },

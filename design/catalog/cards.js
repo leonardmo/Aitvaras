@@ -9,7 +9,7 @@ const btn = (label, kind = 'secondary') => `<button class="btn ${kind}">${label}
 // answer. `tone`: needs (waits for you), risk (and is dangerous), done, quiet.
 export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', cls = '' } = {}) => {
   const waits = tone === 'needs' || tone === 'risk';
-  return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
+  return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${tone === 'risk' ? 'risky' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
     <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div></div>
     ${body ? `<div class="ask-body">${body}</div>` : ''}
     ${actions ? `<div class="ask-foot">${actions}</div>` : ''}</div>`;

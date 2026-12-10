@@ -37,10 +37,11 @@ Every card reads the same way, top to bottom:
    allow in this project" sits alone on the left.
 
 **The tile says what kind of card it is:** needs-you gradient with ink (waits for
-you), `risk.fill` (waits for you and is risky), finished gradient (a result),
+you), risk gradient with ink (waits for you and is risky), finished gradient (a result),
 neutral (nothing to decide). A card that waits also has the quiet amber tint
 (`state.needsYouCard` to `state.needsYouCardEnd`) with the row's slow drift and
-breathing, no entry flashes. Its text is in the contrast check at the
+breathing, no entry flashes; a risky one uses `state.riskCard` to
+`state.riskCardEnd` instead, so red never sits on amber. Its text is in the contrast check at the
 breathing's brightest moment. VoiceOver reads "Needs you".
 
 **No tables and no label columns.** A value sits under or inside the thing it
