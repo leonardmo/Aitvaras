@@ -5,7 +5,7 @@ name: AitvarasNext
 options:
   bundleIdPrefix: app.aitvaras
   deploymentTarget:
-    macOS: "26.0"
+    macOS: "27.0"
   xcodeVersion: "27.0"
 packages:
   AitvarasMac:
@@ -33,7 +33,7 @@ targets:
         CFBundleDisplayName: Aitvaras Next
         CFBundleName: Aitvaras Next
         LSApplicationCategoryType: public.app-category.productivity
-        LSMinimumSystemVersion: "26.0"
+        LSMinimumSystemVersion: "27.0"
         NSHumanReadableCopyright: ""
     settings:
       base:
