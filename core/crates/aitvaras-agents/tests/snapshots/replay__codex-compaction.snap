@@ -81,16 +81,6 @@ expression: snapshot(&run)
       "input": "a17a0000-0000-4000-8000-000000000002"
     },
     {
-      "cache_read_tokens": 0,
-      "cache_write_tokens": null,
-      "context_tokens": 17793,
-      "context_window": 258400,
-      "cost_usd": null,
-      "event": "usage",
-      "input_tokens": 0,
-      "output_tokens": 0
-    },
-    {
       "event": "rate_limit",
       "rejected": false,
       "resets_at": 1796579119,
@@ -106,6 +96,16 @@ expression: snapshot(&run)
       "event": "compacted",
       "tokens_before": null,
       "trigger": "manual"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": null,
+      "context_tokens": 17793,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 0,
+      "output_tokens": 0
     },
     {
       "event": "turn_ended",

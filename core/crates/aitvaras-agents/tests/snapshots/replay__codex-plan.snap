@@ -14,16 +14,16 @@ expression: snapshot(&run)
       "model": "gpt-6-luna"
     },
     {
-      "bytes": 127,
-      "event": "context_added"
-    },
-    {
       "event": "turn_started",
       "origin": "user"
     },
     {
       "event": "input_accepted",
       "input": "a17a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "bytes": 127,
+      "event": "context_added"
     },
     {
       "commentary": false,

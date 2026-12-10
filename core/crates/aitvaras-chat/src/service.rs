@@ -212,8 +212,8 @@ impl Session {
     }
 
     /// Ends the current turn's claim: a starting turn sends nothing.
-    fn cancel_turn(&self) {
-        self.turn.fetch_add(1, Ordering::SeqCst);
+    fn cancel_turn(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::SeqCst) + 1
     }
 }
 
@@ -431,7 +431,8 @@ impl ChatService {
             }
             return Err(ChatError::Busy);
         }
-        self.start_idle_turn(session, record, text, note).await
+        self.start_idle_turn(session, record, text, note, false)
+            .await
     }
 
     /// The caller holds the session's sending lock.
@@ -441,23 +442,31 @@ impl ChatService {
         record: ChatRecord,
         text: String,
         note: bool,
+        from_queue: bool,
     ) -> Result<(), ChatError> {
         // The project may have become one device's after this chat began
         // here: its files are there now, so the agent doesn't run here.
-        self.check_runs_here(record.project).await?;
-        let input = InputId(self.input_ids.new_uuid());
-        // Numbered before the status says running: a Stop that sees the
-        // turn running always cancels this number.
-        let turn = session.turn.fetch_add(1, Ordering::SeqCst) + 1;
-        {
+        let can_run = self.check_runs_here(record.project).await;
+        let (input, turn) = {
             let mut state = session.state.lock().await;
+            let compacting = !note && text == COMPACT_COMMAND;
+            let turn = {
+                let mut live = lock(&session.live);
+                // Stop sees either the queued request or its turn number,
+                // even before the store publishes the running status.
+                if from_queue && !std::mem::take(&mut live.compact_queued) {
+                    return Ok(());
+                }
+                can_run?;
+                live.compacting = compacting;
+                session.turn.fetch_add(1, Ordering::SeqCst) + 1
+            };
+            let input = InputId(self.input_ids.new_uuid());
             if note {
                 state.transcript.add_marker(Marker::Notice(text.clone()));
             } else {
                 state.transcript.user_sent(input, text.clone());
             }
-            let compacting = !note && text == COMPACT_COMMAND;
-            lock(&session.live).compacting = compacting;
             if let Err(error) = self
                 .begin_edits(
                     &session,
@@ -481,7 +490,8 @@ impl ChatService {
                 }
                 return Err(error);
             }
-        }
+            (input, turn)
+        };
         self.spawn_turn(session, record, input, text, turn);
         Ok(())
     }
@@ -500,37 +510,41 @@ impl ChatService {
         });
     }
 
-    /// Stops the running turn: interrupts the agent and stops its pending
-    /// approvals. Stopping an idle chat does nothing.
+    /// Cancels queued compaction and stops the running turn, including approvals.
     pub async fn stop(&self, chat: ChatId) -> Result<(), ChatError> {
-        let record = self.record(chat).await?;
-        if !record.status.is_active() {
-            return Ok(());
-        }
         let session = lock(&self.sessions).get(&chat).cloned();
         let Some(session) = session else {
-            self.set_status(chat, ChatStatus::Stopped, None).await?;
+            if self.record(chat).await?.status.is_active() {
+                self.set_status(chat, ChatStatus::Stopped, None).await?;
+            }
             return Ok(());
         };
-        session.cancel_turn();
-        if std::mem::take(&mut lock(&session.live).compact_queued) {
-            self.store.announce(Change::Chat(chat));
+        // At the turn boundary the handoff holds the sending lock while the
+        // chat is idle. Cancel the queued command even during that handoff.
+        if self.stop_compaction(&session) && !self.record(chat).await?.status.is_active() {
+            return Ok(());
         }
-        self.stop_approvals(&session, None).await;
-        match session.agent() {
-            Some(agent) => {
-                if agent.interrupt().await.is_err() {
-                    // The CLI is gone: nothing can end the turn but us.
-                    self.end_turn(
-                        &session,
-                        Some(Marker::Stopped(TurnOutcome::Interrupted)),
-                        ChatStatus::Stopped,
-                    )
-                    .await;
-                }
+        let stopped = {
+            let _sending = session.sending.lock().await;
+            self.stop_compaction(&session);
+            if !self.record(chat).await?.status.is_active() {
+                return Ok(());
             }
-            // Still starting: the turn ends here, and the start sees it.
-            None => {
+            let stopped = session.cancel_turn();
+            self.stop_approvals(&session, None).await;
+            stopped
+        };
+        // Let completion events proceed while the CLI acknowledges Stop.
+        if !session.is_current(stopped) {
+            return Ok(());
+        }
+        let interrupted = match session.agent() {
+            Some(agent) => agent.interrupt().await.is_ok(),
+            None => false,
+        };
+        if !interrupted {
+            let _sending = session.sending.lock().await;
+            if session.is_current(stopped) && self.record(chat).await?.status.is_active() {
                 self.end_turn(
                     &session,
                     Some(Marker::Stopped(TurnOutcome::Interrupted)),
@@ -540,6 +554,20 @@ impl ChatService {
             }
         }
         Ok(())
+    }
+
+    fn stop_compaction(&self, session: &Session) -> bool {
+        let cancelled = {
+            let mut live = lock(&session.live);
+            if live.compacting {
+                session.cancel_turn();
+            }
+            std::mem::take(&mut live.compact_queued)
+        };
+        if cancelled {
+            self.store.announce(Change::Chat(session.chat));
+        }
+        cancelled
     }
 
     /// Approves or rejects a plan the agent proposed.
@@ -805,6 +833,9 @@ impl ChatService {
         let mut turn_input = TurnInput::text(input, text);
         turn_input.catch_up = self.catch_up(&session).await;
         turn_input.facts = self.facts(&session);
+        if !session.is_current(turn) {
+            return;
+        }
         let has_note = turn_input.catch_up.is_some();
         let sent = agent.send(turn_input).await;
         if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
@@ -1174,14 +1205,15 @@ impl ChatService {
                         let mut live = lock(&session.live);
                         live.context = state.pending_context.take();
                         live.compacting = false;
-                        std::mem::take(&mut live.compact_queued)
+                        live.compact_queued &= status == ChatStatus::Idle;
+                        live.compact_queued
                     };
                     state.transcript.apply(&event);
                     self.finish_edits(session, &mut state, Some(status));
                     let _ = self.flush(session, &mut state).await;
                     queued
                 };
-                if queued && status == ChatStatus::Idle {
+                if queued {
                     let result = match self.record(chat).await {
                         Ok(record) => {
                             self.start_idle_turn(
@@ -1189,12 +1221,14 @@ impl ChatService {
                                 record,
                                 COMPACT_COMMAND.into(),
                                 false,
+                                true,
                             )
                             .await
                         }
                         Err(error) => Err(error),
                     };
                     if let Err(error) = result {
+                        lock(&session.live).compact_queued = false;
                         let _ = self
                             .notice(chat, &format!("Couldn't compact context: {error}"))
                             .await;

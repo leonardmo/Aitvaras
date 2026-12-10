@@ -246,8 +246,8 @@ issues from that app that are still wanted.
   says "Breakdown not available for ‹agent›". The specific fields are listed
   in [agent-capabilities.md](agent-capabilities.md).
 - Aitvaras counts the exact UTF-8 bytes of facts, catch-up text and
-  instructions it sends. This separate count starts over at compaction and
-  includes additions sent after the marker.
+  instructions accepted by the CLI. This count starts over at compaction.
+  Failed sends do not contribute to it.
 - Where Aitvaras owns context, a model will summarize older messages into a
   structured summary, keep recent messages verbatim, and show the same marker.
   Aitvaras-initiated compaction comes after M1 (#201).
