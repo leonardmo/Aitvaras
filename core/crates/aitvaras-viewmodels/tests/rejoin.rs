@@ -813,3 +813,40 @@ impl Relay {
         *self.target.lock().unwrap() = device.mesh.local_id();
     }
 }
+
+/// Copies a device keeps under "Only on" survive its key changing, also
+/// while the change is broken off, and while it's removed once more:
+/// copies of a device that's gone come from nowhere else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn copies_kept_by_name_survive_the_new_key() {
+    let (server, mac, phone, _net, project) = three().await;
+    let chat = phone.chat(&project, "Lisbon").await;
+    copied(&mac, chat, &phone.id(), "Lisbon").await;
+    mac.core
+        .set_project_mirrors(
+            &project,
+            ProjectMirrors::Selected {
+                devices: vec![server.id(), mac.id()],
+            },
+        )
+        .await
+        .unwrap();
+    server.core.unpair(&mac.id()).await.unwrap();
+    server.core.unpair(&phone.id()).await.unwrap();
+
+    mac.keys.fail_from(2);
+    mac.core.pair(&server.link()).await.unwrap_err();
+    mac.core.pull_mirrors().await.unwrap();
+    assert!(mac.mirror(chat).is_some(), "while the swap is broken off");
+    mac.keys.fail_from(0);
+    mac.core.pair(&server.link()).await.unwrap();
+    mac.core.pull_mirrors().await.unwrap();
+    assert!(mac.mirror(chat).is_some(), "with the new key");
+    let id = mac.id();
+    mac.store()
+        .write(move |ctx| ctx.record_removed(&id))
+        .await
+        .unwrap();
+    mac.core.pull_mirrors().await.unwrap();
+    assert!(mac.mirror(chat).is_some(), "removed once more");
+}

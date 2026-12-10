@@ -104,7 +104,8 @@ pub fn removed(conn: &Connection) -> Result<Vec<String>, StoreError> {
 const MAX_REPLACED: usize = 32;
 
 /// The device that a setting naming `mesh_id` means: itself, or, once it
-/// was removed and came back, the key it uses now. Only a removed key is
+/// was removed and came back, the key it uses now, or used last when that
+/// one was removed too. Only a removed key is
 /// ever replaced, and only by one the user paired that wasn't removed, so
 /// nothing recorded about a device in use redirects its settings.
 pub fn successor(conn: &Connection, mesh_id: &str) -> Result<String, StoreError> {
@@ -125,7 +126,7 @@ pub fn successor(conn: &Connection, mesh_id: &str) -> Result<String, StoreError>
             .optional()?;
         match next.and_then(|value| serde_json::from_str(&value).ok()) {
             Some(next) => at = next,
-            None => break,
+            None => return Ok(at),
         }
     }
     Ok(mesh_id.to_owned())

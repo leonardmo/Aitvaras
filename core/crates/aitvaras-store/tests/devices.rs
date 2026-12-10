@@ -122,9 +122,9 @@ fn a_replaced_key_means_the_new_one() {
     sync(&z, &x);
     assert_eq!(next(&x, Y), Z);
     assert_eq!(key(&x), None, "each device has its own");
-    // The new one is removed too: nothing to follow.
+    // The new one is removed too: it's still the one that is meant.
     x.store.write_blocking(|ctx| ctx.record_removed(Z)).unwrap();
-    assert_eq!(next(&x, Y), Y);
+    assert_eq!(next(&x, Y), Z);
 }
 
 fn key(peer: &Peer) -> Option<String> {

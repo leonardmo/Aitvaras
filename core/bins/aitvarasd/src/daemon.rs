@@ -262,7 +262,7 @@ async fn start_mesh(
 /// Saves the paired devices when they changed since `saved`, or since this
 /// device's key did: a new key empties the file (D11), so a device that
 /// pairs again at once would look saved.
-fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut (DeviceId, Peers)) {
+fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut (String, Peers)) {
     let (key, saved) = saved;
     if *key != mesh_id(mesh) {
         (*key, *saved) = (mesh_id(mesh), Peers::default());

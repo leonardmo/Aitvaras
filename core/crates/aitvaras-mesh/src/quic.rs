@@ -784,20 +784,22 @@ impl Inner {
                 return self
                     .pairing
                     .proves(&binding, &joiner, candidate)
-                    .then_some(None);
+                    .then_some((send, None));
             }
             let reply = self.pairing.verify(&binding, &joiner, candidate).ok()?;
-            Some(Some((send, reply)))
+            Some((send, Some(reply)))
         };
         match timeout(PROOF_WAIT, exchange).await {
-            Ok(Some(Some((mut send, reply)))) => {
+            Ok(Some((mut send, Some(reply)))) => {
                 // Pin before answering, so the joiner's first request finds
                 // it pinned.
                 self.trust.pin(joiner);
                 self.register(joiner, conn, joiner);
                 send_reply(&mut send, &reply).await;
             }
-            Ok(Some(None)) => conn.close(VarInt::from_u32(CLOSE_REMOVED), b""),
+            // The stream is kept open until the close: dropped first, it
+            // would end the answer, as if there were none.
+            Ok(Some((_open, None))) => conn.close(VarInt::from_u32(CLOSE_REMOVED), b""),
             _ => {
                 bump(&self.counters.pairing_failures);
                 conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");

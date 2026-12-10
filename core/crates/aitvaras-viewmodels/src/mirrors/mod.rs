@@ -309,6 +309,9 @@ impl Mirrorer {
         let me = self.me();
         let drop: Vec<ChatId> = self
             .read(move |conn| {
+                // The setting names the key a device uses now, and while
+                // this one changes its own the mesh still has the old one.
+                let me = devices::successor(conn, &me)?;
                 let mut out = Vec::new();
                 for mirror in stored::list(conn)? {
                     let keeps = ops::project_settings(conn, mirror.head.project)?
@@ -618,6 +621,7 @@ impl Mirrorer {
         let (check, me) = (head.clone(), self.me());
         let plan = self
             .read(move |conn| {
+                let me = devices::successor(conn, &me)?;
                 let keeps = ops::known_mirror_setting(conn, check.project)?
                     .is_some_and(|setting| setting.keeps(&me));
                 if !keeps || !counts(conn, &line)? || buried(conn, check.chat, &line)? {
