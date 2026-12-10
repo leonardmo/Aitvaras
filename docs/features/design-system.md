@@ -9,7 +9,7 @@ Decisions: D23, D24.
 | Tokens | W3C design-tokens JSON: color (light/dark), type, spacing, radii, elevation, materials, motion | Style Dictionary → SwiftUI, Compose, CSS |
 | Component specs | one short Markdown file per component: anatomy, states, tokens used, platform differences | humans and agents building any app |
 | Catalog | web page: every component in every state, light and dark, with live token controls that save back to the tokens file | the user's single place to look and adjust |
-| Reference screenshots | PNG per component state, rendered from the catalog | screenshot tests in each app |
+| Reference screenshots | PNG per component state, rendered from the catalog | comparing with an app by eye |
 
 **Rules:**
 - **Apps never hard-code** a color, size, radius or duration. They use
@@ -25,8 +25,13 @@ Decisions: D23, D24.
 
 - **Gallery.** Each app has a gallery screen rendering every component state
   from the specs.
-- **Screenshot tests** compare the gallery against the catalog references
-  with a tolerance. Changes need an explicit reference update in the same PR.
+- **Snapshot tests** compare the gallery against the app's own checked-in
+  screenshots, so they catch unintended changes. A change that should be
+  visible updates those screenshots in the same PR.
+- **Approved by eye.** A PR that changes what an app looks like shows its
+  screenshots next to the catalog's, and the maintainer approves them.
+  Nothing compares an app with the catalog automatically: a browser and a
+  native app never draw the same pixels.
 - **Generated code drift.** Generated token code is checked in, and CI fails
   if regenerating it changes anything.
 
@@ -35,7 +40,8 @@ Decisions: D23, D24.
 App shell and sidebar (projects, chats, state icons), composer, message,
 activity panel with step list and inline terminal, approval/plan/question
 card, proposal card, memory card, stopped row, result card, empty states,
-settings page layout, device and service rows.
+settings page layout, device and service rows. Every other screen of the first
+build is in the catalog's "Every screen" list.
 
 ## Direction (settled in #106)
 

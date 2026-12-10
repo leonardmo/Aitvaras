@@ -383,6 +383,8 @@ public enum AitvarasTokens {
                 .init(color: SwiftUI.Color.token(0.298, 0.2745, 0.8627, 1), location: 1),
             ])
             public static let destructive = SwiftUI.Color.token(light: (0.8196, 0.1412, 0.1647, 1), dark: (1, 0.4196, 0.4353, 1))
+            /// Background of the button that confirms something irreversible; its label is text.onAccent.
+            public static let destructiveFill = SwiftUI.Color.token(0.8196, 0.1412, 0.1647, 1)
         }
         public enum Risk {
             /// Background of controls that grant risky access (Full access).

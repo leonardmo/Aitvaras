@@ -1,7 +1,7 @@
 # Transcript, messages and cards
 
-Catalog: sections "Message and prose column" and "Approval, plan, question,
-proposal, memory and result cards".
+Catalog: sections "Message and prose column", "Rows in a chat" and "Approval, plan,
+question, proposal, memory and result cards".
 
 ## Prose column
 
@@ -33,18 +33,46 @@ contrast check at the breathing's brightest moment.
 
 | Card | Content | Actions |
 |---|---|---|
-| Approval | what runs (a mono detail block) | Always for this project (plain), Deny (secondary), Approve (primary) |
-| Plan | the steps as a pending step list, in full-contrast text | Revise (secondary), Start (primary) |
-| Question | the question; options as selectable rows (selected: selection tint and a 1.5 pt focus ring) | Answer (primary) |
-| Proposal | what changes, as old → new pairs; for an MCP server, its name, command and the proposed icon with alternatives | Decline (secondary), Apply / Add server (primary) |
-| Memory | the fact, where it came from and when; "Only local models" when it's sensitive | Forget (plain), Edit (secondary) |
+| Approval | what runs (a mono detail block), the agent's reason, and a warning in the risk color for each thing that makes it risky | Always allow in this project (plain; left out where it must ask every time), Deny (secondary), Allow once (primary) |
+| Plan | the steps as a pending step list, in full-contrast text | Keep planning (secondary), Approve plan (primary) |
+| Question | the question; options as selectable rows (selected: selection tint and a 1.5 pt focus ring), and "Something else…" | Answer (primary) |
+| Proposal | what changes, as old → new pairs; for an MCP server, its name, command and the proposed icon with alternatives; a secret goes into a secure field only the user sees; a change that makes something less secure says so in the risk color | Reject (secondary), Approve (primary) |
+| Memory | one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card comes first. The full card: the fact, where it came from and when; "Only local models" when it's sensitive | Forget (plain), Edit (secondary) |
 | Result | what changed in one or two sentences, file chips | none |
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
-"Approved: …" in secondary text.
+"Allowed: …" in secondary text; the same line says Denied, Answered on another
+device, or No longer waiting.
+
+**Ask every time** (no Always allow): outside the sandbox, push, opening a pull
+request, deleting a chat, anything the Auto reviewer stopped.
 
 ## Stopped row
 
-When the user stops a run: a row between dashed hairlines, the pause glyph,
-"Stopped by you after N steps" in secondary text, and Continue (plain small) on
-the right.
+A row between dashed hairlines: a glyph (pause when the user stopped it, an
+exclamation mark for a failure), the reason in secondary text ("Stopped by you
+after N steps", "Connection lost"), then Retry and Continue (plain small).
+Signed out: Sign In… instead.
+
+## Quiet rows
+
+Everything that isn't an answer or a card stays on one line in secondary text:
+
+- **Tools:** glyph, name, target in mono. Running: the running dot. Waiting:
+  "Waiting for you". Failed: "Failed" in the destructive color with the output
+  below. Denied: "You denied it".
+- **Notes:** Context compacted; Caught up on N messages (Show); Started on its
+  own; another chat edits the same file; new git hooks appeared; a message from
+  a newer version can't be shown.
+- **Progress text** of the agent is quieter than its answer.
+
+## Your message
+
+Sending: half-transparent. Waiting for a device: outline only, with "Queued,
+delivers when Home server is online".
+
+## Code and pictures
+
+A code block shows its language and a Copy button. A missing picture keeps a
+placeholder with its name. While new text arrives above the fold: the **Jump to
+latest** glass capsule.

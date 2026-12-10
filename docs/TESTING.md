@@ -41,7 +41,7 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Multi-peer | pairing, sync, Move, mirrors, remote capability calls, partitions | in-memory mesh, simulated clock | every PR |
 | Fuzz | protocol decoders, CLI stream parsers, Markdown/attachment inputs | `cargo-fuzz` | weekly, time-boxed |
 | App build + unit | Swift/Kotlin adapters, generated bindings, capability implementations | Xcode, Gradle | PRs that touch that app or the FFI surface |
-| Screenshot | gallery screens vs. catalog references, light and dark, minimum and default sizes | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
+| Screenshot | gallery screens vs. the app's own checked-in screenshots, light and dark, minimum and default sizes; the PR shows them next to the catalog's, approved by eye | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
 | UI drive | real app, isolated profile, scripted scenarios | in-process self-drive (Mac), instrumented tests (Android emulator) | weekly; on demand |
 | Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
 | End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |

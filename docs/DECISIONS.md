@@ -838,8 +838,9 @@ integration are part of the design and come later.
   platform differences.
 - **Catalog.** A visual catalog shows every component and state, with live
   token controls.
-- **Checks.** Each app has a gallery screen, and screenshot tests compare it
-  against the catalog.
+- **Checks.** Each app has a gallery screen, and snapshot tests compare it
+  against the app's own checked-in screenshots. A PR shows the app's
+  screenshots next to the catalog's, and the maintainer approves by eye.
 - **Native idioms:** materials on Mac, Material 3 on Android.
 - It's built before the first screen. Figma is optional for sketching and is
   never the source of truth.

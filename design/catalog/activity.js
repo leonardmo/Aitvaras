@@ -66,7 +66,7 @@ function liveHtml(kind, beat) {
     case 'terminal': return `<div class="live terminal-live"><div class="live-content">${title('terminal', 'Terminal', 'running')}<div class="term-window"><div class="term-lines"></div></div></div></div>`;
     case 'file': return `<div class="live file-live"><div class="live-content">${title('doc', 'sync_test.rs', 'lines 38–40')}
       <pre><span class="ln">38</span>sync.start()
-<span class="ln">39</span><span class="hl">try await Task.sleep(for: .milliseconds(200))</span>
+<span class="ln">39</span>try await Task.sleep(for: .milliseconds(200))
 <span class="ln">40</span>#expect(log.entries.count == 3)</pre></div></div>`;
     case 'edit': {
       const add = edits.reduce((n, e) => n + e.add, 0);
@@ -171,7 +171,7 @@ export async function play(panel) {
       logTool(tools[beat.batch].icon, `Read ${beat.items.join(', ')}`);
     } else if (beat.tool) {
       await showLive(panel, liveHtml(beat.live, beat));
-      if (beat.live === 'terminal') await streamTerminal(panel, alive);
+      if (beat.live === 'terminal') await runTerminal(panel, alive);
       else await sleep(beat.ms);
       if (!alive()) return;
       await toToolbar(panel, tools[beat.tool].icon, `${tools[beat.tool].name}: ${beat.label}`);
@@ -253,24 +253,23 @@ async function showLive(panel, html) {
   await animate(live, [{ transform: 'translateY(14px)' }, { transform: 'none' }], { spring: 'calm' });
 }
 
-// New terminal lines push the old ones up by sliding the whole block, not by
-// reflowing it, so streaming stays smooth.
-async function streamTerminal(panel, alive) {
+// The command shows at once; its output arrives in one piece when it ends,
+// since that is what Claude Code reports. The block slides up, without reflow.
+async function runTerminal(panel, alive) {
   const live = panel.querySelector('.stage-live .live');
   const lines = live.querySelector('.term-lines');
-  for (const [cls, text] of termLines) {
-    if (!alive()) return;
-    const div = document.createElement('div');
-    div.className = cls;
-    div.innerHTML = text;
-    lines.append(div);
-    const h = div.getBoundingClientRect().height;
-    animate(lines, [{ transform: `translateY(${h}px)` }, { transform: 'none' }], { spring: 'quick' });
-    animate(div, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
-    await sleep(motionOff() ? 300 : 560);
-  }
+  const add = (rows) => {
+    const before = lines.offsetHeight;
+    lines.insertAdjacentHTML('beforeend', rows.map(([cls, text]) => `<div class="${cls}">${text}</div>`).join(''));
+    animate(lines, [{ transform: `translateY(${lines.offsetHeight - before}px)` }, { transform: 'none' }], { spring: 'quick' });
+    for (const row of [...lines.children].slice(-rows.length)) animate(row, [{ opacity: 0 }, { opacity: 1 }], { duration: 'standard', easing: 'out' });
+  };
+  add(termLines.slice(0, 1));
+  await sleep(motionOff() ? 800 : 2600);
+  if (!alive()) return;
+  add(termLines.slice(1));
   live.querySelector('.live-title .dim').textContent = 'finished';
-  await sleep(800);
+  await sleep(1800);
 }
 
 function newSlot(panel, ic, label, count) {

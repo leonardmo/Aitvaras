@@ -5,6 +5,7 @@ import { icon, dotGlyph, addGlyphs } from './icons.js';
 import { useTokens, animate, animateHeight } from './motion.js';
 import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
+import { addSurfaces, surfaceClick, navGroups, referenceViews, moreCards } from './surfaces.js';
 
 const state = {
   appearance: 'both',
@@ -170,38 +171,48 @@ const usage = (five, week) => h`<span class="usage" title="Usage: 5-hour window 
 const usageMini = (five, week, ctx) => h`<span class="usage-mini" title="5h ${five}% · W ${week}% · context ${ctx}%"><span class="${gauge(five)}"></span><span class="${gauge(week)}"></span><span class="ctx" style="--fill:${ctx}%"></span></span>`;
 const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%" title="Context ${ctx}% used">${icon('lines', { size: 14 })}</span>`;
 
-const composer = ({ text = '', focused = false, running = false, narrow = false, access = 'full', five = 64, week = 13, placeholder = 'Message' } = {}) => h`
-  <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px"' : ''}>
+// The four chips read like "This Mac · Opus · Auto · Plan"; one with a single
+// possible choice is hidden (How, until Plan exists).
+const modeChip = (mode) => ({
+  ask: `<span class="chip" title="Ask: asks before every change">${icon('shield', { size: 13, cls: 'dim' })}Ask${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
+  auto: `<span class="chip" title="Auto: works on its own in the project, asks when it's risky">${icon('sparkle', { size: 13, cls: 'dim' })}Auto${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
+  pending: `<span class="chip" title="Full access starts with the next turn">${icon('clock', { size: 13, cls: 'dim' })}Full access next turn${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
+  full: `<span class="chip risk" title="Full access: runs anything without asking, outside the sandbox. Ends in 42 minutes.">${icon('shieldAlert', { size: 13 })}Full access <span class="num">42m</span>${icon('chevronsUpDown', { size: 12 })}</span>`,
+})[mode];
+const composer = ({ text = '', focused = false, running = false, narrow = false, mode = 'auto', device = 'This Mac', deviceIcon = 'laptop', how = false, worktree = null, usageShown = false, five = 64, week = 13, placeholder = 'Message', strip = '', files = '', chips = true } = {}) => h`
+  <div class="composer glass ${focused ? 'focused' : ''}" ${narrow ? 'style="max-width:420px;margin:0"' : ''}>
     <div class="grip"></div>
-    <div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
+    ${strip}${files}<div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>
     <div class="controls-row">
       <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
-      <span class="chip"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Claude · Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
-      ${access === 'full' ? `<span class="chip risk" title="Full access: the agent can run anything without asking">${icon('shieldAlert', { size: 13 })}Full access</span>`
-        : `<span class="chip" title="Asks before changes">${icon('shield', { size: 13, cls: 'dim' })}Ask first</span>`}
+      ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
+      <span class="chip" title="Claude · Opus · medium effort"><span class="agent-mark">${icon('cloud', { stroke: 2.25 })}</span>Opus · Medium${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
+      ${modeChip(mode)}
+      ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
+      ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
-      ${contextPill(35)}${usage(five, week)}${usageMini(five, week, 35)}
-      ${running ? `<button class="btn secondary send" title="Stop">${icon('stop', { size: 15 })}</button>` : `<button class="btn primary send" title="Send" ${text ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>`}
+      ${contextPill(35)}${usageShown ? usage(five, week) + usageMini(five, week, 35) : ''}
+      ${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 15 })}</button>` : ''}${!running || text || files ? `<button class="btn primary send" title="${running ? 'Queue' : 'Send'}" ${text || files ? '' : 'disabled'}>${icon('arrowUp', { size: 18, stroke: 2.25 })}</button>` : ''}
     </div>
   </div>`;
 
-const sidebar = ({ aitvaras = false } = {}) => h`
+const sidebar = ({ aitvaras = false, first = false, rows = null, notice = '', waiting = 1, page = '' } = {}) => h`
   <div class="sidebar">
-    <div class="traffic"><span></span><span></span><span></span></div>
-    <button class="aitvaras-row ${aitvaras ? 'selected' : ''}" title="Aitvaras: one chat above all projects">${dragon('headCut', 16, { fill: 'ember' })}<span class="name">Aitvaras</span><span class="wait-count" title="2 waiting for you">2</span></button>
+    <div class="traffic"><span></span><span></span><span></span><button class="btn plain icon-only sm" title="Hide sidebar (⌃⌘S)">${icon('sidebar', { size: 14 })}</button></div>
+    ${first ? '' : `<button class="aitvaras-row ${aitvaras ? 'selected' : ''}" title="Aitvaras: one chat above all projects">${dragon('headCut', 16, { fill: 'ember' })}<span class="name">Aitvaras</span><span class="wait-count" title="2 waiting for you">2</span></button>`}
     <button class="btn plain new-chat">${icon('compose')}New chat</button>
-    <div class="scroll">
+    <div class="scroll">${rows ?? h`
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Website</span></div>
-      ${chatRow(chats[0], { selected: !aitvaras })}${chatRow(chats[1])}${chatRow(chats[3])}
+      ${chatRow(chats[0], { selected: !aitvaras && !page })}${chatRow(chats[1])}${chatRow(chats[3])}
       <div class="show-more">Show more</div>
       <div class="folder-head">${icon('chevronDown', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Garden planner</span></div>
       ${chatRow(chats[2])}${chatRow(chats[4])}${chatRow(chats[5])}
       <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Recipes app</span><span class="agg glyph" style="width:16px;height:16px">${badgeHtml('needs', 'sm').replace('class="badge', 'style="position:static;border:0" class="badge')}</span></div>
       <div class="folder-head">${icon('chevronRight', { size: 14, cls: 'chev' })}${icon('folder', { size: 15 })}<span>Travel 2027</span></div>
-    </div>
+`}</div>${notice}
     <div class="bottom-row">
-      <button class="btn plain" title="Memory">${icon('memory')}</button>
-      <button class="btn plain" title="Activity">${icon('activity')}</button>
+      <button class="btn plain ${page === 'memory' ? 'is-on' : ''}" title="Memory">${icon('memory')}</button>
+      <button class="btn plain with-count ${page === 'activity' ? 'is-on' : ''}" title="Activity${first && waiting ? `: ${waiting} waiting for you` : ''}">${icon('activity')}${first && waiting ? `<span class="wait-count">${waiting}</span>` : ''}</button>
       <span class="grow"></span>
       <button class="btn plain appearance-toggle" title="Switch appearance (⇧⌘L)"><span class="show-light">${icon('moon')}</span><span class="show-dark">${icon('sun')}</span></button>
       <button class="btn plain" title="New project">${icon('folderPlus')}</button>
@@ -211,7 +222,7 @@ const sidebar = ({ aitvaras = false } = {}) => h`
 const appWindow = () => h`
   <div class="window" style="--backdrop: var(--backdrop-${state.backdrop})">
     <div class="backdrop"></div>
-    <div class="sidebar-area">${sidebar()}</div>
+    <div class="sidebar-area">${sidebar({ first: true })}</div>
     <div class="content">
       <div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
       <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div>
@@ -229,7 +240,7 @@ section('transcript', 'Message and prose column', 'One centered column for prose
   </div>
   ${panes(() => h`<div class="content" style="height:620px;border-radius:var(--radius-lg);overflow:hidden;border:1px solid var(--color-line-separator)"><div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer({ text: 'Also check the other timing tests' })}</div></div>`, { single: true })}`);
 
-section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. Full access gets the risk color. Usage is one shared capsule (5-hour | weekly) next to the context pill; in a narrow window both fold into the 2 × 2 mini capsule. Send is the large size.', () => panes(() => h`
+section('composer', 'Composer', 'One Liquid Glass panel over the transcript: light tint, strong blur, a rim light on top and a shade below, no border line. The controls sit directly on the glass. The chips read device, model, mode; Plan joins as a fourth later. Full access gets the risk color and counts down its 60 minutes. When the row gets narrow the chips drop to icons. Send is the large size; while a turn runs, Stop stands beside it and Send queues.', () => panes(() => h`
   <div class="stack">
     <div class="label">Agent marks: the glyph says where the agent runs (cloud, this device, your server), the name says who it is. Neutral by default; the user can pick a color or any icon, including an image of their own.</div>
     <div class="row" style="gap:8px">
@@ -244,31 +255,32 @@ section('composer', 'Composer', 'One Liquid Glass panel over the transcript: lig
     <div class="transcript" id="composer-anim" style="flex:none;height:260px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early.</p></div></div>${composer({ text: 'Also check the other timing tests' })}</div>
     <div class="label">Drag the corner of this one to resize it: the controls never shrink; when they no longer fit, usage folds into the mini capsule, then the chips lose their labels.</div>
     <div class="resizable"><div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes.</p></div></div>${composer({ text: 'Resize me' })}</div></div>
-    ${[{}, { text: 'Summarize the open review comments', focused: true, access: 'ask', five: 22, week: 58 }, { running: true, text: '', five: 91, week: 40 }, { narrow: true, text: 'Short window' }].map((o) => h`
+    ${[['Empty, Auto', {}], ['Typing, Ask, with the later Plan chip and usage capsule', { text: 'Summarize the open review comments', focused: true, mode: 'ask', how: true, usageShown: true, five: 22, week: 58 }], ['A new chat in a git project where another chat runs: “Own worktree” is on', { text: 'Update the dependencies', worktree: true }], ['Full access, running', { running: true, mode: 'full', device: 'Home server', deviceIcon: 'server' }], ['Full access was picked during a turn: it starts with the next one', { running: true, mode: 'pending', text: 'And then run the tests' }], ['Narrow', { narrow: true, text: 'Short window' }]].map(([l, o]) => h`<div class="label">${l}</div>
       <div class="transcript" style="flex:none;height:150px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="scroller" style="padding:12px 20px"><div class="column"><p>The merge sometimes takes longer than the fixed wait, so the check runs too early. A 5 s timeout fails the test with a clear message if the event never comes. On CI all 20 runs passed after the change.</p></div></div>${composer(o)}</div>`)}
   </div>`));
 
-section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you gets a lighter amber than its chat row and only the slow drift and breathing, no entry flashes; its text is in the contrast check. Once decided it becomes a quiet resolved line.', () => panes(() => h`
+section('cards', 'Approval, plan, question, proposal, memory and result cards', 'Anything confirmable gets a visible card. Cards have no border line: a glass rim, a gloss and a soft shadow. A card that needs you gets a lighter amber than its chat row and only the slow drift and breathing, no entry flashes; Once decided it becomes a quiet line.', () => panes(() => h`
   <div class="stack">
-    <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Run a command<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
+    <div class="card needs needs-row"><div class="card-head">${icon('shield', { size: 15 })}Bash<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="detail">npm run build &amp;&amp; npm test</div>
-      <div class="actions"><button class="btn plain">Always for this project</button><button class="btn secondary">Deny</button><button class="btn primary">Approve</button></div></div>
-    <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Approved: npm run build &amp;&amp; npm test</div></div>
+      <div class="actions"><button class="btn plain">Always allow in this project</button><button class="btn secondary">Deny</button><button class="btn primary">Allow once</button></div></div>
+    <div class="card resolved"><div class="resolution">${icon('check', { size: 14 })}Allowed: npm run build &amp;&amp; npm test</div></div>
     <div class="card needs needs-row"><div class="card-head">${icon('plan', { size: 15 })}Plan<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <ul class="steps" style="padding:0 0 8px"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>
-      <div class="actions"><button class="btn secondary">Revise</button><button class="btn primary">Start</button></div></div>
+      <div class="actions"><button class="btn secondary">Keep planning</button><button class="btn primary">Approve plan</button></div></div>
     <div class="card needs needs-row"><div class="card-head">${icon('question', { size: 15 })}Question<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <p>Which timeout should the test use?</p>
       <div class="option picked">${icon('check', { size: 14 })}<div><b>5 seconds</b><div class="label">Fails fast on CI</div></div></div>
       <div class="option"><span style="width:14px"></span><div><b>30 seconds</b><div class="label">Tolerates slow runners</div></div></div>
+      <div class="option"><span style="width:14px"></span><span class="s-field grow"><span class="ph">Something else…</span></span></div>
       <div class="actions"><button class="btn primary">Answer</button></div></div>
     <div class="card needs needs-row"><div class="card-head">${icon('wrench', { size: 15 })}Proposal: change a setting<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="diff"><span class="label">Default agent</span><span class="old">Local</span><span>Claude</span><span class="label">Effort</span><span class="old">Low</span><span>Medium</span></div>
-      <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Apply</button></div></div>
+      <div class="actions"><button class="btn secondary">Reject</button><button class="btn primary">Approve</button></div></div>
     <div class="card needs needs-row"><div class="card-head">${icon('server', { size: 15 })}Proposal: add an MCP server<span class="kind"><span class="needs-dot"></span>Needs you</span></div>
       <div class="diff"><span class="label">Name</span><span></span><span>Calendar</span><span class="label">Command</span><span></span><span style="font-family:var(--font-mono)">calendar-mcp --read-only</span></div>
       <div class="icon-pick"><span class="label">Icon in the tool bar</span>${['calendar', 'clock', 'mail', 'globe', 'server', 'doc'].map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="${n}">${icon(n, { size: 15 })}</button>`).join('')}<span class="label">proposed by the agent; pick another</span></div>
-      <div class="actions"><button class="btn secondary">Decline</button><button class="btn primary">Add server</button></div></div>
+      <div class="actions"><button class="btn secondary">Reject</button><button class="btn primary">Approve</button></div></div>
     <div class="card"><div class="card-head">${icon('bulb', { size: 15 })}Memory<span class="kind">Only local models</span></div>
       <p>Prefers short answers with the result first.</p>
       <div class="row" style="gap:8px"><span class="label">From the chat “Plan the week”, 2 days ago</span><span class="grow" style="flex:1"></span><button class="btn plain sm">Forget</button><button class="btn secondary sm">Edit</button></div></div>
@@ -276,6 +288,7 @@ section('cards', 'Approval, plan, question, proposal, memory and result cards', 
       <p>The sync test waits for the merged event. All 20 CI runs passed.</p>
       <div class="row" style="gap:6px"><span class="chip" style="height:22px">sync_test.rs</span><span class="chip" style="height:22px">ci.yml</span></div></div>
     <div class="stopped-row"><span class="glyph">${icon('pause', { size: 12 })}</span>Stopped by you after 3 steps<button class="btn plain sm">Continue</button></div>
+    ${moreCards()}
   </div>`));
 
 section('activity', 'Activity panel', 'The run plays live (Replay restarts it). The collapse button in the header turns the panel into the working pill, which keeps showing the current sentence and the time; click the pill to open the panel again. The panel opens by default whenever a run has one. It sits in the chat, right after your message, and keeps one size for the whole run, so nothing below or above it moves while it works; everything inside moves with transforms and fades only. When the run finishes, the agent writes its summary below the panel, and the panel stays in the chat as the record of the run. From the top: progress and the plan; the tool bar, where each tool call lands as a bubble; the stage, with the live view of the current action, which shrinks into its bubble when it ends, and between actions the model\u2019s thinking; and one narration sentence. History swaps into the stage. Calls faster than the animation are batched into one view and one bubble with a count, or land as an icon only.', () => h`
@@ -383,7 +396,9 @@ section('empty', 'Empty states', 'Ember artwork is allowed here. One sentence an
   <div class="row" style="align-items:stretch">
     <div class="empty" style="flex:1"><div class="dragon-mark"></div><h3>No chats in this project yet</h3><p>Start one and it shows up in the sidebar.</p><button class="btn primary">New chat</button></div>
     <div class="empty" style="flex:1"><div class="dragon-mark" style="filter:grayscale(1);opacity:.5"></div><h3>Nothing remembered yet</h3><p>Facts appear here as you chat. You can edit or forget each one.</p></div>
-  </div>`));
+  </div>
+  <div class="label" style="margin:10px 0 6px">A new chat: nothing but the composer, ready to type</div>
+  <div class="transcript" style="flex:none;height:220px;border-radius:var(--radius-lg);border:1px solid var(--color-line-separator)"><div class="empty" style="padding-top:44px"><p>Ask Claude or Codex to do something in Garden planner.</p></div>${composer({})}</div>`));
 
 const dragon = (variant, px, { mirror = false, fill = '' } = {}) => `<span class="dmask ${fill}" style="--src:url(assets/dragon/${variant}${mirror ? '-mirrored' : ''}.svg);width:${px}px;height:${px}px" title="${variant}${mirror ? ', mirrored' : ''} at ${px} pt"></span>`;
 
@@ -419,33 +434,6 @@ section('appicon', 'App icon', 'Chosen: the head zoomed 1.3×, ember gradient on
   };
   return h`<div class="appicons"><div class="appicon-set"><div class="sizes">${tile(256)}${tile(128)}${tile(64)}${tile(32)}${tile(16)}</div><span class="label">256, 128, 64, 32 and 16 pt</span></div></div>`;
 }));
-
-section('settings', 'Settings page layout', 'Settings is its own window (⌘,) with the same translucent sidebar over the same backdrop as the main window. Every setting has one home and menus stay flat. Device and service rows use the regular dot size.', () => panes(() => h`
-  <div class="settings" style="--backdrop: var(--backdrop-${state.backdrop})">
-    <nav><div class="traffic"><span></span><span></span><span></span></div>${[['settings', 'General'], ['sidebar', 'Appearance'], ['laptop', 'Devices'], ['memory', 'Memory'], ['sparkle', 'Agents']].map(([i, l], n) => `<div class="item ${n === 1 ? 'active' : ''}">${icon(i, { size: 15 })}${l}</div>`)}</nav>
-    <div class="page-body">
-      <h3>Appearance</h3>
-      <div class="group-title">Sidebar backdrop</div>
-      <div class="group"><div class="setting"><div class="text">Gradient<div class="hint">Shows through the translucent sidebar.</div></div><div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b, i) => `<span class="p ${i === 0 ? 'on' : ''}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></span>`)}</div></div>
-        <div class="setting"><div class="text">Custom colors</div><button class="btn secondary sm">Choose…</button></div></div>
-      <div class="group-title">Appearance</div>
-      <div class="group"><div class="setting"><div class="text">Light or dark<div class="hint">Switch any time with the sun/moon button in the sidebar or ⇧⌘L (View &gt; Switch Appearance). Match system goes back to automatic.</div></div><div class="seg"><button aria-pressed="false">Match system</button><button aria-pressed="true">Light</button><button aria-pressed="false">Dark</button></div></div></div>
-      <div class="group-title">Motion and text</div>
-      <div class="group"><div class="setting"><div class="text">Play animations even with Reduce Motion<div class="hint">Running and needs-you animations stay on.</div></div><span class="switch on"></span></div>
-        <div class="setting"><div class="text">Chat text size<div class="hint">View &gt; Make Text Bigger / Smaller (⌘+ / ⌘−)</div></div><span class="label">13 pt</span></div></div>
-      <div class="group-title">Services</div>
-      <div class="group">
-        <div class="setting device-row"><span class="svc-icon">${icon('calendar', { size: 15 })}</span><div class="text">Calendar<div class="hint">MCP server · read only</div></div><button class="btn plain sm">Change icon</button></div>
-        <div class="setting device-row"><span class="svc-icon">${icon('globe', { size: 15 })}</span><div class="text">Web search<div class="hint">Built in</div></div><button class="btn plain sm">Change icon</button></div>
-      </div>
-      <div class="group-title">Devices</div>
-      <div class="group">
-        <div class="setting device-row"><span class="glyph">${icon('laptop', { size: 15 })}${badgeHtml('finished')}</span><div class="text">This Mac<div class="hint">Connected</div></div></div>
-        <div class="setting device-row"><span class="glyph">${icon('server', { size: 15 })}${badgeHtml('running')}</span><div class="text">Home server<div class="hint">Running 2 chats</div></div></div>
-        <div class="setting device-row"><span class="glyph">${icon('phone', { size: 15 })}${badgeHtml('stopped')}</span><div class="text">Phone<div class="hint">Offline since yesterday</div></div><button class="btn plain sm">Remove</button></div>
-      </div>
-    </div>
-  </div>`));
 
 // ---------- token resolution (live edits) ----------
 
@@ -642,7 +630,7 @@ function centerIcons(root) {
 const CENTER_TOLERANCE = 0.25;
 function checkCentering(root) {
   const bad = [];
-  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell';
+  const containers = '.badge, .mark, .send, .agent-mark, .tile, .btn.icon-only, .bottom-row .btn, .context-pill, .bubble, .pick, .svc-icon, .h-icon, .w-expand, .head .collapse, .em-icon, .gl, .gp-cell, .s-tile, .s-x';
   for (const box of root.querySelectorAll(containers)) {
     const svg = [...box.querySelectorAll(':scope > svg, :scope > span > svg')].find((x) => x.getBoundingClientRect().width);
     if (!svg || !svg.getBoundingClientRect().width) continue;
@@ -690,7 +678,7 @@ window.addEventListener('resize', scheduleCheck);
 // otherwise sit between pixels. Native layout rounds the same way.
 function snapWidths(root) {
   const dpr = window.devicePixelRatio || 1;
-  for (const el of root.querySelectorAll('.chip, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
+  for (const el of root.querySelectorAll('.chip, .s-popup, .s-att, .s-tag, .usage .seg, .btn:not(.icon-only):not(.send), .context-pill')) {
     el.style.minWidth = '';
     const w = el.getBoundingClientRect().width;
     if (w) el.style.minWidth = `${Math.ceil(w * dpr) / dpr}px`;
@@ -709,8 +697,9 @@ function wrapLabels(root) {
 }
 
 function render() {
-  document.getElementById('nav').innerHTML = sections.map((s) => `<a href="#${s.id}">${s.title}</a>`).join('');
-  document.getElementById('sections').innerHTML = sections.map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
+  document.getElementById('nav').innerHTML = navGroups.map(([title, ids]) => `<div class="nav-group"><b>${title}</b>${ids.map((id) => sections.find((s) => s.id === id)).filter(Boolean).map((s) => `<a href="#${s.id}">${s.title}</a>`).join('')}</div>`).join('');
+  const only = new URLSearchParams(location.search).get('section'); // ?section=<id> shows just that one
+  document.getElementById('sections').innerHTML = sections.filter((s) => !only || s.id === only).map((s) => h`<section class="block" id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}</section>`).join('');
   updateReadouts();
   wrapLabels(document.getElementById('sections'));
   snapWidths(document.getElementById('sections'));
@@ -719,6 +708,19 @@ function render() {
   scheduleCheck();
   document.querySelectorAll('.live-panel').forEach((p) => play(p));
   renderPixelChecks();
+}
+
+addSurfaces({ h, section, panes, icon, glyph, badgeHtml, dotGlyph, chatRow, chats, sidebar, composer, dragon, state, workingPill, transcriptBody, glyphIcon: (n, s) => icon(`glyph:${n}`, { size: s }) });
+{
+  const order = navGroups.flatMap(([, ids]) => ids);
+  sections.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+// Redraws one section in place, so a press in it doesn't restart the others.
+function renderSection(id) {
+  const s = sections.find((x) => x.id === id);
+  const el = document.getElementById(id);
+  el.innerHTML = `<h2>${s.title}</h2><p class="lead">${s.lead}</p>${s.body()}`;
+  wrapLabels(el); snapWidths(el); fitComposers(document.getElementById('sections')); centerIcons(el); scheduleCheck();
 }
 
 let glyphSet = { glyphs: [], categories: [], fallback: 'chat' };
@@ -756,6 +758,8 @@ function bind() {
   document.getElementById('sections').addEventListener('click', (e) => {
     const b = e.target.closest('[data-b]');
     if (b) { state.backdrop = b.dataset.b; render(); return; }
+    const redraw = surfaceClick(e);
+    if (redraw) { renderSection(redraw); return; }
     const c = e.target.closest('[data-col]');
     if (c) { setColumnWidth(+c.dataset.col); return; }
     if (e.target.id === 'replay') {
@@ -920,13 +924,14 @@ async function growComposer(button) {
 
 // Reference mode renders one app window filling the browser window, for the
 // reference screenshots (scripts/references.mjs):
-//   ?ref=chat|aitvaras&theme=light|dark
+//   ?ref=chat|aitvaras|<a view in surfaces.js>&theme=light|dark
 function renderReference(params) {
   const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = theme;
   document.body.classList.add('reference');
   if (params.get('ref') === 'aitvaras') state.aitvarasDemo = 'answer';
-  const html = params.get('ref') === 'aitvaras' ? dispatcherWindow() : appWindow();
+  const view = params.get('ref');
+  const html = view === 'aitvaras' ? dispatcherWindow() : referenceViews[view]?.() ?? appWindow();
   document.body.innerHTML = `<div id="sections" class="ref-root" data-theme="${theme}">${html}</div>`;
   const root = document.getElementById('sections');
   wrapLabels(root);

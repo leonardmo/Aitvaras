@@ -24,7 +24,8 @@ if (!chrome) { console.error('No Chrome found; pass --chrome <path>.'); process.
 const out = join(root, 'catalog/references');
 mkdirSync(out, { recursive: true });
 const sizes = { default: [1200, 800], minimum: [800, 500] }; // layout.windowMin*
-for (const view of ['chat', 'aitvaras']) {
+const views = ['chat', 'settings', 'changes', 'memory', 'activity', 'launch', 'aitvaras'];
+for (const view of views) {
   for (const theme of ['light', 'dark']) {
     for (const [size, [w, h]] of Object.entries(sizes)) {
       const file = join(out, `${view}-${theme}-${size}.png`);
@@ -36,7 +37,7 @@ for (const view of ['chat', 'aitvaras']) {
 }
 
 // The images must not show anything private: read their text back and check it.
-const files = Object.keys(sizes).flatMap((size) => ['chat', 'aitvaras'].flatMap((view) => ['light', 'dark'].map((theme) => join(out, `${view}-${theme}-${size}.png`))));
+const files = Object.keys(sizes).flatMap((size) => views.flatMap((view) => ['light', 'dark'].map((theme) => join(out, `${view}-${theme}-${size}.png`))));
 if (process.platform !== 'darwin') {
   console.warn('Text read-back needs macOS (Vision); review the images by eye before committing them.');
 } else {

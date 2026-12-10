@@ -60,14 +60,17 @@ issues from that app that are still wanted.
     Continue Here for a copy.
 - **One color and one shape per state:**
 
-  | State | Look | Title |
-  |---|---|---|
-  | running | pulsing blue dot | normal |
-  | needs you | orange bubble | bold |
-  | finished, unseen | green check | bold |
-  | failed | red octagon | bold |
-  | stopped | grey pause | grey |
-  | seen | nothing | grey |
+  | State | Look |
+  |---|---|
+  | running | dot with the flowing running gradient |
+  | needs you | amber dot, and the row's background in amber |
+  | finished, unseen | green dot |
+  | failed | red dot with an exclamation mark |
+  | stopped | grey dot with a pause mark |
+  | seen | nothing |
+
+  Titles look the same in every state
+  ([shell-and-sidebar.md](../../design/components/shell-and-sidebar.md)).
 
   A collapsed project shows its most urgent hidden state. The Chat tab gets a
   badge when any chat needs the user.

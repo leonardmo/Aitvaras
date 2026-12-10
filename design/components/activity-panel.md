@@ -72,10 +72,13 @@ was done.
 
 ## Live views
 
+The panel shows only what the CLI reports. A part a CLI doesn't report (steps, a
+summary, a line range) is left out, never guessed.
+
 | Tool | Live view |
 |---|---|
-| Terminal | dark terminal: command and streamed output; new lines slide the block up (transform), they don't reflow it |
-| Read | file name, line range, the lines read, the relevant line highlighted |
+| Terminal | dark terminal: the command at once; its output when the CLI reports it, sliding the block up (transform) without reflow. Claude Code reports it only when the command ends |
+| Read | file name, line range, the lines read; nothing is highlighted, since no CLI says which line matters |
 | Search | query, match count, matches as file:line |
 | Edit | see below |
 | Web | page title and host, the passage used |

@@ -108,6 +108,20 @@ function pairs(get, mode) {
   list.push(['risk.text on risk.fill on glass over content', get('color.risk.text'), [content, get('color.surface.glass'), get('color.risk.fill')], TEXT]);
   list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);
   list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
+  list.push(['accent.destructive on surface.card', get('color.accent.destructive'), [content, get('color.surface.card')], TEXT]);
+  list.push(['text.onAccent on accent.destructiveFill', get('color.text.onAccent'), [get('color.accent.destructiveFill')], TEXT]);
+  // Warnings sit on plain content (the chat header) and on cards, which can
+  // also be waiting for you.
+  for (const [name, layers] of [['content', []], ['card', [get('color.surface.card')]], ['waiting card', [get('color.surface.card'), get('color.state.needsYouCard')]]]) {
+    list.push([`risk.text on risk.fill on ${name}`, get('color.risk.text'), [content, ...layers, get('color.risk.fill')], TEXT]);
+  }
+  for (const fg of ['primary', 'secondary']) {
+    list.push([`text.${fg} on fill.secondary on content`, get(`color.text.${fg}`), [content, get('color.fill.secondary')], TEXT]);
+    list.push([`text.${fg} on selected row, content`, get(`color.text.${fg}`), [content, get('color.surface.selection')], TEXT]);
+    // Diff lines: added on the finished tint, removed on the risk fill.
+    list.push([`text.${fg} on added line`, get(`color.text.${fg}`), [content, get('color.state.finishedTint')], TEXT]);
+    list.push([`text.${fg} on removed line`, get(`color.text.${fg}`), [content, get('color.risk.fill')], TEXT]);
+  }
   return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));
 }
 

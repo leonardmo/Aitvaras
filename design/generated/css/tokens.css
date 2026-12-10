@@ -185,6 +185,7 @@
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #D1242A;
+  --color-accent-destructive-fill: #D1242A;
   --color-risk-fill: rgba(224, 34, 42, 0.12);
   --color-risk-text: #A21D17;
   --color-working-wash: 0.2;
@@ -229,6 +230,7 @@
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #FF6B6F;
+  --color-accent-destructive-fill: #D1242A;
   --color-risk-fill: rgba(255, 107, 111, 0.20);
   --color-risk-text: #FFB8BA;
   --color-working-wash: 0.3;
@@ -274,6 +276,7 @@
     --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
     --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
     --color-accent-destructive: #FF6B6F;
+    --color-accent-destructive-fill: #D1242A;
     --color-risk-fill: rgba(255, 107, 111, 0.20);
     --color-risk-text: #FFB8BA;
     --color-working-wash: 0.3;

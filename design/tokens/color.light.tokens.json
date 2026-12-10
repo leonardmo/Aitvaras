@@ -158,6 +158,10 @@
       },
       "destructive": {
         "$value": "#D1242A"
+      },
+      "destructiveFill": {
+        "$value": "#D1242A",
+        "$description": "Background of the button that confirms something irreversible; its label is text.onAccent."
       }
     },
     "risk": {

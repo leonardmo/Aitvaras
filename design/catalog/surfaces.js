@@ -1,0 +1,409 @@
+// The catalog's screens and cards beyond the first components: everything
+// that exists in the core or the Mac app, or that the first build adds next.
+// Sample content is fictional. Specs: design/components/*.md; the list of
+// every screen with its spec is the "Every screen" section.
+
+// The catalog's navigation, in reading order.
+export const navGroups = [
+  ['Start here', ['inventory']],
+  ['Starting up', ['launch', 'empty']],
+  ['Window', ['shell', 'rows', 'header', 'notices']],
+  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity']],
+  ['Work', ['changes', 'moving', 'folders']],
+  ['Pages', ['activity-page', 'memory', 'project']],
+  ['Settings', ['settings', 'signin']],
+  ['Foundations', ['palette', 'radii', 'buttons', 'states', 'glyphs', 'brand', 'appicon']],
+  ['After the first build', ['aitvaras']],
+];
+
+const ui = { page: 'mac', changes: 'diff', launch: 'update', move: 'sheet' };
+let d; // the catalog's helpers, set by addSurfaces
+
+// A press on something marked data-ui="key:value" switches that sample.
+// Returns the section to redraw.
+export function surfaceClick(e) {
+  const el = e.target.closest('[data-ui]');
+  if (!el) return null;
+  const [key, value] = el.dataset.ui.split(':');
+  ui[key] = value;
+  return el.closest('section')?.id ?? null;
+}
+
+// ---------- building blocks ----------
+
+const ic = (name, size = 15, cls = '') => d.icon(name, { size, cls });
+const btn = (label, kind = 'secondary', { size = 'sm', disabled = false, title = '' } = {}) => `<button class="btn ${kind} ${size}" ${disabled ? 'disabled' : ''} ${title ? `title="${title}"` : ''}>${label}</button>`;
+const popup = (label) => `<span class="s-popup"><span>${label}</span>${ic('chevronsUpDown', 12, 'dim')}</span>`;
+const field = (value, placeholder = '', cls = '') => `<span class="s-field ${cls}">${value || `<span class="ph">${placeholder}</span>`}</span>`;
+const sw = (on, { off = false } = {}) => `<span class="switch ${on ? 'on' : ''} ${off ? 'is-off' : ''}"></span>`;
+const seg = (options, on) => `<div class="seg">${options.map((o, i) => `<button aria-pressed="${i === on}">${o}</button>`).join('')}</div>`;
+const uiSeg = (key, options) => `<div class="seg">${options.map(([v, l]) => `<button data-ui="${key}:${v}" aria-pressed="${ui[key] === v}">${l}</button>`).join('')}</div>`;
+const row = (label, hint = '', control = '', { lead = '', off = false, cls = '' } = {}) => `<div class="setting ${off ? 'is-off' : ''} ${cls}">${lead}<div class="text">${label}${hint ? `<div class="hint">${hint}</div>` : ''}</div>${control}</div>`;
+const group = (title, ...rows) => `${title ? `<div class="group-title">${title}</div>` : ''}<div class="group">${rows.join('')}</div>`;
+const tile = (name) => `<span class="svc-icon">${ic(name)}</span>`;
+const menu = (items, { width = 250 } = {}) => `<div class="s-menu glass" style="width:${width}px">${items.map((i) => {
+  if (i === '-') return '<hr>';
+  if (typeof i === 'string') return `<div class="s-menu-title">${i}</div>`;
+  return `<div class="s-item ${i.on ? 'on' : ''} ${i.off ? 'is-off' : ''} ${i.hover ? 'hover' : ''} ${i.danger ? 'danger' : ''}"><span class="s-check">${i.on ? ic('check', 13) : ''}</span>${i.icon ? ic(i.icon, 14) : ''}<span class="text">${i.label}${i.hint ? `<span class="hint">${i.hint}</span>` : ''}</span>${i.end ? `<span class="end">${i.end}</span>` : ''}</div>`;
+}).join('')}</div>`;
+const sheet = (title, body, actions, { width = 480, sub = '', left = '' } = {}) => `<div class="s-stage"><div class="s-sheet" style="width:${width}px"><h3>${title}</h3>${sub ? `<p class="s-sub">${sub}</p>` : ''}${body}<div class="s-actions">${left}<span class="grow"></span>${actions}</div></div></div>`;
+const dialog = (title, text, actions, iconHtml = '') => `<div class="s-dialog">${iconHtml}<h3>${title}</h3><p>${text}</p><div class="s-actions">${actions}</div></div>`;
+const bar = (name, text, actions = '', cls = '') => `<div class="s-bar ${cls}">${ic(name, 15)}<span class="text">${text}</span>${actions}</div>`;
+const need = '<span class="kind"><span class="needs-dot"></span>Needs you</span>';
+const card = (iconName, title, body, actions, { needs = true, kind = '' } = {}) => `<div class="card ${needs ? 'needs needs-row' : ''}"><div class="card-head">${ic(iconName)}${title}${needs ? need : `<span class="kind">${kind}</span>`}</div>${body}${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
+const resolved = (text, name = 'check') => `<div class="card resolved"><div class="resolution">${ic(name, 14)}${text}</div></div>`;
+const allow = (always = true) => `${always ? btn('Always allow in this project', 'plain', { size: '' }) : ''}${btn('Deny', 'secondary', { size: '' })}${btn('Allow once', 'primary', { size: '' })}`;
+const warn = (text) => `<div class="s-warn">${ic('shieldAlert', 13)}${text}</div>`;
+const lbl = (text) => `<div class="label s-lbl">${text}</div>`;
+const badge = (kind) => d.badgeHtml(kind);
+const traffic = '<div class="traffic"><span></span><span></span><span></span></div>';
+const mark = (px, { gray = false } = {}) => `<div class="dragon-mark" style="width:${px}px;height:${px}px;${gray ? 'filter:grayscale(1);opacity:.5' : ''}"></div>`;
+
+// The main window around a page: the first build's sidebar (no Aitvaras
+// button yet) and any content.
+const mainWindow = (content, { height = 560, rows = null, notice = '', waiting = 1, page = '' } = {}) => `
+  <div class="window s-main" style="--backdrop: var(--backdrop-${d.state.backdrop});height:${height}px">
+    <div class="backdrop"></div>
+    <div class="sidebar-area">${d.sidebar({ first: true, rows, notice, waiting, page })}</div>
+    <div class="content">${content}</div>
+  </div>`;
+const header = (inner) => `<div class="header">${inner}</div>`;
+const plainRow = (title, name, { state = null, meta = '', marks = '', dim = false, selected = false, renaming = false } = {}) => `<div class="chat-row ${state === 'needs' ? 'needs-row' : ''} ${selected ? 'selected' : ''} ${dim ? 's-dim' : ''}">${d.glyph(name, state)}${renaming ? `<span class="s-field grow focus">${title}</span>` : `<span class="title">${title}</span>`}${marks}${meta ? `<span class="meta">${meta}</span>` : ''}</div>`;
+const rowMark = (name, title) => `<span class="s-mark" title="${title}">${ic(name, 12)}</span>`;
+const folderRow = (name, { open = true, hover = false, marks = '' } = {}) => `<div class="folder-head ${hover ? 's-hover' : ''}">${d.icon(open ? 'chevronDown' : 'chevronRight', { size: 14, cls: 'chev' })}${ic('folder')}<span>${name}</span>${marks}${hover ? `<span class="s-tools"><button class="btn plain icon-only sm" title="Project options">${ic('ellipsis', 14)}</button><button class="btn plain icon-only sm" title="New chat in ${name}">${ic('compose', 14)}</button></span>` : ''}</div>`;
+const sideBox = (inner) => `<div class="window s-sidebox"><div class="backdrop"></div><div class="sidebar-area" style="width:auto"><div class="sidebar" style="padding:8px">${inner}</div></div></div>`;
+
+// ---------- starting up ----------
+
+const launchWindow = (inner) => `<div class="s-launch-stage"><div class="s-launch"><div class="backdrop" style="--backdrop:var(--backdrop-${d.state.backdrop})"></div><div class="s-launch-body">${inner}</div></div></div>`;
+const progress = '<div class="s-progress" role="progressbar" aria-label="Updating your data"><i></i></div>';
+const launchViews = {
+  update: () => launchWindow(`${mark(64)}<h3>Updating your data…</h3>${progress}<p>Aitvaras saves a copy first. This can take a minute.</p>`),
+  failed: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>It was restored from the copy saved before the update, so nothing is lost.</p><div class="s-actions">${btn('Show Backups in Finder', 'secondary', { size: '' })}${btn('Quit', 'primary', { size: '' })}</div>`),
+  newer: () => launchWindow(`${mark(64, { gray: true })}<h3>Your data is from a newer version</h3><p>Install that version or a later one to open it. Nothing was changed.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
+  running: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras is already running</h3><p>Another copy is using the same data. Quit it first, then open Aitvaras again.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
+  space: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t update your data</h3><p>There isn’t enough free space to back it up first. Free up some space, then open Aitvaras again. Nothing was changed.</p><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
+  other: () => launchWindow(`${mark(64, { gray: true })}<h3>Aitvaras couldn’t start</h3><p>Aitvaras can’t read its data. Nothing was changed.</p><div class="s-code">file is not a database</div><div class="s-actions">${btn('Quit', 'primary', { size: '' })}</div>`),
+};
+
+// ---------- settings ----------
+
+const device = (name, glyphName, state) => `<span class="glyph">${ic(glyphName)}${badge(state)}</span>${name}`;
+const navItem = (id, inner, cls = '') => `<div class="item ${ui.page === id ? 'active' : ''} ${cls}" data-ui="page:${id}">${inner}</div>`;
+const settingsNav = () => `<nav>${traffic}<span class="s-field s-search">${ic('search', 13)}<span class="ph">Search</span></span>
+  <div class="s-nav-title">All devices</div>
+  ${navItem('chats', `${ic('chat')}Chats`)}${navItem('mcp', `${ic('sparkle')}MCP servers`)}${navItem('permissions', `${ic('shield')}Permissions`)}
+  <div class="s-nav-title">Devices</div>
+  ${navItem('mac', device('This Mac', 'laptop', 'finished'))}${navItem('look', `${ic('sun')}Appearance`, 'sub')}${navItem('server', device('Home server', 'server', 'running'))}${navItem('phone', device('Phone', 'phone', 'stopped'))}
+  ${navItem('add', `${ic('plus')}Add device`)}</nav>`;
+const agents = (offline = false) => group('Agents',
+  row('Claude Code', 'Signed in · 2.4.1', '', { lead: tile('cloud'), off: offline }),
+  row('Codex', 'Not signed in', btn('Sign In…', 'secondary', { disabled: offline }), { lead: tile('cloud'), off: offline }));
+const settingsPages = {
+  chats: () => `<h3>Chats</h3>
+    ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude · Opus · Medium')), row('Mode', '', popup('Auto')))}
+    ${group('While a chat runs', row('Full access ends after', 'Then the chat goes back to its earlier mode', popup('60 minutes')), row('Continue when a usage limit resets', 'Once, for a chat the limit stopped', sw(true)))}`,
+  mcp: () => `<h3>MCP servers</h3><p class="s-sub">Set a server up once; every agent on every device can use it.</p>
+    ${group('', row('Calendar', 'Runs on each device · all projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
+      row('Issue tracker', 'mcp.example.com · 2 projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
+      row('Photo library', 'Home server only · unencrypted, home network', sw(false) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
+    <div class="row"><button class="btn secondary sm" data-ui="page:mcp-add">Add server…</button><span class="label">or ask an agent to set one up</span></div>`,
+  'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Calendar</h3>
+    ${group('', row('Command', '<code>calendar-mcp --read-only</code>', btn('Edit…')), row('Secrets', 'CALENDAR_TOKEN is set on this device', btn('Replace…')), row('Runs only on this device’s data', 'Stays on when Aitvaras is set to local only', sw(true)))}
+    ${group('Projects', row('All projects', '', sw(false)), row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
+    ${group('Tools', row('list_events', '', popup('Reads')), row('add_event', '', popup('Changes')), row('delete_event', '', popup('Critical')))}
+    <p class="label">Ask runs reads alone. Auto also runs changes. Critical tools always ask, except in Full access.</p>
+    ${btn('Remove server…', 'destructive')}`,
+  'mcp-add': () => `<h3>MCP servers</h3>${sheet('Add a server', `<div class="s-form"><span>Name</span>${field('Issue tracker')}<span>Kind</span>${seg(['Web address', 'Command'], 0)}<span>Address</span>${field('https://mcp.example.com')}<span>Header</span><span class="row" style="gap:6px;flex-wrap:nowrap">${field('Authorization')}${field('•••••••••••')}</span><span>Projects</span>${popup('All projects')}</div><div class="label" style="margin-top:8px">Secret values go to the Keychain. Agents never see them.</div>`, btn('Cancel', 'secondary', { size: '' }).replace('<button', '<button data-ui="page:mcp"') + btn('Add Server', 'primary', { size: '' }), { width: 440 })}`,
+  permissions: () => `<h3>Permissions</h3><p class="s-sub">What you allowed for good. Removing one means you’re asked again.</p>
+    ${group('Website', row('Claude Code: Bash', 'Allowed 3 days ago', btn('Remove', 'plain')), row('Issue tracker: create_issue', 'Allowed 2 weeks ago', btn('Remove', 'plain')))}
+    ${group('Garden planner', row('Codex: shell', 'Allowed yesterday', btn('Remove', 'plain')))}`,
+  mac: () => `<h3>This Mac</h3>
+    ${group('', row('Aitvaras 1.4 is ready', 'You have 1.3', btn('Update', 'primary')), row('Update on its own', 'When no chat is running', sw(false)))}
+    ${agents()}
+    ${group('Notifications', row('When a chat needs you', '', sw(true)))}
+    ${group('Other devices', row('May use this Mac', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('All networks')))}
+    ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}`,
+  look: () => `<h3>Appearance</h3>
+    ${group('', row('Light or dark', 'The sun and moon in the sidebar switch it too (⇧⌘L)', seg(['Match system', 'Light', 'Dark'], 0)),
+      row('Sidebar color', '', `<div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<span class="p ${b === d.state.backdrop ? 'on' : ''}" data-b="${b}" title="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></span>`).join('')}</div>${btn('Custom…')}`),
+      row('Chat text size', '⌘+ and ⌘−', popup('13 pt')),
+      row('Play animations even with Reduce Motion', '', sw(false)))}`,
+  server: () => `<h3>Home server</h3><p class="s-sub">Online · aitvarasd 1.3 · 2 chats running</p>
+    ${group('', row('Version 1.4 is ready', 'Chats there stop for a moment', btn('Update', 'primary')))}
+    ${agents()}
+    ${group('Other devices', row('May use Home server', 'Run chats, read project folders', popup('Always')), row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
+    ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}
+    ${btn('Unpair…', 'destructive')}`,
+  phone: () => `<h3>Phone</h3>${bar('cloud', 'Phone is offline since yesterday. Its settings can be changed when it’s back.')}
+    ${group('Notifications', row('When a chat needs you', '', sw(true, { off: true }), { off: true }))}
+    ${group('Other devices', row('May use Phone', '', popup('Ask'), { off: true }))}
+    ${btn('Unpair…', 'destructive')}`,
+  add: () => `<h3>Add device</h3>
+    ${group('Pair a device or server', `<div class="s-pad"><p>Paste the link the other device shows. On a server, <code>aitvarasd pair</code> prints one.</p><div class="row" style="flex-wrap:nowrap;gap:8px">${field('', 'aitvaras://pair/…', 'grow')}${btn('Pair', 'primary', { size: '', disabled: true })}</div></div>`)}
+    ${group('Or show a link on this Mac', `<div class="s-pad row" style="flex-wrap:nowrap;gap:16px"><span class="s-qr"></span><div><p>Scan the code with the new device, or copy the link. It works once, for 10 minutes.</p><div class="row" style="gap:8px">${btn('Copy Link')}<span class="label num">9:42 left</span></div></div></div>`)}`,
+  search: () => '',
+};
+const settingsWindow = (page = ui.page) => {
+  const keep = ui.page; ui.page = page;
+  const out = `<div class="settings" style="--backdrop: var(--backdrop-${d.state.backdrop})">${settingsNav()}<div class="page-body">${settingsPages[page]()}</div></div>`;
+  ui.page = keep;
+  return out;
+};
+
+// ---------- changes ----------
+
+const fileRow = (path, change, { on = false, dir = '', cls = '' } = {}) => `<div class="s-file ${on ? 'on' : ''}"><span class="s-change ${cls}" title="${change}">${{ Modified: 'M', Added: 'A', New: 'N', Deleted: 'D', Conflict: '!', Renamed: 'R' }[change]}</span><span class="title">${path}<span class="dim"> ${dir}</span></span></div>`;
+const diffLine = (cls, n, text) => `<div class="s-dl ${cls}"><span class="ln">${n}</span><span class="sg">${{ add: '+', del: '−' }[cls] ?? ''}</span><span>${text}</span></div>`;
+const diff = `<div class="s-diff"><div class="s-diff-head">sync_test.rs<span class="dim">src/sync</span></div>
+  ${diffLine('', 41, 'async fn merges_both_logs() {')}${diffLine('del', 42, '    sleep(Duration::from_millis(200)).await;')}${diffLine('add', 42, '    timeout(FIVE_SECONDS, sync.merged())')}${diffLine('add', 43, '        .await')}${diffLine('add', 44, '        .expect("the logs never merged");')}${diffLine('', 45, '    assert_eq!(log.entries().len(), 3);')}</div>`;
+const changesFiles = `<div class="s-files"><div class="label s-lbl">3 files in ${'aitvaras/chat-7f3a'}</div>${fileRow('sync_test.rs', 'Modified', { on: true, dir: 'src/sync' })}${fileRow('timeout.rs', 'New', { dir: 'src/sync' })}${fileRow('ci.yml', 'Modified')}</div>`;
+const changesView = () => {
+  const head = header(`${d.glyph('bug')}Fix flaky sync test<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-7f3a</span><span class="grow"></span>${seg(['Chat', 'Changes'], 1)}`);
+  const commit = `<div class="s-commit">${field('Wait for the merged event in the sync test', '', 'grow')}${btn('Discard…', 'destructive', { size: '' })}${btn('Commit', 'primary', { size: '' })}</div>`;
+  const after = `<div class="s-commit"><span class="grow">1 commit to push</span>${btn('Push…', 'secondary', { size: '' })}${btn('Create Pull Request…', 'primary', { size: '' })}</div>`;
+  const body = {
+    diff: `<div class="s-split">${changesFiles}${diff}</div>${commit}`,
+    conflict: `${bar('branch', 'Two files have conflicts. Fix them or ask the agent, then commit.')}<div class="s-split"><div class="s-files"><div class="label s-lbl">Conflicts</div>${fileRow('sync.rs', 'Conflict', { on: true, dir: 'src/sync', cls: 'bad' })}${fileRow('merge.rs', 'Conflict', { dir: 'src/sync', cls: 'bad' })}<div class="label s-lbl">Other files</div>${fileRow('ci.yml', 'Modified')}</div><div class="s-diff"><div class="s-diff-head">sync.rs<span class="dim">src/sync</span></div>${diffLine('', 18, '<<<<<<< HEAD')}${diffLine('', 19, 'const WAIT: Duration = FIVE_SECONDS;')}${diffLine('', 20, '=======')}${diffLine('', 21, 'const WAIT: Duration = TEN_SECONDS;')}${diffLine('', 22, '>>>>>>> main')}</div></div><div class="s-commit">${field('', 'Message', 'grow')}${btn('Commit', 'primary', { size: '', disabled: true, title: 'Fix the conflicts first' })}</div>`,
+    push: `<div class="s-split"><div class="s-empty">${ic('check', 20)}<h3>Everything is committed</h3><p>aitvaras/chat-7f3a is 1 commit ahead of origin.</p></div></div>${after}`,
+    refused: `<div class="s-split"><div class="s-empty">${ic('check', 20)}<h3>Everything is committed</h3><p>main is 1 commit ahead of origin.</p></div></div><div class="s-commit"><span class="grow label">Push is off: this is the default branch.</span>${btn('Push…', 'secondary', { size: '', disabled: true })}${btn('Create Pull Request…', 'secondary', { size: '', disabled: true })}</div>`,
+    clean: `<div class="s-split"><div class="s-empty">${ic('check', 20)}<h3>No changes</h3><p>Files the chat changes show up here.</p></div></div>`,
+  }[ui.changes];
+  return mainWindow(head + `<div class="s-page">${body}</div>`, { height: 520 });
+};
+
+// ---------- memory and activity pages ----------
+
+const memoryRow = (text, meta, marks = '') => `<div class="s-memory"><div class="text">${text}<div class="hint">${meta}</div></div>${marks}<span class="s-tools"><button class="btn plain icon-only sm" title="More">${ic('ellipsis', 14)}</button></span></div>`;
+const tag = (name, text) => `<span class="s-tag">${name ? ic(name, 11) : ''}${text}</span>`;
+const memoryPage = () => mainWindow(`${header(`${ic('memory')}Memory<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search memory</span></span>${btn('Add…', 'secondary')}`)}
+  <div class="s-page s-scroll"><div class="s-col">
+    <div class="row" style="gap:6px;margin-bottom:14px">${popup('Everywhere')}${popup('In use')}${popup('All kinds')}</div>
+    <div class="group-title">Recent changes</div><div class="group">${memoryRow('Moved to trash: “The trip starts on May 3”', 'Plan the week · 2 hours ago', btn('Undo', 'plain'))}</div>
+    <div class="group-title">Always known</div><div class="group">${memoryRow('Prefers short answers with the result first', 'From “Plan the week” · 2 days ago', tag('', 'Everywhere'))}</div>
+    <div class="group-title">Memories</div><div class="group">${memoryRow('The tomatoes are sown in the first week of April', 'From “Plan the week” · yesterday', tag('folder', 'Garden planner'))}${memoryRow('Tests for the site run with npm test', 'From “Fix flaky sync test” · last week', tag('folder', 'Website'))}${memoryRow('Is allergic to peanuts', 'You added it · last month', tag('lock', 'Local models only'))}</div>
+  </div></div>`, { page: 'memory' });
+const activityRow = (name, tone, title, sub, time, extra = '') => `<div class="s-act"><span class="s-tile ${tone}">${ic(name, 12)}</span><div class="text">${title}<div class="hint">${sub}</div></div>${extra}<span class="label num">${time}</span></div>`;
+const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
+  <div class="s-page s-scroll"><div class="s-col">
+    <div class="group-title">Waiting for you</div>${card('shield', 'Update this device', '<div class="label" style="margin:-2px 0 8px">Home server</div><p>Update aitvarasd from 1.3 to the newest release.</p>', allow(false))}
+    <div class="group-title" style="margin-top:16px">Today</div><div class="group">
+      ${activityRow('check', 'ok', 'Ran 14 commands', 'Claude Code · Website · without asking (Full access)', '14:32', tag('shieldAlert', '3 deleted files'))}
+      ${activityRow('check', 'ok', 'Commit 3 files: “Wait for the merged event”', 'Fix flaky sync test · Website · after you allowed it once', '14:10')}
+      ${activityRow('x', '', 'Push aitvaras/chat-7f3a to origin', 'Fix flaky sync test · Website · you denied it', '13:58')}
+      ${activityRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week · Garden planner · failed: the server didn’t answer', '11:05')}</div>
+    <div class="group-title">Yesterday</div><div class="group">${activityRow('check', 'ok', 'Moved “Draft release notes” to Home server', 'Website · automatically', '18:20')}</div>
+  </div></div>`, { page: 'activity' });
+
+// ---------- the list of every screen ----------
+
+const N = 'new'; const C = 'changed'; const S = 'same';
+const inventory = [
+  ['Starting up', [
+    ['Updating your data (after an app update)', N, 'launch', 'in the app'],
+    ['Already running, newer data, failed update, no space, can’t start', N, 'launch', 'in the app'],
+    ['Empty states', S, 'empty', 'in the app'],
+  ]],
+  ['Window', [
+    ['Sidebar with projects and chats', C, 'shell', 'in the app'],
+    ['Row marks: copy, other device, offline, moving, kept awake', N, 'rows', 'in the app'],
+    ['Archived chats, project menu, chat menu, rename, new project', N, 'rows', 'in the app'],
+    ['Chat header: agent, device, branch, “Outside the sandbox”', N, 'header', 'in the app'],
+    ['Error bar, notifications, “needs an update”, sign-in finished page', N, 'notices', 'in the app'],
+  ]],
+  ['Chat', [
+    ['Messages being sent, waiting, or unreadable', N, 'messages', 'in the app'],
+    ['Tools, commands, notes, limits, stopped turns', N, 'messages', 'in the app'],
+    ['Pictures, code with Copy, math', N, 'messages', 'in the app'],
+    ['Device, model and mode chips with their menus', N, 'composer', 'partly in the app'],
+    ['Queue, stopped turn, copy of a chat, archived chat, context', N, 'composer-states', 'in the app'],
+    ['Attachments', N, 'attachments', '#245'],
+    ['Approval, plan and question cards', C, 'cards', 'in the app'],
+    ['Outside the sandbox, network, Auto reviewer, push, proposals, memory', N, 'cards', 'partly in the app; #233, #224'],
+    ['Activity panel', C, 'activity', '#176'],
+  ]],
+  ['Work', [
+    ['Changes: files, diff, commit, push, pull request', N, 'changes', '#235'],
+    ['Worktrees: missing, changed outside, kept when archiving', N, 'changes', '#235'],
+    ['Moving a chat, copies of chats, catch-up note', N, 'moving', 'in the app'],
+    ['Folder picker', N, 'folders', 'in the app'],
+  ]],
+  ['Pages', [
+    ['Activity page', N, 'activity-page', 'in the app'],
+    ['Memory page', N, 'memory', '#224'],
+    ['Project page', N, 'project', '#232, #235'],
+  ]],
+  ['Settings', [
+    ['Settings window: chats, permissions, appearance, search', N, 'settings', '#232'],
+    ['Devices: this Mac, a server, an offline phone, pairing, unpair', N, 'settings', 'in the app, moves here'],
+    ['MCP servers: list, one server, add', N, 'settings', 'core only'],
+    ['Signing in an agent on another device', N, 'signin', 'in the app'],
+  ]],
+];
+const choices = [
+  ['Starting up', 'launch', 'The database window shows the dragon on the sidebar color. A start problem uses the same window instead of a system alert.'],
+  ['Waiting for you', 'shell', 'The count sits on the Activity icon until the Aitvaras button comes after the first build.'],
+  ['Rename and new project', 'rows', 'Both happen right in the sidebar row instead of a pop-up.'],
+  ['Changes', 'changes', 'Chat and Changes are two tabs of one chat, so the diff gets the whole width.'],
+  ['Appearance', 'settings', 'Its own line under This Mac, since it only applies there.'],
+  ['Worktree', 'composer', 'A chip you switch on or off, only in new chats of git projects.'],
+];
+
+// ---------- sections ----------
+
+export function addSurfaces(helpers) {
+  d = helpers;
+  const { h, section, panes, icon, composer } = d;
+  const two = (render) => panes(render);
+  const one = (render) => panes(render, { single: true });
+  const strip = (text, options) => `<div class="transcript s-strip" style="height:${options.height ?? 190}px"><div class="scroller"><div class="column"><p>${text}</p></div></div>${composer(options)}</div>`;
+
+  section('inventory', 'Every screen', 'Everything the core and the Mac app can show, and what the first build adds next. “New” had no design before this round; “changed” differs from the last one. Press a name to jump to it.', () => h`
+    <div class="s-inventory"><div class="wide"><h3>Choices for you</h3><table class="c2">${choices.map(([name, id, text]) => `<tr><td><a href="#${id}">${name}</a></td><td>${text}</td></tr>`)}</table></div>
+    ${inventory.map(([title, items]) => h`<div><h3>${title}</h3><table>${items.map(([name, kind, id, where]) => `<tr><td><a href="#${id}">${name}</a></td><td><span class="s-tag ${kind}">${kind}</span></td><td class="label">${where}</td></tr>`)}</table></div>`)}</div>`);
+
+  section('launch', 'Starting up', 'Normally the main window just opens, already filled. Only when updating your data takes longer than a second does this small window show first. There is no percentage, since nothing can tell how far it is. If starting fails, the same window says why.', () => h`
+    <div class="row" style="margin-bottom:10px">${uiSeg('launch', [['update', 'Updating'], ['failed', 'Update failed'], ['space', 'No space'], ['newer', 'Newer data'], ['running', 'Already running'], ['other', 'Can’t start']])}</div>
+    ${two(() => launchViews[ui.launch]())}`);
+
+  section('rows', 'Sidebar in detail', 'The marks a chat row can carry, and the menus. Rename and New project happen in the row itself: type, Return keeps it, Escape doesn’t. The menu and + of a project show on hover.', () => two(() => h`<div class="s-duo">
+    <div>${sideBox(h`${folderRow('Website', { hover: true })}
+      ${plainRow('Fix flaky sync test', 'bug', { state: 'running', selected: true })}
+      ${plainRow('Nightly import', 'server', { state: 'running', marks: rowMark('server', 'Runs on Home server') })}
+      ${plainRow('Recipe photos', 'image', { marks: rowMark('copy', 'A copy; its device is offline'), dim: true })}
+      ${plainRow('Draft release notes', 'doc', { marks: rowMark('moveTo', 'Moving to Home server') })}
+      ${plainRow('Usage chart', 'chart', { state: 'stopped', marks: rowMark('cup', 'Keeping this Mac awake until 16:00') })}
+      ${plainRow('Plan the trip', 'calendar', { renaming: true })}
+      <div class="show-more">Show more (4)</div><div class="show-more">${icon('chevronRight', { size: 11 })}Archived (12)</div>
+      <div class="folder-head">${icon('folderPlus', { size: 15 })}${field('', 'Project name', 'grow focus')}</div>`)}
+      ${lbl('From the top: hover on a project; a chat on another device; a copy whose device is offline; moving; keeping the Mac awake; renaming; a new project.')}</div>
+    <div class="s-menus">${lbl('A chat')}${menu([{ label: 'Rename', icon: 'pencil' }, { label: 'Choose Glyph…', icon: 'sparkle' }, { label: 'Move to', icon: 'moveTo', end: '›' }, { label: 'Archive', icon: 'archive' }, '-', { label: 'Delete…', icon: 'trash', danger: true }], { width: 190 })}
+      ${lbl('A project')}${menu([{ label: 'New Chat', icon: 'compose' }, { label: 'Rename', icon: 'pencil' }, { label: 'Project Settings…', icon: 'settings' }, { label: 'Show in Finder', icon: 'folder' }], { width: 190 })}
+      ${lbl('A copy of a chat')}${menu([{ label: 'Continue Here', icon: 'arrowRight' }], { width: 190 })}</div>
+  </div>`));
+
+  section('header', 'Chat header', 'One line: glyph, title, then what the chat runs on in quiet text. A chat with its own worktree shows its branch. “Outside the sandbox” is in the risk color as long as it applies. In a git project, Chat and Changes switch on the right.', () => two(() => h`<div class="stack">
+    ${[[`${d.glyph('bug', 'running')}Fix flaky sync test<span class="sub">Website</span><span class="grow"></span>${seg(['Chat', 'Changes'], 0)}`, 'A chat in a git project'],
+      [`${d.glyph('server', 'running')}Nightly import<span class="sub">Codex · Website · on Home server</span>`, 'On another device'],
+      [`${d.glyph('doc')}Draft release notes<span class="chip s-branch">${ic('branch', 12, 'dim')}aitvaras/chat-21bc</span><span class="grow"></span><span class="chip risk s-branch">${ic('shieldAlert', 12)}Outside the sandbox</span>`, 'Its own worktree, and Full access'],
+      [`${d.glyph('calendar')}Plan the week<span class="sub">Garden planner · continued from <a>Plan the garden</a></span>`, 'Continued from another chat']].map(([html, l]) => h`${lbl(l)}<div class="content s-head">${header(html)}</div>`)}
+  </div>`));
+
+  section('notices', 'Errors, notifications and updates', 'An error Aitvaras can’t tie to one chat shows as a bar at the bottom until you dismiss it. A waiting update is one quiet line above the sidebar icons, never a pop-up.', () => two(() => h`<div class="stack">
+    ${lbl('Error bar, over the bottom of the window')}<div class="s-stage low"><div class="s-toast glass">${ic('exclamation')}<span class="text">Home server didn’t answer. The message wasn’t sent.</span>${btn('Dismiss', 'plain')}</div></div>
+    ${lbl('Above the sidebar icons: at most one, the most important')}<div class="s-duo even">${sideBox(`<div class="s-notice">${ic('download', 14)}<span class="text">Aitvaras 1.4 is ready</span>${btn('Update')}</div>`)}${sideBox(`<div class="s-notice">${ic('server', 14)}<span class="text">Home server needs an update</span>${btn('Show')}</div>`)}</div>
+    ${lbl('System notification: only when a chat needs you and you aren’t looking at it. It disappears once answered.')}<div class="s-note"><span class="s-app">${d.dragon('head', 26, { fill: 'ember' })}</span><div class="text"><b>Approval needed</b><div>Fix flaky sync test: Run a command</div></div><span class="label">now</span></div>
+    ${lbl('In the browser after signing in an agent')}<div class="s-browser">${mark(40)}<h3>Signed in</h3><p>You can close this tab.</p></div>
+    ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete a chat', '<p>Delete the chat “Draft release notes” on all devices.</p>', allow(false))}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div></div>
+  </div>`));
+
+  const tool = (name, title, detail, state = '', body = '') => `<div class="s-tool"><div class="line">${state === 'run' ? '<span class="spin-dot"></span>' : ic(name, 13)}<span class="t1">${title}</span><span class="t2">${detail}</span>${state === 'bad' ? '<span class="s-bad">Failed</span>' : state === 'denied' ? '<span class="label">You denied it</span>' : state === 'wait' ? '<span class="label">Waiting for you</span>' : ''}</div>${body}</div>`;
+  const note = (name, text, action = '', cls = '') => `<div class="s-note-row ${cls}">${ic(name, 13)}<span>${text}</span>${action}</div>`;
+  section('messages', 'Rows in a chat', 'Everything a chat can show besides messages and cards. Tools and notes stay quiet, in one line; the answer is what stands out. Claude Code’s output appears when a command ends, so a running one shows only the command.', () => two(() => h`<div class="column s-rows">
+    ${lbl('Your message: sending, then waiting for a device')}<div class="user-msg s-sending"><div>Also check the other timing tests</div></div><div class="user-msg queued"><div>And update the docs</div><span class="queued-note">${ic('clock', 12)}Queued, delivers when Home server is online</span></div>
+    ${lbl('Progress text, quieter than the answer')}<p class="s-quiet">I’ll look at the test first.</p>
+    ${lbl('Tools: done, running, waiting, failed, denied')}${tool('doc', 'Read', 'sync_test.rs')}${tool('terminal', 'Bash', 'cargo test sync', 'run')}${tool('terminal', 'Bash', 'rm -rf target', 'wait', warn('Deletes files'))}${tool('terminal', 'Bash', 'cargo test merge', 'bad', '<div class="terminal"><div class="cmd"><span class="prompt">$</span> cargo test merge</div><div>running 4 tests</div><div class="bad">test merges_both_logs ... FAILED</div></div>')}${tool('globe', 'Fetch', 'example.com', 'denied')}${tool('pencil', 'Edited 3 files', 'sync_test.rs, timeout.rs, ci.yml')}
+    ${lbl('Notes')}${note('lines', 'Context compacted')}${note('moveTo', 'Caught up on 14 messages', btn('Show', 'plain'))}${note('clock', 'Started on its own, for a wake-up it scheduled')}${note('lines', 'Plan the week is also changing sync.rs')}${note('shieldAlert', 'New git hooks appeared in .githooks: pre-commit')}${note('question', 'This message can’t be shown. A newer version of Aitvaras wrote it.')}
+    ${lbl('Stopped turns')}<div class="stopped-row"><span class="glyph">${ic('pause', 12)}</span>Stopped${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
+    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 12)}</span>Connection lost${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
+    <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 12)}</span>Signed out of Claude${btn('Sign In…', 'plain')}</div>
+    ${lbl('Pictures and code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div><div class="s-picture missing">${ic('image', 18)}<span>chart.png isn’t there</span></div>
+    ${lbl('Scrolled up while new text arrives')}<div class="row" style="justify-content:center"><span class="s-jump glass">${ic('arrowDown', 13)}Jump to latest <span class="dim">(3 new)</span></span></div>
+  </div>`));
+
+  section('composer-states', 'Composer: menus and special states', 'What each chip opens, and what sits on or replaces the composer. The queue and a stopped turn attach to its top, so they’re where you’ll act next.', () => two(() => h`<div class="stack">
+    <div class="s-menus across"><div>${lbl('Device')}${menu([{ label: 'This Mac', icon: 'laptop', on: true }, { label: 'Home server', icon: 'server', hint: 'Claude Code, Codex' }, { label: 'Phone', icon: 'phone', hint: 'Offline', off: true }], { width: 200 })}</div>
+      <div>${lbl('Model')}${menu(['Claude', { label: 'Opus', on: true }, { label: 'Sonnet' }, 'Codex', { label: 'Sol' }, '-', { label: 'Effort', end: 'Medium ›' }], { width: 180 })}</div>
+      <div>${lbl('Mode')}${menu([{ label: 'Ask', icon: 'shield', hint: 'Asks before every change' }, { label: 'Auto', icon: 'sparkle', on: true, hint: 'Works alone, asks when it’s risky' }, { label: 'Full access', icon: 'shieldAlert', danger: true, hint: 'Never asks, for 60 minutes' }], { width: 250 })}</div>
+      <div>${lbl('Context')}${`<div class="s-menu glass s-ctx" style="width:230px"><b>72% of the context used</b><div class="s-meter"><i style="width:72%"></i></div><p>Aitvaras added 4 KB since the last compaction.</p><p class="label">Breakdown not available for Claude Code.</p>${btn('Compact Now')}</div>`}</div></div>
+    ${lbl('Queue: goes out one by one when the turn ends')}${strip('The merge sometimes takes longer than the fixed wait.', { running: true, height: 250, strip: `<div class="s-queue"><div class="q"><span class="text">Also check the other timing tests</span>${btn('Send Now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div><div class="q"><span class="text">And update the docs</span>${btn('Send Now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div></div>` })}
+    ${lbl('Queue after a stopped turn')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 260, strip: `<div class="s-queue"><div class="label">Paused. Send one now, or send a message to go on.</div><div class="q"><span class="text">Also check the other timing tests</span>${btn('Send Now', 'plain')}<button class="btn plain icon-only sm" title="Edit">${ic('pencil', 13)}</button><button class="btn plain icon-only sm" title="Delete">${ic('x', 13)}</button></div></div>` })}
+    ${lbl('Usage limit reached')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 300, strip: `<div class="s-queue"><div class="q"><b class="text">Usage limit reached. It resets at 16:00.</b>${btn('Move to Home server')}${btn('Continue with…')}</div><div class="q"><span class="text">Continue then</span>${sw(true)}</div><div class="q"><span class="text">Keep this Mac awake until then</span>${sw(false)}</div></div>` })}
+    ${lbl('Instead of the composer')}<div class="s-replace glass">${ic('copy')}<span class="text">A copy. Home server runs this chat and is offline.</span>${btn('Continue Here', 'primary', { size: '' })}</div>
+    <div class="s-replace glass">${ic('copy')}<span class="text">A copy. Home server runs this chat.</span>${btn('Open on Home server', 'primary', { size: '' })}</div>
+    <div class="s-replace glass">${ic('archive')}<span class="text">This chat is archived.</span>${btn('Unarchive', 'secondary', { size: '' })}</div>
+    <div class="s-replace glass"><span class="spin-dot"></span><span class="text">Moving to Home server…</span></div>
+  </div>`));
+
+  const thumb = (name, cls = '', x = true) => `<span class="s-thumb ${cls}" title="${name}">${cls ? '' : ic('doc', 20)}${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
+  const fileChip = (name, sub, x = true) => `<span class="s-att">${ic('doc', 16)}<span class="text">${name}<span class="hint">${sub}</span></span>${x ? `<button class="s-x" title="Remove">${ic('x', 10)}</button>` : ''}</span>`;
+  section('attachments', 'Attachments', 'Paste, drop or use the paperclip. Pictures show as thumbnails, other files as a name; Space opens Quick Look. A message can be only attachments.', () => two(() => h`<div class="stack">
+    ${lbl('In the composer')}${strip('Send me the screenshots.', { height: 250, text: 'The chart is cut off on the right', files: `<div class="s-files-row">${thumb('Screenshot.png', 'shot')}${thumb('Garden.jpg', 'photo')}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB')}</div>` })}
+    ${lbl('Too big')}${strip('Send me the recording.', { height: 220, files: `<div class="s-bad-line">${ic('exclamation', 13)}recording.mov is 240 MB. The limit is 100 MB.</div>`, text: 'Here it is' })}
+    ${lbl('While you drag a file over the chat')}<div class="transcript s-strip s-drop" style="height:150px"><div class="s-drop-label">${ic('paperclip', 18)}Drop to attach</div></div>
+    ${lbl('Sent')}<div class="column"><div class="user-msg s-sent"><div><div class="s-files-row">${thumb('Screenshot.png', 'shot', false)}${fileChip('planting-plan.pdf', 'PDF · 2.1 MB', false)}</div>The chart is cut off on the right</div></div></div>
+    ${lbl('In a copy of a chat the files stay on their device')}<div class="column"><div class="user-msg"><div>${fileChip('Screenshot.png', 'On Home server', false)}</div></div></div>
+  </div>`));
+
+  section('changes', 'Changes and worktrees', 'A chat’s files, next to the chat. Pick a file to see its diff; commit at the bottom. Commit is the one main button until everything is committed, then Create Pull Request is. Push and pull request each show a card before anything leaves the Mac.', () => h`
+    <div class="row" style="margin-bottom:10px">${uiSeg('changes', [['diff', 'Files'], ['conflict', 'Conflicts'], ['push', 'Committed'], ['refused', 'Can’t push'], ['clean', 'No changes']])}</div>
+    ${one(() => changesView())}
+    ${lbl('Creating a pull request: check it first')}
+    ${two(() => sheet('Create a pull request', `<div class="s-form"><span>Title</span>${field('Wait for the merged event in the sync test')}<span class="top">Description</span>${field('The test waited a fixed 200 ms, which is too short on slow runners. It now waits for the event, with a 5 s timeout.', '', 'area')}<span>Into</span>${popup('main')}<span>Draft</span>${sw(true)}</div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Create…', 'primary', { size: '' })))}
+    ${lbl('When git and the chat disagree')}
+    ${two(() => h`<div class="stack">${bar('branch', 'This chat’s worktree is gone.', btn('Recreate from Branch', 'primary'))}${bar('branch', 'The folder is on main now, not aitvaras/chat-7f3a.', btn('Use main', 'secondary'))}
+      <div class="s-duo even"><div>${dialog('Discard 3 files?', 'Their changes are lost. This can’t be undone.', btn('Cancel', 'secondary', { size: '' }) + btn('Discard', 'destructive confirm', { size: '' }))}</div><div>${dialog('Archived. Its worktree stays.', 'It has files that exist nowhere else. You find it on the project page.', btn('Show', 'secondary', { size: '' }) + btn('OK', 'primary', { size: '' }))}</div></div></div>`)}`);
+
+  section('moving', 'Moving a chat and copies', 'Move opens from the device chip. The sheet says what travels, in one line; the list is a press away. Afterwards the chat carries a note about what stayed behind.', () => two(() => h`<div class="stack">
+    ${sheet('Move to Home server', `<div class="group"><div class="setting">${ic('branch')}<div class="text">Branch aitvaras/chat-7f3a moves along<div class="hint">With your 3 uncommitted files</div></div></div></div><label class="s-checkline">${sw(true)}<span>Let the agent prepare the handover<span class="hint">One more turn here, then it moves</span></span></label>`, btn('Cancel', 'secondary', { size: '' }) + btn('Prepare and Move', 'primary', { size: '' }), { width: 420 })}
+    ${lbl('A linked folder that differs')}${sheet('Move to Home server', `<div class="group"><div class="setting">${ic('folder')}<div class="text">14 files differ, 3 are missing on Home server<div class="hint">The chat is told which ones</div></div>${btn('Show', 'plain')}</div></div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Move Anyway', 'primary', { size: '' }), { width: 420 })}
+    ${lbl('While a turn runs, the button reads “Move When This Turn Ends”. If it can’t move:')}${sheet('Can’t move to Home server', '<p>Its copy of Website has changes of its own. Commit them there first.</p>', btn('OK', 'primary', { size: '' }), { width: 420 })}
+    ${lbl('In the chat afterwards')}<div class="column s-rows">${note('moveTo', 'Continued on Home server', btn('Details', 'plain'))}<div class="s-fold"><b>Stayed on This Mac</b><span>Ignored files: target/, .env</span></div></div>
+    ${lbl('Copies of chats: shown in the sidebar, and the composer says whose copy it is (see “Composer: menus and special states”)')}${sideBox(plainRow('Recipe photos', 'image', { marks: rowMark('copy', 'A copy'), dim: true }) + plainRow('Nightly import', 'server', { state: 'running', marks: rowMark('server', 'Runs on Home server') }))}
+  </div>`));
+
+  section('folders', 'Folder picker', 'For a folder on another device. Folders on this Mac use the normal Open panel.', () => two(() => h`<div class="stack">${sheet('Folder for Website', `<div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:nowrap"><button class="btn secondary icon-only sm" title="Up">${ic('arrowUp', 13)}</button><button class="btn secondary icon-only sm" title="Home folder">${ic('home', 13)}</button>${field('/home/user/Projects', '', 'grow')}</div>
+    <div class="group s-list">${[['garden', ''], ['website', 'git'], ['recipes', 'git'], ['travel', '']].map(([n, g]) => `<div class="s-file ${n === 'website' ? 'on' : ''}">${ic('folder', 14)}<span class="title">${n}</span>${g ? tag('branch', 'git') : ''}${ic('chevronRight', 12, 'dim')}</div>`).join('')}</div><label class="s-checkline">${sw(false)}<span>Show hidden folders</span></label>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use “website”', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}
+    ${lbl('Empty')}${sheet('Folder for Website', `<div class="group s-list"><div class="s-empty small"><p>No folders here</p></div></div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use This Folder', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}</div>`));
+
+  section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
+    ${lbl('Details of one entry, and an empty page')}${two(() => h`<div class="s-duo even"><div class="s-menu glass s-ctx"><b>Ran 14 commands</b><p>3 deleted files</p><div class="s-code">rm -rf target</div><p class="label">Claude Code · Website · Full access · 14:32 on This Mac</p></div><div class="empty">${mark(64, { gray: true })}<h3>Nothing yet</h3><p>What agents do shows up here.</p></div></div>`)}`);
+
+  section('memory', 'Memory page', 'Everything remembered, with where it came from. Search and three filters. The ••• menu of an entry: Edit, Always Known, Local Models Only, Show History, Move to Trash.', () => h`${one(() => memoryPage())}
+    ${lbl('Editing one, its history, and the trash')}${two(() => h`<div class="stack">${sheet('Edit memory', `<div class="s-form"><span class="top">Text</span>${field('The tomatoes are sown in the first week of April', '', 'area')}<span>Used in</span>${popup('Garden planner')}<span>Always known</span>${sw(false)}<span>Local models only</span>${sw(false)}</div><div class="group-title" style="margin-top:14px">History</div><div class="group">${memoryRow('Changed “second week” to “first week”', 'Claude in “Plan the week” · yesterday')}${memoryRow('Saved', 'Claude in “Plan the week” · March 2')}</div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Save', 'primary', { size: '' }), { width: 460, left: btn('Move to Trash', 'destructive', { size: '' }) })}
+      <div class="group-title">Trash</div><div class="group">${memoryRow('The trip starts on May 3', 'Deleted for good in 29 days', btn('Restore') + btn('Delete Now…', 'destructive'))}</div></div>`)}`);
+
+  section('project', 'Project page', 'One page for everything about a project, in the main window. Opens from the project’s menu.', () => one(() => mainWindow(`${header(`${ic('folder')}Website`)}<div class="s-page s-scroll"><div class="s-col">
+    ${group('', row('Name', '', field('Website')), row('Instructions', 'Sent to agents with every chat', btn('Edit…')))}
+    ${group('Files', row('Kind', 'How files reach your other devices', popup('Git')), row('On This Mac', '~/website', btn('Change…')), row('On Home server', 'Not set yet', btn('Choose…')))}
+    ${group('Chats', row('New chats start with', '', popup('Last used')), row('New chats run on', '', popup('This Mac')), row('Copies on', 'Lets other devices read these chats', popup('All devices')))}
+    ${group('Worktrees', row('Folder', '~/Aitvaras/Worktrees/Website', btn('Change…')), row('aitvaras/chat-21bc', 'No chat uses it anymore', btn('Show in Finder')))}
+    ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}
+  </div></div>`, { height: 820, page: 'project' })));
+
+  section('settings', 'Settings window', 'Its own window (⌘,). The sidebar says where a setting applies: to all devices, or to one. Press the pages. This Mac’s Appearance has its own line, since it would make the page too long.', () => h`
+    ${panes(() => settingsWindow())}
+    ${lbl('Searching')}${panes(() => h`<div class="settings" style="min-height:0;--backdrop: var(--backdrop-${d.state.backdrop})"><nav>${traffic}<span class="s-field s-search focus">${ic('search', 13)}mode</span></nav><div class="page-body">${group('', row('Mode for new chats', 'Chats', ic('chevronRight', 14, 'dim')), row('Local models only', 'Memory page', ic('chevronRight', 14, 'dim')), row('Match system, Light, Dark', 'This Mac, Appearance', ic('chevronRight', 14, 'dim')))}</div></div>`)}`);
+
+  const login = (body) => `<div class="group"><div class="setting">${tile('cloud')}<div class="text">Codex<div class="hint">on Home server</div></div></div><div class="s-pad line">${body}</div></div>`;
+  section('signin', 'Signing in on another device', 'Opens in the row of that agent on the device’s page. The site you’ll visit is named before the browser opens.', () => two(() => h`<div class="stack">
+    ${lbl('1. Allow it')}${card('shield', 'Sign in an agent CLI', '<div class="label" style="margin:-2px 0 8px">Home server</div><p>Sign in Codex on Home server with your account.</p>', allow(false))}
+    ${lbl('2. Open the site')}${login(`<div class="s-host">auth.example.com</div><p>Sign in there, then come back.</p><div class="row" style="gap:8px">${btn('Open in Browser', 'primary', { size: '' })}${btn('Use a Code Instead', 'plain', { size: '' })}<span class="grow"></span>${btn('Cancel', 'plain', { size: '' })}</div><div class="label" style="margin-top:8px">Expires in 9 minutes</div>`)}
+    ${lbl('With a code to type there')}${login(`<div class="s-host">auth.example.com</div><div class="row" style="gap:8px"><span class="s-devcode">WDJB-MJHT</span>${btn('Copy')}</div><div class="row" style="gap:8px;margin-top:10px">${btn('Open in Browser', 'primary', { size: '' })}<span class="grow"></span>${btn('Cancel', 'plain', { size: '' })}</div>`)}
+    ${lbl('With a code to paste back')}${login(`<div class="row" style="gap:8px;flex-wrap:nowrap">${field('', 'Code from the website', 'grow')}${btn('Continue', 'primary', { size: '', disabled: true })}</div>`)}
+    ${lbl('How it ends')}${bar('check', 'Codex is signed in on Home server.')}${bar('exclamation', 'The sign-in expired.', btn('Try Again'), 'bad')}${bar('exclamation', 'The browser couldn’t reach this Mac.', btn('Use a Code Instead'), 'bad')}
+  </div>`));
+}
+
+// The cards section's newer cards (catalog.js renders them after the first
+// ones).
+export const moreCards = () => `
+  ${lbl('Outside the sandbox: asks every time')}${card('shieldAlert', 'Run a command outside the sandbox', '<div class="s-said">Claude: the tests need the network</div><div class="detail">npm install</div>', allow(false))}
+  ${lbl('A command with a warning')}${card('terminal', 'Bash', `<div class="detail">rm -rf target &amp;&amp; git push --force</div>${warn('Deletes files')}${warn('Rewrites git history')}`, allow())}
+  ${lbl('A new site')}${card('globe', 'Reach registry.example.com', '<p>Claude Code wants to connect to a site this project hasn’t used.</p>', allow())}
+  ${lbl('Auto: the reviewer stopped something')}${card('sparkle', 'Auto wasn’t sure', '<p>Deletes a folder the task doesn’t mention.</p><div class="detail">rm -rf ~/Documents/old-site</div>', allow(false))}
+  ${lbl('Push and pull request: ask every time')}${card('branch', 'Push', '<p>Push aitvaras/chat-7f3a to origin.</p>', allow(false))}${card('pullRequest', 'Open a pull request', '<p><b>Wait for the merged event in the sync test</b></p><div class="label">Draft · aitvaras/chat-7f3a into main</div>', allow(false))}
+  ${lbl('A proposal that makes something less secure, and one that needs a secret')}${card('wrench', 'Change settings', `<div class="diff"><span class="label">Mode for new chats</span><span class="old">Ask</span><span>Auto</span><span class="label">Full access ends after</span><span class="old">60 minutes</span><span>Never</span></div>${warn('Chats could run commands without asking for as long as they like.')}`, btn('Reject', 'secondary', { size: '' }) + btn('Approve', 'primary', { size: '' }))}
+  ${card('sparkle', 'Add an MCP server', `<div class="diff"><span class="label">Name</span><span></span><span>Issue tracker</span><span class="label">Address</span><span></span><span>https://mcp.example.com</span><span class="label">Projects</span><span></span><span>Website</span></div><div class="s-form"><span>Key</span>${field('', 'Only you see this', 'grow')}</div>`, btn('Reject', 'secondary', { size: '' }) + btn('Approve', 'primary', { size: '' }))}
+  ${lbl('Memory: one quiet line each, Undo where something changed')}<div class="s-mem-lines">${[['bulb', 'Saved: The tomatoes are sown in the first week of April', 'Undo'], ['pencil', 'Changed: Answers start with the result', 'Undo'], ['trash', 'Moved to trash: The trip starts on May 3', 'Undo'], ['search', 'Recalled 3 memories', 'Show']].map(([n, t, a]) => `<div class="s-note-row">${ic(n, 13)}<span>${t}</span>${btn(a, 'plain')}</div>`).join('')}</div>
+  ${lbl('In Ask, saving a memory asks first')}${card('bulb', 'Save to memory', '<p>The tomatoes are sown in the first week of April.</p><div class="label" style="margin-bottom:10px">Used in Garden planner</div>', allow())}
+  ${lbl('Afterwards')}${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}`;
+
+// Full-window references (scripts/references.mjs).
+export const referenceViews = {
+  settings: () => settingsWindow('mac'),
+  changes: () => changesView(),
+  memory: () => memoryPage(),
+  activity: () => activityPage(),
+  launch: () => launchViews.update(),
+};
