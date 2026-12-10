@@ -19,6 +19,7 @@
 //! Agents start through a [`Launcher`]: the real CLIs in the app
 //! ([`CliLauncher`]), recorded sessions in tests.
 
+pub mod attachments;
 mod bridge;
 mod edit_audit;
 mod gateway;

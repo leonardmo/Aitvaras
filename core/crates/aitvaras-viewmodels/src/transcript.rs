@@ -56,6 +56,64 @@ pub enum ToolRowState {
     Denied,
 }
 
+/// What an attachment is, for its icon and preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentKind {
+    Image,
+    Pdf,
+    File,
+}
+
+/// An attachment, staged in the composer or sent with a message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentView {
+    pub id: String,
+    pub name: String,
+    pub kind: AttachmentKind,
+    pub media_type: String,
+    pub bytes: u64,
+    /// An image's size in pixels, upright.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// The file on this device, for a thumbnail and Quick Look. `None` for
+    /// a mirrored chat's attachment, which stays on its own device.
+    pub path: Option<String>,
+    /// The size the agent got, when an image was scaled down.
+    pub sent_width: Option<u32>,
+    pub sent_height: Option<u32>,
+}
+
+impl AttachmentView {
+    pub(crate) fn new(attachment: &aitvaras_agents::AttachmentRef, path: Option<PathBuf>) -> Self {
+        let kind = if attachment.media_type.starts_with("image/") {
+            AttachmentKind::Image
+        } else if attachment.media_type == "application/pdf" {
+            AttachmentKind::Pdf
+        } else {
+            AttachmentKind::File
+        };
+        let scaled = attachment.sent.as_ref().filter(|sent| {
+            Some(sent.width) != attachment.width || Some(sent.height) != attachment.height
+        });
+        AttachmentView {
+            id: attachment.id.to_string(),
+            name: attachment.name.clone(),
+            kind,
+            media_type: attachment.media_type.clone(),
+            bytes: attachment.bytes,
+            width: attachment.width,
+            height: attachment.height,
+            path: path.map(|path| path.to_string_lossy().into_owned()),
+            sent_width: scaled.map(|sent| sent.width),
+            sent_height: scaled.map(|sent| sent.height),
+        }
+    }
+}
+
 /// How a marker looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -116,7 +174,12 @@ impl From<&Question> for QuestionView {
 )]
 pub enum TranscriptItem {
     /// The user's message. `accepted` turns true once the agent took it.
-    User { text: String, accepted: bool },
+    User {
+        text: String,
+        accepted: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentView>,
+    },
     /// The agent's answer, or a progress note between tool calls
     /// (`commentary`, shown quieter), as Markdown blocks.
     Assistant { answer: Markdown, commentary: bool },
@@ -362,6 +425,9 @@ pub(crate) struct TranscriptScreen {
     /// Read the mirror of another device's chat, not a chat of this
     /// device's own.
     pub(crate) mirror: bool,
+    /// Shown on this device, so attachments carry their path here; not for
+    /// a screen served to another device, where the path means nothing.
+    pub(crate) local: bool,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
@@ -379,6 +445,9 @@ struct Context<'a> {
     /// The chat's folder on this device: pictures in answers are shown
     /// only from inside it.
     folder: Option<PathBuf>,
+    /// Where this device keeps the chat's attachments; `None` for a
+    /// mirror.
+    attachments: Option<(&'a aitvaras_chat::attachments::Attachments, ChatId)>,
 }
 
 impl Context<'_> {
@@ -393,9 +462,23 @@ impl Context<'_> {
         // ID again, and then only the newest row is the open request.
         let open = self.live.open_request(seq);
         Ok(match row {
-            Row::User { text, accepted, .. } => TranscriptItem::User {
+            Row::User {
+                text,
+                accepted,
+                attachments,
+                ..
+            } => TranscriptItem::User {
                 text: text.clone(),
                 accepted: *accepted,
+                attachments: attachments
+                    .iter()
+                    .map(|attachment| {
+                        let path = self
+                            .attachments
+                            .and_then(|(store, chat)| store.original(chat, attachment));
+                        AttachmentView::new(attachment, path)
+                    })
+                    .collect(),
             },
             Row::Assistant {
                 text, commentary, ..
@@ -747,6 +830,8 @@ impl Screen for TranscriptScreen {
                 conn,
                 live: &live,
                 folder,
+                attachments: (self.local && !self.mirror)
+                    .then(|| (self.service.attachments(), chat)),
             };
             let range = request.range(total);
             let turn_flow::Loaded {

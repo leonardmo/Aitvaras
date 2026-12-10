@@ -158,20 +158,42 @@ issues from that app that are still wanted.
     sending the right one.
 - **Attachments**, screenshots first:
   - ⌘V pastes from the clipboard; dragging works from the screenshot
-    thumbnail, Finder or any app.
+    thumbnail, Finder or any app. (The composer's part is #245.)
   - An image shows as a thumbnail in the composer before sending and in the
     sent bubble after; Quick Look opens it on Space.
-  - An image over the provider's size or pixel limit is scaled down to fit
-    before sending, keeping its text readable; it's never silently dropped.
-    Common formats (PNG, JPEG, HEIC, PDF pages) are converted to what the
-    provider accepts.
-  - Other files go as files the agent reads from the chat's folder. A file
-    over the provider's limit is refused before sending, with the limit in
-    the message.
+  - A file is copied when it's attached, so it may move or change
+    afterwards. A message may be only attachments. What a file is comes
+    from its contents, never its name.
+  - **Images** (PNG, JPEG, GIF, WebP) are scaled down to the model's
+    native resolution: the long side at most 2576 px and at most 4,784
+    visual tokens of 28 × 28 px (Claude from 4.7 on). They are never
+    enlarged. Claude would shrink them to that size itself, so it costs
+    nothing extra and the upload is smaller. Codex gets the same size: a
+    Retina screenshot costs it about 5,000 tokens instead of about 9,000.
+    Size in bytes doesn't change the cost, only pixels do, so screenshots
+    stay PNG (JPEG would blur small text) and photos stay JPEG. The copy
+    that's sent is upright, carries no metadata (no location), and stays
+    under 5 MB in base64, the lowest limit on Claude's platforms. The
+    original is kept, and the agent is told where, for detail. HEIC is
+    converted to PNG by the app first (ImageIO on the Mac).
+  - **PDFs** go to Claude inline up to 20 MB, and by path beyond that. Codex
+    gets them by path.
+  - **Other files** go by path: the agent reads them from the chat's
+    attachment folder, which is inside Aitvaras's state, not the project.
+    The project and its git history stay clean, and the chat's agent can
+    read its own folder only, never another chat's (D31). A file agents
+    may not read (keys, mail, Aitvaras's state, a CLI's login) can't be
+    attached, even through a link.
+  - **Limits**, checked when a file is attached, with the file and the
+    limit in the message: 100 MB for any file, 64 MB and 64 megapixels for
+    an image.
+  - **Cleanup.** Deleting a chat deletes its attachments. Attached but
+    never sent: removed when taken off the message, and at the next start.
+    Archived chats keep theirs, like their transcript.
   - Attachments are stored with the transcript on the device that owns the
     chat. For a chat on another device, they travel there over the mesh
     before the turn starts; mirrors carry only a reference, fetched when
-    opened.
+    opened (#246).
 - Dictation and voice mode are in [voice-and-meetings.md](voice-and-meetings.md).
 
 ## Turns, activity and cards

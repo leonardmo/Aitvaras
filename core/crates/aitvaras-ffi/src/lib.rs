@@ -16,8 +16,8 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, ChangesView, ChatAgent,
-    ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
+    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, AttachmentView, ChangesView,
+    ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
     DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
     McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
     NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
@@ -273,8 +273,49 @@ impl AitvarasCore {
             .await
     }
 
+    /// Sends a message with staged attachments; the text may be empty
+    /// when there are some. Refused while a turn runs (they stay staged).
+    pub async fn send_message_with(
+        &self,
+        chat_id: String,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.send_message_with(&chat_id, &text, &attachments).await })
+            .await
+    }
+
+    /// Stages a copy of a file for the message being written. Refused,
+    /// with the limit in the message, when it can't go.
+    pub async fn stage_attachment(&self, path: String) -> Result<AttachmentView, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stage_attachment(&path).await })
+            .await
+    }
+
+    /// Stages data without a file, such as a pasted screenshot. Convert
+    /// HEIC to PNG first.
+    pub async fn stage_attachment_data(
+        &self,
+        name: String,
+        data: Vec<u8>,
+    ) -> Result<AttachmentView, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stage_attachment_data(&name, data).await })
+            .await
+    }
+
+    /// Removes a staged attachment the user took off the message.
+    pub async fn discard_attachment(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.discard_attachment(&id).await })
+            .await
+    }
+
     /// Starts a chat, in a worktree of its own when `worktree` is set (git
-    /// projects only). `mode` `None` takes the project's.
+    /// projects only), with staged attachments. `mode` `None` takes the
+    /// project's.
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -282,10 +323,11 @@ impl AitvarasCore {
         text: String,
         mode: Option<ChatMode>,
         worktree: bool,
+        attachments: Vec<String>,
     ) -> Result<String, CoreError> {
         let core = self.core.clone();
         self.run(async move {
-            core.start_chat_with(&project_id, agent, &text, mode, worktree)
+            core.start_chat_with(&project_id, agent, &text, mode, worktree, &attachments)
                 .await
         })
         .await

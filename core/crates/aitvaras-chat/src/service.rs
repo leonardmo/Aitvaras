@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row, Transcript};
 use aitvaras_agents::{
-    Agent, AgentEvent, AgentKind, Answer, FailureKind, InputId, RequestId, RequestKind,
-    SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
+    Agent, AgentEvent, AgentKind, Answer, AttachmentRef, FailureKind, InputId, RequestId,
+    RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
 };
 use aitvaras_model::{
     ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
@@ -25,6 +25,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
     AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
 };
@@ -42,17 +43,20 @@ pub use changes::{
 pub use worktrees::{BRANCH_PREFIX, Disagreement, RunningChat, WorktreeRemoval, short_id};
 
 /// How a chat starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartOptions {
     /// `None` takes the project's mode.
     pub mode: Option<Mode>,
     /// Work in a worktree of its own (git projects only).
     pub worktree: bool,
+    /// Staged attachments for the first message
+    /// ([`ChatService::stage_attachment`]).
+    pub attachments: Vec<uuid::Uuid>,
 }
 mod flow;
 
+use flow::{Attaching, Opening, TurnStart};
 pub use flow::{CONTINUE_TEXT, Sent};
-use flow::{Opening, TurnStart};
 
 /// Live tool output and other frequent changes are stored at most this
 /// often; everything else is stored at once.
@@ -335,6 +339,8 @@ pub struct ChatService {
     forge: Arc<Mutex<crate::git::Forge>>,
     /// Due triggers that couldn't fire yet, and when to try them again.
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
+    /// Every chat's attachments; by default next to the workspace.
+    attachments: std::sync::OnceLock<Attachments>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -375,7 +381,46 @@ impl ChatService {
             worktree_home: std::sync::OnceLock::new(),
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
+            attachments: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Keeps attachments under `root` (the launcher must let each chat's
+    /// agent read `<root>/<chat>`). Once, before the first use; later
+    /// calls are ignored.
+    /// Where attachments are kept, and what no attachment may come from:
+    /// the same as the launcher's sandbox denies agents.
+    pub fn set_attachments(&self, root: PathBuf, guard: aitvaras_agents::sandbox::Host) {
+        let _ = self.attachments.set(Attachments::guarded(root, guard));
+    }
+
+    /// Where attachments are kept.
+    pub fn attachments(&self) -> &Attachments {
+        self.attachments
+            .get_or_init(|| Attachments::new(self.workspace.with_file_name("attachments")))
+    }
+
+    /// Stages a copy of a file for the next message, checked against the
+    /// limits now, so the user hears which file is too large before Send.
+    pub async fn stage_attachment(&self, path: PathBuf) -> Result<AttachmentRef, ChatError> {
+        let attachments = self.attachments().clone();
+        blocking(move || attachments.stage_file(&path)).await
+    }
+
+    /// Stages `data` (a pasted screenshot) as a file named `name`.
+    pub async fn stage_attachment_data(
+        &self,
+        name: String,
+        data: Vec<u8>,
+    ) -> Result<AttachmentRef, ChatError> {
+        let attachments = self.attachments().clone();
+        blocking(move || attachments.stage_data(&name, &data)).await
+    }
+
+    /// Removes a staged attachment the user took off the message.
+    pub async fn discard_attachment(&self, id: uuid::Uuid) -> Result<(), ChatError> {
+        let attachments = self.attachments().clone();
+        blocking(move || attachments.discard(id)).await
     }
 
     /// Tells the service about its device. Once; later calls are ignored.
@@ -409,7 +454,21 @@ impl ChatService {
 
     /// At startup: turns don't survive a restart. Chats that were running
     /// or waiting become stopped, each with a note in its transcript.
+    /// Attachments of messages never sent, and of chats no longer here,
+    /// are removed.
     pub async fn recover(&self) -> Result<(), ChatError> {
+        let attachments = self.attachments().clone();
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            attachments.sweep(|chat| {
+                // When in doubt, keep.
+                store
+                    .read(|conn| chats::get(conn, chat))
+                    .map_or(true, |record| record.is_some())
+            });
+        })
+        .await
+        .map_err(|_| ChatError::Invalid("the attachment cleanup was cancelled".into()))?;
         let marker = serde_json::to_string(&Row::Marker(Marker::Notice(
             "Stopped: Aitvaras quit during this turn.".into(),
         )))
@@ -471,7 +530,7 @@ impl ChatService {
             text,
             StartOptions {
                 mode,
-                worktree: false,
+                ..StartOptions::default()
             },
         )
         .await
@@ -483,9 +542,9 @@ impl ChatService {
         project: ProjectId,
         kind: AgentKind,
         text: &str,
-        options: StartOptions,
+        mut options: StartOptions,
     ) -> Result<ChatId, ChatError> {
-        let text = validate(text)?;
+        let text = validate_message(text, !options.attachments.is_empty())?;
         let known = self
             .read(move |store| store.read(|conn| ops::get_project(conn, project)))
             .await?;
@@ -494,13 +553,47 @@ impl ChatService {
         }
         self.check_runs_here(project).await?;
         let id = ChatId::new(self.store.ids().as_ref());
+        // Before the chat exists: an attachment that can't go (discarded,
+        // or an image that only now turns out unreadable) leaves no empty
+        // chat or worktree behind.
+        let attachments = if options.attachments.is_empty() {
+            Vec::new()
+        } else {
+            let store = self.attachments().clone();
+            let ids = std::mem::take(&mut options.attachments);
+            blocking(move || store.commit(id, &ids, NATIVE)).await?
+        };
+        let result = self
+            .create_and_send(id, project, kind, text, &options, &attachments)
+            .await;
+        if result.is_err() && !attachments.is_empty() {
+            let store = self.attachments().clone();
+            let _ = tokio::task::spawn_blocking(move || store.restore(id, &attachments)).await;
+        }
+        result.map(|()| id)
+    }
+
+    async fn create_and_send(
+        self: &Arc<Self>,
+        id: ChatId,
+        project: ProjectId,
+        kind: AgentKind,
+        text: String,
+        options: &StartOptions,
+        attachments: &[AttachmentRef],
+    ) -> Result<(), ChatError> {
         let mode = options.mode;
         let worktree = if options.worktree {
             Some(self.create_worktree(id, project).await?.0)
         } else {
             None
         };
-        let mut chat = NewChat::by_user(id, project, agent_name(kind), placeholder_title(&text));
+        let title = if text.is_empty() {
+            "Attachment".to_owned()
+        } else {
+            placeholder_title(&text)
+        };
+        let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
         chat.mode = mode;
         let registered = worktree.clone();
         let created = self
@@ -522,8 +615,14 @@ impl ChatService {
             }
             return Err(error.into());
         }
-        self.send(id, &text).await?;
-        Ok(id)
+        let start = TurnStart {
+            from_user: true,
+            attachments: Attaching::Committed(attachments.to_vec()),
+            ..TurnStart::default()
+        };
+        self.start_turn(id, text, Opening::User, start, true)
+            .await
+            .map(|_| ())
     }
 
     /// A project whose files live on one device runs chats only there
@@ -549,9 +648,25 @@ impl ChatService {
     /// it joins the queue instead and goes out in order (chat.md, "Queue").
     /// "/compact" during a turn waits for the next turn boundary instead.
     pub async fn send(self: &Arc<Self>, chat: ChatId, text: &str) -> Result<Sent, ChatError> {
-        let text = validate(text)?;
+        self.send_with(chat, text, Vec::new()).await
+    }
+
+    /// Sends a message with staged attachments
+    /// ([`ChatService::stage_attachment`]); either may be empty, not both.
+    /// The attachments move into the chat when the turn starts. A message
+    /// with attachments doesn't wait in the queue: while a turn runs (or
+    /// messages wait) it is refused as busy and they stay staged, so Send
+    /// can be tried again.
+    pub async fn send_with(
+        self: &Arc<Self>,
+        chat: ChatId,
+        text: &str,
+        attachments: Vec<uuid::Uuid>,
+    ) -> Result<Sent, ChatError> {
+        let text = validate_message(text, !attachments.is_empty())?;
         let start = TurnStart {
             from_user: true,
+            attachments: Attaching::Staged(attachments),
             ..TurnStart::default()
         };
         self.start_turn(chat, text, Opening::User, start, true)
@@ -577,7 +692,7 @@ impl ChatService {
         chat: ChatId,
         text: String,
         opening: Opening,
-        start: TurnStart,
+        mut start: TurnStart,
         queue_if_busy: bool,
     ) -> Result<Sent, ChatError> {
         let record = self.record(chat).await?;
@@ -612,6 +727,10 @@ impl ChatService {
             // Behind messages still waiting in a chat that isn't paused, so
             // the order holds.
             let behind = record.status == ChatStatus::Idle && !paused && !waiting.is_empty();
+            if (record.status.is_active() || behind) && start.attachments.is_some() {
+                // The queue keeps text only: attachments stay staged.
+                return Err(ChatError::Busy);
+            }
             if record.status.is_active() || behind {
                 let queued_text = text.clone();
                 let delivery = start.delivery;
@@ -638,9 +757,28 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
-        self.start_idle_turn(session, record, text, opening, start, false)
-            .await?;
-        Ok(Sent::Started)
+        let (attachments, committed_here) = match std::mem::take(&mut start.attachments) {
+            Attaching::Staged(ids) if ids.is_empty() => (Vec::new(), false),
+            Attaching::Staged(ids) => {
+                let store = self.attachments().clone();
+                (
+                    blocking(move || store.commit(chat, &ids, NATIVE)).await?,
+                    true,
+                )
+            }
+            // The caller restores them if this fails.
+            Attaching::Committed(refs) => (refs, false),
+        };
+        start.attachments = Attaching::Committed(attachments.clone());
+        let result = self
+            .start_idle_turn(session, record, text, opening, start, false)
+            .await;
+        if result.is_err() && committed_here {
+            // The message wasn't stored: its attachments can go again.
+            let store = self.attachments().clone();
+            let _ = tokio::task::spawn_blocking(move || store.restore(chat, &attachments)).await;
+        }
+        result.map(|()| Sent::Started)
     }
 
     /// The caller holds the session's sending lock.
@@ -653,6 +791,11 @@ impl ChatService {
         mut start: TurnStart,
         from_queue: bool,
     ) -> Result<(), ChatError> {
+        // Moved into the chat's folder by now (`start_turn`).
+        let attachments = match std::mem::take(&mut start.attachments) {
+            Attaching::Committed(refs) => refs,
+            Attaching::Staged(_) => Vec::new(),
+        };
         // A turn the agent starts in a stopped or failed chat keeps its queue
         // paused; the user's own turns resume it.
         start.retryable = opening != Opening::Note && text != COMPACT_COMMAND;
@@ -700,7 +843,9 @@ impl ChatService {
             };
             let marker = match opening {
                 Opening::User => {
-                    state.transcript.user_sent(input, text.clone());
+                    state
+                        .transcript
+                        .user_sent_with(input, text.clone(), attachments.clone());
                     None
                 }
                 Opening::Note => Some(Marker::Notice(text.clone())),
@@ -738,7 +883,8 @@ impl ChatService {
             }
             turn
         };
-        self.spawn_turn(session, record, input, text, turn);
+        let attachments = self.attachments().for_agent(record.id, &attachments);
+        self.spawn_turn(session, record, input, text, turn, attachments);
         Ok(())
     }
 
@@ -749,10 +895,13 @@ impl ChatService {
         input: InputId,
         text: String,
         turn: u64,
+        attachments: Vec<aitvaras_agents::Attachment>,
     ) {
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
-            service.run_turn(session, record, input, text, turn).await;
+            service
+                .run_turn(session, record, input, text, turn, attachments)
+                .await;
         });
     }
 
@@ -1031,6 +1180,10 @@ impl ChatService {
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
+        // Its attachments go with it. One left behind by a failure here is
+        // removed at the next start (`recover`).
+        let attachments = self.attachments().clone();
+        let _ = tokio::task::spawn_blocking(move || attachments.remove_chat(chat)).await;
         Ok(())
     }
 
@@ -1083,6 +1236,7 @@ impl ChatService {
         input: InputId,
         text: String,
         turn: u64,
+        attachments: Vec<aitvaras_agents::Attachment>,
     ) {
         let agent = {
             // A turn sent while an earlier (stopped) one still starts the
@@ -1121,6 +1275,7 @@ impl ChatService {
             return;
         }
         let mut turn_input = TurnInput::text(input, text);
+        turn_input.attachments = attachments;
         turn_input.catch_up = self.catch_up(&session).await;
         turn_input.facts = self.facts(&session);
         if !session.is_current(turn) {
@@ -2128,9 +2283,19 @@ impl ChatService {
 }
 
 fn validate(text: &str) -> Result<String, ChatError> {
+    validate_message(text, false)
+}
+
+/// A message's text, trimmed. It may be empty when attachments go with it.
+fn validate_message(text: &str, attachments: bool) -> Result<String, ChatError> {
     let text = text.trim();
-    if text.is_empty() {
+    if text.is_empty() && !attachments {
         return Err(ChatError::Invalid("Write a message first.".into()));
+    }
+    if attachments && text == COMPACT_COMMAND {
+        return Err(ChatError::Invalid(
+            "/compact can't carry attachments. Send it on its own.".into(),
+        ));
     }
     if text.len() > MAX_MESSAGE_BYTES {
         return Err(ChatError::Invalid(format!(
@@ -2139,6 +2304,16 @@ fn validate(text: &str) -> Result<String, ChatError> {
         )));
     }
     Ok(text.to_owned())
+}
+
+/// Runs attachment file work on the blocking pool.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, AttachmentError> + Send + 'static,
+) -> Result<T, ChatError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| ChatError::Invalid("attaching was cancelled".into()))?
+        .map_err(|error| ChatError::Invalid(error.to_string()))
 }
 
 /// The agent kind stored with a chat.

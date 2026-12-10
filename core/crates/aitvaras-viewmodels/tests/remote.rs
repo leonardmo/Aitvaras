@@ -248,6 +248,58 @@ async fn the_servers_chats_show_on_the_mac_like_local_ones() {
     remote.send_message("not-a-chat", "x").await.unwrap_err();
 }
 
+/// The server's transcript shown on the Mac names its attachments without
+/// the server's file paths, which mean nothing there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_shown_on_another_device_carry_no_path() {
+    use aitvaras_viewmodels::TranscriptItem;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let staged = server
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    let chat = server
+        .core
+        .start_chat_with(
+            &general(),
+            ChatAgent::ClaudeCode,
+            "Read it",
+            None,
+            false,
+            std::slice::from_ref(&staged.id),
+        )
+        .await
+        .unwrap();
+    let attachment =
+        |mirror: &TranscriptMirror| match mirror.window().rows.first().map(|r| r.item.clone()) {
+            Some(TranscriptItem::User { attachments, .. }) => attachments.first().cloned(),
+            _ => None,
+        };
+    let local = TranscriptMirror::new();
+    let _local = server
+        .core
+        .subscribe_transcript(&chat, TAIL, local.clone())
+        .unwrap();
+    local
+        .deliveries
+        .until(|| attachment(&local).is_some())
+        .await;
+    assert!(attachment(&local).unwrap().path.is_some());
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let over_mesh = TranscriptMirror::new();
+    let _remote = remote.subscribe_transcript(&chat, TAIL, over_mesh.clone());
+    over_mesh
+        .deliveries
+        .until(|| attachment(&over_mesh).is_some())
+        .await;
+    let shown = attachment(&over_mesh).unwrap();
+    assert_eq!(shown.name, "notes.txt");
+    assert_eq!(shown.path, None);
+    remote.stop_chat(&chat).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_mode_is_set_and_remembered_on_the_device_running_the_chat() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;

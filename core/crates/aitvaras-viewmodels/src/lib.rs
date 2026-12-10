@@ -80,9 +80,9 @@ pub use remote::devices::{
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
-    ContextGauge, MarkerTone, QuestionOptionView, QuestionView, StreamChange, Streaming,
-    ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch,
-    TranscriptRow,
+    AttachmentKind, AttachmentView, ContextGauge, MarkerTone, QuestionOptionView, QuestionView,
+    StreamChange, Streaming, ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive,
+    TranscriptPatch, TranscriptRow,
 };
 pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
 

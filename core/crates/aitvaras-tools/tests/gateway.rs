@@ -1576,6 +1576,7 @@ async fn the_helper_works_inside_the_agents_sandbox() {
             let host = Host {
                 home: Some(home.path().to_path_buf()),
                 deny: vec![],
+                read: vec![],
             };
             let sandbox = sandbox::for_launch(kind, &spec, &host).expect("sandboxed");
             // Starts the helper in that sandbox with `token`.

@@ -117,6 +117,9 @@ pub struct CliLauncher {
     home: Option<PathBuf>,
     /// Paths no agent may read, such as Aitvaras's database.
     denied: Vec<PathBuf>,
+    /// Where each chat's attachments are (`<root>/<chat>`): a chat's
+    /// agent may read its own folder, even inside a denied one.
+    attachments: Option<PathBuf>,
     /// The MCP gateway, for chats.
     gateway: Option<Arc<ChatGateway>>,
 }
@@ -134,6 +137,7 @@ impl CliLauncher {
             parent_env,
             home,
             denied: Vec::new(),
+            attachments: None,
             gateway: None,
         }
     }
@@ -148,6 +152,13 @@ impl CliLauncher {
     /// like), on top of the sandbox's own list.
     pub fn with_denied(mut self, denied: Vec<PathBuf>) -> Self {
         self.denied = denied;
+        self
+    }
+
+    /// Lets each chat's agent read its own attachments in
+    /// `<root>/<chat>` ([`crate::attachments::Attachments`]).
+    pub fn with_attachments(mut self, root: PathBuf) -> Self {
+        self.attachments = Some(root);
         self
     }
 
@@ -237,9 +248,22 @@ impl CliLauncher {
             }
         }
         let mut spec = chat_spec(cwd, mode);
+        // The chat's attachment folder exists before the sandbox is built:
+        // a rule is only made for a folder that is already there.
+        let read = match (&self.attachments, chat) {
+            (Some(root), Some(chat)) => {
+                let dir = crate::attachments::chat_dir(root, chat.chat);
+                std::fs::create_dir_all(&dir).map_err(|error| {
+                    LaunchError::Failed(format!("can't create the attachment folder: {error}"))
+                })?;
+                vec![dir]
+            }
+            _ => Vec::new(),
+        };
         let host = Host {
             home: self.home.clone(),
             deny: self.denied.clone(),
+            read,
         };
         let (connection, missing_tools) = match (&self.gateway, chat) {
             (Some(gateway), Some(chat)) => {
@@ -343,6 +367,7 @@ mod tests {
             parent_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             home: Some(PathBuf::from("/home/user")),
             denied: Vec::new(),
+            attachments: None,
             gateway: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));

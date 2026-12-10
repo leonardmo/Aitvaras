@@ -8,8 +8,8 @@ use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatu
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::{ImageSource, Markdown, MdBlockKind};
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, StreamChange, ToolRowState,
-    TranscriptItem, TranscriptPatch, WindowRequest,
+    AttachmentKind, ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, StreamChange,
+    ToolRowState, TranscriptItem, TranscriptPatch, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, message, open_chats};
 
@@ -104,6 +104,7 @@ async fn a_turn_streams_then_lands_as_rows() {
                     == TranscriptItem::User {
                         text: "Please tidy the notes".into(),
                         accepted: true,
+                        attachments: Vec::new(),
                     }
             })
         })
@@ -683,6 +684,77 @@ fn rows_from_older_devices_have_no_warnings() {
     }))
     .unwrap();
     assert!(matches!(item, TranscriptItem::Tool { warnings, .. } if warnings.is_empty()));
+}
+
+/// An attachment staged through the core goes with the message, and the
+/// transcript shows it with its file on this device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attachment_goes_with_the_message_and_shows_in_the_transcript() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let staged = core
+        .stage_attachment_data("notes.txt", b"remember the milk".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(staged.kind, AttachmentKind::File);
+    let staged_path = staged.path.clone().unwrap();
+    assert_eq!(std::fs::read(&staged_path).unwrap(), b"remember the milk");
+
+    // A bogus ID is refused, and nothing is sent.
+    assert!(matches!(
+        core.start_chat_with(
+            &general(),
+            ChatAgent::Codex,
+            "Read it",
+            None,
+            false,
+            &["x".into()]
+        )
+        .await,
+        Err(CoreError::Invalid { .. })
+    ));
+    assert!(matches!(
+        core.discard_attachment("not-an-id").await,
+        Err(CoreError::Invalid { .. })
+    ));
+
+    let chat = core
+        .start_chat_with(
+            &general(),
+            ChatAgent::Codex,
+            "Read it",
+            None,
+            false,
+            std::slice::from_ref(&staged.id),
+        )
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(mirror.window().rows.first().map(|row| &row.item),
+                Some(TranscriptItem::User { attachments, .. }) if attachments.len() == 1)
+        })
+        .await;
+    let TranscriptItem::User { attachments, .. } = mirror.window().rows[0].item.clone() else {
+        unreachable!()
+    };
+    let sent = &attachments[0];
+    assert_eq!(sent.id, staged.id);
+    assert_eq!(sent.name, "notes.txt");
+    let path = sent.path.clone().unwrap();
+    assert!(
+        path.contains(&chat),
+        "kept in the chat's own folder: {path}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"remember the milk");
+    assert!(!std::path::Path::new(&staged_path).exists());
+    core.stop_chat(&chat).await.unwrap();
+    core.shutdown().await;
 }
 
 /// A PNG header claiming `width`×`height` pixels.

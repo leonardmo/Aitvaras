@@ -85,8 +85,8 @@ async fn start(s: &Setup, g: &Git, worktree: bool) -> ChatId {
             AgentKind::Claude,
             "Fix the header",
             StartOptions {
-                mode: None,
                 worktree,
+                ..StartOptions::default()
             },
         )
         .await
@@ -192,8 +192,8 @@ async fn the_composer_suggests_a_worktree_while_a_chat_runs_in_the_checkout() {
                 AgentKind::Claude,
                 "hi",
                 StartOptions {
-                    mode: None,
-                    worktree: true
+                    worktree: true,
+                    ..StartOptions::default()
                 }
             )
             .await,

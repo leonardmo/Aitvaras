@@ -49,6 +49,10 @@ pub enum Row {
         input: InputId,
         text: String,
         accepted: bool,
+        /// Left out when empty, so rows from before attachments (and
+        /// their mirrors' signatures) stay as they were.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<crate::input::AttachmentRef>,
     },
     Assistant {
         item: String,
@@ -117,10 +121,21 @@ impl Transcript {
 
     /// The user sent this. The row exists before the agent confirms it.
     pub fn user_sent(&mut self, input: InputId, text: impl Into<String>) {
+        self.user_sent_with(input, text, Vec::new());
+    }
+
+    /// [`Transcript::user_sent`] with attachments.
+    pub fn user_sent_with(
+        &mut self,
+        input: InputId,
+        text: impl Into<String>,
+        attachments: Vec<crate::input::AttachmentRef>,
+    ) {
         self.push(Row::User {
             input,
             text: text.into(),
             accepted: false,
+            attachments,
         });
     }
 

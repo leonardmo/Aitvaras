@@ -35,6 +35,12 @@ pub struct Policy {
     /// Aitvaras's state folder stays usable, the rest of that folder stays
     /// denied.
     pub deny_read: Vec<PathBuf>,
+    /// Folders inside a denied folder that stay readable, never writable:
+    /// a chat's own attachments inside Aitvaras's state folder. Unlike a
+    /// writable folder, one outside every denied folder adds nothing,
+    /// because reading is allowed there anyway.
+    #[serde(default)]
+    pub read_dirs: Vec<PathBuf>,
     /// Paths that stay read-only below a writable folder: files that run
     /// later, outside the sandbox (git hooks and config, shell startup
     /// files, a CLI's settings). Nothing may write, replace, move or delete
@@ -120,6 +126,7 @@ impl Policy {
             write_dirs: Vec::new(),
             write_files: Vec::new(),
             deny_read: Vec::new(),
+            read_dirs: Vec::new(),
             protect: Vec::new(),
             placeholders: Vec::new(),
             container: container_mode(),
@@ -159,6 +166,20 @@ impl Policy {
         let real = resolve_leaf(path).unwrap_or_else(|| path.to_path_buf());
         if !self.deny_read.contains(&real) {
             self.deny_read.push(real);
+        }
+        self
+    }
+
+    /// Keeps `dir` readable (and only readable) even inside a denied
+    /// folder ([`Policy::read_dirs`]). Like [`Policy::write_dir`], a
+    /// folder that doesn't exist is skipped, so a path that appears later
+    /// can't be a planted symlink.
+    pub fn read_dir(&mut self, dir: &Path) -> &mut Self {
+        if let Ok(real) = dir.canonicalize()
+            && real.is_dir()
+            && !self.read_dirs.contains(&real)
+        {
+            self.read_dirs.push(real);
         }
         self
     }
@@ -255,6 +276,7 @@ impl Policy {
             path.starts_with(denied)
                 && !self
                     .carved_out(denied)
+                    .chain(self.readable_in(denied))
                     .any(|carved| path.starts_with(carved))
         })
     }
@@ -268,6 +290,14 @@ impl Policy {
             .filter(move |path| path.starts_with(denied) && path.as_path() != denied)
     }
 
+    /// The read-only folders strictly inside `denied`
+    /// ([`Policy::read_dirs`]).
+    pub fn readable_in<'a>(&'a self, denied: &'a Path) -> impl Iterator<Item = &'a PathBuf> {
+        self.read_dirs
+            .iter()
+            .filter(move |path| path.starts_with(denied) && path.as_path() != denied)
+    }
+
     /// Checks the policy is one the sandbox can enforce as written: every
     /// path absolute and valid UTF-8.
     pub fn validate(&self) -> Result<(), crate::SandboxError> {
@@ -276,6 +306,7 @@ impl Policy {
             .iter()
             .chain(&self.write_files)
             .chain(&self.deny_read)
+            .chain(&self.read_dirs)
             .chain(&self.protect)
             .chain(&self.locked)
             .chain(self.placeholders.iter().map(|p| &p.path));
@@ -413,6 +444,28 @@ mod tests {
         assert!(policy.is_read_denied(&root.join("state/projects/other")));
         assert!(!policy.is_read_denied(&root.join("state/projects/general/a.md")));
         assert!(!policy.is_read_denied(&root.join("state/cli.json")));
+    }
+
+    #[test]
+    fn a_read_only_folder_is_carved_out_of_a_denied_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("state/attachments/a")).unwrap();
+        std::fs::create_dir_all(root.join("state/attachments/b")).unwrap();
+        let mut policy = Policy::new();
+        policy.deny_read(&root.join("state"));
+        policy.read_dir(&root.join("state/attachments/a"));
+        // A folder that doesn't exist yet is never added.
+        policy.read_dir(&root.join("state/attachments/later"));
+        assert_eq!(policy.read_dirs, vec![root.join("state/attachments/a")]);
+        assert!(!policy.is_read_denied(&root.join("state/attachments/a/shot.png")));
+        assert!(policy.is_read_denied(&root.join("state/attachments/b/shot.png")));
+        assert!(policy.is_read_denied(&root.join("state/core.sqlite")));
+        // Never writable.
+        assert_eq!(
+            policy.writable_root(&root.join("state/attachments/a/x")),
+            None
+        );
     }
 
     #[test]
