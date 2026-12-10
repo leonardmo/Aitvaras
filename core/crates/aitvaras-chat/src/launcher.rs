@@ -10,9 +10,11 @@ use aitvaras_agents::{
     claude, codex,
 };
 use aitvaras_model::Mode;
+use aitvaras_tools::LaunchConnection;
 use async_trait::async_trait;
 
 use crate::bridge::agent_title;
+use crate::gateway::{ChatGateway, ChatLaunch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -57,6 +59,26 @@ impl Default for LaunchMode {
     }
 }
 
+/// A chat's started agent.
+pub struct Launched {
+    pub agent: Arc<dyn Agent>,
+    /// The launch's token and socket at the MCP gateway. Drop it when the
+    /// agent ends.
+    pub connection: Option<LaunchConnection>,
+    /// Why the agent runs without Aitvaras's tools, in words for the chat,
+    /// when it should have them.
+    pub missing_tools: Option<String>,
+}
+
+impl std::fmt::Debug for Launched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launched")
+            .field("connection", &self.connection)
+            .field("missing_tools", &self.missing_tools)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Starts an agent's CLI in a folder and opens (or resumes) its session.
 #[async_trait]
 pub trait Launcher: Send + Sync + std::fmt::Debug {
@@ -67,6 +89,23 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
         start: SessionStart,
         mode: LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError>;
+
+    /// [`Launcher::launch`] for a chat, which gets Aitvaras's tools where
+    /// the launcher has a gateway.
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: LaunchMode,
+        _chat: &ChatLaunch,
+    ) -> Result<Launched, LaunchError> {
+        Ok(Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+        })
+    }
 }
 
 /// The installed CLIs, with their default home (one account per agent for
@@ -78,6 +117,8 @@ pub struct CliLauncher {
     home: Option<PathBuf>,
     /// Paths no agent may read, such as Aitvaras's database.
     denied: Vec<PathBuf>,
+    /// The MCP gateway, for chats.
+    gateway: Option<Arc<ChatGateway>>,
 }
 
 /// Folders added to the child's `PATH`: apps started from the Dock get a
@@ -93,7 +134,14 @@ impl CliLauncher {
             parent_env,
             home,
             denied: Vec::new(),
+            gateway: None,
         }
+    }
+
+    /// Gives every chat launch Aitvaras's tools through `gateway`.
+    pub fn with_gateway(mut self, gateway: Arc<ChatGateway>) -> Self {
+        self.gateway = Some(gateway);
+        self
     }
 
     /// Paths no sandboxed agent may read (Aitvaras's database and the
@@ -146,6 +194,30 @@ impl Launcher for CliLauncher {
         start: SessionStart,
         mode: LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
+        Ok(self.start(kind, cwd, start, mode, None).await?.agent)
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: LaunchMode,
+        chat: &ChatLaunch,
+    ) -> Result<Launched, LaunchError> {
+        self.start(kind, cwd, start, mode, Some(chat)).await
+    }
+}
+
+impl CliLauncher {
+    async fn start(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: LaunchMode,
+        chat: Option<&ChatLaunch>,
+    ) -> Result<Launched, LaunchError> {
         let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)
             .ok_or(LaunchError::NotInstalled(kind))?;
         // Claude Code's own folder for Aitvaras (`launch::CLAUDE_HOME`)
@@ -164,10 +236,29 @@ impl Launcher for CliLauncher {
                 })?;
             }
         }
-        let spec = chat_spec(cwd, mode);
+        let mut spec = chat_spec(cwd, mode);
         let host = Host {
             home: self.home.clone(),
             deny: self.denied.clone(),
+        };
+        let (connection, missing_tools) = match (&self.gateway, chat) {
+            (Some(gateway), Some(chat)) => {
+                let reachable = match sandbox::for_launch(kind, &spec, &host) {
+                    Some(sandbox) => sandbox::program_reachable(&sandbox, gateway.helper())
+                        .map_err(|reason| {
+                            format!("the aitvaras-mcp helper can't start ({reason})")
+                        }),
+                    None => Ok(()),
+                };
+                match reachable.and_then(|()| gateway.open(&spec, kind, chat)) {
+                    Ok((entry, connection)) => {
+                        spec.gateway = Some(entry);
+                        (Some(connection), None)
+                    }
+                    Err(reason) => (None, Some(reason)),
+                }
+            }
+            _ => (None, None),
         };
         let args = match kind {
             AgentKind::Claude => claude::arguments(&spec, &start),
@@ -208,7 +299,11 @@ impl Launcher for CliLauncher {
                 agent_title(kind)
             )));
         }
-        Ok(agent)
+        Ok(Launched {
+            agent,
+            connection,
+            missing_tools,
+        })
     }
 }
 
@@ -231,7 +326,7 @@ fn chat_spec(cwd: &Path, mode: LaunchMode) -> LaunchSpec {
     spec
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -248,6 +343,7 @@ mod tests {
             parent_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             home: Some(PathBuf::from("/home/user")),
             denied: Vec::new(),
+            gateway: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
         assert_eq!(

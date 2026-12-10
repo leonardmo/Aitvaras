@@ -17,15 +17,18 @@ use aitvaras_model::{
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
-use aitvaras_store::{Change, Store, StoreError, moves, ops};
+use aitvaras_store::{Change, Store, StoreError, approvals, moves, ops};
+use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
+use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
 use crate::bridge::{
     AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
-use crate::launcher::{LaunchMode, Launcher};
+use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
+use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::placeholder_title;
 
 /// Live tool output and other frequent changes are stored at most this
@@ -114,6 +117,8 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
+    /// The running agent's access to Aitvaras's tools; `None` without it.
+    tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
     shell: Mutex<Shell>,
@@ -129,6 +134,24 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: tokio::sync::Mutex<()>,
+}
+
+/// One launch's access to the MCP gateway. Dropping it ends the launch's
+/// token, socket and calls.
+struct Tools {
+    connection: LaunchConnection,
+    /// What each call runs under: the launch's mode and the current turn.
+    state: watch::Sender<CallState>,
+    /// The chat already said that the CLI couldn't connect.
+    said_missing: bool,
+    /// Shows the chat as waiting while a tool's card is open.
+    cards: tokio::task::AbortHandle,
+}
+
+impl Drop for Tools {
+    fn drop(&mut self) {
+        self.cards.abort();
+    }
 }
 
 /// Whether the agent's shell left the project folder, for the warnings.
@@ -208,6 +231,24 @@ impl Session {
         if let Some(moved) = shell.calls.remove(call) {
             // A `cd` back counts only if it ran.
             shell.moved = moved || (shell.moved && *status != ToolStatus::Succeeded);
+        }
+    }
+
+    /// A turn starts: tool calls run, and count as this turn's.
+    fn allow_tool_calls(&self, turn: &str) {
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            tools
+                .state
+                .send_modify(|state| state.turn = Some(turn.to_owned()));
+            tools.connection.registration().allow_calls();
+        }
+    }
+
+    /// The turn was stopped: its tool calls and their cards end, and no new
+    /// call runs until the next turn.
+    fn stop_tool_calls(&self) {
+        if let Some(tools) = lock(&self.tools).as_ref() {
+            tools.connection.registration().stop_calls();
         }
     }
 
@@ -531,6 +572,7 @@ impl ChatService {
                 return Ok(());
             }
             let stopped = session.cancel_turn();
+            session.stop_tool_calls();
             self.stop_approvals(&session, None).await;
             stopped
         };
@@ -809,6 +851,7 @@ impl ChatService {
                 let _ = events.await;
             }
             self.stop_approvals(&session, None).await;
+            drop(lock(&session.tools).take());
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;
@@ -920,6 +963,7 @@ impl ChatService {
             events.abort();
             let _ = events.await;
         }
+        drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
         if let Some(agent) = agent {
@@ -945,11 +989,46 @@ impl ChatService {
             mode: record.mode,
             user_started: record.user_started,
         };
-        let agent = self
+        let turn = session
+            .state
+            .lock()
+            .await
+            .edit_turn
+            .as_ref()
+            .map(|turn| turn.input.clone());
+        let (calls, state) = watch::channel(CallState {
+            mode: mode.mode,
+            turn,
+        });
+        let launch = ChatLaunch {
+            chat: session.chat,
+            project: session.project,
+            state,
+        };
+        let Launched {
+            agent,
+            connection,
+            missing_tools,
+        } = self
             .launcher
-            .launch(session.kind, &cwd, start, mode)
+            .launch_chat(session.kind, &cwd, start, mode, &launch)
             .await
             .map_err(|error| error.to_string())?;
+        if let Some(connection) = connection {
+            let cards = self
+                .runtime
+                .spawn(Arc::clone(self).watch_cards(Arc::clone(session), self.store.subscribe()))
+                .abort_handle();
+            *lock(&session.tools) = Some(Tools {
+                connection,
+                state: calls,
+                said_missing: false,
+                cards,
+            });
+        }
+        if let Some(reason) = missing_tools {
+            let _ = self.notice(session.chat, &missing_notice(&reason)).await;
+        }
         *lock(&session.agent) = Some(agent.clone());
         *lock(&session.launched) = Some(mode);
         *lock(&session.cwd) = Some(cwd.clone());
@@ -1033,6 +1112,7 @@ impl ChatService {
             let mut current = lock(&session.agent);
             if current.as_ref().is_some_and(|a| Arc::ptr_eq(a, &agent)) {
                 *current = None;
+                drop(lock(&session.tools).take());
             }
         }
         if self
@@ -1047,6 +1127,70 @@ impl ChatService {
                 ChatStatus::Failed,
             )
             .await;
+        }
+    }
+
+    /// A card for one of the chat's tool calls makes the chat wait for the
+    /// user, like a card the CLI asked for; its answer lets it run again.
+    async fn watch_cards(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        mut changes: broadcast::Receiver<Change>,
+    ) {
+        let chat = session.chat;
+        let mut waiting = false;
+        loop {
+            let relevant = match changes.recv().await {
+                Ok(Change::Approvals) => true,
+                // Something else may have set the status meanwhile.
+                Ok(Change::Chats) => waiting,
+                Ok(_) => false,
+                Err(broadcast::error::RecvError::Lagged(_)) => true,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if !relevant {
+                continue;
+            }
+            let read = self
+                .read(move |store| {
+                    store.read(|conn| {
+                        let card = approvals::waits_in_chat(conn, chat)?;
+                        Ok((card, chats::get(conn, chat)?.map(|record| record.status)))
+                    })
+                })
+                .await;
+            let Ok((card, status)) = read else {
+                continue;
+            };
+            let was_waiting = std::mem::replace(&mut waiting, card);
+            let wrong = match status {
+                Some(ChatStatus::Running) => card,
+                Some(ChatStatus::NeedsYou) => was_waiting && !card,
+                _ => false,
+            };
+            if !wrong {
+                continue;
+            }
+            let session = Arc::clone(&session);
+            let _ = self
+                .store
+                .write(move |ctx| {
+                    // Checked again in the write: an answer or the end of
+                    // the turn may have come first.
+                    let Some(record) = chats::get(ctx.conn(), chat)? else {
+                        return Ok(());
+                    };
+                    let card = approvals::waits_in_chat(ctx.conn(), chat)?;
+                    let asked = !lock(&session.live).open_requests.is_empty();
+                    let status = match record.status {
+                        ChatStatus::Running if card => ChatStatus::NeedsYou,
+                        ChatStatus::NeedsYou if !card && !asked => ChatStatus::Running,
+                        _ => return Ok(()),
+                    };
+                    chats::set_status(ctx, chat, status, None)?;
+                    Ok(())
+                })
+                .await;
         }
     }
 
@@ -1093,11 +1237,29 @@ impl ChatService {
                 live.added_context_bytes = 0;
                 return true;
             }
+            AgentEvent::Setup(report) => {
+                session.state.lock().await.transcript.apply(&event);
+                let failed = failed_to_connect(&report.mcp_servers)
+                    && lock(&session.tools)
+                        .as_mut()
+                        .is_some_and(|tools| !std::mem::replace(&mut tools.said_missing, true));
+                if failed {
+                    let _ = self
+                        .notice(
+                            chat,
+                            &missing_notice(&format!(
+                                "{} couldn't connect to them",
+                                agent_title(session.kind)
+                            )),
+                        )
+                        .await;
+                }
+                return false;
+            }
             AgentEvent::ToolOutput { .. }
             | AgentEvent::ThinkingDelta { .. }
             | AgentEvent::RateLimit(_)
-            | AgentEvent::PlanUpdated { .. }
-            | AgentEvent::Setup(_) => {
+            | AgentEvent::PlanUpdated { .. } => {
                 session.state.lock().await.transcript.apply(&event);
                 return false;
             }
@@ -1234,6 +1396,9 @@ impl ChatService {
                     }
                     TurnOutcome::Failed(_) => ChatStatus::Failed,
                 };
+                if status != ChatStatus::Idle {
+                    session.stop_tool_calls();
+                }
                 let queued = {
                     let mut state = session.state.lock().await;
                     let queued = {
@@ -1346,6 +1511,7 @@ impl ChatService {
     /// Ends a turn the agent can't end itself (it never started, crashed,
     /// or didn't take the message).
     async fn end_turn(&self, session: &Arc<Session>, marker: Option<Marker>, status: ChatStatus) {
+        session.stop_tool_calls();
         self.stop_approvals(session, None).await;
         lock(&session.live).open_requests.clear();
         {
@@ -1412,6 +1578,7 @@ impl ChatService {
             lock(&session.approvals).accepting = false;
             return Err(error);
         }
+        session.allow_tool_calls(&audit.input);
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -1537,6 +1704,7 @@ impl ChatService {
                     }),
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
+                    tools: Mutex::new(None),
                     cwd: Mutex::new(None),
                     shell: Mutex::default(),
                     events: Mutex::new(None),

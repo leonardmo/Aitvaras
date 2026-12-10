@@ -11,17 +11,17 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Map, Value, json};
 
-use crate::devices::{self, DEVICES_TOOL};
 use crate::gateway::Inner;
 use crate::launch::Launch;
 use crate::outside::{self, RUN_OUTSIDE, Request, RunOutside};
+use crate::own;
 use crate::tool::shorten;
 use crate::{CALL_TOOL, FIND_TOOLS};
 
 /// The most tools `find_tools` lists.
 const FIND_LIMIT: usize = 50;
 
-const INSTRUCTIONS: &str = "Tools of the user's MCP servers, named <server>__<tool>. \
+const INSTRUCTIONS: &str = "Aitvaras's own tools and those of the user's MCP servers, named <server>__<tool>. \
 Aitvaras's policy decides every call; a blocked call says so. If a tool you expect is \
 missing, use find_tools, and call a tool you can't see directly with call_tool.";
 
@@ -33,14 +33,6 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(gateway: Arc<Inner>, launch: Arc<Launch>) -> Self {
         Self { gateway, launch }
-    }
-
-    fn directory(&self) -> Option<Arc<dyn crate::devices::DeviceDirectory>> {
-        self.gateway
-            .devices
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone())
     }
 
     async fn find(&self, arguments: Option<&Map<String, Value>>) -> CallToolResult {
@@ -182,9 +174,12 @@ impl ServerHandler for Session {
             .map(|entry| entry.exposed)
             .collect();
         tools.extend(gateway_tools());
-        if self.directory().is_some() {
-            tools.push(devices::exposed());
-        }
+        tools.extend(
+            self.gateway
+                .own_tools(&self.launch)
+                .iter()
+                .map(|tool| own::exposed(tool.definition())),
+        );
         if self.launch.context.may_leave_sandbox() {
             tools.push(outside::exposed());
         }
@@ -198,12 +193,6 @@ impl ServerHandler for Session {
     ) -> Result<CallToolResponse, McpError> {
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
-            DEVICES_TOOL => match self.directory() {
-                Some(directory) => devices::call(directory.as_ref()),
-                None => CallToolResult::error(vec![ContentBlock::text(
-                    "This device can't list devices.",
-                )]),
-            },
             RUN_OUTSIDE => {
                 self.run_outside(request.arguments.as_ref(), context.ct.clone())
                     .await
@@ -213,9 +202,8 @@ impl ServerHandler for Session {
                 let target = arguments.get("name").and_then(Value::as_str);
                 match target {
                     // No calling the gateway's own tools through itself.
-                    Some(name)
-                        if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE, DEVICES_TOOL].contains(&name) =>
-                    {
+                    // (Aitvaras's own have no `__`, so they aren't found.)
+                    Some(name) if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE].contains(&name) => {
                         let inner = match arguments.get("arguments") {
                             None | Some(Value::Null) => None,
                             Some(Value::Object(map)) => Some(map.clone()),
@@ -236,9 +224,23 @@ impl ServerHandler for Session {
                 }
             }
             name => {
-                self.gateway
-                    .call(&self.launch, name, request.arguments, context.ct.clone())
-                    .await
+                let own = self
+                    .gateway
+                    .own_tools(&self.launch)
+                    .into_iter()
+                    .find(|tool| tool.definition().name == name);
+                match own {
+                    Some(tool) => {
+                        self.gateway
+                            .call_own(&self.launch, tool, request.arguments, context.ct.clone())
+                            .await
+                    }
+                    None => {
+                        self.gateway
+                            .call(&self.launch, name, request.arguments, context.ct.clone())
+                            .await
+                    }
+                }
             }
         };
         Ok(result.into())

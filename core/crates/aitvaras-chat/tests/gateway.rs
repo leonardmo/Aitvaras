@@ -1,0 +1,576 @@
+//! The MCP gateway in chats (#222): each launch's own token and socket,
+//! Aitvaras's tools under the chat's mode, and a chat without them. The
+//! gateway, policy and store are real; the agent is scripted, and the test
+//! connects where its CLI's helper would.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use aitvaras_agents::launch::{self, LaunchSpec, McpOrigin, Profile};
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_agents::{
+    Agent, AgentEvent, AgentKind, FailureKind, McpServerInfo, SessionStart, SetupReport,
+};
+use aitvaras_chat::{ChatGateway, ChatLaunch, Helper, LaunchError, LaunchMode, Launched, Launcher};
+use aitvaras_model::{
+    ApprovalScope, ChatId, DecidedBy, Mode, Outcome, ProjectId, Risk, Tool, ToolDefinition,
+    ToolError, ToolOutput,
+};
+use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::{approvals, mcp};
+use aitvaras_testkit::FakeAgent;
+use aitvaras_tools::devices::{DeviceDirectory, DeviceInfo, DevicesTool};
+use aitvaras_tools::socket::HANDSHAKE;
+use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, MemorySecrets};
+use async_trait::async_trait;
+use common::{Setup, setup};
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+
+const CLAUDE: AgentKind = AgentKind::Claude;
+
+type Client = RunningService<RoleClient, ()>;
+
+/// Scripted agents that get a real launch at the gateway.
+#[derive(Debug, Default)]
+struct ToolLauncher {
+    gateway: OnceLock<ChatGateway>,
+    /// Each launch's agent and what its CLI got.
+    launches: Mutex<Vec<(Arc<FakeAgent>, Option<launch::Gateway>)>>,
+}
+
+impl ToolLauncher {
+    fn launched(&self) -> usize {
+        self.launches.lock().unwrap().len()
+    }
+
+    fn agent(&self, n: usize) -> Arc<FakeAgent> {
+        self.launches.lock().unwrap()[n].0.clone()
+    }
+
+    /// The socket and token the `n`th launch's CLI got.
+    fn access(&self, n: usize) -> (PathBuf, String) {
+        let entry = self.launches.lock().unwrap()[n].1.clone().unwrap();
+        (entry.socket().unwrap(), entry.token.expose().to_owned())
+    }
+}
+
+#[async_trait]
+impl Launcher for ToolLauncher {
+    async fn launch(
+        &self,
+        _kind: AgentKind,
+        _cwd: &Path,
+        _start: SessionStart,
+        _mode: LaunchMode,
+    ) -> Result<Arc<dyn Agent>, LaunchError> {
+        Err(LaunchError::Failed("chats use launch_chat".into()))
+    }
+
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        _start: SessionStart,
+        mode: LaunchMode,
+        chat: &ChatLaunch,
+    ) -> Result<Launched, LaunchError> {
+        let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
+        spec.policy = mode.policy();
+        let opened = self.gateway.get().unwrap().open(&spec, kind, chat);
+        let agent = FakeAgent::new();
+        let (entry, connection, missing_tools) = match opened {
+            Ok((entry, connection)) => (Some(entry), Some(connection), None),
+            Err(reason) => (None, None, Some(reason)),
+        };
+        self.launches.lock().unwrap().push((agent.clone(), entry));
+        Ok(Launched {
+            agent,
+            connection,
+            missing_tools,
+        })
+    }
+}
+
+struct Directory;
+
+impl DeviceDirectory for Directory {
+    fn devices(&self) -> Vec<DeviceInfo> {
+        vec![DeviceInfo {
+            name: "Server".into(),
+            this_device: true,
+            online: true,
+            os: Some("Linux".into()),
+            capabilities: vec![],
+            models: vec![],
+        }]
+    }
+
+    fn local_only(&self) -> bool {
+        false
+    }
+}
+
+/// A tool of Aitvaras's that needs a card, and counts its runs.
+#[derive(Debug)]
+struct Publish {
+    definition: ToolDefinition,
+    runs: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl Tool for Publish {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        "Publish the note".into()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Ok(ToolOutput {
+            summary: "published".into(),
+            detail: None,
+        })
+    }
+}
+
+struct PublishTool(Arc<AtomicUsize>);
+
+impl AitvarasTool for PublishTool {
+    fn for_launch(&self, _launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
+        Some(Arc::new(Publish {
+            definition: ToolDefinition {
+                name: "aitvaras_publish".into(),
+                title: "Publish".into(),
+                description: "Publishes a note.".into(),
+                risk: Risk::Confirmable,
+                input_schema: json!({"type": "object", "properties": {}}),
+                annotations: None,
+                always_asks: false,
+            },
+            runs: self.0.clone(),
+        }))
+    }
+}
+
+struct Tools {
+    s: Setup,
+    launcher: Arc<ToolLauncher>,
+    /// How often `aitvaras_publish` ran.
+    published: Arc<AtomicUsize>,
+    /// A socket path must be short, so not in the test's own folder.
+    _sockets: tempfile::TempDir,
+}
+
+async fn tools() -> Tools {
+    // Any program: only its being there counts here.
+    tools_with(|_| PathBuf::from("/bin/sh"), |sockets| sockets.join("gw")).await
+}
+
+async fn tools_with(
+    helper: impl FnOnce(&Path) -> PathBuf,
+    dir: impl FnOnce(&Path) -> PathBuf,
+) -> Tools {
+    let launcher = Arc::new(ToolLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
+    let gateway = Arc::new(Gateway::new(
+        s.store.clone(),
+        s.engine.clone(),
+        Arc::new(MemorySecrets::new()),
+    ));
+    let published = Arc::new(AtomicUsize::new(0));
+    gateway.add_tool(Arc::new(DevicesTool::new(Arc::new(Directory))));
+    gateway.add_tool(Arc::new(PublishTool(published.clone())));
+    launcher
+        .gateway
+        .set(ChatGateway::new(
+            gateway,
+            dir(sockets.path()),
+            Helper {
+                program: helper(sockets.path()),
+                args: vec!["mcp".into()],
+            },
+        ))
+        .unwrap();
+    Tools {
+        s,
+        launcher,
+        published,
+        _sockets: sockets,
+    }
+}
+
+impl Tools {
+    /// Starts a chat in `mode` and waits for its agent.
+    async fn chat(&self, mode: Mode) -> ChatId {
+        let before = self.launcher.launched();
+        let chat = self
+            .s
+            .service
+            .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "hello", Some(mode))
+            .await
+            .unwrap();
+        self.ready(before).await;
+        chat
+    }
+
+    /// Waits until the `n`th launch's agent took its message.
+    async fn ready(&self, n: usize) {
+        self.s
+            .wait_until("the agent to take the message", |_| {
+                (self.launcher.launched() > n && !self.launcher.agent(n).sent().is_empty())
+                    .then_some(())
+            })
+            .await;
+    }
+
+    async fn connect(&self, n: usize) -> Client {
+        let (socket, token) = self.launcher.access(n);
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        stream
+            .write_all(format!("{HANDSHAKE} {token}\n").as_bytes())
+            .await
+            .unwrap();
+        ().serve(stream).await.unwrap()
+    }
+
+    async fn status(&self, chat: ChatId, status: ChatStatus) {
+        self.s
+            .wait_until(&format!("the chat to be {status:?}"), |s| {
+                (s.chat(chat).status == status).then_some(())
+            })
+            .await;
+    }
+
+    fn notices(&self, chat: ChatId) -> Vec<String> {
+        self.s
+            .rows(chat)
+            .into_iter()
+            .filter_map(|row| match row {
+                Row::Marker(Marker::Notice(text)) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn no_card(&self) -> bool {
+        self.s.store.read(approvals::pending).unwrap().is_empty()
+    }
+}
+
+async fn call(client: &Client, name: &'static str) -> CallToolResult {
+    client
+        .peer()
+        .call_tool(CallToolRequestParams::new(name))
+        .await
+        .unwrap()
+}
+
+fn start_call(client: &Client, name: &'static str) -> tokio::task::JoinHandle<CallToolResult> {
+    let peer = client.peer().clone();
+    tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new(name))
+            .await
+            .unwrap()
+    })
+}
+
+fn text(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .collect()
+}
+
+/// Nothing comes back for `token` on `socket`.
+async fn refused(socket: &Path, token: &str) {
+    let Ok(mut stream) = UnixStream::connect(socket).await else {
+        return;
+    };
+    let _ = stream
+        .write_all(
+            format!("{HANDSHAKE} {token}\n{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}}\n")
+                .as_bytes(),
+        )
+        .await;
+    let mut back = Vec::new();
+    let _ = stream.read_to_end(&mut back).await;
+    assert!(back.is_empty(), "{}", String::from_utf8_lossy(&back));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_lists_the_devices() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let result = call(&client, "aitvaras_devices").await;
+    assert_ne!(result.is_error, Some(true));
+    assert!(text(&result).contains("\"Server\""));
+    // A read: no card and no entry, counted for the chat's current turn.
+    assert!(t.no_card());
+    let reads = t.s.store.read(|c| mcp::reads(c, chat)).unwrap();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].tool, "aitvaras_devices");
+    assert_eq!(reads[0].turn, common::input(1).0.to_string());
+
+    // The next turn's read counts for that turn.
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    t.s.service.send(chat, "again").await.unwrap();
+    call(&client, "aitvaras_devices").await;
+    let reads = t.s.store.read(|c| mcp::reads(c, chat)).unwrap();
+    let turns: Vec<&str> = reads.iter().map(|read| read.turn.as_str()).collect();
+    assert!(
+        turns.contains(&common::input(2).0.to_string().as_str()),
+        "{turns:?}"
+    );
+    assert!(t.notices(chat).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_needs_a_card_waits_for_the_user() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+    assert_eq!(card.tool, "aitvaras_publish");
+    assert_eq!(card.provenance.chat, Some(chat));
+    assert_eq!(card.provenance.agent.as_deref(), Some("claude"));
+    assert_eq!(card.project, Some(ProjectId::GENERAL));
+    t.status(chat, ChatStatus::NeedsYou).await;
+    assert_eq!(t.published.load(Ordering::SeqCst), 0, "nothing runs yet");
+
+    t.s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert_eq!(text(&pending.await.unwrap()), "published");
+    t.status(chat, ChatStatus::Running).await;
+    let entries = t.s.entries();
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User { .. }
+        }
+    ));
+
+    // Denied: the agent hears why, nothing runs, and the turn goes on.
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+    t.status(chat, ChatStatus::NeedsYou).await;
+    t.s.engine
+        .deny(card.id, Some("Not yet.".into()))
+        .await
+        .unwrap();
+    let denied = pending.await.unwrap();
+    assert_eq!(denied.is_error, Some(true));
+    assert!(text(&denied).contains("Not yet."));
+    t.status(chat, ChatStatus::Running).await;
+    assert_eq!(t.published.load(Ordering::SeqCst), 1);
+}
+
+/// A CLI's own card and a tool's card wait at once: answering one leaves
+/// the chat waiting for the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_waits_until_every_card_is_answered() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_publish");
+    let publish = t.s.pending_card().await;
+    t.launcher.agent(0).request("r1", "Bash");
+    let bash =
+        t.s.wait_until("both cards", |s| {
+            let cards = s.store.read(approvals::pending).unwrap();
+            (cards.len() == 2).then(|| cards.into_iter().find(|c| c.id != publish.id).unwrap())
+        })
+        .await;
+    t.s.engine
+        .approve(bash.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    t.s.wait_until("the CLI's request to end", |s| {
+        s.service.live(chat).open_requests.is_empty().then_some(())
+    })
+    .await;
+    t.status(chat, ChatStatus::NeedsYou).await;
+    t.s.engine
+        .approve(publish.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    pending.await.unwrap();
+    t.status(chat, ChatStatus::Running).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_a_waiting_tool_call() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_publish");
+    t.s.pending_card().await;
+    t.s.service.stop(chat).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+    t.status(chat, ChatStatus::Stopped).await;
+    assert!(t.no_card());
+    // An agent that goes on anyway gets neither a card nor a read.
+    for tool in ["aitvaras_publish", "aitvaras_devices"] {
+        assert_eq!(call(&client, tool).await.is_error, Some(true), "{tool}");
+    }
+    assert!(t.no_card());
+
+    t.s.service.send(chat, "go on").await.unwrap();
+    let result = call(&client, "aitvaras_devices").await;
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_launch_loses_its_token() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let (socket, token) = t.launcher.access(0);
+    let pending = start_call(&client, "aitvaras_publish");
+    t.s.pending_card().await;
+
+    // The CLI dies with a card open: the card goes with it.
+    t.launcher.agent(0).emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Crashed),
+    });
+    t.status(chat, ChatStatus::Failed).await;
+    t.s.wait_until("the card to go", |_| t.no_card().then_some(()))
+        .await;
+    let _ = pending.await;
+    assert!(!socket.exists());
+    refused(&socket, &token).await;
+
+    // The next launch has a token of its own; the old one is no use there.
+    t.s.service.send(chat, "again").await.unwrap();
+    t.ready(1).await;
+    let (second_socket, second_token) = t.launcher.access(1);
+    assert_ne!(token, second_token);
+    refused(&second_socket, &token).await;
+    let client = t.connect(1).await;
+    assert_ne!(call(&client, "aitvaras_devices").await.is_error, Some(true));
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+}
+
+/// A mode change starts the agent again; the launch in the old mode, and
+/// with it a token that could still act in that mode, ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_in_an_earlier_mode_loses_its_token() {
+    let t = tools().await;
+    let chat = t.chat(Mode::FullAccess).await;
+    let client = t.connect(0).await;
+    let (socket, token) = t.launcher.access(0);
+    assert_eq!(text(&call(&client, "aitvaras_publish").await), "published");
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+
+    t.s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    refused(&socket, &token).await;
+    t.s.service.send(chat, "again").await.unwrap();
+    t.ready(1).await;
+    let client = t.connect(1).await;
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+    t.s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+    assert_eq!(t.published.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_chats_token_is_refused() {
+    let t = tools().await;
+    t.chat(Mode::Ask).await;
+    t.chat(Mode::FullAccess).await;
+    let (ask_socket, ask_token) = t.launcher.access(0);
+    let (full_socket, full_token) = t.launcher.access(1);
+    refused(&ask_socket, &full_token).await;
+    refused(&full_socket, &ask_token).await;
+    // Quitting ends both.
+    t.s.service.shutdown().await;
+    refused(&ask_socket, &ask_token).await;
+    refused(&full_socket, &full_token).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_helper_the_chat_runs_and_says_so() {
+    let t = tools_with(|dir| dir.join("missing"), |dir| dir.join("gw")).await;
+    let chat = t.chat(Mode::Auto).await;
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    assert_eq!(
+        t.notices(chat),
+        [
+            "Aitvaras's tools aren't available in this chat: the aitvaras-mcp helper isn't installed."
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_socket_the_chat_runs_and_says_so() {
+    // The socket's folder can't be private: a file is in its place.
+    let t = tools_with(
+        |_| PathBuf::from("/bin/sh"),
+        |dir| {
+            std::fs::write(dir.join("gw"), b"").unwrap();
+            dir.join("gw")
+        },
+    )
+    .await;
+    let chat = t.chat(Mode::Auto).await;
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    let notices = t.notices(chat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("the tool gateway didn't start"));
+}
+
+/// The CLI couldn't start the helper: the chat says so once, however often
+/// the CLI repeats it. Another server of that name isn't Aitvaras's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_that_cant_connect_says_so_once() {
+    let t = tools().await;
+    let chat = t.chat(Mode::Auto).await;
+    let report = |status: &str, origin| {
+        AgentEvent::Setup(SetupReport {
+            mcp_servers: vec![McpServerInfo {
+                name: "aitvaras".into(),
+                status: status.into(),
+                origin,
+            }],
+            ..SetupReport::default()
+        })
+    };
+    let agent = t.launcher.agent(0);
+    agent.emit(report("pending", McpOrigin::Aitvaras));
+    agent.emit(report("failed", McpOrigin::Cli));
+    agent.emit(report("failed", McpOrigin::Aitvaras));
+    agent.emit(report("failed", McpOrigin::Aitvaras));
+    agent.end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+    assert_eq!(
+        t.notices(chat),
+        ["Aitvaras's tools aren't available in this chat: Claude Code couldn't connect to them."]
+    );
+}

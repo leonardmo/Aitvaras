@@ -18,6 +18,15 @@ targets:
     dependencies:
       - package: AitvarasMac
         product: AitvarasMacUI
+    postBuildScripts:
+      - name: Embed MCP helper
+        script: |
+          install -m 755 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          codesign --force --sign - "$SCRIPT_OUTPUT_FILE_0"
+        inputFiles:
+          - $(SRCROOT)/.build-rust/aitvaras-mcp
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/aitvaras-mcp
     info:
       path: App/Info.plist
       properties:

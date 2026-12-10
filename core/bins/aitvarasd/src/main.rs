@@ -60,6 +60,12 @@ enum Command {
     },
     /// Check for the agent CLIs (claude, codex, gh).
     Probe,
+    /// Relay one stdio MCP session to this peer's gateway.
+    #[command(hide = true)]
+    Mcp {
+        #[arg(long)]
+        socket: PathBuf,
+    },
     /// Print the version.
     Version,
 }
@@ -177,6 +183,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
     match cli.command.unwrap_or(Command::Run) {
+        Command::Mcp { socket } => match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime.block_on(aitvaras_tools::helper::run(&socket)),
+            Err(error) => {
+                eprintln!("MCP relay could not start: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Version => {
             println!("{}", aitvarasd::VERSION);
             ExitCode::SUCCESS

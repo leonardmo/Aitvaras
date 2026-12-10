@@ -19,7 +19,6 @@ use aitvaras_policy::{Engine, ToolRegistry};
 use aitvaras_store::chats::{self, ChatRecord};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 pub use aitvaras_testkit::FakeAgent;
-pub use aitvaras_testkit::agent::turn_ended;
 use aitvaras_testkit::record::CODEX_MODEL;
 use aitvaras_testkit::replay::Process;
 use aitvaras_testkit::scenario::{self, PROJECT, Step};

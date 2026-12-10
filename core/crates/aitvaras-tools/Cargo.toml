@@ -31,7 +31,13 @@ tokio-util = "0.7"
 uuid.workspace = true
 zeroize = "1"
 
+[features]
+# The test-only sandbox helper (`aitvaras-tools-sandbox-helper`).
+testing = ["aitvaras-sandbox/testing"]
+
 [dev-dependencies]
+# Turns on `testing` for this crate's own tests, whichever crates are tested.
+aitvaras-tools = { path = ".", features = ["testing"] }
 aitvaras-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-std", "test-util"] }
@@ -45,3 +51,11 @@ path = "src/bin/aitvaras-mcp.rs"
 [[bin]]
 name = "aitvaras-mcp-fake"
 path = "src/bin/aitvaras-mcp-fake.rs"
+
+# Test-only: the Linux sandbox helper, for the test of `aitvaras-mcp` in
+# the sandbox (Cargo doesn't put test executables next to the sandbox
+# crate's). Never shipped.
+[[bin]]
+name = "aitvaras-tools-sandbox-helper"
+path = "src/bin/aitvaras-tools-sandbox-helper.rs"
+required-features = ["testing"]

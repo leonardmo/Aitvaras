@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use std::collections::BTreeMap;
 
-use aitvaras_chat::{ChatError, ChatService, CliLauncher, LaunchError, Launcher};
+use aitvaras_chat::{
+    ChatError, ChatGateway, ChatService, CliLauncher, Helper, LaunchError, Launcher,
+};
 use aitvaras_model::{
     ApprovalScope, CardId, ChatId, IdSource, InvocationId, Mode, Notifier, ProjectId, Provenance,
     RandomIds, Trigger,
@@ -16,6 +18,8 @@ use aitvaras_model::{
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
 use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices};
 use aitvaras_sync::SystemClock;
+use aitvaras_tools::devices::DevicesTool;
+use aitvaras_tools::{Gateway, MemorySecrets};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
@@ -70,6 +74,9 @@ pub struct CoreConfig {
     pub workspace: Option<PathBuf>,
     /// How agents start.
     pub agents: AgentSource,
+    /// The program the installed CLIs start to reach Aitvaras's tools;
+    /// without it chats run without them.
+    pub gateway_helper: Option<Helper>,
     /// How CLI sign-ins run; the installed CLIs when `None`.
     pub logins: Option<Arc<dyn LoginRunner>>,
     /// How long a sign-in may take ([`LOGIN_WINDOW`] by default).
@@ -131,6 +138,7 @@ impl CoreConfig {
             ids: None,
             workspace: None,
             agents: AgentSource::Installed,
+            gateway_helper: None,
             logins: None,
             login_window: LOGIN_WINDOW,
             home: None,
@@ -154,6 +162,8 @@ pub struct Core {
     store: Store,
     engine: Arc<Engine>,
     chats: Arc<ChatService>,
+    /// The MCP gateway every chat launch gets its tools through.
+    gateway: Option<Arc<Gateway>>,
     runtime: Handle,
     frame: Duration,
     metrics: Arc<Metrics>,
@@ -270,13 +280,29 @@ impl Core {
         tools.register(crate::mirrors::ChatTool::continuing());
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
+        let mut gateway = None;
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
-            AgentSource::Installed => (
-                Arc::new(
-                    CliLauncher::from_environment().with_denied(state_dir.into_iter().collect()),
-                ),
-                Arc::new(RandomIds),
-            ),
+            AgentSource::Installed => {
+                let mut launcher = CliLauncher::from_environment()
+                    .with_denied(state_dir.iter().cloned().collect());
+                if let Some(helper) = config.gateway_helper {
+                    // No secret store yet: a server that needs a secret
+                    // doesn't start, and says which one is missing.
+                    let running = Arc::new(Gateway::new(
+                        store.clone(),
+                        engine.clone(),
+                        Arc::new(MemorySecrets::new()),
+                    ));
+                    let dir = state_dir.unwrap_or_default().join("gateway");
+                    launcher = launcher.with_gateway(Arc::new(ChatGateway::new(
+                        running.clone(),
+                        dir,
+                        helper,
+                    )));
+                    gateway = Some(running);
+                }
+                (Arc::new(launcher), Arc::new(RandomIds))
+            }
             AgentSource::Disabled => (Arc::new(DisabledLauncher), Arc::new(RandomIds)),
             AgentSource::Custom {
                 launcher,
@@ -296,6 +322,7 @@ impl Core {
             store,
             engine,
             chats,
+            gateway,
             runtime: Handle::current(),
             frame: config.frame,
             metrics: Arc::new(Metrics::default()),
@@ -309,6 +336,9 @@ impl Core {
         });
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
+        if let Some(gateway) = &core.gateway {
+            gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
+        }
         Ok(core)
     }
 
@@ -1155,6 +1185,9 @@ impl Core {
         // after their connections time out.
         if let Some(mesh) = self.link.get() {
             mesh.network.close().await;
+        }
+        if let Some(gateway) = &self.gateway {
+            gateway.stop();
         }
     }
 

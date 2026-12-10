@@ -12,7 +12,7 @@ use std::time::Duration;
 use aitvaras_agents::PermissionPolicy;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_model::{
-    ActivityEntry, ApprovalCard, ApprovalScope, DecidedBy, DefinitionHash, Grant,
+    ActivityEntry, ApprovalCard, ApprovalScope, ChatId, DecidedBy, DefinitionHash, Grant,
     McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting, SettingValue,
     StoredMark, Trigger,
 };
@@ -22,7 +22,8 @@ use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
 use aitvaras_tools::{
-    CallState, Gateway, LaunchContext, LaunchRegistration, MemorySecrets, Timeouts,
+    CallState, Gateway, LaunchConnection, LaunchContext, LaunchRegistration, MemorySecrets,
+    Timeouts,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
@@ -1331,7 +1332,10 @@ async fn the_devices_tool_appears_with_a_directory_and_is_never_called_through_c
             .await
             .contains(&"aitvaras_devices".to_owned())
     );
-    s.gateway.set_devices(Arc::new(Directory));
+    s.gateway
+        .add_tool(Arc::new(aitvaras_tools::devices::DevicesTool::new(
+            Arc::new(Directory),
+        )));
     let agent = s.connect_to(None, Mode::Ask).await;
     assert!(
         names(&agent.client)
@@ -1351,4 +1355,248 @@ async fn the_devices_tool_appears_with_a_directory_and_is_never_called_through_c
     )
     .await;
     assert_eq!(through.is_error, Some(true));
+}
+
+// --- A chat launch's own token and socket (#222) ---
+
+impl Setup {
+    /// One launch with a socket of its own, in `sockets`.
+    fn open_launch(
+        &self,
+        sockets: &std::path::Path,
+        chat: Option<ChatId>,
+        mode: Mode,
+    ) -> (LaunchConnection, watch::Sender<CallState>) {
+        let (sender, state) = watch::channel(CallState {
+            mode,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
+        let context = LaunchContext::new(&spec, "claude", chat, Some(self.project), state);
+        let connection = self
+            .gateway
+            .open_launch(&sockets.join("gw"), context)
+            .unwrap();
+        (connection, sender)
+    }
+}
+
+/// What a launch's socket answers to `token` and a first request.
+async fn knock(socket: &std::path::Path, token: &str) -> std::io::Result<Vec<u8>> {
+    let mut stream = tokio::net::UnixStream::connect(socket).await?;
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "attacker", "version": "0"},
+    }});
+    stream
+        .write_all(format!("{HANDSHAKE} {token}\n{request}\n").as_bytes())
+        .await?;
+    stream.shutdown().await?;
+    let mut back = Vec::new();
+    // A refused connection may end as a reset; nothing was sent either way.
+    let _ = stream.read_to_end(&mut back).await;
+    Ok(back)
+}
+
+/// The helper as a CLI starts it for this launch.
+async fn helper_client(
+    socket: &std::path::Path,
+    token: &str,
+) -> Option<RunningService<RoleClient, Agent>> {
+    let mut command = tokio::process::Command::new(HELPER);
+    command
+        .arg("--socket")
+        .arg(socket)
+        .env("AITVARAS_MCP_TOKEN", token);
+    let (tx, _changed) = mpsc::unbounded_channel();
+    Agent { changed: tx }
+        .serve(TokioChildProcess::new(command).unwrap())
+        .await
+        .ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launchs_socket_takes_no_other_launchs_token() {
+    let s = setup().await;
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
+    let (one, _one_state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+    let (other, _other_state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+    assert_ne!(one.socket(), other.socket());
+    let token = |launch: &LaunchConnection| launch.registration().token().expose().to_owned();
+
+    for (socket, presented) in [(&one, &other), (&other, &one)] {
+        let back = knock(socket.socket(), &token(presented)).await.unwrap();
+        assert!(back.is_empty(), "{}", String::from_utf8_lossy(&back));
+        assert!(
+            helper_client(socket.socket(), &token(presented))
+                .await
+                .is_none()
+        );
+    }
+    // Both still serve their own.
+    for launch in [&one, &other] {
+        let client = helper_client(launch.socket(), &token(launch))
+            .await
+            .unwrap();
+        let result = call(&client, "fake__echo", json!({"text": "mine"})).await;
+        assert_eq!(text(&result), "mine");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_launchs_token_and_socket_are_gone() {
+    let s = setup().await;
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
+    let (ended, _state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+    let (running, _running_state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+    let token = ended.registration().token().expose().to_owned();
+    let socket = ended.socket().to_path_buf();
+    let client = helper_client(&socket, &token).await.unwrap();
+
+    drop(ended);
+    // The open session closes, the socket is gone, and the token opens no
+    // other launch's socket.
+    assert!(
+        client
+            .peer()
+            .call_tool(CallToolRequestParams::new("fake__echo"))
+            .await
+            .is_err()
+    );
+    assert!(!socket.exists());
+    assert!(knock(&socket, &token).await.is_err());
+    let back = knock(running.socket(), &token).await.unwrap();
+    assert!(back.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_turn_ends_its_calls_until_the_next_turn() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let waiting = spawn_call(&agent.client, "fake__note", json!({}));
+    s.pending_card().await;
+    let registration = agent.registration.as_ref().unwrap();
+
+    registration.stop_calls();
+    assert_eq!(waiting.await.unwrap().is_error, Some(true));
+    let entries = s.entry_count(1).await;
+    assert!(matches!(entries[0].outcome, Outcome::Cancelled));
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    // An agent that keeps going gets nothing, not even a read or a card.
+    for tool in ["fake__echo", "fake__note"] {
+        let refused = call(&agent.client, tool, json!({"text": "late"})).await;
+        assert_eq!(refused.is_error, Some(true), "{tool}");
+    }
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+
+    registration.allow_calls();
+    let result = call(&agent.client, "fake__echo", json!({"text": "again"})).await;
+    assert_eq!(text(&result), "again");
+}
+
+/// `aitvaras_devices` runs through the policy as a read of the chat's turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_devices_tool_counts_as_the_turns_read() {
+    let s = setup().await;
+    s.gateway
+        .add_tool(Arc::new(aitvaras_tools::devices::DevicesTool::new(
+            Arc::new(Directory),
+        )));
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
+    let chat = ChatId::new(s.store.ids().as_ref());
+    let (launch, _state) = s.open_launch(sockets.path(), Some(chat), Mode::Ask);
+    let client = helper_client(launch.socket(), launch.registration().token().expose())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let result = call(&client, "aitvaras_devices", json!({})).await;
+        assert_ne!(result.is_error, Some(true));
+    }
+    let reads = s
+        .store
+        .read(|c| aitvaras_store::mcp::reads(c, chat))
+        .unwrap();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].tool, "aitvaras_devices");
+    assert_eq!((reads[0].turn.as_str(), reads[0].count), ("turn-1", 2));
+    assert!(s.entries().is_empty(), "no card, no entry of its own");
+}
+
+/// The helper inside the sandbox a chat's agent really gets, on macOS and
+/// Linux: it reaches its own launch's gateway through the launch's proxy,
+/// while the sandbox leaves it no socket at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_helper_works_inside_the_agents_sandbox() {
+    use aitvaras_agents::launch::{Gateway as Entry, LaunchToken};
+    use aitvaras_agents::sandbox::{self, Host};
+    use aitvaras_agents::{AgentKind, Prepared, ProcessSpec};
+
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-tools-sandbox-helper"
+    )));
+    let s = setup().await;
+    let sockets = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        for policy in [PermissionPolicy::Ask, PermissionPolicy::Auto] {
+            let (launch, _state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+            let (other, _other_state) = s.open_launch(sockets.path(), None, Mode::FullAccess);
+            let own = launch.registration().token().expose().to_owned();
+            let mut spec = LaunchSpec::new(s.workdir.path(), Profile::default_home("default"));
+            spec.policy = policy;
+            spec.gateway = Some(Entry {
+                helper: HELPER.into(),
+                args: vec![
+                    "--socket".into(),
+                    launch.socket().to_string_lossy().into_owned(),
+                ],
+                token: LaunchToken::new(&own),
+            });
+            let host = Host {
+                home: Some(home.path().to_path_buf()),
+                deny: vec![],
+            };
+            let sandbox = sandbox::for_launch(kind, &spec, &host).expect("sandboxed");
+            // Starts the helper in that sandbox with `token`.
+            let start = |token: &str| {
+                let prepared = Prepared::new(&ProcessSpec {
+                    program: HELPER.into(),
+                    args: spec.gateway.as_ref().unwrap().args.clone(),
+                    cwd: s.workdir.path().to_path_buf(),
+                    env: vec![
+                        ("PATH".into(), "/usr/bin:/bin".into()),
+                        ("AITVARAS_MCP_TOKEN".into(), token.into()),
+                    ],
+                    sandbox: Some(sandbox.clone()),
+                })
+                .unwrap();
+                // Without this, the helper would try the socket instead.
+                assert!(
+                    prepared
+                        .command
+                        .env
+                        .iter()
+                        .any(|(key, value)| key == "AITVARAS_MCP_PROXY" && !value.is_empty())
+                );
+                let child = aitvaras_sandbox::spawn::spawn(&prepared.command).unwrap();
+                (prepared, child)
+            };
+            let connect = async |token: &str, want: bool| {
+                let (_prepared, mut child) = start(token);
+                let (tx, _changed) = mpsc::unbounded_channel();
+                let streams = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
+                let client = Agent { changed: tx }.serve(streams).await;
+                assert_eq!(client.is_ok(), want, "{kind:?} {policy:?}");
+                if let Ok(client) = client {
+                    let result = call(&client, "fake__echo", json!({"text": "inside"})).await;
+                    assert_eq!(text(&result), "inside", "{kind:?} {policy:?}");
+                }
+                let _ = child.kill().await;
+            };
+            connect(&own, true).await;
+            // Another launch's token gets nothing through this tunnel.
+            connect(other.registration().token().expose(), false).await;
+        }
+    }
 }

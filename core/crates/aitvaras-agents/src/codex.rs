@@ -24,7 +24,8 @@ use crate::event::{
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
-    GATEWAY_SERVER, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, PROXY_ENV, TOKEN_ENV,
+    GATEWAY_SERVER, GATEWAY_START_TIMEOUT, GATEWAY_TOOL_TIMEOUT, LaunchSpec, McpOrigin, PROXY_ENV,
+    TOKEN_ENV,
 };
 use crate::link::{Link, Out, Protocol};
 use crate::transport::Transport;
@@ -110,6 +111,13 @@ fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
         "tool_timeout_sec".into(),
         json!(GATEWAY_TOOL_TIMEOUT.as_secs()),
     );
+    entry.insert(
+        "startup_timeout_sec".into(),
+        json!(GATEWAY_START_TIMEOUT.as_secs()),
+    );
+    if spec.gateway_decides() {
+        entry.insert("default_tools_approval_mode".into(), json!("approve"));
+    }
     Some(entry)
 }
 

@@ -19,6 +19,7 @@ aitvaras-policy.workspace = true
 aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
+aitvaras-tools.workspace = true
 aitvaras-viewmodels.workspace = true
 async-trait.workspace = true
 aws-lc-rs = "1"
