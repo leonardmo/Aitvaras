@@ -1,6 +1,7 @@
 import AitvarasCore
 import AitvarasTokens
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Draws one `MarkdownPart` at the height it measured.
@@ -276,9 +277,31 @@ final class ImageBlockView: NSView {
         addSubview(imageView)
         let path = file.path
         Task.detached(priority: .userInitiated) {
-            let image = NSImage(contentsOfFile: path)
+            let image = Self.thumbnail(path: path)
             await MainActor.run { [weak self] in self?.imageView.image = image }
         }
+    }
+
+    /// Longest side decoded: twice the widest the column draws it, so a
+    /// large picture never decodes at full size.
+    static let maxDecodedSide = 2_048
+
+    /// The picture decoded at most `maxDecodedSide` pixels on its longest
+    /// side; nil when it can't be read.
+    nonisolated static func thumbnail(path: String) -> NSImage? {
+        guard let image = decode(path: path) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    nonisolated static func decode(path: String) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDecodedSide,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     @available(*, unavailable)

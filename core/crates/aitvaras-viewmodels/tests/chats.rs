@@ -6,7 +6,7 @@ mod common;
 
 use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
-use aitvaras_viewmodels::markdown::Markdown;
+use aitvaras_viewmodels::markdown::{ImageSource, Markdown, MdBlockKind};
 use aitvaras_viewmodels::{
     ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
     TranscriptPatch, WindowRequest,
@@ -686,4 +686,90 @@ fn rows_from_older_devices_have_no_warnings() {
     }))
     .unwrap();
     assert!(matches!(item, TranscriptItem::Tool { warnings, .. } if warnings.is_empty()));
+}
+
+/// A PNG header claiming `width`×`height` pixels.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    bytes
+}
+
+/// Pictures in an answer show from the chat's project folder, in stored
+/// rows and while the text streams; one outside it never does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_in_answers_come_from_the_chats_folder() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    std::fs::create_dir_all(folder.join("out")).unwrap();
+    std::fs::write(folder.join("out/chart.png"), png(640, 480)).unwrap();
+    std::fs::write(root.path().join("outside.png"), png(10, 10)).unwrap();
+    core.set_project_folder(&general(), Some(folder.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Plot it")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let answer = "Here:\n\n![chart](out/chart.png)\n\n![other](../outside.png)";
+
+    let images = |markdown: &Markdown| -> Vec<ImageSource> {
+        markdown
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.kind {
+                MdBlockKind::Image { source, .. } => Some(source.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let shown = |sources: &[ImageSource]| {
+        sources.len() == 2
+            && matches!(
+                &sources[0],
+                ImageSource::File {
+                    width: 640,
+                    height: 480,
+                    ..
+                }
+            )
+            && matches!(&sources[1], ImageSource::Unavailable { .. })
+    };
+
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: answer.into(),
+    });
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .and_then(|live| live.streaming)
+                .is_some_and(|streaming| shown(&images(&streaming)))
+        })
+        .await;
+
+    agent.emit(message("m1", answer));
+    agent.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.window().rows.iter().any(|row| {
+                matches!(&row.item, TranscriptItem::Assistant { answer, .. } if shown(&images(answer)))
+            })
+        })
+        .await;
 }

@@ -241,6 +241,22 @@ final class MarkdownLayoutTests: XCTestCase {
         XCTAssertEqual(view.imageView.frame.size, CGSize(width: 400, height: 200))
     }
 
+    /// A large picture decodes at display size, never at full size.
+    func testPicturesDecodeAtDisplaySize() throws {
+        let side = 4_000
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side / 2, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("big-\(UUID().uuidString).png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let decoded = try XCTUnwrap(ImageBlockView.decode(path: url.path))
+        XCTAssertEqual(max(decoded.width, decoded.height), ImageBlockView.maxDecodedSide)
+        XCTAssertNotNil(ImageBlockView.thumbnail(path: url.path))
+        XCTAssertNil(ImageBlockView.thumbnail(path: "/nonexistent/picture.png"))
+    }
+
     func testRemoteAndMissingPicturesAreNotes() {
         let parts = markdownParts(layout("![logo](https://example.org/logo.png)\n\n![x](missing.png)"))
         XCTAssertEqual(parts.count, 2)

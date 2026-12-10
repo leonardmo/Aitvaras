@@ -241,8 +241,9 @@ struct Builder {
     italic: u32,
     strike: u32,
     links: Vec<Option<String>>,
-    /// Alt text and target of the image being read.
-    image: Option<(String, String)>,
+    /// Alt text and target of the images being read, innermost last (an
+    /// image's alt text can hold another image).
+    images: Vec<(String, String)>,
     table: Option<TableBuilder>,
 }
 
@@ -314,6 +315,10 @@ impl Builder {
             }
             Tag::List(start) => {
                 self.flush_tight_item();
+                // An item that starts with a list keeps its own marker.
+                if self.marker.is_some() {
+                    self.push(MdBlockKind::Paragraph { spans: Vec::new() });
+                }
                 self.lists.push(ListLevel { next: start });
             }
             Tag::Item => {
@@ -355,7 +360,7 @@ impl Builder {
             Tag::Link { dest_url, .. } => self
                 .links
                 .push(is_openable(&dest_url).then(|| dest_url.to_string())),
-            Tag::Image { dest_url, .. } => self.image = Some((String::new(), dest_url.to_string())),
+            Tag::Image { dest_url, .. } => self.images.push((String::new(), dest_url.to_string())),
             // Not enabled; their text still arrives as text.
             Tag::FootnoteDefinition(_)
             | Tag::DefinitionList
@@ -461,8 +466,11 @@ impl Builder {
                 self.links.pop();
             }
             TagEnd::Image => {
-                if let Some((alt, url)) = self.image.take() {
-                    self.inlines.push(Inline::Image { alt, url });
+                if let Some((alt, url)) = self.images.pop() {
+                    match self.images.last_mut() {
+                        Some((outer, _)) => outer.push_str(&alt),
+                        None => self.inlines.push(Inline::Image { alt, url }),
+                    }
                 }
             }
             TagEnd::FootnoteDefinition
@@ -507,7 +515,7 @@ impl Builder {
             }
             _ => {}
         }
-        if let Some((alt, _)) = &mut self.image {
+        if let Some((alt, _)) = self.images.last_mut() {
             alt.push_str(text);
             return;
         }
@@ -694,6 +702,10 @@ fn column_alignment(alignment: Alignment) -> ColumnAlignment {
 /// unavailable instead of being read.
 const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
 
+/// Most pixels a picture may have to be shown (a 6K screen is 20 million).
+/// A small file can claim far more and decode to gigabytes.
+pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+
 /// Turns references to local pictures into files with their size, when
 /// they are inside `folder` (the chat's folder). Anything else stays
 /// unavailable: an answer can't make the app read a file outside the chat.
@@ -727,6 +739,12 @@ fn resolve_image(reference: &str, folder: &Path) -> Option<ImageSource> {
         return None;
     }
     let size = imagesize::size(&path).ok()?;
+    let pixels = u64::try_from(size.width)
+        .ok()?
+        .checked_mul(u64::try_from(size.height).ok()?)?;
+    if pixels == 0 || pixels > MAX_IMAGE_PIXELS {
+        return None;
+    }
     Some(ImageSource::File {
         path: path.to_string_lossy().into_owned(),
         width: u32::try_from(size.width).ok()?,

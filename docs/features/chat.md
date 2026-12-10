@@ -198,8 +198,10 @@ issues from that app that are still wanted.
     that can't be drawn shows as its LaTeX source in mono, never as a gap.
   - Links open on click only for `http`, `https` and `mailto`; any other
     target keeps its text without the link.
-  - Pictures show only from inside the chat's folder, at a size the core
-    reads first, so the row never jumps when the picture loads. Pictures on
+  - Pictures (PNG, JPEG) show only from inside the chat's folder, at a
+    size the core reads first, so the row never jumps when the picture
+    loads. A picture over 64 million pixels doesn't show, and the app
+    decodes pictures at display size, never at full size. Pictures on
     the web are never fetched by themselves: they show as a link.
   - A code block has a Copy button and shows at most 64 KB.
 - **File previews** use the platform's native previewer (Quick Look on Mac).

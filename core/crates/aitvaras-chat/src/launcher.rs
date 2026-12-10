@@ -220,7 +220,7 @@ headings, lists (nested and task lists), quotes, tables, fenced code blocks with
 language, links, and LaTeX math (inline as $...$, display as $$...$$ on their own lines; \
 not \\(...\\) or \\[...\\]). It does not render raw HTML, Mermaid or other diagram \
 code; it shows those as text. To show a picture, chart or diagram, save it as a \
-PNG, JPEG or PDF file inside the project folder and reference it with \
+PNG or JPEG file inside the project folder and reference it with \
 ![description](relative/path.png); images from the web are not loaded.";
 
 fn chat_spec(cwd: &Path, mode: LaunchMode) -> LaunchSpec {
@@ -273,6 +273,11 @@ mod mode_tests {
             "not loaded",
         ] {
             assert!(instructions.contains(needle), "{needle}");
+        }
+        // Only formats the core can size and the app can draw (no PDF:
+        // the size reader can't read one, so it would never show).
+        for format in ["PDF", "SVG", "GIF", "WebP"] {
+            assert!(!instructions.contains(format), "{format}");
         }
         // The parser's math syntax, not the bracket forms it can't see.
         assert!(instructions.contains("not \\(...\\)"));

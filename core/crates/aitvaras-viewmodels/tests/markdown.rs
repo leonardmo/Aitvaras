@@ -343,6 +343,82 @@ fn local_images_resolve_only_inside_the_chat_folder() {
     ));
 }
 
+/// A PNG header claiming `width`×`height` pixels: all a size reader looks at.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn a_picture_with_too_many_pixels_is_not_shown() {
+    // Small on disk, enormous when decoded: the app would run out of memory.
+    let folder = tempfile::tempdir().expect("dir");
+    std::fs::write(folder.path().join("huge.png"), png(60_000, 60_000)).expect("write");
+    std::fs::write(folder.path().join("screen.png"), png(5_120, 2_880)).expect("write");
+    let mut blocks = parse("![huge](huge.png)\n\n![screen](screen.png)");
+    resolve_images(&mut blocks, Some(folder.path()));
+    assert!(
+        matches!(
+            &blocks[0].kind,
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        blocks[0]
+    );
+    assert!(
+        matches!(
+            &blocks[1].kind,
+            MdBlockKind::Image {
+                source: ImageSource::File { width: 5_120, .. },
+                ..
+            }
+        ),
+        "a 5K screenshot still shows: {:?}",
+        blocks[1]
+    );
+}
+
+#[test]
+fn an_item_that_starts_with_a_list_keeps_its_marker() {
+    for (source, outer) in [("1. - a", "1."), ("- - a", "•")] {
+        let blocks = parse(source);
+        let markers: Vec<(u32, String)> = blocks
+            .iter()
+            .filter_map(|block| {
+                block
+                    .marker
+                    .as_ref()
+                    .map(|m| (block.depth, m.label.clone()))
+            })
+            .collect();
+        assert_eq!(
+            markers,
+            vec![(1, outer.to_owned()), (2, "•".to_owned())],
+            "{source}: {blocks:#?}"
+        );
+        assert!(
+            matches!(&blocks.last().expect("block").kind, MdBlockKind::Paragraph { spans } if text(spans) == "a")
+        );
+    }
+}
+
+#[test]
+fn an_image_inside_an_image_keeps_all_its_text() {
+    let blocks = parse("![a ![b](c.png) d](e.png)");
+    let MdBlockKind::Image { alt, source } = only(&blocks) else {
+        panic!("{blocks:#?}")
+    };
+    assert_eq!(alt, "a b d");
+    assert!(matches!(source, ImageSource::Unavailable { reference } if reference == "e.png"));
+}
+
 proptest! {
     /// Any input parses without panicking, and no text character of a plain
     /// line (no Markdown syntax) is lost.
