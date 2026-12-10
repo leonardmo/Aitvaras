@@ -46,7 +46,12 @@ enum Command {
     /// Run the service (the default).
     Run,
     /// Open a ten-minute, one-use pairing window and print its link and QR code.
-    Pair,
+    Pair {
+        /// Give this device a new key first, after it was removed from the
+        /// others. Every device then pairs with it again.
+        #[arg(long)]
+        new_key: bool,
+    },
     /// Show this peer's device id, port, paired devices and setup.
     Status,
     /// Unpair a device by its id.
@@ -227,14 +232,21 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         }
-        Command::Pair => match control(&state_dir, &Control::Pair) {
-            Ok(ControlReply::Pairing { link, seconds }) => {
+        Command::Pair { new_key } => match control(&state_dir, &Control::Pair { new_key }) {
+            Ok(ControlReply::Pairing {
+                link,
+                seconds,
+                new_key,
+            }) => {
                 println!("{}", qr::render(&link));
                 let minutes = seconds.div_ceil(60);
                 println!(
                     "Scan the code, or paste this link in the app ({minutes} min, one device):"
                 );
                 println!("{link}");
+                if new_key {
+                    println!("This device has a new key: pair all your devices with it again.");
+                }
                 ExitCode::SUCCESS
             }
             other => fail(other),

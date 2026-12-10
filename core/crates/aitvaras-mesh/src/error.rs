@@ -45,4 +45,8 @@ pub enum PairingError {
     InvalidLink,
     #[error("the other device did not prove the pairing secret")]
     ListenerNotProven,
+    /// The listener knows this device's key was removed for good (D11).
+    /// Said only to a device that proved the secret.
+    #[error("this device was removed and needs a new key")]
+    Removed,
 }

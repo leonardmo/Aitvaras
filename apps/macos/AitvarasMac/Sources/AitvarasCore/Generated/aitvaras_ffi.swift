@@ -876,6 +876,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func device(device: String) throws  -> RemoteCore
     
     /**
+     * This device's id, once it connects to others. Pairing changes it
+     * when this device was removed and comes back.
+     */
+    func deviceId()  -> String?
+    
+    /**
      * This device's folders (the folder picker for a local project).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
@@ -1291,6 +1297,19 @@ open func device(device: String)throws  -> RemoteCore  {
     uniffi_aitvaras_ffi_fn_method_aitvarascore_device(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(device),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * This device's id, once it connects to others. Pairing changes it
+     * when this device was removed and comes back.
+     */
+open func deviceId() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_device_id(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3338,6 +3357,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device() != 63352) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_device_id() != 62729) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {

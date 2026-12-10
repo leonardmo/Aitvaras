@@ -51,8 +51,8 @@ impl MemoryNetwork {
         &self,
         identity: crate::DeviceIdentity,
     ) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
-        let (mut mesh, rx) = self.join(identity.id());
-        mesh.identity = Some(Arc::new(identity));
+        let (mesh, rx) = self.join(identity.id());
+        mesh.set_key(identity);
         (mesh, rx)
     }
 
@@ -76,11 +76,10 @@ impl MemoryNetwork {
         }
         let mesh = MemoryMesh {
             net: self.clone(),
-            id,
+            key: Arc::new(Mutex::new(Key { id, identity: None })),
             trust,
             pairing,
             offline,
-            identity: None,
         };
         (mesh, rx)
     }
@@ -113,15 +112,49 @@ impl MemoryNetwork {
 #[derive(Clone, Debug)]
 pub struct MemoryMesh {
     net: MemoryNetwork,
-    id: DeviceId,
+    /// Shared by clones, so a new key reaches all of them.
+    key: Arc<Mutex<Key>>,
     trust: TrustStore,
     pairing: PairingState,
     offline: Arc<OfflineTracker>,
+}
+
+#[derive(Clone, Debug)]
+struct Key {
+    id: DeviceId,
     /// A real key when joined with one ([`MemoryNetwork::join_identity`]).
     identity: Option<Arc<crate::DeviceIdentity>>,
 }
 
 impl MemoryMesh {
+    fn key(&self) -> Key {
+        self.key.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn id(&self) -> DeviceId {
+        self.key().id
+    }
+
+    fn set_key(&self, identity: crate::DeviceIdentity) {
+        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Key {
+            id: identity.id(),
+            identity: Some(Arc::new(identity)),
+        };
+    }
+
+    /// Goes on with a new key, like `QuicMesh::replace_identity`.
+    pub fn replace_identity(&self, identity: crate::DeviceIdentity) {
+        let (old, new) = (self.id(), identity.id());
+        self.pairing.close();
+        self.trust.unpin_all();
+        self.set_key(identity);
+        if let Ok(mut nodes) = self.net.nodes.lock()
+            && let Some(node) = nodes.remove(&old)
+        {
+            nodes.insert(new, node);
+        }
+    }
+
     pub fn trust(&self) -> &TrustStore {
         &self.trust
     }
@@ -129,12 +162,12 @@ impl MemoryMesh {
     /// Opens the pairing window and returns the link to show.
     pub fn open_pairing(&self) -> PairingLink {
         let addr: SocketAddr = ([192, 0, 2, 1], 1).into();
-        self.pairing.open(self.id, vec![addr])
+        self.pairing.open(self.id(), vec![addr])
     }
 
     /// Pairs with the device that showed `link`.
     pub async fn pair(&self, link: &PairingLink) -> Result<(), MeshError> {
-        let listener = link.listener;
+        let (me, listener) = (self.id(), link.listener);
         let (_, their_trust, their_pairing) = self
             .net
             .lookup(&listener)
@@ -143,19 +176,22 @@ impl MemoryMesh {
         SystemRandom::new()
             .fill(&mut binding)
             .map_err(|_| MeshError::Setup("rng".into()))?;
-        let mine = proof(link.secret(), Role::Joiner, &binding, &self.id, &listener);
-        let reply = their_pairing.verify(&binding, &self.id, &mine)?;
+        let mine = proof(link.secret(), Role::Joiner, &binding, &me, &listener);
+        if their_trust.is_removed(&me) && their_pairing.proves(&binding, &me, &mine) {
+            return Err(PairingError::Removed.into());
+        }
+        let reply = their_pairing.verify(&binding, &me, &mine)?;
         if !verify_proof(
             link.secret(),
             Role::Listener,
             &binding,
-            &self.id,
+            &me,
             &listener,
             &reply,
         ) {
             return Err(PairingError::ListenerNotProven.into());
         }
-        their_trust.pin(self.id);
+        their_trust.pin(me);
         self.trust.pin(listener);
         Ok(())
     }
@@ -168,6 +204,7 @@ impl MemoryMesh {
         want_reply: bool,
     ) -> Result<Vec<u8>, MeshError> {
         check_size(&body)?;
+        let me = self.id();
         if !self.trust.is_pinned(&to) {
             return Err(MeshError::NotPaired(to));
         }
@@ -177,13 +214,13 @@ impl MemoryMesh {
             return Err(MeshError::Offline(to));
         };
         // QUIC reports this state (refused in the handshake) the same way.
-        if !their_trust.is_pinned(&self.id) {
+        if !their_trust.is_pinned(&me) {
             return Err(MeshError::NotPaired(to));
         }
-        self.net.reached(&self.id, &to);
+        self.net.reached(&me, &to);
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {
-            from: self.id,
+            from: me,
             body,
             reply: want_reply.then_some(tx),
         };
@@ -206,11 +243,11 @@ impl MemoryMesh {
 #[async_trait]
 impl Mesh for MemoryMesh {
     fn local_id(&self) -> DeviceId {
-        self.id
+        self.id()
     }
 
     fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
-        let identity = self.identity.as_ref()?;
+        let identity = self.key().identity?;
         Some(crate::Signature {
             certificate: identity.certificate_der(),
             signature: identity.sign(message)?,

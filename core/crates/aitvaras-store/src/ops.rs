@@ -23,6 +23,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::devices;
 use crate::error::StoreError;
 use crate::replication::sync_wall_limit;
 use crate::store::{Change, WriteCtx};
@@ -99,7 +100,11 @@ impl Op {
         match (self.kind, self.field.as_str()) {
             (
                 EntityKind::ToolMark,
-                field::MESH_ID | field::PAIRED_MS | field::REVOKED_MS | field::KNOWN,
+                field::MESH_ID
+                | field::PAIRED_MS
+                | field::REVOKED_MS
+                | field::KNOWN
+                | field::REPLACED_BY,
             ) => Change::Devices,
             (kind, _) => kind.change(),
         }
@@ -127,6 +132,7 @@ pub(crate) mod field {
     pub const PAIRED_MS: &str = "pairedMs";
     pub const REVOKED_MS: &str = "revokedMs";
     pub const KNOWN: &str = "known";
+    pub const REPLACED_BY: &str = "replacedBy";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that
@@ -574,7 +580,30 @@ pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSetti
     if id == ProjectId::GENERAL {
         settings.storage = StorageMode::LinkedFolder;
     }
+    // A device that came back with a new key keeps what was set for it.
+    if let StorageMode::OneDevice { device } = &mut settings.storage {
+        *device = devices::successor(conn, device)?;
+    }
+    if let RunsOn::Device { device } = &mut settings.runs_on {
+        *device = devices::successor(conn, device)?;
+    }
+    follow_keys(conn, &mut settings.mirrors)?;
     Ok(settings)
+}
+
+/// Names the devices of a mirror setting by the keys they use now.
+fn follow_keys(conn: &Connection, setting: &mut MirrorSetting) -> Result<(), StoreError> {
+    if let MirrorSetting::Selected { devices: named } = setting {
+        let mut now: Vec<String> = Vec::with_capacity(named.len());
+        for device in named.iter() {
+            let device = devices::successor(conn, device)?;
+            if !now.contains(&device) {
+                now.push(device);
+            }
+        }
+        *named = now;
+    }
+    Ok(())
 }
 
 /// The project's mirror setting, or `None` when this device doesn't know
@@ -596,7 +625,13 @@ pub fn known_mirror_setting(
         .optional()?;
     Ok(match value {
         None => Some(aitvaras_model::MirrorSetting::default()),
-        Some(value) => serde_json::from_str(&value).ok(),
+        Some(value) => match serde_json::from_str(&value) {
+            Ok(mut setting) => {
+                follow_keys(conn, &mut setting)?;
+                Some(setting)
+            }
+            Err(_) => None,
+        },
     })
 }
 

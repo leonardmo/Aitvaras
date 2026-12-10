@@ -161,6 +161,11 @@ impl ScreenHost {
         self.lock().retain(|(d, _), _| d != device);
     }
 
+    /// Drops every subscription: this device has a new key.
+    pub(crate) fn forget_all(&self) {
+        self.lock().clear();
+    }
+
     fn remove(&self, key: (DeviceId, u64), generation: u64) {
         let mut subs = self.lock();
         if subs.get(&key).is_some_and(|h| h.generation == generation) {

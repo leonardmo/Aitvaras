@@ -12,9 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aitvaras_agents::{Agent, AgentEvent, AgentKind, Role, SessionStart};
-use aitvaras_mesh::{
-    DeviceIdentity, MemorySecretStore, PairingLink, QuicConfig, QuicMesh, TrustStore,
-};
+use aitvaras_mesh::{MemorySecretStore, PairingLink, QuicConfig, QuicMesh, TrustStore};
 use aitvaras_model::{ChatId, NoNotifier, ProjectId};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::{chats, mirrors, moves, ops};
@@ -99,7 +97,16 @@ impl Env {
     }
 
     fn pairing_link(&self) -> String {
-        let out = self.command().arg("pair").output().expect("pair");
+        self.pairing_link_with(&[])
+    }
+
+    fn pairing_link_with(&self, args: &[&str]) -> String {
+        let out = self
+            .command()
+            .arg("pair")
+            .args(args)
+            .output()
+            .expect("pair");
         let text = String::from_utf8_lossy(&out.stdout);
         let line = text
             .lines()
@@ -180,7 +187,11 @@ async fn device(name: &'static str) -> Mac {
     let core = Core::open(config, Arc::new(NoNotifier))
         .await
         .expect("core");
-    let identity = DeviceIdentity::load_or_create(&MemorySecretStore::new()).expect("identity");
+    let peers_file = dir.path().join("peers.json");
+    let identity = core
+        .device_identity(Arc::new(MemorySecretStore::new()), &peers_file)
+        .await
+        .expect("identity");
     let (mesh, inbox) = QuicMesh::start(
         identity,
         TrustStore::new(),
@@ -191,7 +202,7 @@ async fn device(name: &'static str) -> Mac {
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh),
         inbox,
-        peers_file: dir.path().join("peers.json"),
+        peers_file,
         info: Arc::new(Info(name)),
         serve_screens: false,
     })
@@ -376,4 +387,77 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
     // Transcripts never reach the server's log.
     let log = server.log();
     assert!(!log.contains("Day one"), "{log}");
+}
+
+/// A removed Mac, then a removed server, come back with new keys (D11):
+/// pairing again is enough on the Mac, `pair --new-key` on the server, and
+/// each one's copies keep updating on the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_devices_pair_again_with_a_new_key() {
+    let env = Env::new();
+    let server = env.start();
+    let mac = device("test mac").await;
+    let first = mac.core.pair(&env.pairing_link()).await.expect("pair");
+    let mac_key = mac.core.device_id().expect("id");
+    let project = mac.core.create_project("Trips").await.expect("project").id;
+    let p: ProjectId = project.parse().expect("project id");
+    eventually("the project reaches the server", || {
+        ops::get_project(&env.db(), p).ok().flatten().is_some()
+    })
+    .await;
+    let folder = mac.dir.path().join("trips");
+    std::fs::create_dir_all(&folder).expect("dir");
+    mac.core
+        .set_project_folder(&project, Some(folder.to_string_lossy().into()))
+        .await
+        .expect("folder");
+    let chat: ChatId = chat_on(&mac, &project, "Rome").await.parse().expect("id");
+    let from = |owner: &str| {
+        env.mirror(chat)
+            .is_some_and(|m| m.head.owner == owner && m.head.rows >= 2)
+    };
+    eventually("the server mirrors the chat", || from(&mac_key)).await;
+
+    // The server removes the Mac, which can't know; it pairs again.
+    let out = env
+        .command()
+        .args(["unpair", &mac_key])
+        .output()
+        .expect("unpair");
+    assert!(out.status.success());
+    mac.core
+        .pair(&env.pairing_link())
+        .await
+        .expect("pair again");
+    let mac_new = mac.core.device_id().expect("id");
+    assert_ne!(mac_new, mac_key);
+    eventually("the copy follows the new key", || from(&mac_new)).await;
+
+    // The Mac removes the server, which can't know: it's told to make a
+    // new key, and does.
+    mac.core.unpair(&first).await.expect("unpair");
+    let refused = mac.core.pair(&env.pairing_link()).await.unwrap_err();
+    assert!(refused.to_string().contains("pair --new-key"), "{refused}");
+    let link = env.pairing_link_with(&["--new-key"]);
+    let second = mac.core.pair(&link).await.expect("pair the new key");
+    assert_ne!(second, first);
+    let more: ChatId = chat_on(&mac, &project, "Naples").await.parse().expect("id");
+    eventually("the server's copies go on", || env.mirror(more).is_some()).await;
+
+    // The key file holds the new key alone, for the server's user only,
+    // and it's the one it starts with.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let secrets = env.root.path().join("state/secrets");
+        for file in std::fs::read_dir(secrets).expect("secrets") {
+            let mode = file.expect("file").metadata().expect("mode").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+    }
+    drop(server);
+    let _server = env.start();
+    let later = PairingLink::parse(&env.pairing_link()).expect("link");
+    assert_eq!(later.listener.to_hex(), second);
+    let peers = std::fs::read_to_string(env.root.path().join("state/peers.json")).expect("peers");
+    assert!(peers.contains(&mac_new), "and its pairings: {peers}");
 }

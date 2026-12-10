@@ -539,6 +539,12 @@ impl AitvarasCore {
             .await
     }
 
+    /// This device's id, once it connects to others. Pairing changes it
+    /// when this device was removed and comes back.
+    pub fn device_id(&self) -> Option<String> {
+        self.core.device_id()
+    }
+
     /// Pairs with the device that showed `link`; returns its id.
     pub async fn pair(&self, link: String) -> Result<String, CoreError> {
         let core = self.core.clone();

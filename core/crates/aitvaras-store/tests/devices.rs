@@ -5,11 +5,13 @@
 
 mod common;
 
-use aitvaras_store::devices::{Standing, standing};
+use aitvaras_model::{MirrorSetting, RunsOn, StorageMode};
+use aitvaras_store::devices::{Standing, key_in_use, replace_key, standing, successor};
 use aitvaras_store::ops::all_ops;
 use common::{Peer, open};
 
 const Y: &str = "abababababababababababababababababababababababababababababababab";
+const Z: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 /// Gives `to` every op `from` has.
 fn sync(from: &Peer, to: &Peer) {
@@ -74,7 +76,8 @@ fn an_older_device_can_read_every_op_the_device_list_writes() {
         .write_blocking(|ctx| {
             ctx.record_known(Y)?;
             ctx.record_paired(Y)?;
-            ctx.record_removed(Y)
+            ctx.record_removed(Y)?;
+            replace_key(ctx, Y, Z, &mut |_, _, _| None)
         })
         .unwrap();
     let ops = peer.store.read(all_ops).unwrap();
@@ -98,4 +101,109 @@ fn an_older_device_can_read_every_op_the_device_list_writes() {
         .read(|c| aitvaras_store::mcp::tool_marks(c, uuid::Uuid::nil()))
         .unwrap();
     assert!(marks.is_empty());
+}
+
+/// A device that came back is meant wherever its old key is named, on
+/// every device; each key only ever leads to one the user paired.
+#[test]
+fn a_replaced_key_means_the_new_one() {
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 1), open(dx.path(), 2));
+    let next = |peer: &Peer, id: &str| peer.store.read(|c| successor(c, id)).unwrap();
+    x.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+    sync(&x, &z);
+    assert_eq!(next(&z, Y), Y);
+    z.store
+        .write_blocking(|ctx| replace_key(ctx, Y, Z, &mut |_, _, _| None))
+        .unwrap();
+    assert_eq!(key(&z), Some(Z.to_owned()));
+    assert_eq!(of(&z), Standing::Removed);
+    assert_eq!(next(&z, Y), Z);
+    sync(&z, &x);
+    assert_eq!(next(&x, Y), Z);
+    assert_eq!(key(&x), None, "each device has its own");
+    // The new one is removed too: nothing to follow.
+    x.store.write_blocking(|ctx| ctx.record_removed(Z)).unwrap();
+    assert_eq!(next(&x, Y), Y);
+}
+
+fn key(peer: &Peer) -> Option<String> {
+    peer.store.read(key_in_use).unwrap()
+}
+
+/// Attack: a device claims another was replaced. Only a removed key's
+/// settings follow, and never to a key nobody paired.
+#[test]
+fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let project = peer
+        .store
+        .write_blocking(|ctx| {
+            let project = ctx.create_project("Site")?.id;
+            ctx.set_project_storage(project, &StorageMode::OneDevice { device: Y.into() })?;
+            ctx.set_project_runs_on(project, &RunsOn::Device { device: Y.into() })?;
+            ctx.set_project_mirrors(
+                project,
+                &MirrorSetting::Selected {
+                    devices: vec![Y.into(), Z.into()],
+                },
+            )?;
+            // The claim, without the removal.
+            replace_key(ctx, Y, Z, &mut |_, _, _| None)?;
+            ctx.conn().execute(
+                "DELETE FROM registers WHERE kind = 'toolMark' AND field = 'revokedMs'",
+                [],
+            )?;
+            ctx.record_paired(Y)?;
+            Ok(project)
+        })
+        .unwrap();
+    let settings = |peer: &Peer| {
+        peer.store
+            .read(move |c| aitvaras_store::ops::project_settings(c, project))
+            .unwrap()
+    };
+    assert_eq!(peer.store.read(|c| successor(c, Y)).unwrap(), Y);
+    assert_eq!(
+        settings(&peer).storage,
+        StorageMode::OneDevice { device: Y.into() }
+    );
+    // Removed, and the new key isn't one of the user's: still itself.
+    peer.store
+        .write_blocking(|ctx| {
+            ctx.record_removed(Y)?;
+            ctx.conn().execute(
+                "UPDATE registers SET value = '\"ee\"' WHERE field = 'replacedBy'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(peer.store.read(|c| successor(c, Y)).unwrap(), Y);
+    // A loop ends.
+    peer.store
+        .write_blocking(|ctx| {
+            ctx.conn().execute(
+                "UPDATE registers SET value = ?1 WHERE field = 'replacedBy'",
+                [format!("\"{Y}\"")],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(peer.store.read(|c| successor(c, Y)).unwrap(), Y);
+    // The real thing.
+    peer.store
+        .write_blocking(|ctx| replace_key(ctx, Y, Z, &mut |_, _, _| None))
+        .unwrap();
+    let now = settings(&peer);
+    assert_eq!(now.storage, StorageMode::OneDevice { device: Z.into() });
+    assert_eq!(now.runs_on, RunsOn::Device { device: Z.into() });
+    assert_eq!(
+        now.mirrors,
+        MirrorSetting::Selected {
+            devices: vec![Z.into()]
+        },
+        "named once"
+    );
 }

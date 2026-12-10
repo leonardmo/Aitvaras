@@ -585,3 +585,80 @@ async fn strangers_during_an_open_window_cannot_pair_or_talk() {
         .expect("the real device still pairs");
     server.close().await;
 }
+
+/// Attack: a key removed for good (D11) answers a link the user shows,
+/// secret and all. Only its device's new key gets in.
+#[tokio::test]
+async fn a_removed_key_never_pairs_again_and_its_new_key_does() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    server.remove(&phone.local_id());
+    let old = phone.local_id();
+
+    // Without the secret it's told nothing but that.
+    let link = link_for(&server);
+    let err = phone.pair(&link.with_random_secret()).await;
+    assert_eq!(err, Err(PairingError::WrongSecret.into()));
+    // With it, it's refused, and told why; the link stays good.
+    let err = phone.pair(&link).await;
+    assert_eq!(err, Err(PairingError::Removed.into()));
+    assert!(!server.trust().is_pinned(&old));
+    server.trust().pin(old);
+    assert!(!server.trust().is_pinned(&old), "not even by a mistake");
+    let err = phone.request(server.local_id(), vec![], DEADLINE).await;
+    assert!(err.is_err(), "a removed key was served");
+    assert_eq!(count(&seen), 0);
+
+    phone
+        .replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("replace");
+    assert_ne!(phone.local_id(), old);
+    phone.pair(&link).await.expect("the new key pairs");
+    let reply = phone
+        .request(server.local_id(), b"back".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("served"), b"echo:back");
+    server.close().await;
+}
+
+/// A listener that gets a new key keeps its port, drops everyone paired
+/// with the old one, and no longer answers for it.
+#[tokio::test]
+async fn a_listener_with_a_new_key_keeps_its_port_and_no_pairing() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    phone.pair(&link_for(&server)).await.expect("pair");
+    let (old, addr) = (server.local_id(), server.local_addr().expect("addr"));
+    let old_link = link_for(&server);
+    phone
+        .request(old, b"before".to_vec(), DEADLINE)
+        .await
+        .expect("paired");
+
+    server
+        .replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("replace");
+    assert_eq!(server.local_addr().expect("addr"), addr);
+    assert_ne!(server.local_id(), old);
+    assert!(server.trust().pinned().is_empty());
+    // The open connection is gone, the old key isn't there, and the link
+    // shown before pairs nobody.
+    let err = phone.request(old, b"after".to_vec(), DEADLINE).await;
+    assert!(err.is_err(), "the old pairing still works");
+    assert!(phone.pair(&old_link).await.is_err());
+
+    phone.pair(&link_for(&server)).await.expect("pair again");
+    let reply = phone
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("served"), b"echo:hi");
+    assert_eq!(count(&seen), 2);
+    // And it signs with the new key.
+    let signed = Mesh::sign(&server, b"x").expect("signature");
+    let checks = |id| aitvaras_mesh::verify(&signed.certificate, &id, b"x", &signed.signature);
+    assert!(checks(server.local_id()) && !checks(old));
+    server.close().await;
+}

@@ -1544,7 +1544,12 @@ async fn removed_and_unknown_devices_mirror_nothing() {
             .await
             .unwrap();
     }
-    mac.mesh.pair(&laptop.mesh.open_pairing()).await.unwrap();
+    let refused = mac.mesh.pair(&laptop.mesh.open_pairing()).await;
+    assert_eq!(
+        refused,
+        Err(aitvaras_mesh::PairingError::Removed.into()),
+        "a fresh link doesn't bring the old key back"
+    );
     let sync = aitvaras_peer::PeerClient::new(
         Arc::new(mac.mesh.clone()),
         laptop.mesh.local_id(),
@@ -1589,10 +1594,7 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         .pair(&mac.mesh.open_pairing().encode())
         .await
         .unwrap_err();
-    assert!(
-        refused.to_string().contains("removed for good"),
-        "{refused}"
-    );
+    assert!(refused.to_string().contains("old key"), "{refused}");
 
     // The phone forgets the laptop was ever recorded: its chats count for
     // nothing there.

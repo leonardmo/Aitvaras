@@ -185,7 +185,7 @@ impl Screen for ProjectsScreen {
     type Patch = ProjectsPatch;
 
     fn cares(&self, change: Change) -> bool {
-        change == Change::Projects
+        matches!(change, Change::Projects | Change::Devices)
     }
 
     fn update(
