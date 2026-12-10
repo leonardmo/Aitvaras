@@ -250,7 +250,7 @@ async fn a_mirror_reaches_a_device_that_meets_the_owner_only_through_the_server(
     assert!(rows[0].contains("Fix it") && rows[1].contains("Done: fixed"));
 
     // New rows follow, through the server again.
-    net.bring_back(mac.mesh.local_id());
+    net.set_online(mac.mesh.local_id(), true);
     mac.add_rows(chat, vec![user("And the tests"), agent("Added")])
         .await;
     // The Mac's hint brings the server back to it, even while the server
@@ -859,7 +859,7 @@ async fn a_mirror_of_a_worktree_chat_has_the_worktrees_branch() {
     // The mirrors reach the server only once every worktree is registered.
     net.set_online(mac.mesh.local_id(), false);
     let mut made = Vec::new();
-    for name in ["own", "switched", "gone", "detached"] {
+    for name in ["own", "switched", "deleted", "detached", "gone"] {
         let chat = mac.chat(&project, name, vec![user("Build it")]).await;
         let path = mac.dir.path().join(format!("wt-{name}"));
         let branch = format!("chat/{name}");
@@ -885,9 +885,22 @@ async fn a_mirror_of_a_worktree_chat_has_the_worktrees_branch() {
     git(&made[1].1, &["checkout", "-q", "-b", "elsewhere"]);
     std::fs::remove_dir_all(&made[2].1).unwrap();
     git(&made[3].1, &["checkout", "-q", "--detach"]);
+    // Git forgot this one: its folder says nothing about the chat anymore.
+    git(&made[4].1, &["checkout", "-q", "-b", "unrelated"]);
+    let gone = made[4].0;
+    mac.store()
+        .write(move |ctx| aitvaras_store::worktrees::set_gone(ctx, gone, true))
+        .await
+        .unwrap();
 
     net.bring_back(mac.mesh.local_id());
-    let want = ["chat/own", "elsewhere", "chat/gone", "chat/detached"];
+    let want = [
+        "chat/own",
+        "elsewhere",
+        "chat/deleted",
+        "chat/detached",
+        "chat/gone",
+    ];
     eventually_async(async || {
         server.core.pull_mirrors().await.unwrap();
         made.iter().all(|(chat, _)| server.mirror(*chat).is_some())

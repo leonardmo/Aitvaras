@@ -378,16 +378,25 @@ impl Mirrorer {
     async fn branches(&self, chat: Option<ChatId>) -> Branches {
         let (folders, worktrees) = self
             .read(move |conn| {
-                let mut folders = Vec::new();
-                for (project, folder) in chats::folders(conn)? {
-                    if ops::project_settings(conn, project)?.storage == StorageMode::Git {
-                        folders.push((project, folder));
-                    }
-                }
-                let worktrees = match chat {
+                let mut worktrees = match chat {
                     Some(chat) => worktrees::get(conn, chat)?.into_iter().collect(),
                     None => worktrees::list(conn)?,
                 };
+                // A deleted chat's worktree stays registered.
+                let mut there = HashMap::new();
+                for record in chats::list(conn)? {
+                    there.insert(record.id, record.project);
+                }
+                worktrees.retain(|w| there.contains_key(&w.chat));
+                let mut folders = Vec::new();
+                for (project, folder) in chats::folders(conn)? {
+                    let needed = chat.is_none_or(|chat| {
+                        worktrees.is_empty() && there.get(&chat) == Some(&project)
+                    });
+                    if needed && ops::project_settings(conn, project)?.storage == StorageMode::Git {
+                        folders.push((project, folder));
+                    }
+                }
                 Ok((folders, worktrees))
             })
             .await
@@ -401,9 +410,12 @@ impl Mirrorer {
         for worktree in worktrees {
             // Git's state wins; the registered branch is left when the
             // worktree is gone or on no branch.
-            let branch = git::current_branch(std::path::Path::new(&worktree.path))
-                .await
-                .unwrap_or(worktree.branch);
+            let branch = if worktree.gone {
+                None
+            } else {
+                git::current_branch(std::path::Path::new(&worktree.path)).await
+            };
+            let branch = branch.unwrap_or(worktree.branch);
             branches.worktrees.insert(worktree.chat, branch);
         }
         branches
