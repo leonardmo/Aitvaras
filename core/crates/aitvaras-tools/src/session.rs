@@ -36,20 +36,27 @@ fn instructions(tools: &[&str]) -> String {
 
 /// The tool a `call_tool` request means: its `name`, also in the ways
 /// models write it, with the agent's own prefix or split into `server` and
-/// `tool`.
-fn target(arguments: &Map<String, Value>) -> Option<String> {
+/// `tool`. `taken`: one of the user's servers has the gateway's name, which
+/// then means that server.
+fn target(arguments: &Map<String, Value>, taken: bool) -> Option<String> {
     let word = |key: &str| arguments.get(key).and_then(Value::as_str);
-    let name = match (word("name").or(word("tool"))?, word("server")) {
-        (name, Some(server)) if server != SERVER && !name.starts_with(&format!("{server}__")) => {
+    let own = format!("{SERVER}__");
+    let name = word("name").or(word("tool"))?;
+    let (name, prefixed) = match name
+        .strip_prefix("mcp__")
+        .and_then(|name| name.strip_prefix(&own))
+    {
+        Some(bare) => (bare, true),
+        None => (name, false),
+    };
+    Some(match word("server") {
+        Some(server)
+            if (server != SERVER || taken) && !name.starts_with(&format!("{server}__")) =>
+        {
             format!("{server}__{name}")
         }
-        (name, _) => name.to_owned(),
-    };
-    let own = format!("{SERVER}__");
-    let bare = name.strip_prefix("mcp__").unwrap_or(&name);
-    Some(match bare.strip_prefix(&own) {
-        Some(tool) => tool.to_owned(),
-        None => name,
+        _ if prefixed || taken => name.to_owned(),
+        _ => name.strip_prefix(&own).unwrap_or(name).to_owned(),
     })
 }
 
@@ -241,7 +248,8 @@ impl ServerHandler for Session {
             }
             CALL_TOOL => {
                 let arguments = request.arguments.unwrap_or_default();
-                match target(&arguments).as_deref() {
+                let taken = self.gateway.has_server(&self.launch, SERVER).await;
+                match target(&arguments, taken).as_deref() {
                     // No calling the gateway's own tools through itself.
                     // (Aitvaras's own have no `__`, so they aren't found.)
                     Some(name) if ![FIND_TOOLS, CALL_TOOL, RUN_OUTSIDE].contains(&name) => {

@@ -619,6 +619,37 @@ async fn call_tool_takes_a_name_in_the_ways_agents_write_it() {
     }
 }
 
+/// A server of the user's that has the gateway's own name stays reachable.
+#[tokio::test(flavor = "multi_thread")]
+async fn call_tool_reaches_a_server_with_the_gateways_name() {
+    let s = setup().await;
+    let same = fake_server("aitvaras", &[], vec![]);
+    s.store
+        .write(move |ctx| ctx.put_mcp_server(None, &same, true))
+        .await
+        .unwrap();
+    let agent = s.connect(Mode::FullAccess).await;
+    for (named, tool) in [
+        (json!({"name": "aitvaras__note"}), "aitvaras__note"),
+        (
+            json!({"name": "mcp__aitvaras__aitvaras__note"}),
+            "aitvaras__note",
+        ),
+        (
+            json!({"server": "aitvaras", "tool": "note"}),
+            "aitvaras__note",
+        ),
+        (json!({"name": "mcp__aitvaras__fake__note"}), "fake__note"),
+        (json!({"name": "fake__note"}), "fake__note"),
+    ] {
+        let mut input = named.clone();
+        input["arguments"] = json!({"text": "hi"});
+        let result = call(&agent.client, "call_tool", input).await;
+        assert_eq!(text(&result), "noted hi", "{named}");
+        assert_eq!(s.entries().last().unwrap().tool, tool, "{named}");
+    }
+}
+
 /// In Ask, a call that comes through `call_tool` still needs its card.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_written_differently_still_needs_its_card() {
