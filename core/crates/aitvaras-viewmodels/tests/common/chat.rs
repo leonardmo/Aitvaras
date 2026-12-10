@@ -8,9 +8,10 @@ use std::time::Duration;
 use aitvaras_agents::{Agent, AgentEvent, AgentKind, Role, SessionStart};
 use aitvaras_chat::{LaunchError, Launcher};
 use aitvaras_testkit::{FakeAgent, ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::markdown::{MdBlock, MdBlockKind};
 use aitvaras_viewmodels::{
-    AgentSource, ChatSummary, ChatsListener, ChatsPatch, Core, CoreConfig, TranscriptListener,
-    TranscriptLive, TranscriptPatch, TranscriptRow,
+    AgentSource, ChatSummary, ChatsListener, ChatsPatch, Core, CoreConfig, StreamChange, Streaming,
+    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 use async_trait::async_trait;
 
@@ -149,11 +150,40 @@ pub struct Transcript {
     pub total: u64,
     pub newer: u64,
     pub live: Option<TranscriptLive>,
+    pub streaming: Option<Streaming>,
 }
 
 impl Transcript {
     pub fn seqs(&self) -> Vec<u64> {
         self.rows.iter().map(|row| row.seq).collect()
+    }
+
+    /// The streaming text's blocks, committed then tail.
+    pub fn streaming_blocks(&self) -> Option<Vec<MdBlock>> {
+        self.streaming.as_ref().map(|streaming| {
+            let mut blocks = streaming.committed.clone();
+            blocks.extend(streaming.tail.iter().cloned());
+            blocks
+        })
+    }
+
+    /// The streaming text's words, without formatting.
+    pub fn streaming_text(&self) -> Option<String> {
+        self.streaming_blocks().map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| match &block.kind {
+                    MdBlockKind::Paragraph { spans } | MdBlockKind::Heading { spans, .. } => Some(
+                        spans
+                            .iter()
+                            .map(|span| span.text.as_str())
+                            .collect::<String>(),
+                    ),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
     }
 
     pub fn apply(&mut self, patch: TranscriptPatch) {
@@ -163,12 +193,14 @@ impl Transcript {
                 total,
                 newer,
                 live,
+                streaming,
             } => {
                 *self = Transcript {
                     rows,
                     total,
                     newer,
                     live: Some(live),
+                    streaming,
                 };
             }
             TranscriptPatch::Append { rows } => self.rows.extend(rows),
@@ -197,6 +229,23 @@ impl Transcript {
                 self.newer = newer;
             }
             TranscriptPatch::Live { live } => self.live = Some(live),
+            TranscriptPatch::Stream { change } => match change {
+                StreamChange::Start { streaming } => self.streaming = Some(streaming),
+                StreamChange::Grow { committed, tail } => {
+                    let streaming = self
+                        .streaming
+                        .as_mut()
+                        .expect("a stream grows only after it started");
+                    streaming.committed.extend(committed);
+                    streaming.tail = tail;
+                }
+                StreamChange::End => {
+                    assert!(
+                        self.streaming.take().is_some(),
+                        "a stream ends only after it started"
+                    );
+                }
+            },
         }
     }
 }
@@ -216,6 +265,7 @@ impl TranscriptMirror {
                 total: 0,
                 newer: 0,
                 live: None,
+                streaming: None,
             })),
             patches: Arc::default(),
             deliveries: Deliveries::new(),

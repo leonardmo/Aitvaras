@@ -18,7 +18,7 @@ public final class OpenChat {
         self.place = place
         self.target = target
         var requestWindow: (WindowRequest) -> Void = { _ in }
-        transcript = TranscriptListController { requestWindow($0) }
+        transcript = TranscriptListController(request: { requestWindow($0) }, motion: .animated)
         transcript.actions = actions
         let subscription = try target.subscribeTranscript(
             chat: id,

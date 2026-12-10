@@ -199,8 +199,10 @@ issues from that app that are still wanted.
   The agent's instructions say what the chat can display.
   - The core parses Markdown once into typed blocks (paragraph, heading,
     code, math, table, image, rule, with list and quote depth); each app
-    draws them natively. Unclosed constructs while text streams keep their
-    text, and raw HTML shows as its source.
+    draws them natively. Raw HTML shows as its source.
+  - A picture inside a link (a badge) opens the link, not the picture.
+    A local picture the agent creates after writing its answer appears as
+    soon as the chat changes again; until then the row says it isn't there.
   - Math is drawn natively (SwiftMath on the Mac, no WebView). A formula
     that can't be drawn shows as its LaTeX source in mono, never as a gap.
   - Links open on click only for `http`, `https` and `mailto`; any other
@@ -211,6 +213,40 @@ issues from that app that are still wanted.
     decodes pictures at display size, never at full size. Pictures on
     the web are never fetched by themselves: they show as a link.
   - A code block has a Copy button and shows at most 64 KB.
+- **Streaming answers** flow in instead of jumping in bursts:
+  - **Checkpoints.** The core cuts the streaming text at the start of each
+    top-level block that follows a blank line, once that block's first
+    line is complete. Markdown has closed every paragraph, list, quote,
+    fence and table there, so formatting never crosses a checkpoint and the
+    blocks before it are final: the core parses them once and sends them
+    once, and each update carries only newly finished blocks plus the last
+    block (the tail). The cost of an update doesn't grow with the answer.
+    One block that keeps growing (a long list or code block) is still
+    parsed whole on each update. Link definitions carry across
+    checkpoints; a link defined after its use resolves when the message is
+    stored.
+  - **Formatting shows early.** In the tail, open markers count as closed:
+    `**bol` shows as bold "bol", `` `cod `` as code, an open `$$` as math
+    (or its source until it can be drawn). A marker with nothing after it
+    yet is left out. A table line waits until its `|---|` row has every
+    column. Money (`$5`) and intraword `_` are left alone. If the message
+    ends with a marker that never closes, the stored row shows it as text.
+  - **Reveal.** The app shows characters at a smoothed pace, fast while
+    far behind and never crawling, about 0.2 seconds behind what arrived.
+    The newest characters fade in; the word being written is laid out whole,
+    so words never jump to the next line. Code shows line by line, tables
+    row by row, formulas and pictures fade in whole. Progress notes
+    animate too.
+  - **End and Stop.** When the message is stored (or the turn is stopped
+    and its text stored), the row finishes the reveal within 0.3 seconds
+    and then looks exactly like the stored row, height included.
+  - **Gliding.** A growing row eases toward its new height, so the list
+    glides along while following; scrolled back, nothing on screen moves.
+    With Reduce Motion on, the height changes at once while the fade and
+    reveal still play. Settings → Motion → "Play animations even with
+    Reduce Motion" brings the gliding back on that Mac.
+  - The app measures a finished block once per width and keeps its view;
+    only the blocks at the frontier are rebuilt each frame.
 - **File previews** use the platform's native previewer (Quick Look on Mac).
   Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped, Connection
@@ -349,7 +385,13 @@ issues from that app that are still wanted.
     Hooks run only from where agents can't write them: the git folder or a
     folder outside every working tree. Hooks inside a working tree (a
     relative `core.hooksPath`, such as Husky's) are skipped, and the result
-    says so; run that commit from a terminal to use them.
+    says so; run that commit from a terminal to use them. A turn that
+    creates or changes a file in such a hooks folder ends with a notice
+    naming the files (up to five), even when the folder is gitignored,
+    since a hook there runs with the user's rights the next time they
+    commit or push outside Aitvaras (#227). Removed files aren't named.
+    Up to 1,000 files, four levels deep, are compared; links are compared
+    by target and never followed.
   - **Discard** asks for confirmation.
   - Commit, Discard, Push and opening a pull request are policy invocations
     (`git.commit` is a reversible write; the other three show a card every

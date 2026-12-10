@@ -246,12 +246,47 @@ fn dollar_amounts_are_not_math() {
 }
 
 #[test]
+fn a_picture_inside_a_link_keeps_the_link() {
+    // The badge pattern: clicking the picture opens the job, not the picture.
+    let blocks = parse(
+        "[![build passing](https://ci.example.org/badge.svg)](https://ci.example.org/job/42)",
+    );
+    let MdBlockKind::Image { alt, source, link } = only(&blocks) else {
+        panic!("{blocks:#?}")
+    };
+    assert_eq!(alt, "build passing");
+    assert!(
+        matches!(source, ImageSource::Remote { url } if url == "https://ci.example.org/badge.svg")
+    );
+    assert_eq!(link.as_deref(), Some("https://ci.example.org/job/42"));
+
+    // Inside text it becomes a link span to the outer target.
+    let blocks =
+        parse("see [![badge](https://ci.example.org/b.svg)](https://ci.example.org/job/1) here");
+    let MdBlockKind::Paragraph { spans } = only(&blocks) else {
+        panic!("{blocks:#?}")
+    };
+    let badge = spans
+        .iter()
+        .find(|span| span.text == "badge")
+        .expect("badge span");
+    assert_eq!(badge.link.as_deref(), Some("https://ci.example.org/job/1"));
+
+    // An outer target that can't be opened is dropped, not trusted.
+    let blocks = parse("[![x](https://ci.example.org/x.svg)](javascript:alert(1))");
+    assert!(matches!(
+        only(&blocks),
+        MdBlockKind::Image { link: None, .. }
+    ));
+}
+
+#[test]
 fn images_alone_become_blocks_and_remote_ones_are_not_fetched() {
     let blocks = parse(
         "![chart](out/chart.png)\n\n![logo](https://example.org/a.png)\n\ntext ![inline](https://example.org/b.png) here",
     );
     assert!(
-        matches!(&blocks[0].kind, MdBlockKind::Image { alt, source: ImageSource::Unavailable { reference } }
+        matches!(&blocks[0].kind, MdBlockKind::Image { alt, source: ImageSource::Unavailable { reference }, .. }
         if alt == "chart" && reference == "out/chart.png")
     );
     assert!(
@@ -412,7 +447,7 @@ fn an_item_that_starts_with_a_list_keeps_its_marker() {
 #[test]
 fn an_image_inside_an_image_keeps_all_its_text() {
     let blocks = parse("![a ![b](c.png) d](e.png)");
-    let MdBlockKind::Image { alt, source } = only(&blocks) else {
+    let MdBlockKind::Image { alt, source, .. } = only(&blocks) else {
         panic!("{blocks:#?}")
     };
     assert_eq!(alt, "a b d");

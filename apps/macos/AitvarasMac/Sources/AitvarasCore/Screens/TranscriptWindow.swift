@@ -7,7 +7,9 @@ public struct TranscriptWindow: Equatable, Sendable {
     public private(set) var total: UInt64 = 0
     /// Rows after the window's last row.
     public private(set) var newer: UInt64 = 0
-    public private(set) var live = TranscriptLive(state: .seen, streaming: nil)
+    public private(set) var live = TranscriptLive(state: .seen)
+    /// Text streaming in after the last row (chat.md, "Streaming answers").
+    public private(set) var stream: Streaming?
 
     public init() {}
 
@@ -22,6 +24,12 @@ public struct TranscriptWindow: Equatable, Sendable {
         public var appended = 0
         public var updated: Set<UInt64> = []
         public var liveChanged = false
+        /// The streaming text changed in any way.
+        public var streamChanged = false
+        /// It started over: every block may differ.
+        public var streamStarted = false
+        /// It ended (its row arrives in the same or a later batch).
+        public var streamEnded = false
 
         public init() {}
 
@@ -37,11 +45,12 @@ public struct TranscriptWindow: Equatable, Sendable {
         var change = Change()
         for patch in patches {
             switch patch {
-            case .reset(let all, let total, let newer, let live):
+            case .reset(let all, let total, let newer, let live, let streaming):
                 rows = all
                 self.total = total
                 self.newer = newer
                 self.live = live
+                stream = streaming
                 change = Change()
                 change.reset = true
             case .append(let added):
@@ -77,6 +86,21 @@ public struct TranscriptWindow: Equatable, Sendable {
                     self.live = live
                     change.liveChanged = true
                 }
+            case .stream(let streamChange):
+                change.streamChanged = true
+                switch streamChange {
+                case .start(let streaming):
+                    stream = streaming
+                    change.streamStarted = true
+                case .grow(let committed, let tail):
+                    // A grow without a start is a core bug; the next reset
+                    // repairs it.
+                    stream?.committed.append(contentsOf: committed)
+                    stream?.tail = tail
+                case .end:
+                    stream = nil
+                    change.streamEnded = true
+                }
             }
         }
         if change.reset {
@@ -100,5 +124,5 @@ public struct TranscriptWindow: Equatable, Sendable {
 
     /// The streaming text to show after the last row: only while the
     /// window reaches the end.
-    public var streaming: Markdown? { reachesEnd ? live.streaming : nil }
+    public var streaming: Streaming? { reachesEnd ? stream : nil }
 }

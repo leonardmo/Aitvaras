@@ -8,8 +8,8 @@ use aitvaras_agents::{AgentEvent, FailureKind, RequestId, RequestKind, ToolStatu
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::{ImageSource, Markdown, MdBlockKind};
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, ToolRowState, TranscriptItem,
-    TranscriptPatch, WindowRequest,
+    ChatAgent, ChatState, CoreError, MarkerTone, QuestionAnswer, StreamChange, ToolRowState,
+    TranscriptItem, TranscriptPatch, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, message, open_chats};
 
@@ -116,11 +116,7 @@ async fn a_turn_streams_then_lands_as_rows() {
     });
     mirror
         .deliveries
-        .until(|| {
-            mirror.window().live.is_some_and(|live| {
-                live.streaming.as_ref().map(|m| m.text.as_str()) == Some("Tidying")
-            })
-        })
+        .until(|| mirror.window().streaming_text().as_deref() == Some("Tidying"))
         .await;
     assert_eq!(mirror.window().total, 1);
 
@@ -138,7 +134,7 @@ async fn a_turn_streams_then_lands_as_rows() {
         })
         .await;
     let w = mirror.window();
-    assert_eq!(w.live.unwrap().streaming, None);
+    assert_eq!(w.streaming, None);
     assert_eq!(
         w.rows[1].item,
         TranscriptItem::Assistant {
@@ -754,11 +750,12 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
     mirror
         .deliveries
         .until(|| {
-            mirror
-                .window()
-                .live
-                .and_then(|live| live.streaming)
-                .is_some_and(|streaming| shown(&images(&streaming)))
+            mirror.window().streaming_blocks().is_some_and(|blocks| {
+                shown(&images(&Markdown {
+                    text: String::new(),
+                    blocks,
+                }))
+            })
         })
         .await;
 
@@ -772,4 +769,185 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
             })
         })
         .await;
+}
+
+/// A picture the agent creates after its answer was stored shows once the
+/// chat changes again, without reloading the window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_picture_created_after_its_answer_shows_up() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let folder = tempfile::tempdir().unwrap();
+    core.set_project_folder(
+        &general(),
+        Some(folder.path().to_string_lossy().into_owned()),
+    )
+    .await
+    .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Plot it")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    let picture = |window: &common::chat::Transcript| -> Option<ImageSource> {
+        window.rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Assistant { answer, .. } => {
+                answer.blocks.iter().find_map(|block| match &block.kind {
+                    MdBlockKind::Image { source, .. } => Some(source.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+    };
+
+    agent.emit(message("m1", "Here it is:\n\n![chart](chart.png)"));
+    mirror
+        .deliveries
+        .until(|| picture(&mirror.window()).is_some())
+        .await;
+    assert!(matches!(
+        picture(&mirror.window()),
+        Some(ImageSource::Unavailable { .. })
+    ));
+
+    // The agent writes the file afterwards; the next change in the chat
+    // (here the end of the turn) checks the picture again.
+    std::fs::write(folder.path().join("chart.png"), png(320, 200)).unwrap();
+    agent.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(
+                picture(&mirror.window()),
+                Some(ImageSource::File { width: 320, .. })
+            )
+        })
+        .await;
+}
+
+/// A long answer streams in at a cost per update that doesn't grow with
+/// its length: finished blocks are parsed and sent once (chat.md,
+/// "Streaming answers"). The app's copy equals a fresh load.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_streaming_answer_costs_the_same_per_update() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Explain")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+
+    let before = core.metrics();
+    let mut text = String::new();
+    let updates: u64 = 120;
+    for n in 0..updates {
+        // Each delta finishes the previous paragraph and starts the next.
+        let delta = format!("Paragraph {n} with **bold** words and `code` in it.\n\n");
+        text.push_str(&delta);
+        agent.emit(AgentEvent::TextDelta {
+            item: None,
+            text: delta,
+        });
+        let words = format!("Paragraph {n} with bold words and code in it.");
+        mirror
+            .deliveries
+            .until(|| {
+                mirror
+                    .window()
+                    .streaming_text()
+                    .is_some_and(|t| t.ends_with(&words))
+            })
+            .await;
+    }
+    let spent = core.metrics().since(before);
+    // Every paragraph is sent about twice (as the tail, then committed),
+    // never the whole answer again.
+    assert!(
+        spent.stream_blocks_sent <= 3 * updates,
+        "sent {} blocks for {updates} paragraphs",
+        spent.stream_blocks_sent
+    );
+    assert!(
+        spent.stream_bytes_parsed <= 4 * text.len() as u64,
+        "parsed {} bytes of a {} byte answer",
+        spent.stream_bytes_parsed,
+        text.len()
+    );
+
+    let fresh = TranscriptMirror::new();
+    let _fresh = core
+        .subscribe_transcript(&chat, TAIL, fresh.clone())
+        .unwrap();
+    fresh
+        .deliveries
+        .until(|| fresh.deliveries.count() >= 1)
+        .await;
+    assert_eq!(fresh.window().streaming, mirror.window().streaming);
+    assert_eq!(
+        mirror.window().streaming_blocks().unwrap(),
+        aitvaras_viewmodels::markdown::parse(&text)
+    );
+}
+
+/// A new answer segment after a stored message starts a new stream, even
+/// when it begins like the last one, so the app reveals it from the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_segment_after_a_stored_message_starts_a_new_stream() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let first = "Let me look at the files first.";
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: first.into(),
+    });
+    mirror
+        .deliveries
+        .until(|| mirror.window().streaming_text().as_deref() == Some(first))
+        .await;
+    // Stored, and the next segment starts with the same words.
+    agent.emit(message("m1", first));
+    let next = format!("{first} Found it.");
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: next.clone(),
+    });
+    mirror
+        .deliveries
+        .until(|| mirror.window().streaming_text().as_deref() == Some(next.as_str()))
+        .await;
+    let patches = mirror.patches();
+    let stored = patches
+        .iter()
+        .rposition(|p| matches!(p, TranscriptPatch::Append { .. }))
+        .expect("the message was stored");
+    let after = patches[stored..]
+        .iter()
+        .find_map(|p| match p {
+            TranscriptPatch::Stream { change } if !matches!(change, StreamChange::End) => {
+                Some(change)
+            }
+            _ => None,
+        })
+        .expect("the new segment streams");
+    assert!(matches!(after, StreamChange::Start { .. }), "{after:?}");
 }

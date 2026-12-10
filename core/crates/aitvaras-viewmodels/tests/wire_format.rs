@@ -9,8 +9,8 @@ use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, DemoAction, TranscriptItem, TranscriptLive, TranscriptPatch,
-    WindowRequest,
+    ChatAgent, ChatState, DemoAction, StreamChange, Streaming, TranscriptItem, TranscriptLive,
+    TranscriptPatch, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, open_chats};
 use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror, open};
@@ -179,10 +179,26 @@ async fn chat_patches_as_json() {
             total: 40,
             newer: 3,
         },
+        TranscriptPatch::Stream {
+            change: StreamChange::Start {
+                streaming: Streaming {
+                    committed: Markdown::parse("# Plan").blocks,
+                    tail: Markdown::parse("Adding the **bol**").blocks,
+                },
+            },
+        },
+        TranscriptPatch::Stream {
+            change: StreamChange::Grow {
+                committed: Markdown::parse("Adding the **bold** part.").blocks,
+                tail: Markdown::parse("- one").blocks,
+            },
+        },
+        TranscriptPatch::Stream {
+            change: StreamChange::End,
+        },
         TranscriptPatch::Live {
             live: TranscriptLive {
                 state: ChatState::Running,
-                streaming: Some(Markdown::parse("Adding the **")),
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
                     window_tokens: Some(100_000),

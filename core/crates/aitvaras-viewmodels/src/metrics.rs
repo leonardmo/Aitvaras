@@ -9,6 +9,8 @@ pub(crate) struct Metrics {
     rows_read: AtomicU64,
     patches_sent: AtomicU64,
     batches_sent: AtomicU64,
+    stream_bytes_parsed: AtomicU64,
+    stream_blocks_sent: AtomicU64,
 }
 
 impl Metrics {
@@ -22,11 +24,23 @@ impl Metrics {
             .fetch_add(patches as u64, Ordering::Relaxed);
     }
 
+    pub(crate) fn stream_parsed(&self, bytes: usize) {
+        self.stream_bytes_parsed
+            .fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stream_sent(&self, blocks: usize) {
+        self.stream_blocks_sent
+            .fetch_add(blocks as u64, Ordering::Relaxed);
+    }
+
     pub(crate) fn snapshot(&self) -> MetricsSnapshot {
         MetricsSnapshot {
             rows_read: self.rows_read.load(Ordering::Relaxed),
             patches_sent: self.patches_sent.load(Ordering::Relaxed),
             batches_sent: self.batches_sent.load(Ordering::Relaxed),
+            stream_bytes_parsed: self.stream_bytes_parsed.load(Ordering::Relaxed),
+            stream_blocks_sent: self.stream_blocks_sent.load(Ordering::Relaxed),
         }
     }
 }
@@ -40,6 +54,10 @@ pub struct MetricsSnapshot {
     pub patches_sent: u64,
     /// Listener calls.
     pub batches_sent: u64,
+    /// Streaming text parsed, in bytes.
+    pub stream_bytes_parsed: u64,
+    /// Markdown blocks of streaming text sent to apps.
+    pub stream_blocks_sent: u64,
 }
 
 impl MetricsSnapshot {
@@ -48,6 +66,8 @@ impl MetricsSnapshot {
             rows_read: self.rows_read - earlier.rows_read,
             patches_sent: self.patches_sent - earlier.patches_sent,
             batches_sent: self.batches_sent - earlier.batches_sent,
+            stream_bytes_parsed: self.stream_bytes_parsed - earlier.stream_bytes_parsed,
+            stream_blocks_sent: self.stream_blocks_sent - earlier.stream_blocks_sent,
         }
     }
 }

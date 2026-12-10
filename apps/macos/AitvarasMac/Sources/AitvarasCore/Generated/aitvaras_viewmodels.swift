@@ -4895,6 +4895,14 @@ public struct MetricsSnapshot: Equatable, Hashable {
      * Listener calls.
      */
     public var batchesSent: UInt64
+    /**
+     * Streaming text parsed, in bytes.
+     */
+    public var streamBytesParsed: UInt64
+    /**
+     * Markdown blocks of streaming text sent to apps.
+     */
+    public var streamBlocksSent: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4904,10 +4912,18 @@ public struct MetricsSnapshot: Equatable, Hashable {
          */rowsRead: UInt64, patchesSent: UInt64, 
         /**
          * Listener calls.
-         */batchesSent: UInt64) {
+         */batchesSent: UInt64, 
+        /**
+         * Streaming text parsed, in bytes.
+         */streamBytesParsed: UInt64, 
+        /**
+         * Markdown blocks of streaming text sent to apps.
+         */streamBlocksSent: UInt64) {
         self.rowsRead = rowsRead
         self.patchesSent = patchesSent
         self.batchesSent = batchesSent
+        self.streamBytesParsed = streamBytesParsed
+        self.streamBlocksSent = streamBlocksSent
     }
 
     
@@ -4928,7 +4944,9 @@ public struct FfiConverterTypeMetricsSnapshot: FfiConverterRustBuffer {
             try MetricsSnapshot(
                 rowsRead: FfiConverterUInt64.read(from: &buf), 
                 patchesSent: FfiConverterUInt64.read(from: &buf), 
-                batchesSent: FfiConverterUInt64.read(from: &buf)
+                batchesSent: FfiConverterUInt64.read(from: &buf), 
+                streamBytesParsed: FfiConverterUInt64.read(from: &buf), 
+                streamBlocksSent: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -4936,6 +4954,8 @@ public struct FfiConverterTypeMetricsSnapshot: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.rowsRead, into: &buf)
         FfiConverterUInt64.write(value.patchesSent, into: &buf)
         FfiConverterUInt64.write(value.batchesSent, into: &buf)
+        FfiConverterUInt64.write(value.streamBytesParsed, into: &buf)
+        FfiConverterUInt64.write(value.streamBlocksSent, into: &buf)
     }
 }
 
@@ -5599,6 +5619,79 @@ public func FfiConverterTypeQuestionView_lift(_ buf: RustBuffer) throws -> Quest
 }
 
 
+/**
+ * Text streaming in after the last row, before its message is stored
+ * (chat.md, "Streaming answers"). Parsed like an answer, in two parts so
+ * that an update carries only what changed.
+ */
+public struct Streaming: Equatable, Hashable {
+    /**
+     * Finished blocks. They never change; later updates only add to them.
+     */
+    public var committed: [MdBlock]
+    /**
+     * The blocks after them, still being written, with open formatting
+     * shown as if closed. Replaced on every change.
+     */
+    public var tail: [MdBlock]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Finished blocks. They never change; later updates only add to them.
+         */committed: [MdBlock], 
+        /**
+         * The blocks after them, still being written, with open formatting
+         * shown as if closed. Replaced on every change.
+         */tail: [MdBlock]) {
+        self.committed = committed
+        self.tail = tail
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Streaming: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStreaming: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Streaming {
+        return
+            try Streaming(
+                committed: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                tail: FfiConverterSequenceTypeMdBlock.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Streaming, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeMdBlock.write(value.committed, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.tail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStreaming_lift(_ buf: RustBuffer) throws -> Streaming {
+    return try FfiConverterTypeStreaming.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStreaming_lower(_ value: Streaming) -> RustBuffer {
+    return FfiConverterTypeStreaming.lower(value)
+}
+
+
 public struct ToolMarkView: Equatable, Hashable {
     public var tool: String
     public var mark: ToolMarkKind
@@ -5729,22 +5822,12 @@ public func FfiConverterTypeToolRow_lift(_ buf: RustBuffer) throws -> ToolRow {
  */
 public struct TranscriptLive: Equatable, Hashable {
     public var state: ChatState
-    /**
-     * Text streaming in after the last row, before its message is stored,
-     * parsed like an answer (unclosed constructs keep their text).
-     */
-    public var streaming: Markdown?
     public var context: ContextGauge?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: ChatState, 
-        /**
-         * Text streaming in after the last row, before its message is stored,
-         * parsed like an answer (unclosed constructs keep their text).
-         */streaming: Markdown?, context: ContextGauge? = nil) {
+    public init(state: ChatState, context: ContextGauge? = nil) {
         self.state = state
-        self.streaming = streaming
         self.context = context
     }
 
@@ -5765,14 +5848,12 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         return
             try TranscriptLive(
                 state: FfiConverterTypeChatState.read(from: &buf), 
-                streaming: FfiConverterOptionTypeMarkdown.read(from: &buf), 
                 context: FfiConverterOptionTypeContextGauge.read(from: &buf)
         )
     }
 
     public static func write(_ value: TranscriptLive, into buf: inout [UInt8]) {
         FfiConverterTypeChatState.write(value.state, into: &buf)
-        FfiConverterOptionTypeMarkdown.write(value.streaming, into: &buf)
         FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
     }
 }
@@ -7893,7 +7974,11 @@ public enum MdBlockKind: Equatable, Hashable {
          * Each row has as many cells as `header`.
          */rows: [[[MdSpan]]]
     )
-    case image(alt: String, source: ImageSource
+    case image(alt: String, source: ImageSource, 
+        /**
+         * Where a click goes when the picture sits inside a link (a
+         * badge): an `http`, `https` or `mailto` target.
+         */link: String?
     )
     case rule
 
@@ -7932,7 +8017,7 @@ public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
         case 5: return .table(alignments: try FfiConverterSequenceTypeColumnAlignment.read(from: &buf), header: try FfiConverterSequenceSequenceTypeMdSpan.read(from: &buf), rows: try FfiConverterSequenceSequenceSequenceTypeMdSpan.read(from: &buf)
         )
         
-        case 6: return .image(alt: try FfiConverterString.read(from: &buf), source: try FfiConverterTypeImageSource.read(from: &buf)
+        case 6: return .image(alt: try FfiConverterString.read(from: &buf), source: try FfiConverterTypeImageSource.read(from: &buf), link: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 7: return .rule
@@ -7975,10 +8060,11 @@ public struct FfiConverterTypeMdBlockKind: FfiConverterRustBuffer {
             FfiConverterSequenceSequenceSequenceTypeMdSpan.write(rows, into: &buf)
             
         
-        case let .image(alt,source):
+        case let .image(alt,source,link):
             writeInt(&buf, Int32(6))
             FfiConverterString.write(alt, into: &buf)
             FfiConverterTypeImageSource.write(source, into: &buf)
+            FfiConverterOptionString.write(link, into: &buf)
             
         
         case .rule:
@@ -8790,6 +8876,98 @@ public func FfiConverterTypeSpanKind_lift(_ buf: RustBuffer) throws -> SpanKind 
 
 
 /**
+ * How the streaming text changed.
+ */
+
+public enum StreamChange: Equatable, Hashable {
+    
+    /**
+     * Text started streaming, or replaced what streamed before.
+     */
+    case start(streaming: Streaming
+    )
+    /**
+     * Blocks that finished (append them to `committed`), and the new tail.
+     */
+    case grow(committed: [MdBlock], tail: [MdBlock]
+    )
+    /**
+     * The text was stored as a row, or the turn ended without it.
+     */
+    case end
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension StreamChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStreamChange: FfiConverterRustBuffer {
+    typealias SwiftType = StreamChange
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StreamChange {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .start(streaming: try FfiConverterTypeStreaming.read(from: &buf)
+        )
+        
+        case 2: return .grow(committed: try FfiConverterSequenceTypeMdBlock.read(from: &buf), tail: try FfiConverterSequenceTypeMdBlock.read(from: &buf)
+        )
+        
+        case 3: return .end
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: StreamChange, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .start(streaming):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeStreaming.write(streaming, into: &buf)
+            
+        
+        case let .grow(committed,tail):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceTypeMdBlock.write(committed, into: &buf)
+            FfiConverterSequenceTypeMdBlock.write(tail, into: &buf)
+            
+        
+        case .end:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStreamChange_lift(_ buf: RustBuffer) throws -> StreamChange {
+    return try FfiConverterTypeStreamChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStreamChange_lower(_ value: StreamChange) -> RustBuffer {
+    return FfiConverterTypeStreamChange.lower(value)
+}
+
+
+
+/**
  * A tool's mark, as the settings screen offers it.
  */
 
@@ -9184,7 +9362,7 @@ public enum TranscriptPatch: Equatable, Hashable {
          */total: UInt64, 
         /**
          * Rows after the window's last row.
-         */newer: UInt64, live: TranscriptLive
+         */newer: UInt64, live: TranscriptLive, streaming: Streaming?
     )
     /**
      * Rows added after the last row.
@@ -9218,6 +9396,8 @@ public enum TranscriptPatch: Equatable, Hashable {
     )
     case live(live: TranscriptLive
     )
+    case stream(change: StreamChange
+    )
 
 
 
@@ -9239,7 +9419,7 @@ public struct FfiConverterTypeTranscriptPatch: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .reset(rows: try FfiConverterSequenceTypeTranscriptRow.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf), newer: try FfiConverterUInt64.read(from: &buf), live: try FfiConverterTypeTranscriptLive.read(from: &buf)
+        case 1: return .reset(rows: try FfiConverterSequenceTypeTranscriptRow.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf), newer: try FfiConverterUInt64.read(from: &buf), live: try FfiConverterTypeTranscriptLive.read(from: &buf), streaming: try FfiConverterOptionTypeStreaming.read(from: &buf)
         )
         
         case 2: return .append(rows: try FfiConverterSequenceTypeTranscriptRow.read(from: &buf)
@@ -9263,6 +9443,9 @@ public struct FfiConverterTypeTranscriptPatch: FfiConverterRustBuffer {
         case 8: return .live(live: try FfiConverterTypeTranscriptLive.read(from: &buf)
         )
         
+        case 9: return .stream(change: try FfiConverterTypeStreamChange.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -9271,12 +9454,13 @@ public struct FfiConverterTypeTranscriptPatch: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .reset(rows,total,newer,live):
+        case let .reset(rows,total,newer,live,streaming):
             writeInt(&buf, Int32(1))
             FfiConverterSequenceTypeTranscriptRow.write(rows, into: &buf)
             FfiConverterUInt64.write(total, into: &buf)
             FfiConverterUInt64.write(newer, into: &buf)
             FfiConverterTypeTranscriptLive.write(live, into: &buf)
+            FfiConverterOptionTypeStreaming.write(streaming, into: &buf)
             
         
         case let .append(rows):
@@ -9313,6 +9497,11 @@ public struct FfiConverterTypeTranscriptPatch: FfiConverterRustBuffer {
         case let .live(live):
             writeInt(&buf, Int32(8))
             FfiConverterTypeTranscriptLive.write(live, into: &buf)
+            
+        
+        case let .stream(change):
+            writeInt(&buf, Int32(9))
+            FfiConverterTypeStreamChange.write(change, into: &buf)
             
         }
     }
@@ -9737,8 +9926,8 @@ fileprivate struct FfiConverterOptionTypeListMarker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeMarkdown: FfiConverterRustBuffer {
-    typealias SwiftType = Markdown?
+fileprivate struct FfiConverterOptionTypeStreaming: FfiConverterRustBuffer {
+    typealias SwiftType = Streaming?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
         guard let value = value else {
@@ -9746,13 +9935,13 @@ fileprivate struct FfiConverterOptionTypeMarkdown: FfiConverterRustBuffer {
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeMarkdown.write(value, into: &buf)
+        FfiConverterTypeStreaming.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeMarkdown.read(from: &buf)
+        case 1: return try FfiConverterTypeStreaming.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

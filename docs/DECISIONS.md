@@ -526,7 +526,12 @@ command comes with something they can judge.
     user's, and an agent can outrun it.
   - **Not covered:** hooks the project itself names in its own files
     (`.husky/`, `.pre-commit-config.yaml`, scripts the protected settings
-    call) are project code, the user's to review like any other; a
+    call) are project code, the user's to review like any other. Because
+    such a hooks folder is often gitignored, and so missing from diffs, a
+    chat says when a turn created or changed a file in the hooks folder git
+    uses, if that folder lies inside a working tree (#227). This is a
+    notice, not protection: it can't tell the agent's writes from the
+    user's, and Aitvaras's own Commit and Push skip those hooks anyway; a
     repository or submodule the agent creates is the agent's own;
     Repositories are looked for in at most 20,000 folders, so one an
     agent hides behind more folders than that stays unprotected (it would

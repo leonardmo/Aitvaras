@@ -1051,3 +1051,24 @@ impl WindowScreenSubscription {
 pub fn parse_markdown(text: String) -> aitvaras_viewmodels::markdown::Markdown {
     aitvaras_viewmodels::markdown::Markdown::parse(&text)
 }
+
+/// The streaming patches a transcript sends for a growing text (chat.md,
+/// "Streaming answers"), for the apps' tests and previews.
+#[derive(uniffi::Object, Debug, Default)]
+pub struct MarkdownStream(std::sync::Mutex<aitvaras_viewmodels::streaming::StreamFeed>);
+
+#[uniffi::export]
+impl MarkdownStream {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::default()
+    }
+
+    /// The change for `text`, the whole text so far.
+    pub fn update(&self, text: String) -> aitvaras_viewmodels::StreamChange {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .update(&text)
+    }
+}

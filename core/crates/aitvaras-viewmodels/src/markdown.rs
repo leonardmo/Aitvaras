@@ -16,9 +16,12 @@
 //!   [`resolve_images`].
 //! - A code block keeps at most [`MAX_CODE`] bytes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BrokenLink, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 use serde::{Deserialize, Serialize};
 
 /// Longest code block kept, in bytes; the rest is cut at a line end.
@@ -101,6 +104,9 @@ pub enum MdBlockKind {
     Image {
         alt: String,
         source: ImageSource,
+        /// Where a click goes when the picture sits inside a link (a
+        /// badge): an `http`, `https` or `mailto` target.
+        link: Option<String>,
     },
     Rule,
 }
@@ -183,15 +189,46 @@ fn is_remote(target: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Vec<MdBlock> {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_MATH;
+    parse_with(text, &Definitions::new()).0
+}
+
+pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_MATH);
+
+/// Link reference definitions (`[label]: target`), by normalized label.
+pub(crate) type Definitions = HashMap<String, String>;
+
+/// Parses `text` with the link definitions of the text before it, and
+/// returns the blocks and the definitions `text` adds. Streaming answers
+/// are parsed in pieces; this keeps `[x]` working in a later piece.
+pub(crate) fn parse_with(text: &str, known: &Definitions) -> (Vec<MdBlock>, Definitions) {
+    let mut lookup = |link: BrokenLink<'_>| {
+        known
+            .get(&label(&link.reference))
+            .map(|target| (CowStr::from(target.clone()), CowStr::from("")))
+    };
+    let mut parser = Parser::new_with_broken_link_callback(text, OPTIONS, Some(&mut lookup));
     let mut builder = Builder::default();
-    for event in Parser::new_ext(text, options) {
+    for event in parser.by_ref() {
         builder.event(event);
     }
-    builder.finish()
+    let added = parser
+        .reference_definitions()
+        .iter()
+        .map(|(name, definition)| (label(name), definition.dest.to_string()))
+        .collect();
+    (builder.finish(), added)
+}
+
+/// A link label as CommonMark compares them: case and runs of white space
+/// don't matter.
+fn label(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Inline content before it becomes blocks: images are pulled out of
@@ -199,7 +236,12 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
 #[derive(Debug)]
 enum Inline {
     Span(MdSpan),
-    Image { alt: String, url: String },
+    Image {
+        alt: String,
+        url: String,
+        /// The link around it, if any.
+        link: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -469,7 +511,12 @@ impl Builder {
                 if let Some((alt, url)) = self.images.pop() {
                     match self.images.last_mut() {
                         Some((outer, _)) => outer.push_str(&alt),
-                        None => self.inlines.push(Inline::Image { alt, url }),
+                        None => {
+                            // Only the innermost link: an outer target that
+                            // can't be opened is `None` and stays dropped.
+                            let link = self.links.last().cloned().flatten();
+                            self.inlines.push(Inline::Image { alt, url, link });
+                        }
                     }
                 }
             }
@@ -551,7 +598,7 @@ impl Builder {
         for inline in self.inlines.drain(..) {
             let span = match inline {
                 Inline::Span(span) => span,
-                Inline::Image { alt, url } => image_link(alt, url),
+                Inline::Image { alt, url, link } => image_link(alt, url, link),
             };
             match spans.last_mut() {
                 Some(last) if span.kind == SpanKind::Text && last.same_style(&span) => {
@@ -573,17 +620,17 @@ impl Builder {
                 .inlines
                 .drain(..)
                 .filter_map(|inline| match inline {
-                    Inline::Image { alt, url } => Some((alt, url)),
+                    Inline::Image { alt, url, link } => Some((alt, url, link)),
                     Inline::Span(_) => None,
                 })
                 .collect();
-            for (alt, url) in images {
+            for (alt, url, link) in images {
                 let source = if is_remote(&url) {
                     ImageSource::Remote { url }
                 } else {
                     ImageSource::Unavailable { reference: url }
                 };
-                self.push(MdBlockKind::Image { alt, source });
+                self.push(MdBlockKind::Image { alt, source, link });
             }
             return;
         }
@@ -638,7 +685,9 @@ impl Builder {
     }
 }
 
-fn image_link(alt: String, url: String) -> MdSpan {
+/// A picture inside text: its alt text, linking to the link around it, or
+/// else to the picture itself.
+fn image_link(alt: String, url: String, link: Option<String>) -> MdSpan {
     let text = if alt.trim().is_empty() {
         url.clone()
     } else {
@@ -646,7 +695,7 @@ fn image_link(alt: String, url: String) -> MdSpan {
     };
     MdSpan {
         text,
-        link: is_openable(&url).then_some(url),
+        link: link.or_else(|| is_openable(&url).then_some(url)),
         ..MdSpan::default()
     }
 }
