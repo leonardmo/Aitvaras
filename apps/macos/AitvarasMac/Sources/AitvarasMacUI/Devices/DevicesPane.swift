@@ -38,7 +38,7 @@ struct DevicesPane: View {
         ) { device in
             Button("Unpair", role: .destructive) { session.unpair(device) }
         } message: { device in
-            Text("This Mac stops trusting \(device.name). Its chats stay on it; pair again with a new link.")
+            Text("This is final: \(device.name) is removed from all your devices and can't be paired again. Its chats stay on it, and the copies you have stay readable.")
         }
     }
 

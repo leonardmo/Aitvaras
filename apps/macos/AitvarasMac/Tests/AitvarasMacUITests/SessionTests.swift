@@ -1,5 +1,6 @@
 import AitvarasCore
 import AppKit
+import SwiftUI
 import XCTest
 @testable import AitvarasMacUI
 
@@ -44,6 +45,42 @@ final class SessionTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(2))
         }
+    }
+
+    /// When a device goes offline or comes back, its open chat changes
+    /// between the live chat and the copy, which have the same ID: the
+    /// pane shows the new transcript, and an unsent message survives.
+    func testSwitchingBetweenAChatAndItsCopyShowsItsTranscriptAndKeepsTheDraft() async throws {
+        let id = "01a25cc8-39c0-768a-a5cc-140b3bf4df27"
+        session.select(.chat(id))
+        let host = NSHostingView(rootView: ChatPane(session: session))
+        window.contentView = host
+        func all<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
+            view.subviews.flatMap { (($0 as? V).map { [$0] } ?? []) + all(type, in: $0) }
+        }
+        func shows(_ chat: OpenChat) -> Bool {
+            host.layoutSubtreeIfNeeded()
+            return all(NSScrollView.self, in: host).contains { $0 === chat.transcript.scrollView }
+        }
+        func message() -> String? {
+            host.layoutSubtreeIfNeeded()
+            return all(NSTextView.self, in: host).first { $0.isEditable }?.string
+        }
+        let live = try XCTUnwrap(session.openChat)
+        try await until("the chat shows") { shows(live) }
+        session.draft = "Half a thought"
+        try await until("the message shows") { message() == "Half a thought" }
+
+        session.select(.mirror(id))
+        let copy = try XCTUnwrap(session.openChat)
+        XCTAssertTrue(copy.isMirror)
+        try await until("the copy shows") { shows(copy) && !shows(live) }
+
+        session.select(.activity)
+        session.select(.chat(id))
+        let again = try XCTUnwrap(session.openChat)
+        try await until("the chat shows again") { shows(again) && !shows(copy) }
+        try await until("with the message") { message() == "Half a thought" }
     }
 
     /// With agents off (as in isolated profiles), a chat still starts: the

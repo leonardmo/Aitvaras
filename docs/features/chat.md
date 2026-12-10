@@ -51,6 +51,13 @@ issues from that app that are still wanted.
     waiting one, with Show more / Show less.
   - A project's + opens a new composer in that project.
   - The selected chat always stays visible.
+  - Another device's chat shows live while that device is online. While
+    it isn't, or for a device this one isn't paired with, the copy kept
+    here stands in, marked with a copy icon and dimmed while its device is
+    offline ([devices-and-sync.md](devices-and-sync.md), "Mirrors").
+  - A chat's context menu: Delete Chat… for a chat this device or a
+    paired one runs (idle only; it asks with a card, shown in Activity),
+    Continue Here for a copy.
 - **One color and one shape per state:**
 
   | State | Look | Title |
@@ -385,13 +392,21 @@ issues from that app that are still wanted.
     Hooks run only from where agents can't write them: the git folder or a
     folder outside every working tree. Hooks inside a working tree (a
     relative `core.hooksPath`, such as Husky's) are skipped, and the result
-    says so; run that commit from a terminal to use them. A turn that
-    creates or changes a file in such a hooks folder ends with a notice
-    naming the files (up to five), even when the folder is gitignored,
-    since a hook there runs with the user's rights the next time they
-    commit or push outside Aitvaras (#227). Removed files aren't named.
-    Up to 1,000 files, four levels deep, are compared; links are compared
-    by target and never followed.
+    says so; run that commit from a terminal to use them. Every turn's
+    end, autonomous ones included, compares such hooks folders with the
+    previous turn's end (or the first turn's start) and names files
+    created or changed since, up to five per folder, even when the folder
+    is gitignored: a hook there runs with the user's rights the next time
+    they commit or push outside Aitvaras (#227). Comparing from the last
+    turn's end also catches writes between turns, such as a background
+    shell. The chat's own folder and the project checkout are both
+    watched, since a chat in a worktree may write the checkout too.
+    Removed files aren't named. Git's own hook names (`pre-commit`,
+    `pre-push` and the rest of githooks(5)) are always compared; other
+    entries up to 1,000 (folders count), a folder's own before its
+    subfolders, four levels deep; files by mode,
+    length and content (one over 1 MiB by its first MiB and its
+    status-change time), links by target, never followed.
   - **Discard** asks for confirmation.
   - Commit, Discard, Push and opening a pull request are policy invocations
     (`git.commit` is a reversible write; the other three show a card every

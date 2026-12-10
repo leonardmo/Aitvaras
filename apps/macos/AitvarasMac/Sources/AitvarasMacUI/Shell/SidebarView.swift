@@ -66,13 +66,15 @@ struct SidebarView: View {
     private func projectChats(_ project: ProjectRow) -> some View {
         let all = session.chats(in: project.id)
         let shown = Self.visible(
-            all, showAll: expanded.contains(project.id), selected: selectedChat)
+            all, showAll: expanded.contains(project.id), selected: session.selection)
         ForEach(shown) { placed in
             ChatRow(
                 chat: placed.chat,
-                device: placed.place.deviceId.flatMap { session.device($0) }
+                device: placed.place.deviceId.flatMap { session.device($0) },
+                mirror: placed.mirror.map { MirrorLabel(owner: session.ownerName(of: $0), online: session.isOnline(owner: $0.owner)) }
             )
-            .tag(SidebarSelection.chat(placed.chat.id, on: placed.place))
+            .tag(placed.selection)
+            .contextMenu { chatMenu(placed) }
         }
         if all.count > Self.recentChats {
             let showingAll = expanded.contains(project.id)
@@ -85,17 +87,24 @@ struct SidebarView: View {
         }
     }
 
-    private var selectedChat: (String, Place)? {
-        if case .chat(let id, let place) = session.selection { (id, place) } else { nil }
+    /// Continue here for a mirror; Delete for a chat its device runs.
+    @ViewBuilder
+    private func chatMenu(_ placed: PlacedChat) -> some View {
+        if let mirror = placed.mirror {
+            Button("Continue Here") { Task { await session.continueHere(mirror) } }
+        } else {
+            Button("Delete Chat…", role: .destructive) { Task { await session.delete(placed) } }
+                .disabled([.running, .needsYou, .moving].contains(placed.chat.state))
+        }
     }
 
     /// The five most recent, plus running or waiting ones and the selected
     /// chat, in the list's order.
-    static func visible(_ chats: [PlacedChat], showAll: Bool, selected: (String, Place)?) -> [PlacedChat] {
+    static func visible(_ chats: [PlacedChat], showAll: Bool, selected: SidebarSelection?) -> [PlacedChat] {
         if showAll { return chats }
         return chats.enumerated().filter { index, placed in
             index < recentChats || placed.chat.state == .running || placed.chat.state == .needsYou
-                || (placed.chat.id == selected?.0 && placed.place == selected?.1)
+                || placed.selection == selected
         }.map(\.element)
     }
 }
@@ -152,6 +161,7 @@ private struct ProjectHeader: View {
                     storageMenu
                     runsOnMenu
                 }
+                mirrorsMenu
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -214,6 +224,53 @@ private struct ProjectHeader: View {
         }
     }
 
+    private var mirrors: ProjectMirrors { project.mirrors ?? .allDevices }
+
+    /// Which devices keep read-only copies of the project's chats
+    /// (devices-and-sync.md, "Mirrors").
+    private var mirrorsMenu: some View {
+        Menu("Copies of Chats") {
+            Toggle("On All Devices", isOn: binding(mirrors == .allDevices) {
+                session.setMirrors(.allDevices, for: project.id)
+            })
+            Section("Only On") {
+                ForEach(devicePlaces, id: \.self) { place in
+                    if let id = session.deviceId(of: place) {
+                        Toggle(session.name(of: place), isOn: Binding(
+                            get: { selectedDevices?.contains(id) ?? false },
+                            set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
+                    }
+                }
+                // Named, but not paired with this Mac (anymore): listed so
+                // it can be taken off.
+                ForEach(otherSelected, id: \.self) { id in
+                    Toggle(session.ownerName(ofDevice: id), isOn: Binding(
+                        get: { true },
+                        set: { session.setMirrors(ProjectHeaderMirrors.setting(toggling: id, in: selectedDevices ?? [], on: $0), for: project.id) }))
+                }
+                if let selected = selectedDevices, selected.count < 2 {
+                    Text("Include a device that's always on, like the server, so copies reach the others.")
+                }
+            }
+            Toggle("Off", isOn: binding(mirrors == .off) {
+                session.setMirrors(.off, for: project.id)
+            })
+        }
+        .help("Which devices keep read-only copies of this project's chats, to read when the device that runs one is offline")
+    }
+
+    /// The named devices under "Only On", or `nil` for the other settings.
+    private var selectedDevices: [String]? {
+        if case .selected(let devices) = mirrors { devices } else { nil }
+    }
+
+
+    /// Selected devices this Mac isn't paired with.
+    private var otherSelected: [String] {
+        let listed = devicePlaces.compactMap { session.deviceId(of: $0) }
+        return (selectedDevices ?? []).filter { !listed.contains($0) }
+    }
+
     /// This Mac and every paired device.
     private var devicePlaces: [Place] {
         [.mac] + session.devices.map { .device($0.id) }
@@ -236,10 +293,18 @@ private struct ProjectHeader: View {
     }
 }
 
+/// How a mirrored chat's row names its owner.
+struct MirrorLabel: Hashable {
+    let owner: String
+    let online: Bool
+}
+
 private struct ChatRow: View {
     let chat: ChatSummary
     /// The paired device that runs it; `nil` for this Mac.
     let device: PairedDevice?
+    /// Set for a read-only copy of another device's chat.
+    var mirror: MirrorLabel?
 
     /// Bold when something happened; grey when there's nothing new.
     private var emphasis: (weight: Font.Weight, color: Color) {
@@ -257,7 +322,11 @@ private struct ChatRow: View {
                 .foregroundStyle(emphasis.color)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            if let device {
+            if mirror != nil {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            } else if device != nil {
                 Image(systemName: "server.rack")
                     .font(.system(size: AitvarasTokens.Text.footnote))
                     .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
@@ -266,9 +335,31 @@ private struct ChatRow: View {
                 .font(.system(size: AitvarasTokens.Text.footnote))
         }
         .frame(height: AitvarasTokens.Layout.rowHeight)
-        .opacity(device.map { $0.isOnline ? 1 : 0.5 } ?? 1)
-        .help(device.map {
+        .opacity(mirror.map { $0.online ? 1 : 0.5 } ?? device.map { $0.isOnline ? 1 : 0.5 } ?? 1)
+        .help(help)
+    }
+
+    private var help: String {
+        if let mirror {
+            return "\(chat.title) · \(chat.agentTitle) · a copy from \(mirror.owner)\(mirror.online ? "" : " (offline)")"
+        }
+        return device.map {
             "\(chat.title) · \(chat.agentTitle) · on \($0.name)\($0.isOnline ? "" : " (offline)")"
-        } ?? "\(chat.title) · \(chat.agentTitle)")
+        } ?? "\(chat.title) · \(chat.agentTitle)"
+    }
+}
+
+enum ProjectHeaderMirrors {
+    /// The setting after checking or unchecking `id` under "Only On":
+    /// with no device left, copies are off.
+    static func setting(toggling id: String, in devices: [String], on: Bool) -> ProjectMirrors {
+        let next = toggled(id, in: devices, on: on)
+        return next.isEmpty ? .off : .selected(devices: next)
+    }
+
+    /// `devices` with `id` added or removed, in a stable order.
+    static func toggled(_ id: String, in devices: [String], on: Bool) -> [String] {
+        let rest = devices.filter { $0 != id }
+        return on ? rest + [id] : rest
     }
 }

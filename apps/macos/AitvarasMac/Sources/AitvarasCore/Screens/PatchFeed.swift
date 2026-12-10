@@ -51,3 +51,7 @@ extension PatchFeed: DevicesListener where Patch == DevicesPatch {
 extension PatchFeed: DeviceListener where Patch == DevicePatch {
     public func onPatches(patches: [DevicePatch]) { forward(patches) }
 }
+
+extension PatchFeed: MirrorsListener where Patch == MirrorsPatch {
+    public func onPatches(patches: [MirrorsPatch]) { forward(patches) }
+}

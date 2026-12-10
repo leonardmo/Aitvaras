@@ -12,12 +12,17 @@ public final class AppSession {
     public let projects = KeyedList<ProjectsPatch>()
     public let approvals = KeyedList<ApprovalsPatch>()
     public let chats = KeyedList<ChatsPatch>()
+    /// Other devices' chats kept here as read-only copies (D11).
+    public let mirrors = KeyedList<MirrorsPatch>()
     public let activity: ActivityListController
     public private(set) var activityRetentionRevision: UInt64 = 0
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// The selected chat's transcript, while a chat is selected.
     public private(set) var openChat: OpenChat?
+    /// The unsent message. It lives here, not in the composer, which makes
+    /// way for a bar while the open chat is a copy.
+    var draft = ""
     /// The last action that failed, in words for the user.
     public var lastError: String?
     /// The paired devices, in the Devices list's order.
@@ -81,6 +86,12 @@ public final class AppSession {
             chats.apply($0)
             markLoaded(.chats)
             markOpenChatSeen()
+            followSelection()
+        }))
+        subscriptions.append(core.subscribeMirrors(listener: PatchFeed<MirrorsPatch> { [weak self] in
+            guard let self else { return }
+            mirrors.apply($0)
+            followSelection()
         }))
         let subscription = core.subscribeActivity(
             window: .tail(rows: ActivityListController.tailRows),
@@ -130,14 +141,165 @@ public final class AppSession {
     // MARK: Chats
 
     /// The chats of one project on this Mac and on paired devices, newest
-    /// activity first.
+    /// activity first, with other devices' mirrored chats where their
+    /// device can't show them live.
     public func chats(in project: String) -> [PlacedChat] {
-        var all = chats.rows.filter { $0.projectId == project }.map { PlacedChat(place: .mac, chat: $0) }
+        var live = chats.rows.filter { $0.projectId == project }.map { PlacedChat(place: .mac, chat: $0) }
         for device in devices {
-            all += device.chats.rows.filter { $0.projectId == project }
+            live += device.chats.rows.filter { $0.projectId == project }
                 .map { PlacedChat(place: .device(device.id), chat: $0) }
         }
+        let copies = mirrors.rows.filter { $0.chat.projectId == project }
+        let online = Set(devices.filter(\.isOnline).map(\.id))
+        return Self.merge(live: live, mirrors: copies, online: online)
+    }
+
+    /// One row per chat: a live row from this Mac or an online device wins;
+    /// a mirror stands in for its chat otherwise, also for an offline
+    /// device's last-known row.
+    static func merge(live: [PlacedChat], mirrors: [MirroredChat], online: Set<String>) -> [PlacedChat] {
+        func isLive(_ placed: PlacedChat) -> Bool {
+            switch placed.place {
+            case .mac: true
+            case .device(let id): online.contains(id)
+            }
+        }
+        let shownLive = Set(live.filter(isLive).map(\.chat.id))
+        let mirrored = Set(mirrors.map(\.chat.id))
+        var all = live.filter { isLive($0) || !mirrored.contains($0.chat.id) }
+        all += mirrors.filter { !shownLive.contains($0.chat.id) }
+            .map { PlacedChat(place: .device($0.owner), chat: $0.chat, mirror: $0) }
         return all.sorted { $0.chat.updatedMs > $1.chat.updatedMs }
+    }
+
+    /// Where a linked chat (continued from or as) opens, if this Mac can
+    /// show it: live on its device, else from the copy kept here. A link
+    /// without a device names the device that sent the row (`from`).
+    func open(_ link: ChatLink, from place: Place) -> (SidebarSelection, ChatSummary)? {
+        let device = link.device ?? deviceId(of: place)
+        let at = device.map { self.place(ofDevice: $0) } ?? place
+        if let live = summary(of: link.chat, on: at), at == .mac || isOnline(owner: device ?? "") {
+            return (.chat(link.chat, on: at), live)
+        }
+        // It may have moved to this Mac since the link was made.
+        if let here = summary(of: link.chat, on: .mac) { return (.chat(link.chat, on: .mac), here) }
+        if let copy = mirror(link.chat) { return (.mirror(link.chat), copy.chat) }
+        return nil
+    }
+
+    /// A mirrored chat's row.
+    public func mirror(_ chat: String) -> MirroredChat? {
+        mirrors.rows.first { $0.chat.id == chat }
+    }
+
+    /// Whether a mirror's owner is paired with this Mac and online now.
+    func isOnline(owner: String) -> Bool {
+        device(owner)?.isOnline ?? false
+    }
+
+    /// A mirror's owner by name: the name it gives itself while it's
+    /// online here, else the one its copy carries (an offline device's row
+    /// may only know its ID).
+    func ownerName(of mirror: MirroredChat) -> String {
+        if let device = device(mirror.owner), device.isOnline || mirror.ownerName.isEmpty {
+            return device.name
+        }
+        return mirror.ownerName.isEmpty ? "Another device" : mirror.ownerName
+    }
+
+    /// The name of any device, also one this Mac isn't paired with.
+    func ownerName(ofDevice id: String) -> String {
+        if let device = device(id) { return device.name }
+        let name = mirrors.rows.first { $0.owner == id && !$0.ownerName.isEmpty }?.ownerName
+        return name ?? "Another device (\(id.prefix(8)))"
+    }
+
+    /// What happens to the selected chat when its row changes.
+    enum Follow: Equatable {
+        case stay
+        case go(SidebarSelection)
+        /// The copy is gone and the chat isn't here (yet): a Move's arrival
+        /// may still be on its way, so look again shortly.
+        case recheck
+    }
+
+    /// Keeps the selection on the row the sidebar shows for its chat: the
+    /// copy while the device that runs it is offline, the live chat once
+    /// it's back or once it moved to this Mac (chat.md, "Sidebar").
+    static func follow(
+        _ selection: SidebarSelection, here: Bool, copy: MirroredChat?,
+        online: (String) -> Bool, liveOn: (String) -> Bool
+    ) -> Follow {
+        switch selection {
+        case .mirror(let id):
+            if here { return .go(.chat(id, on: .mac)) }
+            guard let copy else { return .recheck }
+            if online(copy.owner), liveOn(copy.owner) { return .go(.chat(id, on: .device(copy.owner))) }
+            return .stay
+        case .chat(let id, .device(let device)):
+            if !online(device), copy != nil { return .go(.mirror(id)) }
+            return .stay
+        default:
+            return .stay
+        }
+    }
+
+    private func followSelection() {
+        let id: String
+        switch selection {
+        case .mirror(let chat), .chat(let chat, _): id = chat
+        default: return
+        }
+        let decision = Self.follow(
+            selection, here: summary(of: id, on: .mac) != nil, copy: mirror(id),
+            online: { [self] in isOnline(owner: $0) },
+            liveOn: { [self] in summary(of: id, on: .device($0)) != nil })
+        switch decision {
+        case .stay: break
+        case .go(let next): select(next)
+        case .recheck:
+            let stale = selection
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                guard selection == stale else { return }
+                if summary(of: id, on: .mac) != nil {
+                    select(.chat(id, on: .mac))
+                } else if mirror(id) == nil {
+                    select(.newChat(project: nil))
+                }
+            }
+        }
+    }
+
+    /// Starts a chat here from the mirror of a chat whose device is
+    /// offline, and shows it. The original stays where it is.
+    func continueHere(_ mirror: MirroredChat) async {
+        do {
+            let id = try await core.continueFromMirror(chatId: mirror.chat.id)
+            for _ in 0..<50 where summary(of: id, on: .mac) == nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            select(.chat(id, on: .mac))
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Asks the device that runs `chat` to delete it, with its mirrors
+    /// everywhere. An approval card waits there; Activity shows it.
+    func delete(_ chat: PlacedChat) async {
+        guard chat.mirror == nil, let target = target(chat.place) else { return }
+        do {
+            _ = try await target.deleteChat(chat: chat.chat.id)
+            select(.activity)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Sets which devices keep copies of the project's chats (replicated).
+    func setMirrors(_ mirrors: ProjectMirrors, for project: String) {
+        perform { try await $0.setProjectMirrors(projectId: project, mirrors: mirrors) }
     }
 
     /// A chat's row, wherever it runs.
@@ -197,6 +359,17 @@ public final class AppSession {
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
+        if case .mirror(let id) = selection {
+            do {
+                let owner = mirror(id)?.owner
+                openChat = try OpenChat(
+                    id: id, place: owner.map { .device($0) } ?? .mac, target: .mac(core),
+                    actions: TranscriptActions(), mirror: true)
+            } catch {
+                lastError = Self.describe(error)
+            }
+            return
+        }
         guard case .chat(let id, let place) = selection else { return }
         do {
             guard let target = target(place) else { throw CoreError.NotFound(message: "That device isn't paired anymore.") }
@@ -426,6 +599,7 @@ public final class AppSession {
                 device.onChange = { [weak self] in
                     self?.refreshBadge()
                     self?.markOpenChatSeen()
+                    self?.followSelection()
                 }
                 next.append(device)
             }
@@ -433,6 +607,7 @@ public final class AppSession {
         let gone = devices.filter { old in !next.contains { $0 === old } }
         devices = next
         refreshBadge()
+        followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { select(.devices) }
             Task { await device.close() }
@@ -657,6 +832,8 @@ public final class AppSession {
 public enum SidebarSelection: Hashable, Sendable {
     /// A chat and the device that runs it.
     case chat(String, on: Place = .mac)
+    /// Another device's chat, read-only from the copy kept here.
+    case mirror(String)
     /// An empty transcript and a ready composer in a project (General when
     /// `nil`); the first Send creates the chat.
     case newChat(project: String?)
@@ -669,6 +846,19 @@ public enum SidebarSelection: Hashable, Sendable {
 public struct PlacedChat: Identifiable, Hashable {
     public let place: Place
     public let chat: ChatSummary
+    /// Set when the row is a read-only copy of another device's chat.
+    public var mirror: MirroredChat?
 
-    public var id: String { "\(place.deviceId ?? "mac")/\(chat.id)" }
+    public init(place: Place, chat: ChatSummary, mirror: MirroredChat? = nil) {
+        self.place = place
+        self.chat = chat
+        self.mirror = mirror
+    }
+
+    public var id: String { "\(mirror == nil ? "" : "mirror:")\(place.deviceId ?? "mac")/\(chat.id)" }
+
+    /// What the sidebar selects for this row.
+    public var selection: SidebarSelection {
+        mirror == nil ? .chat(chat.id, on: place) : .mirror(chat.id)
+    }
 }
