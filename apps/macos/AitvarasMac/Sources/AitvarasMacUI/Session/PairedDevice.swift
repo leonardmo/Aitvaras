@@ -119,6 +119,20 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    func rename(chat: String, title: String) async throws {
+        switch self {
+        case .mac(let c): try await c.renameChat(chatId: chat, title: title)
+        case .device(let r): try await r.renameChat(chatId: chat, title: title)
+        }
+    }
+
+    func setArchived(chat: String, archived: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.setChatArchived(chatId: chat, archived: archived)
+        case .device(let r): try await r.setChatArchived(chatId: chat, archived: archived)
+        }
+    }
+
     func send(chat: String, text: String) async throws {
         switch self {
         case .mac(let c): try await c.sendMessage(chatId: chat, text: text)

@@ -648,3 +648,50 @@ async fn a_turn_sent_while_the_agent_starts_gets_its_own_calls() {
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].turn, common::input(2).0.to_string());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explicit_rename_uses_a_fresh_launch_and_its_own_input() {
+    use aitvaras_agents::launch::SET_CHAT_TITLE_TOOL;
+
+    let t = tools().await;
+    let chat = t.chat(Mode::Ask).await;
+    let first = t.connect(0).await;
+    let (old_socket, old_token) = t.launcher.access(0);
+    let set_title = async |client: &Client, title: &str| {
+        let arguments = json!({"title": title, "glyph": "note"})
+            .as_object()
+            .unwrap()
+            .clone();
+        client
+            .peer()
+            .call_tool(CallToolRequestParams::new(SET_CHAT_TITLE_TOOL).with_arguments(arguments))
+            .await
+    };
+    assert_ne!(
+        set_title(&first, "Initial title").await.unwrap().is_error,
+        Some(true)
+    );
+    assert_eq!(t.s.chat(chat).title, "Initial title");
+    assert!(t.no_card());
+    t.launcher.agent(0).end_turn();
+    t.status(chat, ChatStatus::Idle).await;
+
+    t.s.service.send(chat, "/rename Next title").await.unwrap();
+    t.ready(1).await;
+    let (socket, token) = t.launcher.access(1);
+    assert_ne!(token, old_token);
+    refused(&old_socket, &old_token).await;
+    refused(&socket, &old_token).await;
+    assert!(
+        !set_title(&first, "Stale title")
+            .await
+            .is_ok_and(|result| result.is_error != Some(true))
+    );
+    let second = t.connect(1).await;
+    assert_ne!(
+        set_title(&second, "Next title").await.unwrap().is_error,
+        Some(true)
+    );
+    assert_eq!(t.s.chat(chat).title, "Next title");
+    assert!(t.no_card());
+}

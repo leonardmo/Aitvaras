@@ -65,6 +65,10 @@ pub struct ChatRecord {
     /// The agent, such as `claude` or `codex`.
     pub agent: String,
     pub title: String,
+    pub glyph: String,
+    pub archived: bool,
+    pub title_pending: bool,
+    pub title_rev: i64,
     /// The native session, for resuming.
     pub session: Option<String>,
     pub status: ChatStatus,
@@ -131,7 +135,7 @@ pub struct StoredRow {
 }
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
-     mode, user_started";
+     mode, user_started, glyph, archived, title_pending, title_rev";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -155,6 +159,10 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
             Mode::parse(&text).ok_or_else(|| StoreError::Corrupt(format!("chat mode {text:?}")))?
         },
         user_started: row.get::<_, i64>(12)? != 0,
+        glyph: row.get(13)?,
+        archived: row.get(14)?,
+        title_pending: row.get(15)?,
+        title_rev: row.get(16)?,
     })
 }
 
@@ -179,6 +187,104 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
     )?;
     ctx.changed(Change::Chats);
     get(ctx.conn(), chat.id)?.ok_or_else(|| StoreError::Corrupt("chat vanished".into()))
+}
+
+/// New chats can offer their first meaningful user message to the label tool.
+pub fn request_initial_title(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET title_pending = 1 WHERE id = ?1",
+        [id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+/// Authorizes one successful model title, scoped to this input. The first
+/// offer is spent even if the agent never calls the tool.
+pub fn offer_title(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    input: &str,
+    placeholder: &str,
+    requested: bool,
+    title_rev: i64,
+) -> Result<bool, StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET title_input = ?2, title_pending = 0,
+            title = CASE WHEN title_pending AND title IN ('New chat', 'Attachment')
+                THEN ?3 ELSE title END
+         WHERE id = ?1 AND arriving IS NULL AND NOT archived
+           AND status = 'running' AND title_rev = ?5 AND (title_pending OR ?4)",
+        params![
+            id.as_bytes().as_slice(),
+            input,
+            placeholder,
+            requested,
+            title_rev
+        ],
+    )?;
+    if count > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(count > 0)
+}
+
+/// The turn ended or was stopped. An old call cannot use a later turn's offer.
+pub fn revoke_title(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE chats SET title_input = NULL WHERE id = ?1",
+        [id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+pub fn set_model_title(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    input: &str,
+    title: &str,
+    glyph: &str,
+) -> Result<bool, StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET title = ?3, glyph = ?4, title_input = NULL, rev = rev + 1
+         WHERE id = ?1 AND title_input = ?2 AND arriving IS NULL
+           AND NOT archived AND status IN ('running', 'needs_you')",
+        params![id.as_bytes().as_slice(), input, title, glyph],
+    )?;
+    if count > 0 {
+        ctx.changed(Change::Chats);
+    }
+    Ok(count > 0)
+}
+
+pub fn rename(ctx: &mut WriteCtx<'_>, id: ChatId, title: &str) -> Result<(), StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET title = ?2, title_pending = 0, title_input = NULL, title_rev = title_rev + 1, rev = rev + 1
+         WHERE id = ?1 AND arriving IS NULL AND status != 'moving'",
+        params![id.as_bytes().as_slice(), title],
+    )?;
+    if count == 0 {
+        return Err(StoreError::NotFound("editable chat"));
+    }
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
+pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Result<(), StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET archived = ?2, title_input = NULL
+         WHERE id = ?1 AND arriving IS NULL AND status NOT IN ('moving', 'running', 'needs_you')",
+        params![id.as_bytes().as_slice(), archived],
+    )?;
+    if count == 0 {
+        return Err(StoreError::NotFound("editable chat"));
+    }
+    if archived {
+        crate::turns::clear_triggers(ctx, id)?;
+        crate::turns::set_queue_paused(ctx, id, true)?;
+    }
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(id));
+    Ok(())
 }
 
 /// The mode new chats in `project` start in: the user's last choice
@@ -254,7 +360,8 @@ pub fn set_status(
     require(ctx, id)?;
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "UPDATE chats SET status = ?2, unseen = coalesce(?3, unseen), updated_ms = ?4 \
+        "UPDATE chats SET status = ?2, unseen = coalesce(?3, unseen), updated_ms = ?4, \
+             title_input = CASE WHEN ?2 IN ('running', 'needs_you') THEN title_input END \
          WHERE id = ?1",
         params![
             id.as_bytes().as_slice(),

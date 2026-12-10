@@ -104,6 +104,10 @@ pub struct ChatSummary {
     pub id: String,
     pub project_id: String,
     pub title: String,
+    #[serde(default)]
+    pub glyph: String,
+    #[serde(default)]
+    pub archived: bool,
     /// The agent's name, such as "Claude Code".
     pub agent_title: String,
     pub state: ChatState,
@@ -193,6 +197,8 @@ impl From<&ChatRecord> for ChatSummary {
             id: record.id.to_string(),
             project_id: record.project.to_string(),
             title: record.title.clone(),
+            glyph: record.glyph.clone(),
+            archived: record.archived,
             agent_title: parse_agent(&record.agent).map_or_else(
                 |_| record.agent.clone(),
                 |kind| agent_title(kind).to_owned(),

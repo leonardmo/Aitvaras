@@ -33,6 +33,7 @@ pub mod own;
 pub mod secrets;
 mod session;
 pub mod socket;
+pub mod title;
 mod tool;
 pub mod upstream;
 

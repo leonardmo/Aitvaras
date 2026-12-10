@@ -9,6 +9,25 @@ const FILLER: &[&str] = &[
 const MAX_WORDS: usize = 6;
 const MAX_CHARS: usize = 60;
 
+/// A bare slash command or attachment mention gives no subject to name.
+pub(crate) fn has_title_text(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    if first.strip_prefix(['/', '$']).is_some_and(|command| {
+        !command.is_empty()
+            && command
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_:.".contains(c))
+    }) {
+        return false;
+    }
+    std::iter::once(first)
+        .chain(words)
+        .any(|word| !word.starts_with('@'))
+}
+
 /// The first meaningful words of the first line, without leading filler.
 pub fn placeholder_title(text: &str) -> String {
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -67,5 +86,89 @@ mod tests {
         assert_eq!(placeholder_title("please"), "Please");
         let long = "a".repeat(100);
         assert_eq!(placeholder_title(&long), "New chat");
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum LabelEdit {
+    Rename(String),
+    Archive(bool),
+}
+
+#[derive(Debug)]
+pub(crate) struct EditLabel {
+    definition: aitvaras_model::ToolDefinition,
+    chat: aitvaras_model::ChatId,
+    service: std::sync::Arc<crate::ChatService>,
+    edit: LabelEdit,
+}
+
+impl EditLabel {
+    pub(crate) fn new(
+        chat: aitvaras_model::ChatId,
+        service: std::sync::Arc<crate::ChatService>,
+        edit: LabelEdit,
+    ) -> Self {
+        let (name, title) = match edit {
+            LabelEdit::Rename(_) => ("chat.rename", "Rename chat"),
+            LabelEdit::Archive(true) => ("chat.archive", "Archive chat"),
+            LabelEdit::Archive(false) => ("chat.unarchive", "Unarchive chat"),
+        };
+        Self {
+            definition: aitvaras_model::ToolDefinition {
+                name: name.into(),
+                title: title.into(),
+                description: title.into(),
+                risk: aitvaras_model::Risk::ReversibleWrite,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: false,
+            },
+            chat,
+            service,
+            edit,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl aitvaras_model::Tool for EditLabel {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _: &serde_json::Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(
+        &self,
+        _: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        use aitvaras_store::chats;
+
+        let chat = self.chat;
+        let edit = self.edit.clone();
+        self.service
+            .store()
+            .write(move |ctx| match edit {
+                LabelEdit::Rename(title) => chats::rename(ctx, chat, &title),
+                LabelEdit::Archive(archived) => chats::set_archived(ctx, chat, archived),
+            })
+            .await
+            .map_err(|error| aitvaras_model::ToolError::Failed(error.to_string()))?;
+        let detail = if matches!(self.edit, LabelEdit::Archive(true)) {
+            self.service
+                .cleanup_archived_chat(chat)
+                .await
+                .err()
+                .map(|error| error.to_string())
+        } else {
+            None
+        };
+        Ok(aitvaras_model::ToolOutput {
+            summary: self.definition.title.clone(),
+            detail,
+        })
     }
 }

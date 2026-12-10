@@ -26,6 +26,7 @@ use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
 use crate::session::Session;
 use crate::socket::{self, BoundSocket};
+use crate::title::SetTitle;
 use crate::tool::{UpstreamTool, definition, exposed};
 use crate::upstream::{self, Key, Timeouts, Upstream, UpstreamError, Upstreams};
 
@@ -526,6 +527,66 @@ impl Inner {
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Aitvaras couldn't run this tool: {error}"
             ))]),
+        }
+    }
+
+    pub(crate) async fn set_title(
+        &self,
+        launch: &Launch,
+        input: Value,
+        cancelled: CancellationToken,
+    ) -> CallToolResult {
+        let state = launch.context.state.borrow().clone();
+        let (Some(chat), Some(input_id)) =
+            (launch.context.chat, launch.context.title_input.as_ref())
+        else {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "There is no user turn that can set the title.",
+            )]);
+        };
+        if state.turn.as_ref() != Some(input_id) {
+            return CallToolResult::error(vec![ContentBlock::text(
+                "This turn can no longer change the chat's title.",
+            )]);
+        }
+        let calls = launch.calls();
+        let tool = Arc::new(SetTitle::new(
+            self.store.clone(),
+            chat,
+            input_id.clone(),
+            calls.clone(),
+            cancelled.clone(),
+            launch.ended.clone(),
+        ));
+        let call = ToolCall {
+            tool: tool.definition().name.clone(),
+            input,
+            project: launch.context.project,
+            provenance: Provenance {
+                chat: Some(chat),
+                agent: Some(launch.context.agent.clone()),
+                input: Some(input_id.clone()),
+                device: None,
+                trigger: Trigger::Agent,
+            },
+            mode: state.mode,
+        };
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let result = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => Ok(CallResult::Cancelled),
+            () = calls.cancelled() => Ok(CallResult::Cancelled),
+            () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
+            result = self.engine.invoke_scoped_write(id, tool, call) => result,
+        };
+        match result {
+            Ok(CallResult::Succeeded(output)) => {
+                CallToolResult::success(vec![ContentBlock::text(output.summary)])
+            }
+            Ok(result) => {
+                CallToolResult::error(vec![ContentBlock::text(result.message_for_agent())])
+            }
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
         }
     }
 

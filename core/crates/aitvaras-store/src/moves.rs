@@ -94,6 +94,9 @@ pub struct ArrivingChat {
     pub project: ProjectId,
     pub agent: String,
     pub title: String,
+    pub glyph: String,
+    pub archived: bool,
+    pub title_pending: bool,
     pub mode: Mode,
     pub user_started: bool,
     pub created_ms: u64,
@@ -380,8 +383,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving, hops, continued_from, continued_owner, handovers) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         user_started, arriving, hops, continued_from, continued_owner, handovers, glyph, archived, title_pending) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -398,6 +401,9 @@ pub fn stage(
                 .map(|(from, _)| from.as_bytes().to_vec()),
             chat.continued_from.as_ref().map(|(_, owner)| owner.clone()),
             chat.handovers,
+            chat.glyph,
+            chat.archived,
+            chat.title_pending,
         ],
     )?;
     Ok(())

@@ -3431,6 +3431,8 @@ public struct ChatSummary: Equatable, Hashable {
     public var id: String
     public var projectId: String
     public var title: String
+    public var glyph: String
+    public var archived: Bool
     /**
      * The agent's name, such as "Claude Code".
      */
@@ -3468,7 +3470,7 @@ public struct ChatSummary: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, projectId: String, title: String, 
+    public init(id: String, projectId: String, title: String, glyph: String, archived: Bool, 
         /**
          * The agent's name, such as "Claude Code".
          */agentTitle: String, state: ChatState, 
@@ -3496,6 +3498,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.id = id
         self.projectId = projectId
         self.title = title
+        self.glyph = glyph
+        self.archived = archived
         self.agentTitle = agentTitle
         self.state = state
         self.unseen = unseen
@@ -3527,6 +3531,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 projectId: FfiConverterString.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
+                glyph: FfiConverterString.read(from: &buf), 
+                archived: FfiConverterBool.read(from: &buf), 
                 agentTitle: FfiConverterString.read(from: &buf), 
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 unseen: FfiConverterBool.read(from: &buf), 
@@ -3544,6 +3550,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.projectId, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.glyph, into: &buf)
+        FfiConverterBool.write(value.archived, into: &buf)
         FfiConverterString.write(value.agentTitle, into: &buf)
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterBool.write(value.unseen, into: &buf)

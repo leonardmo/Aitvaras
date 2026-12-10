@@ -1813,3 +1813,58 @@ async fn a_command_with_a_card_logs_its_own_warnings() {
     assert_eq!(entries[0].warnings, ["Runs something downloaded"]);
     assert_eq!(entries[0].tool, "claude.Bash");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_meaningful_message_leaves_a_placeholder_when_the_agent_never_titles_it() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "/compact")
+        .await
+        .unwrap();
+    let agent = s
+        .wait_until("the first launch", |_| {
+            (launcher.launched() != 0).then(|| launcher.latest())
+        })
+        .await;
+    assert_eq!(s.chat(chat).title, "New chat");
+    assert!(s.chat(chat).title_pending);
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "Please fix the build").await.unwrap();
+    assert_eq!(s.chat(chat).title, "Fix the build");
+    assert!(!s.chat(chat).title_pending);
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "A different topic").await.unwrap();
+    assert_eq!(s.chat(chat).title, "Fix the build");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archived_chats_keep_their_history_and_can_be_reopened() {
+    let s = setup(ReplayLauncher::new(CLAUDE, "plain")).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, sent_text(CLAUDE, "plain", 0))
+        .await
+        .unwrap();
+    s.finish_turn(chat, None).await;
+    s.service.rename(chat, "  A new name  ").await.unwrap();
+    assert_eq!(s.chat(chat).title, "A new name");
+    let rows = s.rows(chat);
+
+    s.service.set_archived(chat, true).await.unwrap();
+    assert!(s.chat(chat).archived);
+    assert!(s.service.send(chat, "New message").await.is_err());
+    assert_eq!(s.rows(chat), rows);
+    s.service.set_archived(chat, false).await.unwrap();
+    assert!(!s.chat(chat).archived);
+    assert_eq!(s.chat(chat).title, "A new name");
+    assert_eq!(s.rows(chat), rows);
+    assert!(s.entries().iter().any(|entry| entry.tool == "chat.archive"
+        && entry.provenance.chat == Some(chat)
+        && entry.provenance.trigger == Trigger::User));
+}

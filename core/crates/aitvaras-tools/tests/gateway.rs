@@ -209,6 +209,40 @@ impl Setup {
         }
     }
 
+    async fn connect_title(
+        &self,
+        chat: ChatId,
+        input: &str,
+        title_input: Option<&str>,
+    ) -> Connected {
+        let (mode, state) = watch::channel(CallState {
+            mode: Mode::Ask,
+            turn: Some(input.into()),
+        });
+        let spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
+        let registration = self
+            .gateway
+            .register_launch(
+                LaunchContext::new(&spec, "claude", Some(chat), Some(self.project), state)
+                    .with_title_input(title_input.map(str::to_owned)),
+            )
+            .unwrap();
+        let (mut client_stream, server_stream) = tokio::io::duplex(1 << 16);
+        client_stream
+            .write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(self.gateway.serve_stream(server_stream));
+        let (tx, changed) = mpsc::unbounded_channel();
+        let client = Agent { changed: tx }.serve(client_stream).await.unwrap();
+        Connected {
+            client,
+            changed,
+            mode,
+            registration: Some(registration),
+        }
+    }
+
     fn entries(&self) -> Vec<ActivityEntry> {
         self.store
             .read(|c| activity::range(c, 1, u64::MAX >> 2))
@@ -1620,4 +1654,171 @@ async fn the_helper_works_inside_the_agents_sandbox() {
             connect(other.registration().token().expose(), false).await;
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn title_calls_are_bound_to_the_launch_and_the_user_input() {
+    use aitvaras_store::chats::{self, ChatStatus, NewChat};
+    use aitvaras_tools::title::SET_TITLE;
+
+    let s = setup().await;
+    let chat = ChatId::new(s.store.ids().as_ref());
+    let other = ChatId::new(s.store.ids().as_ref());
+    let project = s.project;
+    s.store
+        .write(move |ctx| {
+            for id in [chat, other] {
+                chats::create(
+                    ctx,
+                    &NewChat::by_user(id, project, "claude", "Placeholder title"),
+                )?;
+                chats::set_status(ctx, id, ChatStatus::Running, None)?;
+                chats::request_initial_title(ctx, id)?;
+                assert!(chats::offer_title(
+                    ctx,
+                    id,
+                    "turn-1",
+                    "Placeholder title",
+                    false,
+                    0
+                )?);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let record = |id| s.store.read(|conn| chats::get(conn, id)).unwrap().unwrap();
+    let mut launch = s.connect_title(chat, "turn-1", Some("turn-1")).await;
+    let tools = names(&launch.client).await;
+    assert!(tools.iter().any(|name| name == SET_TITLE));
+    assert!(tools.iter().any(|name| name == "fake__echo"));
+    let ungranted = s.connect_title(chat, "turn-1", None).await;
+    assert!(
+        !names(&ungranted.client)
+            .await
+            .iter()
+            .any(|name| name == SET_TITLE)
+    );
+    let ungranted_call = call(
+        &ungranted.client,
+        SET_TITLE,
+        json!({"title": "Build failure", "glyph": "code"}),
+    )
+    .await;
+    assert_eq!(ungranted_call.is_error, Some(true));
+
+    let invalid = [
+        json!({"title": "Too many words in this title", "glyph": "code"}),
+        json!({"title": "First\nsecond", "glyph": "code"}),
+        json!({"title": "**Build failure**", "glyph": "code"}),
+        json!({"title": "- - -", "glyph": "code"}),
+        json!({"title": "Build failure", "glyph": "code", "chat": other.to_string()}),
+    ];
+    for input in invalid {
+        let result = call(&launch.client, SET_TITLE, input).await;
+        assert_eq!(result.is_error, Some(true));
+    }
+    let input = json!({"title": "  Build   failure  ", "glyph": "unknown"});
+    let updated = call(&launch.client, SET_TITLE, input).await;
+    assert_ne!(updated.is_error, Some(true));
+    assert_eq!(record(chat).title, "Build failure");
+    assert_eq!(record(chat).glyph, "chat");
+    assert_eq!(record(other).title, "Placeholder title");
+
+    let title = json!({"title": "Task planning", "glyph": "calendar"});
+    let repeated = call(&launch.client, SET_TITLE, title.clone()).await;
+    assert_eq!(repeated.is_error, Some(true));
+    s.store
+        .write(move |ctx| {
+            assert!(!chats::offer_title(ctx, chat, "turn-2", "", false, 0)?);
+            assert!(chats::offer_title(ctx, chat, "turn-2", "", true, 0)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let wrong_turn = call(&launch.client, SET_TITLE, title.clone()).await;
+    assert_eq!(wrong_turn.is_error, Some(true));
+    launch.mode.send_replace(CallState {
+        mode: Mode::Ask,
+        turn: Some("turn-2".into()),
+    });
+    let stale_launch = call(&launch.client, SET_TITLE, title.clone()).await;
+    assert_eq!(stale_launch.is_error, Some(true));
+
+    let registration = launch.registration.take().unwrap();
+    let token_text = registration.token().expose().to_owned();
+    drop(registration);
+    let launch = s.connect_title(chat, "turn-2", Some("turn-2")).await;
+    assert_ne!(
+        call(&launch.client, SET_TITLE, title.clone())
+            .await
+            .is_error,
+        Some(true)
+    );
+    assert_eq!(record(chat).glyph, "calendar");
+
+    s.store
+        .write(move |ctx| {
+            assert!(chats::offer_title(ctx, chat, "turn-2", "", true, 0)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let registration = launch.registration.as_ref().unwrap();
+    registration.stop_calls();
+    let stopped = call(&launch.client, SET_TITLE, title.clone()).await;
+    assert_eq!(stopped.is_error, Some(true));
+    registration.allow_calls();
+
+    // The launch moved on to a turn without a grant while the store still
+    // offers the old one: the gateway alone must refuse.
+    launch.mode.send_replace(CallState {
+        mode: Mode::Ask,
+        turn: Some("turn-3".into()),
+    });
+    let next_turn = call(&launch.client, SET_TITLE, title.clone()).await;
+    assert_eq!(next_turn.is_error, Some(true));
+    launch.mode.send_replace(CallState {
+        mode: Mode::Ask,
+        turn: Some("turn-2".into()),
+    });
+    // The offer was still there: back on its turn, the same call works.
+    let again = call(
+        &launch.client,
+        SET_TITLE,
+        json!({"title": "Build failure", "glyph": "code"}),
+    )
+    .await;
+    assert_ne!(again.is_error, Some(true));
+    assert_eq!(record(chat).glyph, "code");
+
+    s.store
+        .write(move |ctx| chats::rename(ctx, chat, "My own title"))
+        .await
+        .unwrap();
+    let late = call(&launch.client, SET_TITLE, title).await;
+    assert_eq!(late.is_error, Some(true));
+    assert_eq!(record(chat).title, "My own title");
+    // An offer prepared before the manual rename must not reopen the title.
+    s.store
+        .write(move |ctx| {
+            assert!(!chats::offer_title(ctx, chat, "turn-3", "", true, 0)?);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(s.entries().iter().any(|entry| entry.tool == SET_TITLE
+        && entry.provenance.chat == Some(chat)
+        && entry.provenance.input.as_deref() == Some("turn-2")
+        && matches!(entry.outcome, Outcome::Succeeded { .. })));
+
+    let (mut client, server) = tokio::io::duplex(1024);
+    client
+        .write_all(format!("{HANDSHAKE} {token_text}\n").as_bytes())
+        .await
+        .unwrap();
+    s.gateway.serve_stream(server).await;
+    assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
 }

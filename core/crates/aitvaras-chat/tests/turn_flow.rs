@@ -769,16 +769,35 @@ async fn a_wakeup_its_running_cli_fires_is_not_fired_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn clearing_a_chat_removes_its_wakeups_and_auto_continue() {
+async fn archiving_a_chat_removes_its_wakeups_and_auto_continue() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
     let (chat, agent) = running(&s, &fake, "watch").await;
     schedule_wakeup(&agent, 600, "Later.");
     let (_, due) = usage_limit(&s, chat, &agent).await;
     assert_eq!(triggers(&s, chat).len(), 2);
-    s.service.clear_triggers(chat).await.unwrap();
+    s.service.set_keep_awake(chat, true).await.unwrap();
+    s.service.set_archived(chat, true).await.unwrap();
+    assert!(s.chat(chat).archived);
+    assert!(s.store.read(turns::keep_awake_chats).unwrap().is_empty());
+    let refused = s
+        .store
+        .write(move |ctx| {
+            turns::add_trigger(
+                ctx,
+                chat,
+                &TriggerKind::Wakeup {
+                    prompt: "Too late".into(),
+                },
+                Some(due),
+            )
+        })
+        .await;
+    assert!(refused.is_err());
     assert!(triggers(&s, chat).is_empty());
     s.clock.set_ms(due + 600_000);
+    assert_eq!(s.service.fire_due_triggers().await, 0);
+    s.service.set_archived(chat, false).await.unwrap();
     assert_eq!(s.service.fire_due_triggers().await, 0);
 }
 

@@ -267,6 +267,22 @@ impl AitvarasCore {
         .await
     }
 
+    pub async fn rename_chat(&self, chat_id: String, title: String) -> Result<(), CoreError> {
+        let client = self.core.clone();
+        self.run(async move { client.rename_chat(&chat_id, &title).await })
+            .await
+    }
+
+    pub async fn set_chat_archived(
+        &self,
+        chat_id: String,
+        archived: bool,
+    ) -> Result<(), CoreError> {
+        let client = self.core.clone();
+        self.run(async move { client.set_chat_archived(&chat_id, archived).await })
+            .await
+    }
+
     pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.send_message(&chat_id, &text).await })
@@ -883,6 +899,22 @@ impl RemoteCore {
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    pub async fn rename_chat(&self, chat_id: String, title: String) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.rename_chat(&chat_id, &title).await })
+            .await
+    }
+
+    pub async fn set_chat_archived(
+        &self,
+        chat_id: String,
+        archived: bool,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_archived(&chat_id, archived).await })
             .await
     }
 

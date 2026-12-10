@@ -120,6 +120,8 @@ pub struct CliLauncher {
     /// Where each chat's attachments are (`<root>/<chat>`): a chat's
     /// agent may read its own folder, even inside a denied one.
     attachments: Option<PathBuf>,
+    profile: Profile,
+    model: Option<String>,
     /// The MCP gateway, for chats.
     gateway: Option<Arc<ChatGateway>>,
 }
@@ -138,6 +140,8 @@ impl CliLauncher {
             home,
             denied: Vec::new(),
             attachments: None,
+            profile: Profile::default_home("default"),
+            model: None,
             gateway: None,
         }
     }
@@ -159,6 +163,13 @@ impl CliLauncher {
     /// `<root>/<chat>` ([`crate::attachments::Attachments`]).
     pub fn with_attachments(mut self, root: PathBuf) -> Self {
         self.attachments = Some(root);
+        self
+    }
+
+    /// Selects an existing CLI account profile and model for this launcher.
+    pub fn with_profile(mut self, profile: Profile, model: &str) -> Self {
+        self.profile = profile;
+        self.model = Some(model.to_owned());
         self
     }
 
@@ -234,6 +245,7 @@ impl CliLauncher {
         // Claude Code's own folder for Aitvaras (`launch::CLAUDE_HOME`)
         // exists before the sandbox makes it writable.
         if kind == AgentKind::Claude
+            && self.profile.home.is_none()
             && let Some(home) = &self.home
         {
             launch::ensure_claude_home(home).map_err(|error| {
@@ -247,7 +259,8 @@ impl CliLauncher {
                 })?;
             }
         }
-        let mut spec = chat_spec(cwd, mode);
+        let mut spec = chat_spec(cwd, mode, self.profile.clone());
+        spec.model = self.model.clone();
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
         let read = match (&self.attachments, chat) {
@@ -277,6 +290,7 @@ impl CliLauncher {
                 match reachable.and_then(|()| gateway.open(&spec, kind, chat)) {
                     Ok((entry, connection)) => {
                         spec.gateway = Some(entry);
+                        spec.allow_chat_title = chat.title_input.is_some();
                         (Some(connection), None)
                     }
                     Err(reason) => (None, Some(reason)),
@@ -309,7 +323,7 @@ impl CliLauncher {
         let transport: Arc<dyn Transport> = Arc::new(transport);
         let agent: Arc<dyn Agent> = match kind {
             AgentKind::Claude => Arc::new(
-                claude::ClaudeAdapter::new(transport, cwd, None)
+                claude::ClaudeAdapter::new(transport, cwd, spec.profile.home.clone())
                     .with_policy(spec.policy)
                     .with_instructions(spec.instructions.as_deref())
                     .with_mcp_reach(spec.mcp_reach()),
@@ -342,8 +356,8 @@ code; it shows those as text. To show a picture, chart or diagram, save it as a 
 PNG or JPEG file inside the project folder and reference it with \
 ![description](relative/path.png); images from the web are not loaded.";
 
-fn chat_spec(cwd: &Path, mode: LaunchMode) -> LaunchSpec {
-    let mut spec = LaunchSpec::new(cwd, Profile::default_home("default"));
+fn chat_spec(cwd: &Path, mode: LaunchMode, profile: Profile) -> LaunchSpec {
+    let mut spec = LaunchSpec::new(cwd, profile);
     spec.policy = mode.policy();
     spec.unsandboxed = !mode.sandboxed();
     spec.instructions = Some(CHAT_DISPLAY.to_owned());
@@ -368,6 +382,8 @@ mod tests {
             home: Some(PathBuf::from("/home/user")),
             denied: Vec::new(),
             attachments: None,
+            profile: Profile::default_home("default"),
+            model: None,
             gateway: None,
         };
         let path = launcher.child_path(Path::new("/opt/tools/bin/claude"));
@@ -384,7 +400,11 @@ mod mode_tests {
 
     #[test]
     fn every_chat_is_told_what_the_chat_displays() {
-        let spec = chat_spec(Path::new("/home/user/project"), LaunchMode::default());
+        let spec = chat_spec(
+            Path::new("/home/user/project"),
+            LaunchMode::default(),
+            Profile::default_home("default"),
+        );
         let instructions = spec.instructions.expect("instructions");
         for needle in [
             "Markdown",

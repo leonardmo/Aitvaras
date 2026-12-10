@@ -1370,6 +1370,14 @@ impl Core {
             .await?)
     }
 
+    pub async fn rename_chat(&self, chat: &str, title: &str) -> Result<(), CoreError> {
+        Ok(self.chats.rename(chat_id(chat)?, title).await?)
+    }
+
+    pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
+        Ok(self.chats.set_archived(chat_id(chat)?, archived).await?)
+    }
+
     /// Sends a message. While a turn runs it joins the chat's queue and
     /// goes out in order.
     pub async fn send_message(&self, chat: &str, text: &str) -> Result<(), CoreError> {
@@ -2064,6 +2072,22 @@ impl RemoteDevice {
         self.done(Action::SetChatMode {
             chat: chat.to_owned(),
             mode,
+        })
+        .await
+    }
+
+    pub async fn rename_chat(&self, chat: &str, title: &str) -> Result<(), CoreError> {
+        self.done(Action::RenameChat {
+            chat: chat.to_owned(),
+            title: title.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn set_chat_archived(&self, chat: &str, archived: bool) -> Result<(), CoreError> {
+        self.done(Action::SetChatArchived {
+            chat: chat.to_owned(),
+            archived,
         })
         .await
     }
