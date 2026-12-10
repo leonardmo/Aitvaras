@@ -18,7 +18,119 @@ expression: fresh.patches()
         "seq": 2,
         "item": {
           "type": "assistant",
-          "text": "Looking at the logs.",
+          "answer": {
+            "text": "Looking at **the logs** in `build.log`, where $n^2$ grows:\n\n- one\n- two",
+            "blocks": [
+              {
+                "quote": 0,
+                "depth": 0,
+                "marker": null,
+                "kind": {
+                  "type": "paragraph",
+                  "spans": [
+                    {
+                      "text": "Looking at ",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": "the logs",
+                      "kind": "text",
+                      "bold": true,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": " in ",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": "build.log",
+                      "kind": "code",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": ", where ",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": "n^2",
+                      "kind": "math",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    },
+                    {
+                      "text": " grows:",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    }
+                  ]
+                }
+              },
+              {
+                "quote": 0,
+                "depth": 1,
+                "marker": {
+                  "label": "•",
+                  "checked": null
+                },
+                "kind": {
+                  "type": "paragraph",
+                  "spans": [
+                    {
+                      "text": "one",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    }
+                  ]
+                }
+              },
+              {
+                "quote": 0,
+                "depth": 1,
+                "marker": {
+                  "label": "•",
+                  "checked": null
+                },
+                "kind": {
+                  "type": "paragraph",
+                  "spans": [
+                    {
+                      "text": "two",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    }
+                  ]
+                }
+              }
+            ]
+          },
           "commentary": true
         }
       },
@@ -65,7 +177,32 @@ expression: fresh.patches()
         "item": {
           "type": "plan",
           "request": "p1",
-          "text": "1. Add the semicolon",
+          "plan": {
+            "text": "1. Add the semicolon",
+            "blocks": [
+              {
+                "quote": 0,
+                "depth": 1,
+                "marker": {
+                  "label": "1.",
+                  "checked": null
+                },
+                "kind": {
+                  "type": "paragraph",
+                  "spans": [
+                    {
+                      "text": "Add the semicolon",
+                      "kind": "text",
+                      "bold": false,
+                      "italic": false,
+                      "strike": false,
+                      "link": null
+                    }
+                  ]
+                }
+              }
+            ]
+          },
           "answered": false,
           "actionable": true
         }

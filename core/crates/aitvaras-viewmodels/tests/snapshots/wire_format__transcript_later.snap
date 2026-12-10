@@ -29,7 +29,29 @@ expression: later
     "type": "live",
     "live": {
       "state": "running",
-      "streaming": "Adding the",
+      "streaming": {
+        "text": "Adding the **",
+        "blocks": [
+          {
+            "quote": 0,
+            "depth": 0,
+            "marker": null,
+            "kind": {
+              "type": "paragraph",
+              "spans": [
+                {
+                  "text": "Adding the **",
+                  "kind": "text",
+                  "bold": false,
+                  "italic": false,
+                  "strike": false,
+                  "link": null
+                }
+              ]
+            }
+          }
+        ]
+      },
       "context": {
         "usedTokens": 71000,
         "windowTokens": 100000,

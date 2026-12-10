@@ -18,6 +18,10 @@ let package = Package(
     products: [
         .library(name: "AitvarasMacUI", targets: ["AitvarasMacUI"]),
     ],
+    dependencies: [
+        // LaTeX math drawn natively with CoreText, no WebView (#203).
+        .package(url: "https://github.com/mgriebling/SwiftMath.git", from: "1.8.0"),
+    ],
     targets: [
         // C headers of the generated bindings, one module each.
         .systemLibrary(name: "aitvaras_ffiFFI", path: "Sources/aitvaras_ffiFFI"),
@@ -36,7 +40,9 @@ let package = Package(
         // source of truth).
         .target(name: "AitvarasTokens", path: "Sources/AitvarasTokens"),
         // Screens: sidebar, approval cards, the activity list.
-        .target(name: "AitvarasMacUI", dependencies: ["AitvarasCore", "AitvarasTokens"]),
+        .target(
+            name: "AitvarasMacUI",
+            dependencies: ["AitvarasCore", "AitvarasTokens", .product(name: "SwiftMath", package: "SwiftMath")]),
         .testTarget(name: "AitvarasMacUITests", dependencies: ["AitvarasMacUI", "AitvarasCore"]),
     ]
 )

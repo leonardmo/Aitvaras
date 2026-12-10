@@ -1,0 +1,324 @@
+import AitvarasCore
+import AitvarasTokens
+import AppKit
+import ImageIO
+import SwiftUI
+
+/// Draws one `MarkdownPart` at the height it measured.
+final class MarkdownPartView: NSView {
+    let part: MarkdownPart
+    private let content: NSView
+    private let markerLabel: NSTextField?
+    private var bars: [NSView] = []
+
+    override var isFlipped: Bool { true }
+
+    init(_ part: MarkdownPart) {
+        self.part = part
+        content = switch part.content {
+        case .text(let text): TranscriptRowView.label(text)
+        case .code(let code, let language, let cut): CodeBlockView(code: code, language: language, cut: cut)
+        case .math(let tex, let rendered): MathBlockView(tex: tex, rendered: rendered)
+        case .table(let table): TableBlockView(table)
+        case .image(let alt, let file): ImageBlockView(alt: alt, file: file)
+        case .rule: RuleView()
+        }
+        markerLabel = part.marker.map(TranscriptRowView.label)
+        super.init(frame: .zero)
+        for _ in 0..<part.quote {
+            let bar = NSView()
+            bar.wantsLayer = true
+            bars.append(bar)
+            addSubview(bar)
+        }
+        addSubview(content)
+        if let markerLabel { addSubview(markerLabel) }
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let width = part.contentWidth(bounds.width)
+        let top = part.spaceBefore
+        let height = part.contentHeight(width: width)
+        for (index, bar) in bars.enumerated() {
+            bar.frame = NSRect(
+                x: CGFloat(index) * MarkdownPart.quoteIndent, y: top, width: 2, height: height)
+        }
+        content.frame = NSRect(x: part.inset, y: top, width: width, height: height)
+        if let markerLabel {
+            let markerWidth = MarkdownPart.listIndent - AitvarasTokens.Space.xs
+            let lineHeight = TextMeasure.height(of: markerLabel.attributedStringValue, width: markerWidth)
+            markerLabel.frame = NSRect(
+                x: part.inset - MarkdownPart.listIndent, y: top, width: markerWidth, height: lineHeight)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for bar in bars {
+                bar.layer?.backgroundColor = NSColor(AitvarasTokens.Color.Line.border).cgColor
+            }
+        }
+    }
+}
+
+/// A code block: language and a Copy button above the code.
+final class CodeBlockView: NSView {
+    private let header: NSTextField
+    let copyButton: NSButton
+    private let body: NSTextField
+    private let note: NSTextField?
+    let code: String
+    /// Where Copy puts the code; tests use their own.
+    var pasteboard = NSPasteboard.general
+
+    override var isFlipped: Bool { true }
+
+    init(code: String, language: String?, cut: Bool) {
+        self.code = code
+        header = TranscriptRowView.label(RowStyle.caption(language ?? "", color: AitvarasTokens.Color.Text.tertiary))
+        copyButton = NSButton(title: "Copy", target: nil, action: nil)
+        copyButton.bezelStyle = .accessoryBarAction
+        copyButton.controlSize = .small
+        body = TranscriptRowView.label(MarkdownPart.codeText(code))
+        note = cut ? TranscriptRowView.label(MarkdownPart.cutNote) : nil
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = AitvarasTokens.Radius.sm
+        copyButton.target = self
+        copyButton.action = #selector(copy(_:))
+        [header, copyButton, body].forEach(addSubview)
+        if let note { addSubview(note) }
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc func copy(_ sender: Any?) {
+        pasteboard.clearContents()
+        pasteboard.setString(code, forType: .string)
+        copyButton.title = "Copied"
+    }
+
+    override func layout() {
+        super.layout()
+        let pad = MarkdownPart.codePadding
+        let inner = bounds.width - 2 * pad
+        header.frame = NSRect(x: pad, y: pad, width: inner - 70, height: MarkdownPart.codeHeader)
+        let buttonWidth = copyButton.fittingSize.width
+        copyButton.frame = NSRect(
+            x: bounds.width - pad - buttonWidth, y: pad, width: buttonWidth, height: MarkdownPart.codeHeader)
+        let bodyHeight = TextMeasure.height(of: body.attributedStringValue, width: inner)
+        body.frame = NSRect(x: pad, y: pad + MarkdownPart.codeHeader, width: inner, height: bodyHeight)
+        if let note {
+            note.frame = NSRect(
+                x: pad, y: body.frame.maxY, width: inner,
+                height: TextMeasure.height(of: note.attributedStringValue, width: inner))
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor(AitvarasTokens.Color.Surface.code).cgColor
+        }
+    }
+}
+
+/// Display math, centered; its source in mono when it couldn't be drawn.
+final class MathBlockView: NSView {
+    private let imageView: NSImageView?
+    private let source: NSTextField?
+    private let rendered: MathImage?
+
+    override var isFlipped: Bool { true }
+
+    init(tex: String, rendered: MathImage?) {
+        self.rendered = rendered
+        if let rendered {
+            let view = NSImageView(image: rendered.image)
+            view.imageScaling = .scaleProportionallyDown
+            imageView = view
+            source = nil
+        } else {
+            imageView = nil
+            source = TranscriptRowView.label(MarkdownPart.mathSource(tex))
+        }
+        super.init(frame: .zero)
+        if let imageView {
+            imageView.toolTip = tex
+            addSubview(imageView)
+        }
+        if let source { addSubview(source) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Whether it fell back to the LaTeX source.
+    var showsSource: Bool { source != nil }
+
+    override func layout() {
+        super.layout()
+        if let rendered, let imageView {
+            let size = rendered.fitted(width: bounds.width)
+            imageView.frame = NSRect(
+                x: (bounds.width - size.width) / 2, y: AitvarasTokens.Space.xs,
+                width: size.width, height: size.height)
+        }
+        source?.frame = bounds
+    }
+}
+
+/// A table on a grid, header bold on a fill.
+final class TableBlockView: NSView {
+    private let table: TableModel
+    private var labels: [[NSTextField]] = []
+
+    override var isFlipped: Bool { true }
+
+    init(_ table: TableModel) {
+        self.table = table
+        super.init(frame: .zero)
+        labels = table.cells.map { row in
+            row.map { text in
+                let label = TranscriptRowView.label(text)
+                addSubview(label)
+                return label
+            }
+        }
+        applyColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let layout = table.layout(width: bounds.width)
+        var y: CGFloat = 1
+        for (rowIndex, row) in labels.enumerated() {
+            var x: CGFloat = 1
+            for (column, label) in row.enumerated() where column < layout.columns.count {
+                let width = layout.columns[column]
+                label.frame = NSRect(
+                    x: x + TableModel.cellPadding, y: y + TableModel.cellPadding,
+                    width: max(1, width - 2 * TableModel.cellPadding),
+                    height: layout.rows[rowIndex] - 2 * TableModel.cellPadding)
+                x += width + 1
+            }
+            y += layout.rows[rowIndex] + 1
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let layout = table.layout(width: bounds.width)
+        let tableWidth = min(bounds.width, layout.width)
+        if let header = layout.rows.first {
+            NSColor(AitvarasTokens.Color.Fill.secondary).setFill()
+            NSRect(x: 0, y: 0, width: tableWidth, height: header + 1).fill()
+        }
+        NSColor(AitvarasTokens.Color.Line.separator).setFill()
+        var y: CGFloat = 0
+        for height in layout.rows.dropLast() {
+            y += height + 1
+            NSRect(x: 0, y: y, width: tableWidth, height: 1).fill()
+        }
+        var x: CGFloat = 0
+        for width in layout.columns.dropLast() {
+            x += width + 1
+            NSRect(x: x, y: 0, width: 1, height: layout.height).fill()
+        }
+        NSColor(AitvarasTokens.Color.Line.border).setStroke()
+        let border = NSBezierPath(rect: NSRect(x: 0.5, y: 0.5, width: tableWidth - 1, height: layout.height - 1))
+        border.lineWidth = 1
+        border.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        needsDisplay = true
+    }
+}
+
+/// A picture from the chat's folder, loaded off the main thread; its size
+/// came from the core, so the row's height never changes when it arrives.
+final class ImageBlockView: NSView {
+    let imageView = NSImageView()
+    private let file: MarkdownPart.ImageFile
+
+    override var isFlipped: Bool { true }
+
+    init(alt: String, file: MarkdownPart.ImageFile) {
+        self.file = file
+        super.init(frame: .zero)
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.toolTip = alt.isEmpty ? nil : alt
+        imageView.setAccessibilityLabel(alt.isEmpty ? "Image" : alt)
+        addSubview(imageView)
+        let path = file.path
+        Task.detached(priority: .userInitiated) {
+            let image = Self.thumbnail(path: path)
+            await MainActor.run { [weak self] in self?.imageView.image = image }
+        }
+    }
+
+    /// Longest side decoded: twice the widest the column draws it, so a
+    /// large picture never decodes at full size.
+    static let maxDecodedSide = 2_048
+
+    /// The picture decoded at most `maxDecodedSide` pixels on its longest
+    /// side; nil when it can't be read.
+    nonisolated static func thumbnail(path: String) -> NSImage? {
+        guard let image = decode(path: path) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    nonisolated static func decode(path: String) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDecodedSide,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let size = MarkdownPart.imageSize(file.pixels, width: bounds.width)
+        imageView.frame = NSRect(origin: .zero, size: size)
+    }
+}
+
+final class RuleView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(AitvarasTokens.Color.Line.separator).setFill()
+        NSRect(x: 0, y: floor(bounds.height / 2), width: bounds.width, height: 1).fill()
+    }
+}

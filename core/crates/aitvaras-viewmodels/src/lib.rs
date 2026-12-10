@@ -27,6 +27,7 @@ mod diff;
 mod error;
 pub mod folders;
 pub mod logins;
+pub mod markdown;
 pub mod mcp_servers;
 pub mod metrics;
 pub mod moves;

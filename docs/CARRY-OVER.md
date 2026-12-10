@@ -83,10 +83,12 @@ marked `→ #n` moved into a new issue for the rewrite.
   events (Codex `turn/plan/updated`, Claude `TodoWrite`), an inline terminal
   with streamed output where the agent provides it, result cards, a "files
   touched" pile, calm cues. Nothing jumps or steals focus.
-- → #203 **Readable answers and visuals** (#49): more line height and spacing
+- ✅ #218 **Readable answers and visuals** (#49): more line height and spacing
   (text size unchanged), about 70–80 characters for prose, full width for
   tables, code and visuals. Images, diagrams and charts render. Agent
-  instructions say what the chat can display.
+  instructions say what the chat can display. Rendering, math, pictures and
+  the instructions are in #218; the prose width comes with the design in
+  #176.
 - → #203 **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
   Changes.

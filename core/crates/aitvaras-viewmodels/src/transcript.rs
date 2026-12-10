@@ -15,6 +15,7 @@
 //!   so the app never shows it twice.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use aitvaras_agents::transcript::{Marker, Row, ToolState};
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
+use crate::markdown::{Markdown, resolve_images};
 use crate::metrics::Metrics;
 use crate::subscription::Screen;
 use crate::window::{self, Range, WindowPlan};
@@ -113,8 +115,8 @@ pub enum TranscriptItem {
     /// The user's message. `accepted` turns true once the agent took it.
     User { text: String, accepted: bool },
     /// The agent's answer, or a progress note between tool calls
-    /// (`commentary`, shown quieter).
-    Assistant { text: String, commentary: bool },
+    /// (`commentary`, shown quieter), as Markdown blocks.
+    Assistant { answer: Markdown, commentary: bool },
     Tool {
         name: String,
         /// The command, path or input in one line.
@@ -155,7 +157,7 @@ pub enum TranscriptItem {
     /// A plan to approve before the agent implements it.
     Plan {
         request: String,
-        text: String,
+        plan: Markdown,
         answered: bool,
         actionable: bool,
     },
@@ -213,8 +215,9 @@ impl ContextGauge {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptLive {
     pub state: ChatState,
-    /// Text streaming in after the last row, before its message is stored.
-    pub streaming: Option<String>,
+    /// Text streaming in after the last row, before its message is stored,
+    /// parsed like an answer (unclosed constructs keep their text).
+    pub streaming: Option<Markdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub context: Option<ContextGauge>,
@@ -303,9 +306,18 @@ pub(crate) struct TranscriptScreen {
 struct Context<'a> {
     conn: &'a Connection,
     live: &'a Live,
+    /// The chat's folder on this device: pictures in answers are shown
+    /// only from inside it.
+    folder: Option<PathBuf>,
 }
 
 impl Context<'_> {
+    fn markdown(&self, text: &str) -> Markdown {
+        let mut markdown = Markdown::parse(text);
+        resolve_images(&mut markdown.blocks, self.folder.as_deref());
+        markdown
+    }
+
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
         // Matched by row, not by request ID: a later CLI process can use an
         // ID again, and then only the newest row is the open request.
@@ -318,7 +330,7 @@ impl Context<'_> {
             Row::Assistant {
                 text, commentary, ..
             } => TranscriptItem::Assistant {
-                text: text.clone(),
+                answer: self.markdown(text),
                 commentary: *commentary,
             },
             Row::Tool {
@@ -388,7 +400,7 @@ impl Context<'_> {
                     }
                     RequestKind::Plan { text } => TranscriptItem::Plan {
                         request: request.0.clone(),
-                        text: text.clone(),
+                        plan: self.markdown(text),
                         answered: *answered,
                         actionable: waiting,
                     },
@@ -568,12 +580,20 @@ impl Screen for TranscriptScreen {
             // Read after the record: streaming text that was stored in
             // between is dropped below, never shown twice.
             let live = self.service.live(chat);
-            let context = Context { conn, live: &live };
+            let folder = match &record {
+                Some(record) => chats::folder(conn, record.project)?.map(PathBuf::from),
+                None => None,
+            };
+            let context = Context {
+                conn,
+                live: &live,
+                folder,
+            };
             let range = request.range(total);
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
                 streaming: (!live.streaming.is_empty() && live.streaming_after == total)
-                    .then(|| live.streaming.clone()),
+                    .then(|| context.markdown(&live.streaming)),
                 context: ContextGauge::from_live(&live),
             };
 

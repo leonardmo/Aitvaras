@@ -35,6 +35,7 @@ final class TranscriptRowView: NSTableCellView {
             case .text(let text): Self.label(text)
             case .buttons(let buttons): ButtonBar(buttons)
             case .question(let question): QuestionControl(question, inputs: inputs)
+            case .markdown(let part): MarkdownPartView(part)
             }
             addSubview(view)
             return view
@@ -79,10 +80,12 @@ final class TranscriptRowView: NSTableCellView {
         }
     }
 
-    private static func label(_ text: NSAttributedString) -> NSTextField {
+    static func label(_ text: NSAttributedString) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: "")
         field.isEditable = false
         field.isSelectable = true
+        // Links open on click (only web and mail links reach here).
+        field.allowsEditingTextAttributes = true
         field.drawsBackground = false
         field.attributedStringValue = text
         return field

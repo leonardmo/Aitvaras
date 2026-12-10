@@ -3108,6 +3108,18 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+/**
+ * Parses Markdown into blocks the way answers are parsed (chat.md,
+ * "Readable answers"). No pictures are resolved: those need a chat.
+ */
+public func parseMarkdown(text: String) -> Markdown  {
+    return try!  FfiConverterTypeMarkdown_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_func_parse_markdown(
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3123,6 +3135,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_aitvaras_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_func_parse_markdown() != 64040) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_activityclearlistener_confirm() != 38570) {
         return InitializationResult.apiChecksumMismatch

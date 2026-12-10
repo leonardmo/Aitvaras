@@ -7,6 +7,7 @@ mod common;
 
 use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
+use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
     ChatAgent, ChatState, DemoAction, TranscriptItem, TranscriptLive, TranscriptPatch,
     WindowRequest,
@@ -79,7 +80,7 @@ async fn chat_patches_as_json() {
     agent.emit(AgentEvent::Message {
         item: "m1".into(),
         role: aitvaras_agents::Role::Assistant,
-        text: "Looking at the logs.".into(),
+        text: "Looking at **the logs** in `build.log`, where $n^2$ grows:\n\n- one\n- two".into(),
         input: None,
         commentary: true,
     });
@@ -181,7 +182,7 @@ async fn chat_patches_as_json() {
         TranscriptPatch::Live {
             live: TranscriptLive {
                 state: ChatState::Running,
-                streaming: Some("Adding the".into()),
+                streaming: Some(Markdown::parse("Adding the **")),
                 context: Some(aitvaras_viewmodels::ContextGauge {
                     used_tokens: Some(71_000),
                     window_tokens: Some(100_000),
