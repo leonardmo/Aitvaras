@@ -67,6 +67,7 @@ final class DevicesTests: XCTestCase {
         XCTAssertEqual(session.deviceId, id)
 
         // A new store is a new device.
+        await session.close()
         let other = try await open()
         await connect(other, keys: MemoryKeyStore())
         XCTAssertNotEqual(other.deviceId, id)

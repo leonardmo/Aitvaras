@@ -143,7 +143,7 @@ release workflow (or a manual run), with pinned CLI versions.
   over the mesh.
 - **Operations.** One UDP port, reached over the LAN or a VPN, never meant
   to be public. The database is backed up before each migration (last 3
-  kept). Status shows on the Devices page; logs go to the journal (or
+  kept), as in the apps. Status shows on the Devices page; logs go to the journal (or
   `docker logs`) and hold no chat content.
 - **Users.** One Linux user (or container) per person. Several can share a
   host, and ideally one local model server.

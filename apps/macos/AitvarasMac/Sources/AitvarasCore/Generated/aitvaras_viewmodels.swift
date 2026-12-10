@@ -8861,6 +8861,142 @@ public func FfiConverterTypeNewChatsRunOn_lift(_ buf: RustBuffer) throws -> NewC
 
 
 /**
+ * Why the app can't open its data. Each carries a message for the user.
+ */
+public 
+enum OpenError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * Another copy of the app has this database open.
+     */
+    case AlreadyRunning(message: String
+    )
+    /**
+     * The data is from a newer version. It was left untouched.
+     */
+    case NewerData(message: String
+    )
+    /**
+     * No backup could be written, so nothing was updated.
+     */
+    case NoBackup(message: String
+    )
+    /**
+     * Updating the data failed. `backups` is the folder with the copy from
+     * before the update.
+     */
+    case UpdateFailed(message: String, backups: String
+    )
+    /**
+     * Anything else.
+     */
+    case Failed(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension OpenError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpenError: FfiConverterRustBuffer {
+    typealias SwiftType = OpenError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpenError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .AlreadyRunning(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 2: return .NewerData(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 3: return .NoBackup(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .UpdateFailed(
+            message: try FfiConverterString.read(from: &buf), 
+            backups: try FfiConverterString.read(from: &buf)
+            )
+        case 5: return .Failed(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OpenError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .AlreadyRunning(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .NewerData(message):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .NoBackup(message):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .UpdateFailed(message,backups):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(backups, into: &buf)
+            
+        
+        case let .Failed(message):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpenError_lift(_ buf: RustBuffer) throws -> OpenError {
+    return try FfiConverterTypeOpenError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOpenError_lower(_ value: OpenError) -> RustBuffer {
+    return FfiConverterTypeOpenError.lower(value)
+}
+
+
+/**
  * Which devices keep read-only mirrors of a project's chats (D11).
  */
 

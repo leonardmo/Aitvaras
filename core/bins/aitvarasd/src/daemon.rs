@@ -12,7 +12,7 @@ use std::time::Duration;
 use aitvaras_mesh::{DeviceId, DeviceIdentity, FileSecretStore, MeshError, QuicConfig, QuicMesh};
 use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerHost, StatusReport};
-use aitvaras_store::backup::{MigrationOutcome, migrate_with_backup};
+use aitvaras_store::backup::{MigrateError, MigrationOutcome, migrate_with_backup};
 use aitvaras_store::{SCHEMA_VERSION, StoreError};
 use aitvaras_viewmodels::{Core, CoreConfig, GatewayHelper, MeshSetup};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,8 @@ pub enum DaemonError {
     State(#[from] std::io::Error),
     #[error("database: {0}")]
     Store(#[from] StoreError),
+    #[error("database: {0}")]
+    Migrate(#[from] MigrateError),
     #[error("mesh: {0}")]
     Mesh(#[from] MeshError),
     #[error("core: {0}")]
@@ -120,12 +122,21 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         Ok(MigrationOutcome::Migrated { from, to, backup }) => {
             tracing::info!(from, to, backup = %backup.display(), "database migrated after a backup");
         }
-        Err(e @ StoreError::NewerSchema { .. }) => {
-            tracing::error!(error = %e, "the database is from a newer aitvarasd; left untouched");
-            return Err(e.into());
-        }
         Err(e) => {
-            tracing::error!(error = %e, "migration failed; the database was restored from its backup");
+            match &e {
+                MigrateError::Newer { .. } => {
+                    tracing::error!(error = %e, "the database is from a newer aitvarasd; left untouched");
+                }
+                MigrateError::Unreadable(_) | MigrateError::Backup { .. } => {
+                    tracing::error!(error = %e, "the database was not migrated; nothing was changed");
+                }
+                MigrateError::Restored { .. } => {
+                    tracing::error!(error = %e, "migration failed; the database was restored from its backup");
+                }
+                MigrateError::NotRestored { backup, .. } => {
+                    tracing::error!(error = %e, backup = %backup.display(), "migration failed and the database could not be restored");
+                }
+            }
             return Err(e.into());
         }
     }

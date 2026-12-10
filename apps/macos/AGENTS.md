@@ -34,7 +34,9 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
   return at once; listener batches arrive through `PatchFeed`.
 - The window opens only with content (`AppSession.firstContent`), never with
   a spinner, or after 3 seconds at the latest, so a slow or failing screen
-  never hides the app; that screen fills in when it arrives.
+  never hides the app; that screen fills in when it arrives. The one
+  exception is the small "Updating your data…" window, when a migration
+  takes longer than a second (`UpdateNotice`).
 - Long lists are windowed `NSTableView`s that follow the scroll rule
   (`docs/features/chat.md`, "Following"). The activity list has fixed row
   heights, so resizing measures nothing. Transcript rows differ in height:

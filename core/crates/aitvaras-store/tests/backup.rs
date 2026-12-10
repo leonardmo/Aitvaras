@@ -1,10 +1,11 @@
 //! Backups before migrations: a copy before each migration run, the newest
 //! three kept, and a failed migration restores the copy.
 
+use aitvaras_store::MIGRATIONS;
 use aitvaras_store::backup::{
-    KEEP_BACKUPS, MigrationOutcome, list_backups, migrate_list_with_backup, migrate_with_backup,
+    KEEP_BACKUPS, MigrateError, MigrationOutcome, list_backups, migrate_list_with_backup,
+    migrate_with_backup, needs_migration,
 };
-use aitvaras_store::{MIGRATIONS, StoreError};
 use rusqlite::Connection;
 
 const V1: (&str, &str) = ("0001", "CREATE TABLE notes (text TEXT NOT NULL);");
@@ -95,7 +96,7 @@ fn a_failed_migration_restores_the_backup() {
     let db = db_at(dir.path(), &[V1]);
     let error = migrate_list_with_backup(&db, &backups, &[V1, V2, V3_BROKEN])
         .expect_err("broken migration");
-    assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+    assert!(matches!(error, MigrateError::Restored { .. }), "{error}");
     // V2 had committed before V3 failed; the restore undoes it too.
     assert_eq!(version(&db), 1);
     let conn = Connection::open(&db).expect("open");
@@ -112,6 +113,19 @@ fn a_failed_migration_restores_the_backup() {
         .expect("data survived");
     assert_eq!(text, "keep me");
     assert_eq!(list_backups(&db, &backups).expect("list").len(), 1);
+    drop(conn);
+
+    // Every launch tries again; that neither piles up copies nor pushes
+    // out the backup of an older version.
+    let older = backups.join("aitvaras.db.v0.0000000000000001.bak");
+    std::fs::write(&older, "older").expect("write");
+    for _ in 0..4 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        migrate_list_with_backup(&db, &backups, &[V1, V2, V3_BROKEN]).expect_err("still broken");
+    }
+    let kept = list_backups(&db, &backups).expect("list");
+    assert_eq!(kept.len(), 2);
+    assert!(kept.contains(&older));
 }
 
 #[test]
@@ -119,11 +133,24 @@ fn a_database_from_a_newer_app_is_refused_untouched() {
     let dir = tempfile::tempdir().expect("dir");
     let backups = dir.path().join("backups");
     let db = db_at(dir.path(), &[V1, V2]);
+    // The newer app crashed: part of its data is only in the WAL.
+    let newer = Connection::open(&db).expect("open");
+    newer
+        .execute("INSERT INTO notes (text) VALUES ('in the wal')", [])
+        .expect("insert");
+    let wal = dir.path().join("aitvaras.db-wal");
+    let before = (
+        std::fs::read(&db).expect("db"),
+        std::fs::read(&wal).expect("wal"),
+    );
     let error = migrate_list_with_backup(&db, &backups, &[V1]).expect_err("newer");
-    assert!(matches!(
-        error,
-        StoreError::NewerSchema { found: 2, known: 1 }
-    ));
+    let after = (
+        std::fs::read(&db).expect("db"),
+        std::fs::read(&wal).expect("wal"),
+    );
+    assert!(before == after, "not a byte changed");
+    drop(newer);
+    assert!(matches!(error, MigrateError::Newer { found: 2, known: 1 }));
     assert_eq!(version(&db), 2);
     assert!(list_backups(&db, &backups).expect("list").is_empty());
 }
@@ -136,7 +163,9 @@ fn the_real_migrations_back_up_an_older_store() {
     let mut conn = Connection::open(&db).expect("open");
     aitvaras_store::migrate_to(&mut conn, 1).expect("v1");
     drop(conn);
+    assert!(needs_migration(&db));
     let outcome = migrate_with_backup(&db, &backups).expect("migrate");
+    assert!(!needs_migration(&db));
     assert!(matches!(
         outcome,
         MigrationOutcome::Migrated { from: 1, .. }

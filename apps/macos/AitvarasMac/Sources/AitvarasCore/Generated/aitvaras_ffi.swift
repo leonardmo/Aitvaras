@@ -1029,7 +1029,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectWorktreeRoot(projectId: String, folder: String?) async throws 
     
     /**
-     * Ends every agent process. Call it when the app quits.
+     * Ends every agent process and lets another copy of the app open the
+     * database. Call it when the app quits; don't use the core after it.
      */
     func shutdown() async 
     
@@ -1173,11 +1174,11 @@ open class AitvarasCore: AitvarasCoreProtocol, @unchecked Sendable {
 
     
     /**
-     * Opens the core. Blocks while the database opens and migrates; call
-     * it off the main thread.
+     * Opens the core. Blocks while the database is backed up, migrated and
+     * opened; call it off the main thread.
      */
 public static func `open`(options: CoreOptions, notifications: NotificationSink)throws  -> AitvarasCore  {
-    return try  FfiConverterTypeAitvarasCore_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+    return try  FfiConverterTypeAitvarasCore_lift(try rustCallWithError(FfiConverterTypeOpenError_lift) {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_constructor_aitvarascore_open(
         FfiConverterTypeCoreOptions_lower(options),
@@ -1978,7 +1979,8 @@ open func setProjectWorktreeRoot(projectId: String, folder: String?)async throws
 }
     
     /**
-     * Ends every agent process. Call it when the app quits.
+     * Ends every agent process and lets another copy of the app open the
+     * database. Call it when the app quits; don't use the core after it.
      */
 open func shutdown()async   {
     return
@@ -4011,6 +4013,18 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 /**
+ * Whether opening this database migrates it first, which can take a while.
+ * Reads the file; call it off the main thread.
+ */
+public func databaseNeedsUpdate(dbPath: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_func_database_needs_update(
+        FfiConverterString.lower(dbPath),uniffiCallStatus
+    )
+})
+}
+/**
  * Parses Markdown into blocks the way answers are parsed (chat.md,
  * "Readable answers"). No pictures are resolved: those need a chat.
  */
@@ -4037,6 +4051,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_aitvaras_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_func_database_needs_update() != 20798) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_func_parse_markdown() != 64040) {
         return InitializationResult.apiChecksumMismatch
@@ -4179,7 +4196,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root() != 15659) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 53822) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 6135) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stage_attachment() != 42517) {
@@ -4341,7 +4358,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window() != 30568) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() != 22303) {
+    if (uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open() != 19261) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new() != 1125) {

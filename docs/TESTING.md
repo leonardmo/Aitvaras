@@ -170,7 +170,9 @@ cargo-deny`) to run exactly what CI runs.
   and a loopback feed from `AITVARASD_TEST_UPDATE_KEY` and
   `AITVARASD_TEST_UPDATE_FEED`; release builds ignore both. A failed
   migration restoring its backup is tested in
-  `aitvaras-store/tests/backup.rs`.
+  `aitvaras-store/tests/backup.rs`; what the Mac app does with that, and
+  that a second copy of it is refused, in `aitvaras-viewmodels`
+  (`app_database.rs`) and the Mac app's `LaunchTests`.
 - **Moving chats** (#162) runs in three places:
   - `aitvaras-viewmodels/tests/moves.rs` (in-memory mesh): every storage
     mode, a dropped connection or lost reply at each handover step

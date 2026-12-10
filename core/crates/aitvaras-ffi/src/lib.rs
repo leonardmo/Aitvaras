@@ -16,13 +16,13 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, ApprovalsListener, AttachmentView, ChangesView,
-    ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore,
-    DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest, McpServerInput,
-    McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NewChatsRunOn, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
-    QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener, TurnAction,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
+    ChangesView, ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction,
+    DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest,
+    McpServerInput, McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
+    MoveStarted, NewChatsRunOn, OpenError, ProjectMirrors, ProjectRow, ProjectStorage,
+    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
+    TranscriptListener, TurnAction, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -115,6 +115,15 @@ impl Notifier for SinkNotifier {
 pub struct AitvarasCore {
     core: Arc<Core>,
     runtime: Arc<CoreRuntime>,
+    /// Keeps other copies of the app out until `shutdown`.
+    database: std::sync::Mutex<Option<AppDatabase>>,
+}
+
+/// Whether opening this database migrates it first, which can take a while.
+/// Reads the file; call it off the main thread.
+#[uniffi::export]
+pub fn database_needs_update(db_path: String) -> bool {
+    AppDatabase::needs_update(std::path::Path::new(&db_path))
 }
 
 impl fmt::Debug for AitvarasCore {
@@ -152,19 +161,20 @@ fn bundled_helper() -> GatewayHelper {
 
 #[uniffi::export]
 impl AitvarasCore {
-    /// Opens the core. Blocks while the database opens and migrates; call
-    /// it off the main thread.
+    /// Opens the core. Blocks while the database is backed up, migrated and
+    /// opened; call it off the main thread.
     #[uniffi::constructor]
     pub fn open(
         options: CoreOptions,
         notifications: Arc<dyn NotificationSink>,
-    ) -> Result<Arc<Self>, CoreError> {
+    ) -> Result<Arc<Self>, OpenError> {
+        let database = AppDatabase::prepare(std::path::Path::new(&options.db_path))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("aitvaras-core")
             .enable_all()
             .build()
-            .map_err(|error| CoreError::Storage {
+            .map_err(|error| OpenError::Failed {
                 message: format!("could not start the core: {error}"),
             })?;
         let mut config = CoreConfig::new(options.db_path);
@@ -181,6 +191,7 @@ impl AitvarasCore {
         Ok(Arc::new(AitvarasCore {
             core,
             runtime: Arc::new(CoreRuntime(Some(runtime))),
+            database: std::sync::Mutex::new(Some(database)),
         }))
     }
 
@@ -621,7 +632,8 @@ impl AitvarasCore {
             .await
     }
 
-    /// Ends every agent process. Call it when the app quits.
+    /// Ends every agent process and lets another copy of the app open the
+    /// database. Call it when the app quits; don't use the core after it.
     pub async fn shutdown(&self) {
         let core = self.core.clone();
         let _ = self
@@ -630,6 +642,9 @@ impl AitvarasCore {
                 Ok(())
             })
             .await;
+        if let Ok(mut database) = self.database.lock() {
+            *database = None;
+        }
     }
 
     pub async fn create_project(&self, name: String) -> Result<ProjectRow, CoreError> {

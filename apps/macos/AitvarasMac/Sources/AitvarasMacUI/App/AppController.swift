@@ -27,12 +27,15 @@ public final class AppController: NSObject, NSApplicationDelegate {
                 let directory = try await Task.detached(priority: .userInitiated) {
                     try StateDirectory.resolve()
                 }.value
-                let session = try await AppSession.open(
-                    database: directory.appendingPathComponent("core.sqlite"), notifier: notifier)
+                let database = directory.appendingPathComponent("core.sqlite")
+                let notice = UpdateNotice(database: database)
+                defer { notice.close() }
+                let session = try await AppSession.open(database: database, notifier: notifier)
                 self.session = session
                 // Screens that load later fill in when they arrive.
                 await session.firstContent(within: Self.firstContentLimit)
                 showWindow(session)
+                notice.close()
                 await connectDevices(session, directory: directory)
             } catch {
                 fail(error)
@@ -57,7 +60,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        // Not for the update notice: an alert may follow it.
+        window != nil
     }
 
     public func applicationShouldHandleReopen(
@@ -115,11 +119,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func fail(_ error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "Aitvaras couldn't start"
-        alert.informativeText = AppSession.describe(error)
-        alert.addButton(withTitle: "Quit")
-        alert.runModal()
+        LaunchProblem(error).show()
         NSApp.terminate(nil)
     }
 }
