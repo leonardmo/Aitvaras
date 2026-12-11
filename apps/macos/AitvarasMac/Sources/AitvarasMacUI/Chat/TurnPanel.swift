@@ -138,6 +138,8 @@ struct WorkingPill: View {
         .padding(.trailing, 14)
         .frame(height: TurnPanelModel.pillHeight)
         .background { wash.opacity(Tokens.Color.workingWash(scheme)) }
+        // A sentence that is cut off reads in full here.
+        .help(doing ?? "")
     }
 
     private var doing: String? {

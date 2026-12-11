@@ -141,6 +141,8 @@ struct Call {
     text: String,
     state: ToolRowState,
     detail: String,
+    /// The files an edit changes.
+    files: Vec<String>,
     /// Stays a row of its own: a warning (D30) or a memory operation.
     visible: bool,
 }
@@ -149,8 +151,12 @@ struct Call {
 enum Brief {
     Start,
     Narration(String),
-    /// Its "Finished: …" line, when more follows it.
-    Answer(Option<String>),
+    Answer {
+        /// Its "Finished: …" line, when more follows it.
+        lead: Option<String>,
+        /// All of it, when it is one sentence.
+        sentence: Option<String>,
+    },
     Call(Call),
     Plan(Vec<ActivityStep>),
     Card {
@@ -328,7 +334,9 @@ impl Turns {
             }
             if activity.panel {
                 for (seq, row) in &turn.rows {
-                    if (first..=last).contains(seq) && matches!(row.brief, Brief::Answer(Some(_))) {
+                    if (first..=last).contains(seq)
+                        && matches!(row.brief, Brief::Answer { lead: Some(_), .. })
+                    {
                         placed.entry(*seq).or_default().lead_in_panel = true;
                     }
                 }
@@ -379,7 +387,25 @@ impl Turn<'_> {
         if calls == 0 && steps.is_empty() && now.is_none() {
             return None;
         }
-        let panel = calls >= 2 || !steps.is_empty();
+        // Text before a later call is a progress note even if the CLI
+        // doesn't say so (Claude's). While the turn runs, its newest text
+        // may still become one.
+        let last_call = self.calls().last().map(|(seq, _)| seq);
+        let last_row = self.rows.last().map(|(seq, _)| *seq);
+        let open = last_call.is_some() && now.is_some_and(|now| !now.waiting);
+        let note = |seq: u64| last_call.is_some_and(|call| seq < call);
+        let held = |seq: u64| open && last_row == Some(seq);
+        let notes = self
+            .rows
+            .iter()
+            .filter(|(seq, row)| match &row.brief {
+                Brief::Narration(_) => true,
+                Brief::Answer { sentence, .. } => sentence.is_some() && note(*seq),
+                _ => false,
+            })
+            .count();
+        // The pill alone shows one note; more need the panel's history.
+        let panel = calls >= 2 || calls == 1 && notes >= 2 || !steps.is_empty();
 
         let started = self
             .rows
@@ -407,7 +433,11 @@ impl Turn<'_> {
         for (seq, row) in &self.rows {
             ended = ended.max(row.times.map(|times| times.changed_ms));
             match &row.brief {
-                Brief::Narration(text) => {
+                Brief::Narration(text)
+                | Brief::Answer {
+                    sentence: Some(text),
+                    ..
+                } if matches!(row.brief, Brief::Narration(_)) || note(*seq) => {
                     grouped.insert(*seq);
                     narration = Some(text.clone());
                     entries.push(ActivityEntry {
@@ -428,7 +458,7 @@ impl Turn<'_> {
                         grouped.insert(*seq);
                     }
                     if call.kind == ActivityKind::Edit && call.state == ToolRowState::Succeeded {
-                        files.insert(call.text.as_str());
+                        files.extend(call.files.iter().map(String::as_str));
                     }
                     entries.push(ActivityEntry {
                         seq: *seq,
@@ -447,7 +477,16 @@ impl Turn<'_> {
                 Brief::Plan(_) => {
                     grouped.insert(*seq);
                 }
-                Brief::Answer(Some(lead)) => narration = Some(lead.clone()),
+                Brief::Answer {
+                    sentence: Some(text),
+                    ..
+                } if held(*seq) => {
+                    grouped.insert(*seq);
+                    narration = Some(text.clone());
+                }
+                Brief::Answer {
+                    lead: Some(lead), ..
+                } => narration = Some(lead.clone()),
                 Brief::Card { answered } => {
                     if let Some(times) = row.times {
                         if *answered {
@@ -458,7 +497,7 @@ impl Turn<'_> {
                     }
                 }
                 Brief::Stopped { failed: bad } => failed = Some(*bad),
-                Brief::Start | Brief::Answer(None) | Brief::Other => {}
+                Brief::Start | Brief::Narration(_) | Brief::Answer { .. } | Brief::Other => {}
             }
         }
         let files = u32::try_from(files.len()).unwrap_or(u32::MAX);
@@ -532,9 +571,10 @@ fn brief(row: Row) -> Brief {
             text,
             commentary: true,
         } if !item.is_empty() && is_sentence(&text) => Brief::Narration(text.trim().to_owned()),
-        Row::Assistant { text, .. } => {
-            Brief::Answer(split_lead(&text).map(|(lead, _)| lead.to_owned()))
-        }
+        Row::Assistant { item, text, .. } => Brief::Answer {
+            lead: split_lead(&text).map(|(lead, _)| lead.to_owned()),
+            sentence: (!item.is_empty() && is_sentence(&text)).then(|| text.trim().to_owned()),
+        },
         Row::Tool { name, input, .. } if name == PLAN_TOOL && input["steps"].is_array() => {
             let steps: Vec<PlanStep> =
                 serde_json::from_value(input["steps"].clone()).unwrap_or_default();
@@ -579,9 +619,17 @@ fn brief(row: Row) -> Brief {
                     lines(all[all.len().saturating_sub(MAX_LINES)..].iter().copied())
                 }
             };
+            let text = one_line(&name, &input);
+            let paths = changed_paths(&input);
+            let (text, files) = match kind {
+                ActivityKind::Edit if !paths.is_empty() => (paths.join(", "), paths),
+                ActivityKind::Edit => (text.clone(), vec![text]),
+                _ => (text, Vec::new()),
+            };
             Brief::Call(Call {
                 kind,
-                text: one_line(&name, &input),
+                text,
+                files,
                 state,
                 detail,
                 visible: !warnings.is_empty() || is_memory_call(&name, &input),
@@ -605,6 +653,16 @@ fn kind(tool: &str) -> ActivityKind {
         "webfetch" | "websearch" | "web_search" => ActivityKind::Web,
         _ => ActivityKind::Other,
     }
+}
+
+/// The files in a Codex edit.
+fn changed_paths(input: &Value) -> Vec<String> {
+    input["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|change| change["path"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The changed lines of an edit of at most six lines.
@@ -742,6 +800,79 @@ mod tests {
         assert_eq!(panel.entries[2].detail, "one\ntwo");
     }
 
+    /// Claude doesn't mark its progress sentences.
+    #[test]
+    fn a_sentence_before_a_later_call_is_narration() {
+        let rows = [
+            user(),
+            said("Reading the test.", false),
+            tool("Read", "succeeded", "a.rs"),
+            said("It waits too briefly.", false),
+            tool("Edit", "succeeded", "a.rs"),
+            said("It's fixed.", false),
+        ];
+        let placed = place(&rows, false);
+        assert_eq!(grouped(&placed), [2, 3, 4, 5]);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.narration.as_deref(), Some("It waits too briefly."));
+        assert_eq!(panel.entries.len(), 4);
+        // Until the turn ends, the last one may be narration too.
+        let placed = place(&rows, true);
+        assert_eq!(grouped(&placed), [2, 3, 4, 5, 6]);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.narration.as_deref(), Some("It's fixed."));
+        // Not while the agent waits for the user to read it.
+        let stored = stored(&rows);
+        let mut turns = Turns::default();
+        load(&mut turns, &stored, (1, 6), 1);
+        let mut state = now(true, 6);
+        state.waiting = true;
+        assert_eq!(grouped(&turns.place(Some((1, 6)), &state)), [2, 3, 4, 5]);
+        // Longer text, and an interrupted answer, stay rows.
+        let cut = json!({"row": "assistant", "item": "", "text": "Half", "commentary": false});
+        let rows = [
+            user(),
+            said("One.\n\nTwo.", false),
+            cut,
+            tool("Read", "succeeded", "a.rs"),
+        ];
+        assert_eq!(grouped(&place(&rows, false)), [4]);
+    }
+
+    #[test]
+    fn notes_around_one_call_have_a_panel_to_be_found_in() {
+        let rows = [
+            user(),
+            said("Looking.", true),
+            tool("Bash", "succeeded", "ls"),
+            said("Found it.", true),
+        ];
+        assert!(place(&rows, false)[&1].activity.as_ref().unwrap().panel);
+        assert!(
+            !place(&rows[..3], false)[&1]
+                .activity
+                .as_ref()
+                .unwrap()
+                .panel
+        );
+    }
+
+    #[test]
+    fn codex_edits_name_and_count_their_files() {
+        let edit = |paths: &[&str]| {
+            let changes: Vec<Value> = paths
+                .iter()
+                .map(|path| json!({"path": path, "diff": "+x"}))
+                .collect();
+            json!({"row": "tool", "call": "c", "name": "edit", "input": {"changes": changes},
+                "state": "succeeded", "output": ""})
+        };
+        let rows = [user(), edit(&["a.rs", "b.rs"]), edit(&["a.rs"])];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        assert_eq!(panel.files, 2);
+        assert_eq!(panel.entries[0].text, "a.rs, b.rs");
+    }
+
     #[test]
     fn a_small_turn_has_no_panel() {
         // Only an answer: nothing.
@@ -758,13 +889,15 @@ mod tests {
     }
 
     #[test]
-    fn warned_calls_and_interrupted_answers_stay_rows() {
+    fn warned_and_memory_calls_and_interrupted_answers_stay_rows() {
         let mut risky = tool("Bash", "succeeded", "rm -rf target");
         risky["warnings"] = json!(["deletes_files"]);
+        let memory = tool("mcp__aitvaras__aitvaras_memory_save", "succeeded", "");
         let rows = [
             user(),
             tool("Bash", "succeeded", "ls"),
             risky,
+            memory,
             json!({"row": "assistant", "item": "", "text": "Half an ans", "commentary": true}),
             said("A longer look:\n\n- one\n- two", true),
             json!({"row": "nonsense"}),

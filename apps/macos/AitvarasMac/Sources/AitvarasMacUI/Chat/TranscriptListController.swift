@@ -226,6 +226,18 @@ public final class TranscriptListController: NSObject {
     // MARK: Activity panels
 
     private func updatePanels() {
+        // A turn that starts above the window has its panel on the first row
+        // in it, which changes as the turn goes on.
+        let anchors = Dictionary(window.rows.compactMap { row in row.activity.map { (row.seq, $0) } }) { $1 }
+        for (seq, activity) in anchors where panels[seq] == nil {
+            guard let started = activity.startedMs,
+                  let old = panels.first(where: { anchors[$0.key] == nil && $0.value.activity.startedMs == started })
+            else { continue }
+            panels[old.key] = nil
+            heights[old.key] = nil
+            old.value.resized = { [weak self] in self?.panelResized(seq) }
+            panels[seq] = old.value
+        }
         for row in window.rows {
             guard let activity = row.activity else {
                 panels[row.seq] = nil
@@ -369,7 +381,7 @@ public final class TranscriptListController: NSObject {
             if follow {
                 send(.tail(rows: Self.tailRows))
             } else if let seq = firstVisibleSeq {
-                send(.around(seq: seq, before: Self.span, after: Self.span))
+                requestAround(seq)
             }
         }
         if !follow {
@@ -391,7 +403,19 @@ public final class TranscriptListController: NSObject {
            seq.distance(to: center).magnitude < UInt64(Self.edgeRows) {
             return
         }
-        send(.around(seq: center, before: Self.span, after: Self.span))
+        requestAround(center)
+    }
+
+    /// The rows around `seq`, always with all that are visible: hidden rows
+    /// take no room, so hundreds can lie between the first and the last.
+    private func requestAround(_ seq: UInt64) {
+        let visible = tableView.rows(in: scrollView.contentView.bounds)
+        let rows = window.rows.indices.clamped(to: visible.location..<(visible.location + visible.length))
+        let first = rows.isEmpty ? seq : min(seq, window.rows[rows.lowerBound].seq)
+        let last = rows.isEmpty ? seq : max(seq, window.rows[rows.upperBound - 1].seq)
+        send(.around(
+            seq: seq, before: Self.span + UInt32(clamping: seq - first),
+            after: Self.span + UInt32(clamping: last - seq)))
     }
 
     private func send(_ window: WindowRequest) {

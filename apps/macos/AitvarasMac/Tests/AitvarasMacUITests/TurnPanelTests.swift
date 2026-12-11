@@ -166,6 +166,37 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(h.requests.last, .tail(rows: TranscriptListController.tailRows * 2))
     }
 
+    func testScrollingALongTurnKeepsEverythingInViewLoaded() throws {
+        let h = TranscriptHarness(height: 900)
+        // A screenful of messages, 400 hidden rows, and the answer in view.
+        let rows = messages(1...60) + turn(61...460, working([])) + messages(461...463)
+        h.apply([.reset(rows: rows, total: 463, newer: 0, live: TranscriptLive(state: .seen), streaming: nil)])
+        h.userScroll(toTop: h.bottom - 30)
+        guard case .around(let seq, let before, let after) = h.requests.last else { return XCTFail("\(h.requests)") }
+        XCTAssertLessThan(seq, 61)
+        XCTAssertGreaterThanOrEqual(seq + UInt64(after), 463)
+        XCTAssertGreaterThanOrEqual(before, TranscriptListController.span)
+    }
+
+    func testAPanelStaysTheSameWhenItsRowLeavesTheWindow() throws {
+        let h = TranscriptHarness()
+        var rows = turn(101...120, nil)
+        rows[0].grouped = true
+        rows[0].item = rows[1].item
+        rows[0].activity = working([])
+        h.apply([.reset(rows: rows, total: 120, newer: 0, live: TranscriptLive(state: .running), streaming: nil)])
+        let panel = try XCTUnwrap(h.controller.panels[101])
+        panel.toggle()
+        rows[1].activity = working([])
+        h.apply([.trimFront(count: 1), .update(rows: [rows[1]])])
+        XCTAssertTrue(h.controller.panels[102] === panel)
+        XCTAssertFalse(panel.isOpen)
+        let compact = h.table.rect(ofRow: 0).height
+        panel.toggle()
+        h.layout()
+        XCTAssertGreaterThan(h.table.rect(ofRow: 0).height, compact)
+    }
+
     func testAnOrdinaryTailStaysAsItIs() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(51...200), total: 200, newer: 0, live: TranscriptLive(state: .seen), streaming: nil)])
