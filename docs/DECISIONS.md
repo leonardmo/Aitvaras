@@ -733,11 +733,14 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   without holding it back. A call it would have blocked gets a warning: a
   notification, a mark on the row and an activity entry.
 - **In Ask it isn't used:** every change already has a card.
-- **Which model:** the provider's small helper model, as for D30's
-  explanations, through the user's login (D13); by default the chat's
-  provider, so a call goes only where the chat already goes. Local-only
-  mode uses a local model. Without a capable one, Auto falls back to D30's
-  fixed rules, and the composer says Auto asks more there.
+- **Which model:** the chat's own agent and model, in a one-shot run (no
+  tools, one answer, a fresh session per stage) through the user's login
+  (D13). A call goes only where the chat already goes, and a local chat's
+  review stays local. Without a model that can review, Auto falls back to
+  D30's fixed rules, and the composer says Auto asks more there.
+- **Visible while it runs:** the call's row says "Reviewing…" with the
+  stage and the time so far, so the user knows what they are waiting for
+  and how long the review takes.
 - **Its use is counted** as Aitvaras's own overhead, per provider, apart
   from the chat's work (#252).
 - **Measured, not assumed:** a set of recorded sessions with known good and
