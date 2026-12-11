@@ -1,0 +1,472 @@
+//! The settings registry (D16, #232): one list of every setting, for every
+//! app. Features add an entry here and never store settings their own way
+//! (`docs/features/settings-and-proposals.md`, "Settings registry"). Read
+//! `design/components/settings-and-empty-states.md`, "Rules for every
+//! setting", before adding one; tests check rules 1, 3 and 8.
+//!
+//! An entry fixes a setting's id, type, default, name, search words, its one
+//! place in the UI, its kind (where it applies and whether it syncs) and its
+//! class (what an agent may do with it). Values are JSON; a stored value this
+//! version doesn't accept (one from a newer version, say) is kept and
+//! ignored, and the default applies ([`SettingDef::accepts`]).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Where a setting applies. Fixed per setting: the user never chooses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingKind {
+    /// Replicated (D8); the latest change wins.
+    AllDevices,
+    /// Stored only on the device, never synced.
+    ThisDevice,
+    /// Replicated, per project, on the project's own page. It may replace
+    /// an all-devices setting ([`SettingDef::replaces`]).
+    Project,
+}
+
+/// What an agent may do with a setting (D16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingClass {
+    /// Agents may propose changes.
+    Normal,
+    /// Agents may propose changes, and the card says what gets less secure
+    /// ([`SettingDef::warning`]).
+    Sensitive,
+    /// Agents can't propose it.
+    UserOnly,
+}
+
+/// The type of a setting's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueType {
+    Bool,
+    /// One of these strings.
+    Choice(&'static [&'static str]),
+    /// A string of at most `max` characters, without control characters.
+    /// Empty means "let the agent decide" where an entry says so.
+    Text {
+        max: usize,
+    },
+    /// Two colors as `RRGGBB`.
+    ColorPair,
+    /// Not a value but something to do there (clear old activity). It has
+    /// a place so search finds it; nothing is stored.
+    Action,
+}
+
+/// A setting's default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultValue {
+    Bool(bool),
+    Text(&'static str),
+    ColorPair(&'static str, &'static str),
+    /// A project setting with nothing of its own uses the all-devices
+    /// setting it replaces; an action has no value.
+    None,
+}
+
+/// A sidebar group of the Settings page, or somewhere else a setting lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageGroup {
+    AllDevices,
+    Devices,
+    /// Not in Settings: the project page, the Memory page.
+    Elsewhere,
+}
+
+/// A page a setting lives on. Device pages are one per device; their
+/// settings are the [`SettingKind::ThisDevice`] ones, shown for whichever
+/// device the page is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Page {
+    Chats,
+    McpServers,
+    Permissions,
+    /// A device's own page ("This Mac", or another device by name).
+    Device,
+    /// Below the device's line in the sidebar.
+    Appearance,
+    AddDevice,
+    /// A project's own page.
+    Project,
+    Memory,
+}
+
+impl Page {
+    pub const ALL: [Page; 8] = [
+        Page::Chats,
+        Page::McpServers,
+        Page::Permissions,
+        Page::Device,
+        Page::Appearance,
+        Page::AddDevice,
+        Page::Project,
+        Page::Memory,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Page::Chats => "chats",
+            Page::McpServers => "mcpServers",
+            Page::Permissions => "permissions",
+            Page::Device => "device",
+            Page::Appearance => "appearance",
+            Page::AddDevice => "addDevice",
+            Page::Project => "project",
+            Page::Memory => "memory",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Chats => "Chats",
+            Page::McpServers => "MCP servers",
+            Page::Permissions => "Permissions",
+            Page::Device => "This device",
+            Page::Appearance => "Appearance",
+            Page::AddDevice => "Add device",
+            Page::Project => "Project",
+            Page::Memory => "Memory",
+        }
+    }
+
+    pub fn group(self) -> PageGroup {
+        match self {
+            Page::Chats | Page::McpServers | Page::Permissions => PageGroup::AllDevices,
+            Page::Device | Page::Appearance | Page::AddDevice => PageGroup::Devices,
+            Page::Project | Page::Memory => PageGroup::Elsewhere,
+        }
+    }
+
+    /// Words search finds the page by, besides its title. Pages that list
+    /// things (servers, grants, devices) are found by these.
+    pub fn search_words(self) -> &'static [&'static str] {
+        match self {
+            Page::Chats => &["new chat", "defaults"],
+            Page::McpServers => &["tools", "integrations", "connectors", "servers"],
+            Page::Permissions => &["always allow", "grants", "allowed", "remove", "approvals"],
+            Page::Device => &["mac", "this mac", "device", "activity", "log"],
+            Page::Appearance => &["theme", "dark", "light", "colors", "backdrop", "motion"],
+            Page::AddDevice => &["pair", "pairing", "phone", "server", "devices"],
+            Page::Project => &["project", "folders"],
+            Page::Memory => &["memories", "remember"],
+        }
+    }
+}
+
+/// A setting's one place: a page and a group on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub page: Page,
+    /// The group's heading on the page.
+    pub group: &'static str,
+}
+
+/// One entry of the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingDef {
+    /// Stable forever: it is stored and synced. Never reuse one.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// The secondary line under the name; empty for none.
+    pub hint: &'static str,
+    /// More words search finds it by, besides its name and hint.
+    pub search: &'static [&'static str],
+    pub value: ValueType,
+    pub default: DefaultValue,
+    pub place: Place,
+    pub kind: SettingKind,
+    pub class: SettingClass,
+    /// For a project setting: the all-devices setting it replaces. Until
+    /// it's changed it shows "Default" and that one's value applies.
+    pub replaces: Option<&'static str>,
+    /// For a sensitive setting: what gets less secure, said on its card.
+    pub warning: Option<&'static str>,
+}
+
+/// Ids, kept in one place so a typo can't make a second setting.
+pub mod id {
+    pub const CHATS_AGENT: &str = "chats.agent";
+    pub const CHATS_MODEL: &str = "chats.model";
+    pub const CHATS_EFFORT: &str = "chats.effort";
+    pub const CHATS_MODE: &str = "chats.mode";
+    pub const PROJECT_AGENT: &str = "project.chats.agent";
+    pub const PROJECT_MODEL: &str = "project.chats.model";
+    pub const PROJECT_EFFORT: &str = "project.chats.effort";
+    pub const PROJECT_MODE: &str = "project.chats.mode";
+    pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
+    pub const APPEARANCE_MODE: &str = "appearance.mode";
+    pub const APPEARANCE_BACKDROP: &str = "appearance.backdrop";
+    pub const APPEARANCE_COLORS: &str = "appearance.backdropColors";
+    pub const APPEARANCE_ALWAYS_ANIMATE: &str = "appearance.alwaysAnimate";
+}
+
+/// The agents a chat can start with, as chats store them.
+pub const AGENTS: &[&str] = &["claude", "codex"];
+/// The modes (D14), as [`crate::Mode::as_str`] writes them.
+pub const MODES: &[&str] = &["ask", "auto", "fullAccess"];
+pub const APPEARANCE_MODES: &[&str] = &["system", "light", "dark"];
+pub const BACKDROPS: &[&str] = &["dusk", "ember", "sea", "moss", "graphite", "custom"];
+
+const FULL_ACCESS_WARNING: &str =
+    "In Full access, agents could then run commands and change files without asking.";
+
+/// What every entry starts from; each sets what differs.
+const BASE: SettingDef = SettingDef {
+    id: "",
+    name: "",
+    hint: "",
+    search: &[],
+    value: ValueType::Bool,
+    default: DefaultValue::None,
+    place: NEW_CHATS,
+    kind: SettingKind::AllDevices,
+    class: SettingClass::Normal,
+    replaces: None,
+    warning: None,
+};
+
+const NEW_CHATS: Place = Place {
+    page: Page::Chats,
+    group: "New chats",
+};
+const PROJECT_NEW_CHATS: Place = Place {
+    page: Page::Project,
+    group: "New chats",
+};
+const ACTIVITY: Place = Place {
+    page: Page::Device,
+    group: "Activity",
+};
+const LOOK: Place = Place {
+    page: Page::Appearance,
+    group: "Appearance",
+};
+const MOTION: Place = Place {
+    page: Page::Appearance,
+    group: "Motion",
+};
+
+const fn project(base: SettingDef, id: &'static str, replaces: &'static str) -> SettingDef {
+    SettingDef {
+        id,
+        default: DefaultValue::None,
+        place: PROJECT_NEW_CHATS,
+        kind: SettingKind::Project,
+        replaces: Some(replaces),
+        ..base
+    }
+}
+
+const AGENT: SettingDef = SettingDef {
+    id: id::CHATS_AGENT,
+    name: "Agent",
+    search: &["claude", "codex", "cli"],
+    value: ValueType::Choice(AGENTS),
+    default: DefaultValue::Text("claude"),
+    ..BASE
+};
+const MODEL: SettingDef = SettingDef {
+    id: id::CHATS_MODEL,
+    name: "Model",
+    hint: "Empty uses the agent's own default.",
+    search: &["llm"],
+    value: ValueType::Text { max: 120 },
+    default: DefaultValue::Text(""),
+    ..BASE
+};
+const EFFORT: SettingDef = SettingDef {
+    id: id::CHATS_EFFORT,
+    name: "Effort",
+    hint: "How hard the agent thinks. Empty uses the agent's own default.",
+    search: &["reasoning", "thinking"],
+    value: ValueType::Text { max: 40 },
+    default: DefaultValue::Text(""),
+    ..BASE
+};
+const MODE: SettingDef = SettingDef {
+    id: id::CHATS_MODE,
+    name: "Mode",
+    hint: "Ask, Auto or Full access.",
+    search: &["permissions", "ask", "auto", "full access"],
+    value: ValueType::Choice(MODES),
+    default: DefaultValue::Text("auto"),
+    class: SettingClass::Sensitive,
+    warning: Some(FULL_ACCESS_WARNING),
+    ..BASE
+};
+
+/// Every setting. Order is the order on each page.
+pub const REGISTRY: &[SettingDef] = &[
+    AGENT,
+    MODEL,
+    EFFORT,
+    MODE,
+    project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),
+    project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
+    project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
+    project(MODE, id::PROJECT_MODE, id::CHATS_MODE),
+    SettingDef {
+        id: id::ACTIVITY_CLEAR,
+        name: "Clear entries older than",
+        hint: "Removes them from this device's activity log and search for good.",
+        search: &["delete", "history", "retention", "log", "clean up"],
+        value: ValueType::Action,
+        place: ACTIVITY,
+        kind: SettingKind::ThisDevice,
+        // Removes entries for good, so only the user may (D16).
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::APPEARANCE_MODE,
+        name: "Light or dark",
+        search: &["theme", "dark mode", "light mode", "match system"],
+        value: ValueType::Choice(APPEARANCE_MODES),
+        default: DefaultValue::Text("system"),
+        place: LOOK,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::APPEARANCE_BACKDROP,
+        name: "Backdrop",
+        hint: "Behind the sidebar.",
+        search: &["background", "colors", "gradient"],
+        value: ValueType::Choice(BACKDROPS),
+        default: DefaultValue::Text("dusk"),
+        place: LOOK,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::APPEARANCE_COLORS,
+        name: "Custom colors",
+        hint: "The two colors of the custom backdrop.",
+        search: &["background", "gradient", "color"],
+        value: ValueType::ColorPair,
+        default: DefaultValue::ColorPair("8296FF", "C49EFF"),
+        place: LOOK,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::APPEARANCE_ALWAYS_ANIMATE,
+        name: "Always animate",
+        hint: "Move things even when Reduce motion is on.",
+        search: &["motion", "reduce motion", "animation"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(false),
+        place: MOTION,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+];
+
+/// The entry with this id.
+pub fn find(id: &str) -> Option<&'static SettingDef> {
+    REGISTRY.iter().find(|def| def.id == id)
+}
+
+impl SettingDef {
+    /// Whether this version accepts `value` for the setting. A value it
+    /// doesn't accept is kept where it's stored and the default applies.
+    pub fn accepts(&self, value: &Value) -> bool {
+        match (self.value, value) {
+            (ValueType::Bool, Value::Bool(_)) => true,
+            (ValueType::Choice(choices), Value::String(text)) => choices.contains(&text.as_str()),
+            (ValueType::Text { max }, Value::String(text)) => {
+                text.chars().count() <= max && !text.chars().any(char::is_control)
+            }
+            (ValueType::ColorPair, Value::Array(colors)) => {
+                colors.len() == 2
+                    && colors.iter().all(|color| {
+                        color.as_str().is_some_and(|hex| {
+                            hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())
+                        })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// The built-in default, or `None` for an action and for a project
+    /// setting that uses the one it replaces.
+    pub fn default_value(&self) -> Option<Value> {
+        match self.default {
+            DefaultValue::Bool(on) => Some(Value::Bool(on)),
+            DefaultValue::Text(text) => Some(Value::from(text)),
+            DefaultValue::ColorPair(a, b) => Some(Value::from(vec![a, b])),
+            DefaultValue::None => None,
+        }
+    }
+
+    /// Whether it holds a value (everything but actions).
+    pub fn has_value(&self) -> bool {
+        self.value != ValueType::Action
+    }
+
+    /// Whether an agent may propose a change to it (D16).
+    pub fn proposable(&self) -> bool {
+        self.class != SettingClass::UserOnly && self.has_value()
+    }
+
+    /// Lowercased words search matches against.
+    fn haystack(&self) -> String {
+        let mut text = format!("{} {}", self.name, self.hint);
+        for word in self.search {
+            text.push(' ');
+            text.push_str(word);
+        }
+        text.push(' ');
+        text.push_str(self.place.page.title());
+        text.push(' ');
+        text.push_str(self.place.group);
+        text.to_lowercase()
+    }
+}
+
+/// What a search found: a setting, or a page that lists things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchHit {
+    Setting(&'static SettingDef),
+    Page(Page),
+}
+
+/// Settings and pages matching every word of `query`, each word as the
+/// start of a word in the name, hint, search words or place. Settings first,
+/// in registry order, then pages. An empty query finds nothing.
+pub fn search(query: &str) -> Vec<SearchHit> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let matches = |haystack: &str| {
+        words.iter().all(|word| {
+            haystack
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|part| part.starts_with(word.as_str()))
+        })
+    };
+    let mut hits: Vec<SearchHit> = REGISTRY
+        .iter()
+        .filter(|def| matches(&def.haystack()))
+        .map(SearchHit::Setting)
+        .collect();
+    for page in Page::ALL {
+        let mut haystack = page.title().to_lowercase();
+        for word in page.search_words() {
+            haystack.push(' ');
+            haystack.push_str(word);
+        }
+        if matches(&haystack) {
+            hits.push(SearchHit::Page(page));
+        }
+    }
+    hits
+}

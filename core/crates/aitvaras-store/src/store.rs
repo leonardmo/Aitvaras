@@ -34,6 +34,8 @@ pub enum Change {
     Devices,
     /// Memories ([`crate::memory`]).
     Memories,
+    /// Setting values ([`crate::settings`]).
+    Settings,
     /// One chat's transcript, or its live state (streaming text), which
     /// isn't stored and is announced with [`Store::announce`].
     Chat(ChatId),
@@ -42,7 +44,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 9] = [
+    pub const ALL: [Change; 10] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -52,6 +54,7 @@ impl Change {
         Change::SyncClock,
         Change::Devices,
         Change::Memories,
+        Change::Settings,
     ];
 }
 
