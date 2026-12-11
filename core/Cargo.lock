@@ -150,6 +150,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aitvaras-review"
+version = "0.1.0"
+dependencies = [
+ "aitvaras-agents",
+ "aitvaras-model",
+ "aitvaras-testkit",
+ "async-trait",
+ "proptest",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "aitvaras-sandbox"
 version = "0.1.0"
 dependencies = [
