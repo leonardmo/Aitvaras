@@ -138,7 +138,12 @@ fn a_database_from_a_newer_app_is_refused_untouched() {
     newer
         .execute("INSERT INTO notes (text) VALUES ('in the wal')", [])
         .expect("insert");
-    let wal = dir.path().join("aitvaras.db-wal");
+    // Only the files, with no connection left: a last connection that could
+    // write would move the WAL into the database when it closes.
+    let crashed = crashed_copy(&db, &["", "-wal"]);
+    drop(newer);
+    let db = crashed.path().join("aitvaras.db");
+    let wal = crashed.path().join("aitvaras.db-wal");
     let before = (
         std::fs::read(&db).expect("db"),
         std::fs::read(&wal).expect("wal"),
@@ -149,7 +154,6 @@ fn a_database_from_a_newer_app_is_refused_untouched() {
         std::fs::read(&wal).expect("wal"),
     );
     assert!(before == after, "not a byte changed");
-    drop(newer);
     assert!(matches!(error, MigrateError::Newer { found: 2, known: 1 }));
     assert_eq!(version(&db), 2);
     assert!(list_backups(&db, &backups).expect("list").is_empty());
@@ -171,4 +175,56 @@ fn the_real_migrations_back_up_an_older_store() {
         MigrationOutcome::Migrated { from: 1, .. }
     ));
     assert_eq!(version(&db), MIGRATIONS.len() as u32);
+}
+
+/// The files a crash leaves behind: copied while the database is open, so
+/// nothing gets tidied up.
+fn crashed_copy(db: &std::path::Path, suffixes: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("dir");
+    for suffix in suffixes {
+        let name = format!("aitvaras.db{suffix}");
+        std::fs::copy(db.with_file_name(&name), dir.path().join(&name)).expect("copy");
+    }
+    dir
+}
+
+/// A restored database is in rollback-journal mode, so an interrupted
+/// second attempt leaves a hot journal, which a read-only connection can't
+/// roll back.
+#[test]
+fn an_interrupted_attempt_after_a_restore_does_not_lock_the_user_out() {
+    let dir = tempfile::tempdir().expect("dir");
+    let db = db_at(dir.path(), &[V1]);
+    migrate_list_with_backup(&db, &dir.path().join("backups"), &[V1, V3_BROKEN])
+        .expect_err("broken migration");
+
+    // The second attempt, cut off with part of its transaction on disk.
+    let mut conn = Connection::open(&db).expect("open");
+    conn.pragma_update(None, "cache_size", 5).expect("cache");
+    let tx = conn.transaction().expect("tx");
+    tx.execute("UPDATE notes SET text = 'half migrated'", [])
+        .expect("update");
+    for _ in 0..2000 {
+        tx.execute("INSERT INTO notes (text) VALUES (hex(zeroblob(500)))", [])
+            .expect("insert");
+    }
+    let crashed = crashed_copy(&db, &["", "-journal"]);
+    drop(tx);
+
+    let db = crashed.path().join("aitvaras.db");
+    let outcome = migrate_list_with_backup(&db, &crashed.path().join("backups"), &[V1, V2])
+        .expect("the fixed migration goes through");
+    assert!(matches!(
+        outcome,
+        MigrationOutcome::Migrated { from: 1, .. }
+    ));
+    let texts: Vec<String> = Connection::open(&db)
+        .expect("open")
+        .prepare("SELECT text FROM notes")
+        .expect("query")
+        .query_map([], |r| r.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(texts, ["keep me"]);
 }

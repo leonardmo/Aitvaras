@@ -56,8 +56,9 @@ pub enum MigrateError {
     },
 }
 
-/// Whether [`migrate_with_backup`] would migrate `db`. Reads only; an
-/// unreadable database counts as no.
+/// Whether [`migrate_with_backup`] would migrate `db`. Changes nothing
+/// (SQLite may roll back an interrupted write to read it); an unreadable
+/// database counts as no.
 pub fn needs_migration(db: &Path) -> bool {
     matches!(read_version(db), Ok(Some(from)) if from > 0 && from < SCHEMA_VERSION)
 }
@@ -133,16 +134,25 @@ fn migrate_list_copying(
 }
 
 /// The schema version, or `None` without a database. Opens read-only, so a
-/// database that gets refused isn't even checkpointed.
+/// database that gets refused isn't even checkpointed. The exception is one
+/// whose last writer was cut off mid-transaction in rollback-journal mode
+/// (as a restored backup is until the store opens it): SQLite can't read it
+/// before rolling that back, which takes a writable connection.
 fn read_version(db: &Path) -> Result<Option<u32>, StoreError> {
     if !db.exists() {
         return Ok(None);
     }
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    schema_version(&conn).map(Some)
+    let read = |access: OpenFlags| {
+        let conn = Connection::open_with_flags(db, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        schema_version(&conn)
+    };
+    match read(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(StoreError::Sqlite(e)) if e.sqlite_error_code() == Some(ErrorCode::ReadOnly) => {
+            read(OpenFlags::SQLITE_OPEN_READ_WRITE)
+        }
+        version => version,
+    }
+    .map(Some)
 }
 
 #[derive(Debug)]
@@ -203,8 +213,8 @@ fn vacuum_into(conn: &Connection, to: &Path) -> Result<(), BackupError> {
         .map_err(BackupError::Sqlite)
 }
 
-/// Replaces `db` with `backup`. The WAL and shared-memory files of the
-/// failed run go too, or SQLite would replay them over the restored file;
+/// Replaces `db` with `backup`. The WAL, shared-memory and journal files of
+/// the failed run go too, or SQLite would replay them over the restored file;
 /// not before the copy is complete, because they can hold data that isn't
 /// in `db` yet.
 fn restore(db: &Path, backup: &Path) -> std::io::Result<()> {
@@ -217,7 +227,7 @@ fn restore(db: &Path, backup: &Path) -> std::io::Result<()> {
         let _ = fs::remove_file(&staged);
         return Err(error);
     }
-    for suffix in ["-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", "-journal"] {
         remove_if_there(&sidecar(db, suffix))?;
     }
     fs::rename(&staged, db)
@@ -354,5 +364,79 @@ mod tests {
         assert_eq!(fs::read(&db).unwrap(), b"database");
         assert_eq!(fs::read(sidecar(&db, "-wal")).unwrap(), b"wal");
         assert!(!sidecar(&db, ".restoring").exists());
+    }
+
+    /// Runs `change` on `db` with one more connection open, and returns a
+    /// copy of the files as a crash would leave them, next to a backup from
+    /// before the change.
+    fn crash_during(
+        journal_mode: &str,
+        suffix: &str,
+        change: impl Fn(&Connection),
+    ) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let open = dir.path().join("open.db");
+        let mut conn = Connection::open(&open).unwrap();
+        conn.pragma_update(None, "journal_mode", journal_mode)
+            .unwrap();
+        conn.pragma_update(None, "cache_size", 5).unwrap();
+        migrate_list(&mut conn, &[V1], 1).unwrap();
+        // The deleted rows leave a hole, so the backup has the remaining
+        // rows on other pages than the database.
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS
+               (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+               INSERT INTO notes SELECT hex(randomblob(500)) FROM n;
+             DELETE FROM notes WHERE rowid <= 100;",
+        )
+        .unwrap();
+        let backup = dir.path().join("a.bak");
+        vacuum_into(&conn, &backup).unwrap();
+
+        change(&conn);
+        let db = dir.path().join("a.db");
+        fs::copy(&open, &db).unwrap();
+        fs::copy(sidecar(&open, suffix), sidecar(&db, suffix)).unwrap();
+        (dir, db, backup)
+    }
+
+    fn assert_restored(db: &Path, backup: &Path) {
+        restore(db, backup).unwrap();
+        let read = |path: &Path| {
+            let conn = Connection::open(path).unwrap();
+            let check: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(check, "ok");
+            let texts: Vec<String> = conn
+                .prepare("SELECT text FROM notes ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            (schema_version(&conn).unwrap(), texts)
+        };
+        assert!(read(db) == read(backup), "not the backup's content");
+    }
+
+    #[test]
+    fn a_restore_is_not_undone_by_the_failed_runs_wal() {
+        let (_dir, db, backup) = crash_during("WAL", "-wal", |conn| {
+            conn.execute_batch("DELETE FROM notes; PRAGMA user_version = 2;")
+                .unwrap();
+        });
+        assert_restored(&db, &backup);
+    }
+
+    #[test]
+    fn a_restore_is_not_undone_by_the_failed_runs_journal() {
+        let (_dir, db, backup) = crash_during("DELETE", "-journal", |conn| {
+            conn.execute_batch(
+                "BEGIN; UPDATE notes SET text = lower(text) WHERE rowid BETWEEN 200 AND 300;",
+            )
+            .unwrap();
+        });
+        assert_restored(&db, &backup);
     }
 }
