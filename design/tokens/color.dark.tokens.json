@@ -18,6 +18,10 @@
         "$value": "rgba(255, 255, 255, 0.22)",
         "$description": "Specular rim on the lit (top) edge of glass."
       },
+      "cardWell": {
+        "$value": "rgba(0, 0, 0, 0.24)",
+        "$description": "Inset panel inside a card: an answer option, a field, a value that changes."
+      },
       "card": {
         "$value": "{palette.neutral.800}",
         "$description": "Cards inside the transcript (approval, proposal, memory)."
@@ -117,6 +121,13 @@
       "stopped": {
         "$value": "{palette.gray.base}"
       },
+      "riskCard": {
+        "$value": "rgba(255, 130, 96, 0.10)",
+        "$description": "Tint of a card that needs you and is risky: needsYouCard in the risk hue."
+      },
+      "riskCardEnd": {
+        "$value": "rgba(229, 72, 77, 0.07)"
+      },
       "needsYouCard": {
         "$value": "rgba(255, 196, 77, 0.08)",
         "$description": "Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options."
@@ -158,15 +169,19 @@
       },
       "destructive": {
         "$value": "{palette.red.light}"
+      },
+      "destructiveFill": {
+        "$value": "#D1242A",
+        "$description": "Background of the button that confirms something irreversible; its label is text.onAccent."
       }
     },
     "risk": {
       "fill": {
-        "$value": "rgba(255, 107, 111, 0.20)",
+        "$value": "rgba(255, 122, 94, 0.20)",
         "$description": "Background of controls that grant risky access (Full access)."
       },
       "text": {
-        "$value": "#FFB8BA",
+        "$value": "#FFC0AE",
         "$description": "Label and icon on risk.fill."
       }
     },

@@ -1,0 +1,60 @@
+// The cards in a chat that ask for something or report something. Spec:
+// design/components/transcript-and-cards.md. Sample content is fictional.
+import { icon } from './icons.js';
+
+const ic = (name, size = 15, cls = '') => icon(name, { size, cls });
+const btn = (label, kind = 'secondary') => `<button class="btn ${kind}">${label}</button>`;
+
+// Every card: a tile and a headline, what it is about, then a foot with the
+// answer. `tone`: needs (waits for you), risk (and is dangerous), done, quiet.
+export const card = (iconName, title, body, actions = '', { tone = 'needs', sub = '', cls = '' } = {}) => {
+  const waits = tone === 'needs' || tone === 'risk';
+  return `<div class="card ask ${waits ? 'needs needs-row' : ''} ${tone === 'risk' ? 'risky' : ''} ${cls}" ${waits ? 'aria-label="Needs you"' : ''}>
+    <div class="ask-head"><span class="ask-tile ${tone}">${ic(iconName, 17)}</span><div class="ask-title"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div></div>
+    ${body ? `<div class="ask-body">${body}</div>` : ''}
+    ${actions ? `<div class="ask-foot">${actions}</div>` : ''}</div>`;
+};
+
+export const allow = (always = true) => `${always ? btn('Always allow in this project', 'plain lead') : ''}${btn('Deny')}${btn('Allow once', 'primary')}`;
+export const approve = () => btn('Reject') + btn('Approve', 'primary');
+
+// A command in its terminal; what makes it risky hangs on the bottom edge.
+export const command = (text, warnings = []) => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${warnings.length ? caution(warnings.join(' · ')) : ''}</div>`;
+export const caution = (text) => `<div class="ask-risk">${ic('shieldAlert', 14)}<span>${text}</span></div>`;
+
+// A change of a value reads as one thing: what it is, then old → new.
+const changes = (rows) => `<div class="ask-changes">${rows.map(([what, old, now]) => `<div class="ask-change"><span>${what}</span><div><s>${old}</s>${ic('arrowRight', 13)}<b>${now}</b></div></div>`).join('')}</div>`;
+
+// A thing that will be added: its icon, its name and where it lives.
+const thing = (iconName, name, where, extra = '') => `<div class="ask-thing"><span class="svc-icon">${ic(iconName, 17)}</span><div class="ask-title"><b>${name}</b><code>${where}</code></div>${extra}</div>`;
+
+const route = (from, to) => `<div class="ask-route"><span class="chip">${ic('branch', 13, 'dim')}${from}</span>${ic('arrowRight', 14, 'dim')}<span class="chip">${to}</span></div>`;
+
+const option = (i, on, title, text) => `<button class="ask-option ${on ? 'on' : ''}" data-ui="answer:${i}" role="radio" aria-checked="${on}"><i class="ask-radio"></i><span><b>${title}</b><span>${text}</span></span></button>`;
+
+const picks = ['calendar', 'clock', 'mail', 'globe', 'server', 'doc'];
+
+export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
+  const at = Number(ui.answer ?? 0);
+  return `
+  ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { sub: 'Build the site and run its tests' })}
+  ${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push --force', ['Deletes files', 'Rewrites git history']), allow(), { tone: 'risk', sub: 'Clean up and publish the branch' })}
+  ${card('shieldAlert', 'Run a command outside the sandbox', command('npm install'), allow(false), { tone: 'risk', sub: 'The tests need the network' })}
+  ${card('question', 'Which timeout should the test use?', `<div class="ask-options" role="radiogroup">${option(0, at === 0, '5 seconds', 'Fails fast on CI')}${option(1, at === 1, '30 seconds', 'Tolerates slow runners')}
+    <label class="ask-option own">${ic('pencil', 16)}<input placeholder="Something else…" aria-label="Your own answer"></label></div>`, btn('Answer', 'primary'))}
+  ${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}
+  ${card('wrench', 'Change 2 settings', changes([['Default agent', 'Local', 'Claude'], ['Effort', 'Low', 'Medium']]), approve(), { sub: 'Proposed by Claude' })}
+  ${card('wrench', 'Change 2 settings', changes([['Mode for new chats', 'Ask', 'Auto'], ['Full access ends after', '60 minutes', 'Never']]) + caution('Chats could run commands without asking, for as long as they like'), approve(), { tone: 'risk', sub: 'Proposed by Claude' })}
+  ${card('plus', 'Add an MCP server', `${thing('calendar', 'Calendar', 'calendar-mcp --read-only')}<div class="icon-pick"><span class="label">Icon</span>${picks.map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="Use this icon">${ic(n)}</button>`).join('')}</div>`, approve(), { sub: 'For all projects' })}
+  ${card('plus', 'Add an MCP server', `${thing('globe', 'Issue tracker', 'mcp.example.com')}<label class="ask-option own">${ic('lock', 16)}<input type="password" placeholder="Key (only you see it)" aria-label="Key"></label>`, approve(), { sub: 'For Website' })}
+  ${card('globe', 'Connect to registry.example.com', '', allow(), { sub: 'New to this project' })}
+  ${card('sparkle', 'Auto wasn’t sure', command('rm -rf ~/Documents/old-site'), allow(false), { tone: 'risk', sub: 'Deletes a folder the task doesn’t mention' })}
+  ${card('arrowUp', 'Push 2 commits', route('aitvaras/chat-7f3a', 'origin'), allow(false))}
+  ${card('pullRequest', 'Open a pull request', `<b class="ask-lead">Wait for the merged event in the sync test</b>${route('aitvaras/chat-7f3a', 'main')}`, allow(false), { sub: 'As a draft' })}
+  ${card('bulb', 'Save to memory', '<p class="ask-lead">The tomatoes are sown in the first week of April.</p>', allow(), { sub: 'For Garden planner' })}
+  ${lbl('Nothing to decide')}
+  ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week” · only local models' })}
+  ${card('check', 'The sync test waits for the merged event', '<p>All 20 CI runs passed.</p><div class="row" style="gap:6px"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>', '', { tone: 'done', sub: '2 files changed' })}
+  ${lbl('One quiet line each')}${memoryLines}
+  ${lbl('Once decided')}<div class="ask-after">${resolved('Allowed: npm run build &amp;&amp; npm test')}${resolved('Denied: git push --force', 'x')}${resolved('Answered on Phone')}${resolved('No longer waiting', 'clock')}</div>`;
+};

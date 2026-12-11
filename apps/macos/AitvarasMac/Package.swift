@@ -14,7 +14,7 @@ let rustLibrary = URL(fileURLWithPath: #filePath)
 
 let package = Package(
     name: "AitvarasMac",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("27.0")],
     products: [
         .library(name: "AitvarasMacUI", targets: ["AitvarasMacUI"]),
     ],

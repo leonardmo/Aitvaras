@@ -115,6 +115,11 @@ public enum AitvarasTokens {
             .init(color: SwiftUI.Color.token(1, 0.6471, 0.2353, 1), location: 0.5),
             .init(color: SwiftUI.Color.token(0.9529, 0.5294, 0.2588, 1), location: 1),
         ])
+        /// Tile of a card that waits for you and is risky: the needs-you gradient's red sibling, as bright, with the same ink glyph.
+        public static let risk = SwiftUI.Gradient(stops: [
+            .init(color: SwiftUI.Color.token(1, 0.6039, 0.4627, 1), location: 0),
+            .init(color: SwiftUI.Color.token(0.9333, 0.3765, 0.3333, 1), location: 1),
+        ])
         public static let gaugeHigh = SwiftUI.Gradient(stops: [
             .init(color: SwiftUI.Color.token(0.9412, 0.3843, 0.651, 1), location: 0),
             .init(color: SwiftUI.Color.token(0.8941, 0.1804, 0.4667, 1), location: 0.5),
@@ -202,6 +207,10 @@ public enum AitvarasTokens {
     }
     public enum Composer {
         public static let editorMin: CGFloat = 38
+        /// Send and Stop.
+        public static let sendSize: CGFloat = 40
+        /// The compact usage figure (mini capsule).
+        public static let usageMiniWidth: CGFloat = 64
         /// Lower bound of the auto-grow limit (small windows).
         public static let autoGrowMin: CGFloat = 94
         /// Upper bound of the auto-grow limit (tall windows).
@@ -322,6 +331,8 @@ public enum AitvarasTokens {
             public static let glass = SwiftUI.Color.token(light: (1, 1, 1, 0.62), dark: (0.1725, 0.1725, 0.1882, 0.58))
             /// Specular rim on the lit (top) edge of glass.
             public static let glassEdge = SwiftUI.Color.token(light: (1, 1, 1, 0.95), dark: (1, 1, 1, 0.22))
+            /// Inset panel inside a card: an answer option, a field, a value that changes.
+            public static let cardWell = SwiftUI.Color.token(light: (0, 0, 0, 0.045), dark: (0, 0, 0, 0.24))
             /// Cards inside the transcript (approval, proposal, memory).
             public static let card = SwiftUI.Color.token(light: (0.9686, 0.9686, 0.9725, 1), dark: (0.1647, 0.1647, 0.1765, 1))
             public static let userBubble = SwiftUI.Color.token(light: (0.9373, 0.9373, 0.9451, 1), dark: (0.1882, 0.1882, 0.2039, 1))
@@ -367,6 +378,9 @@ public enum AitvarasTokens {
             public static let finished = SwiftUI.Color.token(light: (0.0902, 0.6, 0.3098, 1), dark: (0.2392, 0.8392, 0.549, 1))
             public static let failed = SwiftUI.Color.token(light: (0.898, 0.2824, 0.302, 1), dark: (1, 0.4196, 0.4353, 1))
             public static let stopped = SwiftUI.Color.token(0.5569, 0.5569, 0.5765, 1)
+            /// Tint of a card that needs you and is risky: needsYouCard in the risk hue.
+            public static let riskCard = SwiftUI.Color.token(light: (0.9569, 0.4745, 0.3294, 0.13), dark: (1, 0.5098, 0.3765, 0.1))
+            public static let riskCardEnd = SwiftUI.Color.token(light: (0.898, 0.2824, 0.302, 0.06), dark: (0.898, 0.2824, 0.302, 0.07))
             /// Tint of a card that needs you: a quieter version of needsYouRow, since cards hold body text, buttons and options.
             public static let needsYouCard = SwiftUI.Color.token(light: (1, 0.7686, 0.302, 0.13), dark: (1, 0.7686, 0.302, 0.08))
             public static let needsYouCardEnd = SwiftUI.Color.token(light: (0.9608, 0.651, 0.2392, 0.06), dark: (0.9608, 0.549, 0.2392, 0.04))
@@ -383,12 +397,14 @@ public enum AitvarasTokens {
                 .init(color: SwiftUI.Color.token(0.298, 0.2745, 0.8627, 1), location: 1),
             ])
             public static let destructive = SwiftUI.Color.token(light: (0.8196, 0.1412, 0.1647, 1), dark: (1, 0.4196, 0.4353, 1))
+            /// Background of the button that confirms something irreversible; its label is text.onAccent.
+            public static let destructiveFill = SwiftUI.Color.token(0.8196, 0.1412, 0.1647, 1)
         }
         public enum Risk {
             /// Background of controls that grant risky access (Full access).
-            public static let fill = SwiftUI.Color.token(light: (0.8784, 0.1333, 0.1647, 0.12), dark: (1, 0.4196, 0.4353, 0.2))
+            public static let fill = SwiftUI.Color.token(light: (0.898, 0.2824, 0.1961, 0.13), dark: (1, 0.4784, 0.3686, 0.2))
             /// Label and icon on risk.fill.
-            public static let text = SwiftUI.Color.token(light: (0.6353, 0.1137, 0.0902, 1), dark: (1, 0.7216, 0.7294, 1))
+            public static let text = SwiftUI.Color.token(light: (0.6275, 0.149, 0.0588, 1), dark: (1, 0.7529, 0.6824, 1))
         }
     }
 }

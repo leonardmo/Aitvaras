@@ -246,6 +246,19 @@
         }
       ]
     },
+    "risk": {
+      "$description": "Tile of a card that waits for you and is risky: the needs-you gradient's red sibling, as bright, with the same ink glyph.",
+      "$value": [
+        {
+          "color": "#FF9A76",
+          "position": 0
+        },
+        {
+          "color": "#EE6055",
+          "position": 1
+        }
+      ]
+    },
     "gaugeHigh": {
       "$value": [
         {

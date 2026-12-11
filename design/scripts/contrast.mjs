@@ -75,11 +75,17 @@ function pairs(get, mode) {
   }
   // A card that needs you: tint over the card, plus the breathing layer at
   // its peak (the same tint again at 0.9).
-  for (const end of ['needsYouCard', 'needsYouCardEnd']) {
+  for (const end of ['needsYouCard', 'needsYouCardEnd', 'riskCard', 'riskCardEnd']) {
     const tint = get(`color.state.${end}`);
     const layers = [content, get('color.surface.card'), tint, withAlpha(tint, 0.9)];
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on card with state.${end}`, get(`color.text.${fg}`), layers, TEXT]);
     list.push([`text.primary on fill.secondary on card with state.${end}`, get('color.text.primary'), [...layers, get('color.fill.secondary')], TEXT]);
+    for (const fg of ['primary', 'secondary']) {
+      const well = [...layers, get('color.surface.cardWell')];
+      list.push([`text.${fg} on surface.cardWell on card with state.${end}`, get(`color.text.${fg}`), well, TEXT]);
+      list.push([`text.${fg} on the picked option, state.${end}`, get(`color.text.${fg}`), [...layers, get('color.surface.selection')], TEXT]);
+    }
+    list.push([`risk.text on risk.fill on card with state.${end}`, get('color.risk.text'), [...layers, get('color.risk.fill')], TEXT]);
   }
   // The working pill: the running gradient at workingWash over the content,
   // checked at every stop of the loop.
@@ -95,6 +101,7 @@ function pairs(get, mode) {
   // Counts on the needs-you gradient (the Aitvaras button's badge) use ink in
   // both appearances: amber is bright in both.
   for (const [i, stop] of get('gradient.needsYou').entries()) list.push([`neutral ink on needsYou stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
+  for (const [i, stop] of get('gradient.risk').entries()) list.push([`neutral ink on risk stop ${i}`, get('palette.neutral.ink'), [content, stop.color], TEXT]);
   list.push(['text.link on surface.content', get('color.text.link'), [content], TEXT]);
   list.push(['text.terminal on surface.terminal', get('color.text.terminal'), [get('color.surface.terminal')], TEXT]);
   for (const [i, s] of get('color.accent.primary').entries()) {
@@ -108,6 +115,22 @@ function pairs(get, mode) {
   list.push(['risk.text on risk.fill on glass over content', get('color.risk.text'), [content, get('color.surface.glass'), get('color.risk.fill')], TEXT]);
   list.push(['line.focus on surface.content', get('color.line.focus'), [content], ICON]);
   list.push(['accent.destructive on surface.content', get('color.accent.destructive'), [content], TEXT]);
+  list.push(['accent.destructive on surface.card', get('color.accent.destructive'), [content, get('color.surface.card')], TEXT]);
+  list.push(['accent.destructive on surface.cardWell on surface.glass', get('color.accent.destructive'), [content, get('color.surface.glass'), get('color.surface.cardWell')], TEXT]);
+  list.push(['text.onAccent on accent.destructiveFill', get('color.text.onAccent'), [get('color.accent.destructiveFill')], TEXT]);
+  for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on surface.cardWell on card`, get(`color.text.${fg}`), [content, get('color.surface.card'), get('color.surface.cardWell')], TEXT]);
+  // Warnings sit on plain content (the chat header) and on cards, which can
+  // also be waiting for you.
+  for (const [name, layers] of [['content', []], ['card', [get('color.surface.card')]], ['waiting card', [get('color.surface.card'), get('color.state.needsYouCard')]]]) {
+    list.push([`risk.text on risk.fill on ${name}`, get('color.risk.text'), [content, ...layers, get('color.risk.fill')], TEXT]);
+  }
+  for (const fg of ['primary', 'secondary']) {
+    list.push([`text.${fg} on fill.secondary on content`, get(`color.text.${fg}`), [content, get('color.fill.secondary')], TEXT]);
+    list.push([`text.${fg} on selected row, content`, get(`color.text.${fg}`), [content, get('color.surface.selection')], TEXT]);
+    // Diff lines: added on the finished tint, removed on the risk fill.
+    list.push([`text.${fg} on added line`, get(`color.text.${fg}`), [content, get('color.state.finishedTint')], TEXT]);
+    list.push([`text.${fg} on removed line`, get(`color.text.${fg}`), [content, get('color.risk.fill')], TEXT]);
+  }
   return list.map(([label, fg, bg, min]) => ({ label: `${label} (${mode})`, fg, bg, min }));
 }
 

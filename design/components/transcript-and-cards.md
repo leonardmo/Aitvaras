@@ -1,7 +1,7 @@
 # Transcript, messages and cards
 
-Catalog: sections "Message and prose column" and "Approval, plan, question,
-proposal, memory and result cards".
+Catalog: sections "Message and prose column", "Rows in a chat" and "Approval, plan,
+question, proposal, memory and result cards".
 
 ## Prose column
 
@@ -26,25 +26,80 @@ All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
 on top, a gloss fading down, a hairline inner edge, `shadow.card`. No border
 line. 14 pt below each card.
 
-A card that **needs you** gets the quiet amber tint (`state.needsYouCard` to
-`state.needsYouCardEnd`) with the row's slow drift and breathing, no entry
-flashes, and "Needs you" with an amber dot in its header. Its text is in the
-contrast check at the breathing's brightest moment.
+Every card reads the same way, top to bottom:
 
-| Card | Content | Actions |
-|---|---|---|
-| Approval | what runs (a mono detail block) | Always for this project (plain), Deny (secondary), Approve (primary) |
-| Plan | the steps as a pending step list, in full-contrast text | Revise (secondary), Start (primary) |
-| Question | the question; options as selectable rows (selected: selection tint and a 1.5 pt focus ring) | Answer (primary) |
-| Proposal | what changes, as old → new pairs; for an MCP server, its name, command and the proposed icon with alternatives | Decline (secondary), Apply / Add server (primary) |
-| Memory | the fact, where it came from and when; "Only local models" when it's sensitive | Forget (plain), Edit (secondary) |
-| Result | what changed in one or two sentences, file chips | none |
+1. **Head:** a 36 pt tile (`radius.sm`) with the card's glyph, then a headline
+   (`text.title3`, semibold) that says what it wants, and one secondary line with
+   the reason or the place. For a question, the headline *is* the question.
+2. **Body:** the thing itself, drawn as what it is (below). Left out when the
+   headline says it all.
+3. **Foot**, behind a hairline: the answer on the right, primary last. "Always
+   allow in this project" sits alone on the left.
+
+**The tile says what kind of card it is:** needs-you gradient with ink (waits for
+you), risk gradient with ink (waits for you and is risky), finished gradient (a result),
+neutral (nothing to decide). A card that waits also has the quiet amber tint
+(`state.needsYouCard` to `state.needsYouCardEnd`) with the row's slow drift and
+breathing, no entry flashes; a risky one uses `state.riskCard` to
+`state.riskCardEnd` instead, so red never sits on amber. Its text is in the contrast check at the
+breathing's brightest moment. VoiceOver reads "Needs you".
+
+**No tables and no label columns.** A value sits under or inside the thing it
+belongs to, never across a gap.
+
+| Body | Looks like |
+|---|---|
+| Command | the dark terminal, with `$`. What makes it risky hangs on its bottom edge as one strip in the risk color ("Deletes files · Rewrites git history") |
+| Changed values | one well per setting, side by side: its name, then old (struck through) → **new** |
+| Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
+| Branch or commit | from → to, as two chips |
+| Options | one well per option, with a radio mark; picked: selection tint and a 1.5 pt focus ring |
+| Own text ("Something else…", a key) | the well itself is the field: glyph, then the text, centered. Never a box inside a box |
+
+A **well** is `surface.cardWell`, `radius.sm`.
+
+| Card | Actions |
+|---|---|
+| Approval | Always allow in this project (plain; left out where it must ask every time), Deny (secondary), Allow once (primary) |
+| Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
+| Question: options, and "Something else…" | Answer (primary) |
+| Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
+| Memory: one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
+| Result: what changed, then file chips | none |
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
-"Approved: …" in secondary text.
+"Allowed: …" in secondary text; the same line says Denied, Answered on another
+device, or No longer waiting.
+
+**Ask every time** (no Always allow): outside the sandbox, push, opening a pull
+request, deleting a chat, anything the Auto reviewer stopped.
 
 ## Stopped row
 
-When the user stops a run: a row between dashed hairlines, the pause glyph,
-"Stopped by you after N steps" in secondary text, and Continue (plain small) on
-the right.
+A row between dashed hairlines: a glyph (pause when the user stopped it, an
+exclamation mark for a failure), the reason in secondary text ("Stopped by you
+after N steps", "Connection lost"), then Retry and Continue (plain small).
+Signed out: Sign In… instead.
+
+## Quiet rows
+
+Everything that isn't an answer or a card stays on one line in secondary text:
+
+- **Tools:** glyph, name, target in mono. Running: the running dot. Waiting:
+  "Waiting for you". Failed: "Failed" in the destructive color with the output
+  below. Denied: "You denied it".
+- **Notes:** Context compacted; Caught up on N messages (Show); Started on its
+  own; another chat edits the same file; new git hooks appeared; a message from
+  a newer version can't be shown.
+- **Progress text** of the agent is quieter than its answer.
+
+## Your message
+
+Sending: half-transparent. Waiting for a device: outline only, with "Queued,
+delivers when Home server is online".
+
+## Code and pictures
+
+A code block shows its language and a Copy button. A missing picture keeps a
+placeholder with its name. While new text arrives above the fold: the **Jump to
+latest** glass capsule.

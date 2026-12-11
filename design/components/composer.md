@@ -1,6 +1,7 @@
 # Composer
 
-One Liquid Glass panel over the transcript. Catalog: section "Composer".
+One Liquid Glass panel over the transcript. Catalog: sections "Composer" and
+"Composer: menus and special states". Attachments: `attachments.md`.
 Carry-over: #35.
 
 ## Anatomy
@@ -11,10 +12,15 @@ Carry-over: #35.
 - **Grip** (36 × 4 pt capsule) at the top center for manual resizing.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
 - **Controls row**, directly on the glass (no inner bar), left to right:
-  attach (plain icon button) · agent chip (agent mark, "Agent · model ·
-  effort", picker chevron) · access chip ("Ask first" neutral, "Full access" in
-  the risk color with a shield-alert glyph) · spacer · context pill · usage
-  capsule · Send (36 pt Dusk capsule) or Stop (36 pt secondary) while running.
+  attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
+  model, effort) · **Mode** chip (Ask, Auto, or Full access in the risk color
+  with the minutes left) · **How** chip (Plan; after the first build) · spacer ·
+  context pill · usage capsule · Send (40 pt Dusk
+  capsule). While a turn runs: Stop (40 pt secondary), and Send beside it once
+  there is text, which queues it.
+- **Own worktree:** in a new chat of a git project, a chip that is on or off,
+  gone once the chat started.
+- A mode picked while a turn runs shows a clock: it starts with the next one.
 - **Width:** at most `chatRatio.composerWidth` em of the chat text (about
   700 pt at 13 pt), centered under the 800 pt prose column.
 
@@ -24,10 +30,21 @@ One capsule, two segments: the 5-hour window and the weekly window, each with
 its gauge gradient (low, elevated, high) under one gloss, divided by a straight
 full-height line (no rounded inner corners). In each segment the window name is
 small and medium weight ("5h", "W"), the number is bold with tabular digits.
-The weekly segment carries the chevron that opens usage details.
+Both stay tight (6 pt beside the divider, 10 pt at the round ends, 3 pt between
+name and number) and there is no chevron: the whole capsule opens the details.
+Low is below 50%, high from 85%.
+
+It shows the limits of the account the Model chip would use, from the last
+numbers that CLI reported. A limit whose reset time has passed since shows "–"
+until new numbers arrive. With no numbers yet, or a local model, there is no
+capsule.
+
+Pressing it opens **usage details**: per window the share used, a bar in its
+gauge gradient and when it resets. The mini capsule opens the same with the
+context below.
 
 The **context pill** (44 pt) fills from the left with the share of the context
-window used. The **mini capsule** (52 × 28 pt, the chip height) shows both in
+window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in
 one: the two windows on top, the context fill below.
 
 ## When the row runs out of room
@@ -37,7 +54,7 @@ it steps down to the first layout that fits (measure and choose, not fixed
 breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
 
 1. the context pill and the usage capsule fold into the mini capsule;
-2. the agent and access chips drop their labels (icon only, with a tooltip).
+2. the chips drop their labels (icon only, with a tooltip).
 
 ## Editor height
 
@@ -56,10 +73,32 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
   (`composer.resize`, `spring.snappy`); the controls row stays attached to the
   bottom.
 
+## Chip menus
+
+Glass menus above their chip. **Device:** this Mac and the paired ones, what
+each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
+**Mode:** each with one line saying what it does; Full access in the risk
+color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
+
+## On top of the editor
+
+Attached to the panel's top, under the grip, so it is where the user acts next:
+
+- **Queue:** one line per waiting message with Send Now, edit and delete. After
+  a stopped turn it says it is paused.
+- **Usage limit:** when it resets, Move to another device, Continue with another
+  agent, a switch to continue then, a switch to keep this Mac awake.
+
+## Instead of the composer
+
+A glass bar with one sentence and at most one button: a copy whose device is
+offline (Continue Here) or online (Open on that device), an archived chat
+(Unarchive), a chat being moved (no button).
+
 ## States
 
-Empty (Send disabled), typing, running (Stop replaces Send), narrow (folded per
-above). Text is in the contrast check on the glass over blurred text, and the
+Empty (Send disabled), typing, running (Stop replaces Send until there is text),
+narrow (folded per above). Text is in the contrast check on the glass over blurred text, and the
 risk chip on the glass.
 
 ## Platform differences

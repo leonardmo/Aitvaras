@@ -21,7 +21,7 @@ disabled (`fill.secondary`, tertiary text).
 - **One primary per surface.**
 - **Icon-only buttons** are plain or secondary, square at their height, and
   always have a tooltip.
-- **Send** is a 36 pt Dusk capsule; **Stop** a 36 pt secondary capsule.
+- **Send** is a 40 pt Dusk capsule; **Stop** a 40 pt secondary capsule.
 
 ## Chips and pills
 

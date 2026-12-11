@@ -1,6 +1,6 @@
 # Settings, device and service rows, empty states
 
-Catalog: sections "Settings page layout" and "Empty states".
+Catalog: sections "Settings window" and "Empty states".
 
 ## Settings window
 
@@ -13,6 +13,16 @@ Catalog: sections "Settings page layout" and "Empty states".
   hairline) with rows at least 44 pt high, divided by `line.separator`.
 - **A row:** label in primary text, an optional hint in secondary footnote
   text below it, the control on the right.
+
+### Pages
+
+The sidebar says where a setting applies. A search field is on top; a result
+jumps to its setting.
+
+- **All devices:** Chats, MCP servers (`mcp-servers.md`), Permissions (what was
+  allowed for good, per project, each with Remove).
+- **Devices:** This Mac with Appearance as its own line below it, one page per
+  paired device, Add device (`devices-and-sign-in.md`).
 
 ### Rules for every setting
 

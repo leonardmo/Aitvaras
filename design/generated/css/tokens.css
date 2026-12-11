@@ -48,6 +48,7 @@
   --gradient-finished: #3DD68C 0%, #1FAF5C 100%;
   --gradient-gauge-low: #24C991 0%, #22BE65 50%, #97DC48 100%;
   --gradient-gauge-elevated: #FFD14E 0%, #FFA53C 50%, #F38742 100%;
+  --gradient-risk: #FF9A76 0%, #EE6055 100%;
   --gradient-gauge-high: #F062A6 0%, #E42E77 50%, #F46A50 100%;
   --gradient-running-loop: #3B7FE0 0%, #9C63E0 33%, #F47954 66%, #3B7FE0 100%;
   --backdrop-dusk: #7B93FF 0%, #C1A2FF 100%;
@@ -88,6 +89,8 @@
   --layout-window-min-height: 500px;
   --layout-settings-width: 680px;
   --composer-editor-min: 38px;
+  --composer-send-size: 40px;
+  --composer-usage-mini-width: 64px;
   --composer-auto-grow-min: 94px;
   --composer-auto-grow-max: 320px;
   --composer-transcript-reserve: 168px;
@@ -152,6 +155,7 @@
   --color-surface-sidebar-tint: rgba(246, 246, 248, 0.62);
   --color-surface-glass: rgba(255, 255, 255, 0.62);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.95);
+  --color-surface-card-well: rgba(0, 0, 0, 0.045);
   --color-surface-card: #F7F7F8;
   --color-surface-user-bubble: #EFEFF1;
   --color-surface-code: #F7F7F8;
@@ -179,14 +183,17 @@
   --color-state-finished: #17994F;
   --color-state-failed: #E5484D;
   --color-state-stopped: #8E8E93;
+  --color-state-risk-card: rgba(244, 121, 84, 0.13);
+  --color-state-risk-card-end: rgba(229, 72, 77, 0.06);
   --color-state-needs-you-card: rgba(255, 196, 77, 0.13);
   --color-state-needs-you-card-end: rgba(245, 166, 61, 0.06);
   --color-state-finished-tint: rgba(23, 153, 79, 0.07);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #D1242A;
-  --color-risk-fill: rgba(224, 34, 42, 0.12);
-  --color-risk-text: #A21D17;
+  --color-accent-destructive-fill: #D1242A;
+  --color-risk-fill: rgba(229, 72, 50, 0.13);
+  --color-risk-text: #A0260F;
   --color-working-wash: 0.2;
   --color-backdrop-opacity: 0.55;
 }
@@ -196,6 +203,7 @@
   --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
   --color-surface-glass: rgba(44, 44, 48, 0.58);
   --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
+  --color-surface-card-well: rgba(0, 0, 0, 0.24);
   --color-surface-card: #2A2A2D;
   --color-surface-user-bubble: #303034;
   --color-surface-code: #1F1F22;
@@ -223,14 +231,17 @@
   --color-state-finished: #3DD68C;
   --color-state-failed: #FF6B6F;
   --color-state-stopped: #8E8E93;
+  --color-state-risk-card: rgba(255, 130, 96, 0.10);
+  --color-state-risk-card-end: rgba(229, 72, 77, 0.07);
   --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
   --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
   --color-state-finished-tint: rgba(61, 214, 140, 0.08);
   --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
   --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
   --color-accent-destructive: #FF6B6F;
-  --color-risk-fill: rgba(255, 107, 111, 0.20);
-  --color-risk-text: #FFB8BA;
+  --color-accent-destructive-fill: #D1242A;
+  --color-risk-fill: rgba(255, 122, 94, 0.20);
+  --color-risk-text: #FFC0AE;
   --color-working-wash: 0.3;
   --color-backdrop-opacity: 0.42;
 }
@@ -241,6 +252,7 @@
     --color-surface-sidebar-tint: rgba(30, 30, 32, 0.58);
     --color-surface-glass: rgba(44, 44, 48, 0.58);
     --color-surface-glass-edge: rgba(255, 255, 255, 0.22);
+    --color-surface-card-well: rgba(0, 0, 0, 0.24);
     --color-surface-card: #2A2A2D;
     --color-surface-user-bubble: #303034;
     --color-surface-code: #1F1F22;
@@ -268,14 +280,17 @@
     --color-state-finished: #3DD68C;
     --color-state-failed: #FF6B6F;
     --color-state-stopped: #8E8E93;
+    --color-state-risk-card: rgba(255, 130, 96, 0.10);
+    --color-state-risk-card-end: rgba(229, 72, 77, 0.07);
     --color-state-needs-you-card: rgba(255, 196, 77, 0.08);
     --color-state-needs-you-card-end: rgba(245, 140, 61, 0.04);
     --color-state-finished-tint: rgba(61, 214, 140, 0.08);
     --color-accent-primary: #2F6BDD 0%, #5550E6 100%;
     --color-accent-primary-hover: #2961D0 0%, #4C46DC 100%;
     --color-accent-destructive: #FF6B6F;
-    --color-risk-fill: rgba(255, 107, 111, 0.20);
-    --color-risk-text: #FFB8BA;
+    --color-accent-destructive-fill: #D1242A;
+    --color-risk-fill: rgba(255, 122, 94, 0.20);
+    --color-risk-text: #FFC0AE;
     --color-working-wash: 0.3;
     --color-backdrop-opacity: 0.42;
   }

@@ -9,7 +9,7 @@ Source of truth for how Aitvaras looks and moves (D23, D24;
 | `motion/` | springs and choreography, the motion spec |
 | `components/` | one spec per component |
 | `glyphs.json` | the fixed glyph set for chats, services and MCP servers, with each platform's symbol name |
-| `catalog/` | the web catalog (`make catalog`, http://127.0.0.1:4600/catalog/) with live token controls that save back, and the reference screenshots in `references/` (`node scripts/references.mjs` renders them and reads their text back through the privacy check) |
+| `catalog/` | the web catalog (`make catalog`, http://127.0.0.1:4600/catalog/), starting with a list of every screen (`?section=<id>` shows one section alone), with live token controls that save back, and the reference screenshots in `references/` (`node scripts/references.mjs` renders them and reads their text back through the privacy check) |
 | `scripts/`, `test/` | generator, contrast and pixel checks, composer sizing rule and its tests |
 
 `make design` (part of `make check`, and the CI "Design system" job) fails when

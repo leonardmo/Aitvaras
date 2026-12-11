@@ -1,6 +1,7 @@
 # App shell and sidebar
 
-Catalog: sections "App shell and sidebar" and "Chat states". Carry-over: #77.
+Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" and
+"Chat states". Carry-over: #77.
 
 ## Window
 
@@ -15,7 +16,8 @@ Catalog: sections "App shell and sidebar" and "Chat states". Carry-over: #77.
 ## Sidebar, top to bottom
 
 1. **Aitvaras** button (the head-cut dragon in ember, the waiting count); see
-   `aitvaras-chat.md`.
+   `aitvaras-chat.md`. After the first build; until then the waiting count
+   sits on the Activity icon.
 2. **New chat** (plain button).
 3. **Projects as folders.** Several can be open; a collapsed folder shows the
    loudest state inside it (needs you > failed > running > finished). Each
@@ -41,6 +43,31 @@ text, optional metadata in secondary text (age). Selected: `surface.selection`.
 | Seen | no dot |
 
 Titles keep full contrast in every state, including on the amber row.
+
+**Marks** at the right of a row, 12 pt, secondary, each with a tooltip:
+
+| Mark | Meaning |
+|---|---|
+| the device's glyph | runs on another device |
+| copy | a copy of another device's chat; the row dims while that device is offline |
+| two arrows | moving |
+| cup | keeps this Mac awake until a usage limit resets |
+
+**Inline editing.** Rename and New project turn the row into a text field.
+Return keeps the text, Escape drops it. No pop-up.
+
+**Menus.** A chat: Rename, Choose Glyph…, Move to, Archive, Delete… (an approval
+card asks first). A copy: Continue Here. A project, from its "…" on hover: New
+Chat, Rename, Project Settings…, Show in Finder; its + starts a chat. Archived
+chats are the collapsed "Archived (n)" row at the end of their project.
+
+## Chat header
+
+One line: glyph, title, then in secondary text what differs from the usual
+(agent, project, "on Home server", "continued from …"). A chat with its own
+worktree shows its branch as a neutral chip. **Outside the sandbox** is a chip
+in the risk color, shown as long as it applies. A chat of a git project has the
+Chat / Changes switch at the right (`changes-and-worktrees.md`).
 
 ## Chat glyph
 
