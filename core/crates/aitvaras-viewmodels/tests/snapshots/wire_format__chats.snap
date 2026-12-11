@@ -10,6 +10,7 @@ expression: list.chats()
     "glyph": "chat",
     "archived": false,
     "agentTitle": "Claude Code",
+    "agent": "claudeCode",
     "state": "needsYou",
     "unseen": false,
     "updatedMs": 1796083200000,

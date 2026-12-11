@@ -922,6 +922,79 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn usage_limits_reach_this_device_and_paired_ones() {
+    use aitvaras_model::{LimitWindow, UsageLimits};
+    use aitvaras_viewmodels::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
+
+    struct UsageFeed {
+        agents: Arc<Mutex<Vec<AgentUsage>>>,
+        tx: mpsc::UnboundedSender<()>,
+    }
+    impl UsageListener for UsageFeed {
+        fn on_patches(&self, patches: Vec<UsagePatch>) {
+            for UsagePatch::Reset { agents } in patches {
+                *self.agents.lock().unwrap() = agents;
+            }
+            let _ = self.tx.send(());
+        }
+    }
+
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let details = Arc::new(Mutex::new(None::<DeviceDetails>));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _device = remote.subscribe_device(Arc::new(DeviceFeed {
+        details: details.clone(),
+        tx,
+    }));
+    let own = Arc::new(Mutex::new(Vec::new()));
+    let (own_tx, mut own_rx) = mpsc::unbounded_channel();
+    let _own = server.core.subscribe_usage(Arc::new(UsageFeed {
+        agents: own.clone(),
+        tx: own_tx,
+    }));
+    wait_on(&mut rx, || details.lock().unwrap().is_some()).await;
+    assert!(details.lock().unwrap().as_ref().unwrap().usage.is_empty());
+
+    for (five_hour, weekly) in [(Some(12.4), Some(40.0)), (Some(88.0), None)] {
+        server
+            .core
+            .store()
+            .write(move |ctx| {
+                let window = |used| LimitWindow::new(used, Some(1_700_000_000));
+                let limits = UsageLimits {
+                    five_hour: five_hour.and_then(window),
+                    weekly: weekly.and_then(window),
+                };
+                aitvaras_store::usage::record(ctx, "codex", limits)
+            })
+            .await
+            .unwrap();
+        // A limit the last report left out keeps its figure.
+        let window = |used_percent| {
+            Some(UsageWindow {
+                used_percent,
+                resets_ms: Some(1_700_000_000_000),
+            })
+        };
+        let expected = vec![AgentUsage {
+            agent: ChatAgent::Codex,
+            five_hour: window(five_hour.unwrap() as u8),
+            weekly: window(40),
+        }];
+        wait_on(&mut own_rx, || *own.lock().unwrap() == expected).await;
+        wait_on(&mut rx, || {
+            details
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|d| d.usage == expected)
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn setting_a_folder_from_the_mac_passes_the_servers_policy_and_is_logged() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();

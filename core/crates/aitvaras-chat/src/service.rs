@@ -18,7 +18,7 @@ use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
-use aitvaras_store::{Change, Store, StoreError, approvals, moves, ops};
+use aitvaras_store::{Change, Store, StoreError, approvals, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -1924,6 +1924,15 @@ impl ChatService {
             AgentEvent::RateLimit(limit) => {
                 if let Some(resets_at) = limit.resets_at {
                     *lock(&session.last_reset) = Some(resets_at);
+                }
+                if !limit.limits.is_empty() {
+                    let (agent, limits) = (agent_name(session.kind), limit.limits);
+                    // The figures are only shown: a failed write costs the
+                    // turn nothing.
+                    let _ = self
+                        .store
+                        .write(move |ctx| usage::record(ctx, agent, limits))
+                        .await;
                 }
                 session.state.lock().await.transcript.apply(&event);
                 return false;

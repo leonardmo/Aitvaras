@@ -9,32 +9,54 @@ import SwiftUI
 /// creates the chat.
 struct ChatPane: View {
     let session: AppSession
+    /// The room below the header, and what the composer takes of it.
+    @State private var paneHeight: CGFloat = 0
+    @State private var barHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let chat = session.openChat {
-                // Keyed by the object, not the chat's ID: a chat and its
-                // copy share the ID but not the transcript view.
-                TranscriptArea(chat: chat)
-                    .id(ObjectIdentifier(chat))
-            } else {
-                emptyTranscript
+            ZStack(alignment: .bottom) {
+                if let chat = session.openChat {
+                    // Keyed by the object, not the chat's ID: a chat and its
+                    // copy share the ID but not the transcript view.
+                    TranscriptArea(chat: chat, bottomInset: barHeight)
+                        .id(ObjectIdentifier(chat))
+                } else {
+                    emptyTranscript.padding(.bottom, barHeight)
+                }
+                bottomBar
+                    // No half lines of text in the gap below it.
+                    .background(alignment: .bottom) {
+                        LinearGradient(
+                            stops: [
+                                .init(color: AitvarasTokens.Color.Surface.content.opacity(0), location: 0),
+                                .init(color: AitvarasTokens.Color.Surface.content, location: 0.5),
+                            ], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 2 * AitvarasTokens.Space.s2xl)
+                            .allowsHitTesting(false)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
-            if let mirror = openMirror {
-                MirrorBar(session: session, mirror: mirror)
-            } else if summary?.archived == true, let chat = session.openChat {
-                Button("Unarchive chat") { session.setArchived(false, for: chat.id, on: chat.place) }
-                    .padding(AitvarasTokens.Space.sm)
-            } else {
-                Composer(session: session)
-            }
+            .frame(maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
         }
         .background(AitvarasTokens.Color.Surface.content)
         .quickLookPreview(Binding(
             get: { session.attachmentPreview },
             set: { session.attachmentPreview = $0 }
         ))
+    }
+
+    /// The composer, or what stands in for it.
+    @ViewBuilder private var bottomBar: some View {
+        if let mirror = openMirror {
+            MirrorBar(session: session, mirror: mirror)
+        } else if summary?.archived == true, let chat = session.openChat {
+            ArchivedBar { session.setArchived(false, for: chat.id, on: chat.place) }
+        } else {
+            Composer(session: session, paneHeight: paneHeight, barHeight: barHeight)
+        }
     }
 
     /// The open chat when it's a read-only copy of another device's.
@@ -189,30 +211,61 @@ private struct MirrorBar: View {
                 .help("Start a new chat on this Mac from this copy. The original stays on \(owner); nothing merges.")
             }
         }
-        .padding(AitvarasTokens.Space.md)
-        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
-        .overlay(
-            RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
-                .stroke(AitvarasTokens.Color.Line.border))
-        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size * 1.2)
-        .padding(AitvarasTokens.Space.lg)
-        .frame(maxWidth: .infinity)
+        .composerBar()
+    }
+}
+
+/// In place of the composer for an archived chat.
+private struct ArchivedBar: View {
+    let unarchive: () -> Void
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Image(systemName: "archivebox")
+                .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+            Text("This chat is archived.")
+                .font(.system(size: AitvarasTokens.Text.body))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            Spacer()
+            Button("Unarchive", action: unarchive)
+                .buttonStyle(.aitvaras(.secondary))
+        }
+        .composerBar()
+    }
+}
+
+extension View {
+    /// The glass panel where the composer is, as wide as it.
+    fileprivate func composerBar() -> some View {
+        padding(AitvarasTokens.Space.md)
+            .glassPanel()
+            .composerPlace()
+    }
+
+    fileprivate func composerPlace() -> some View {
+        frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size)
+            .padding(.horizontal, AitvarasTokens.Space.lg)
+            .padding(.bottom, AitvarasTokens.Space.lg)
+            .padding(.top, AitvarasTokens.Space.sm)
+            .frame(maxWidth: .infinity)
     }
 }
 
 /// The transcript list with "Jump to latest" while scrolled back.
 private struct TranscriptArea: View {
     let chat: OpenChat
+    let bottomInset: CGFloat
 
     private var follow: TranscriptFollowState { chat.transcript.state }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            TranscriptListView(controller: chat.transcript)
+            TranscriptListView(controller: chat.transcript, bottomInset: bottomInset)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
                 JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
                     .padding(AitvarasTokens.Space.lg)
+                    .padding(.bottom, bottomInset)
                     .transition(.opacity)
             }
         }
@@ -222,14 +275,19 @@ private struct TranscriptArea: View {
 
 struct TranscriptListView: NSViewRepresentable {
     let controller: TranscriptListController
+    var bottomInset: CGFloat = 0
 
     func makeNSView(context: Context) -> NSScrollView { controller.scrollView }
-    func updateNSView(_ view: NSScrollView, context: Context) {}
+    func updateNSView(_ view: NSScrollView, context: Context) { controller.bottomInset = bottomInset }
 }
 
 /// The message field, the agent for a new chat, and Send or Stop.
 struct Composer: View {
     let session: AppSession
+    /// The room the transcript and the composer share, and the composer's
+    /// part of it.
+    let paneHeight: CGFloat
+    let barHeight: CGFloat
     @State private var agent: ChatAgent = .claudeCode
     /// The user picked the agent; the project's default no longer applies.
     @State private var agentPicked = false
@@ -242,6 +300,12 @@ struct Composer: View {
     @State private var requestingCompaction = false
     @State private var draftMode: ChatMode?
     @State private var settingMode = false
+    @State private var showingUsage = false
+    /// The text's own height, and the one the user dragged the editor to.
+    @State private var textHeight: CGFloat = 0
+    @State private var manualHeight: CGFloat?
+    /// The composer without its editor.
+    @State private var chromeHeight: CGFloat = 0
     @FocusState private var focused: Bool
 
     private var openSummary: ChatSummary? {
@@ -327,10 +391,8 @@ struct Composer: View {
                 .font(.system(size: AitvarasTokens.Chat.size))
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.never)
-                .frame(
-                    minHeight: AitvarasTokens.Composer.editorMin,
-                    maxHeight: AitvarasTokens.Composer.autoGrowMax)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: editorHeight)
+                .background(alignment: .top) { textMeasure }
                 .focused($focused)
                 .onKeyPress(.return, phases: .down) { press in
                     // Shift-Return is a new line; Return sends.
@@ -348,16 +410,18 @@ struct Composer: View {
                     }
                 }
             HStack(spacing: AitvarasTokens.Space.s) {
-                if let chat = session.openChat {
-                    deviceChip(chat)
-                } else {
-                    newChatChips
-                }
-                if canChooseMode { modePicker }
-                Spacer(minLength: 0)
-                if let chat = session.openChat,
-                   let gauge = chat.transcript.state.live.context {
-                    contextControls(gauge, for: chat)
+                ComposerControls {
+                    if let chat = session.openChat {
+                        deviceChip(chat)
+                    } else {
+                        newChatChips
+                    }
+                    if canChooseMode { modePicker }
+                } meters: { fold in
+                    // A limit's reset may pass while the composer is open.
+                    TimelineView(.everyMinute) { time in
+                        meters(fold, now: time.date)
+                    }
                 }
                 if isWorking {
                     Button {
@@ -386,15 +450,13 @@ struct Composer: View {
             // Send comes and goes while a turn runs; the row stays as high.
             .frame(height: AitvarasTokens.Composer.sendSize)
         }
-        .padding(.top, AitvarasTokens.Space.md)
+        .padding(.top, AitvarasTokens.Space.lg)
         .padding(.leading, AitvarasTokens.Space.md)
         .padding([.trailing, .bottom], AitvarasTokens.Space.sm)
+        .overlay(alignment: .top) { ComposerGrip(height: editorHeight, manual: $manualHeight) }
         .glassPanel()
-        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size)
-        .padding(.horizontal, AitvarasTokens.Space.lg)
-        .padding(.bottom, AitvarasTokens.Space.lg)
-        .padding(.top, AitvarasTokens.Space.sm)
-        .frame(maxWidth: .infinity)
+        .composerPlace()
+        .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
         .onAppear { focused = true }
         .onChange(of: session.selection) {
             draftMode = nil
@@ -407,6 +469,108 @@ struct Composer: View {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
             }
         }
+    }
+
+    private var editorHeight: CGFloat {
+        ComposerSize.editorHeight(
+            content: textHeight, manual: manualHeight, transcript: max(0, paneHeight - chromeHeight))
+    }
+
+    /// The draft as the editor wraps it, to know how high it is.
+    private var textMeasure: some View {
+        Text(session.draft.isEmpty || session.draft.hasSuffix("\n") ? session.draft + " " : session.draft)
+            .font(.system(size: AitvarasTokens.Chat.size))
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Usage and context
+
+    /// The agent whose limits count here, and where it runs.
+    private var usageSource: (agent: ChatAgent, place: Place)? {
+        guard let chat = session.openChat else { return (agent, runOn) }
+        return openSummary?.agent.map { ($0, chat.place) }
+    }
+
+    @ViewBuilder
+    private func meters(_ fold: ComposerFold, now: Date) -> some View {
+        let gauge = session.openChat?.transcript.state.live.context
+        let usage = usageSource.flatMap { session.usage(of: $0.agent, on: $0.place) }
+        let readings = usage.map { UsageReading.readings($0, now: now) } ?? []
+        HStack(spacing: AitvarasTokens.Space.s) {
+            if fold == .full {
+                if let chat = session.openChat, let gauge { contextControls(gauge, for: chat) }
+                if let usage, !readings.isEmpty {
+                    usageButton(usage, readings, now: now) { UsageCapsule(readings: readings) }
+                }
+            } else if gauge != nil || !readings.isEmpty {
+                usageButton(usage, readings, now: now, context: gauge) {
+                    MiniUsageCapsule(readings: readings, context: gauge.map { Self.share($0) ?? 0 })
+                }
+            }
+        }
+    }
+
+    /// A capsule that opens the details above it.
+    private func usageButton(
+        _ usage: AgentUsage?, _ readings: [UsageReading], now: Date, context: ContextGauge? = nil,
+        @ViewBuilder label: () -> some View
+    ) -> some View {
+        let limits = readings.map { "\($0.name): \($0.percent.map { "\($0)% used" } ?? "not known")" }
+        let spoken = (limits + (context.map { [Self.summary($0)] } ?? [])).joined(separator: ", ")
+        return Button { showingUsage.toggle() } label: { label() }
+            .buttonStyle(.plain)
+            .help(spoken)
+            .accessibilityLabel("Usage. \(spoken)")
+            .popover(isPresented: $showingUsage, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+                    if let usage {
+                        UsageDetails(
+                            agent: usage.agent == .codex ? "Codex" : "Claude", readings: readings, now: now)
+                    }
+                    if let context, let chat = session.openChat {
+                        MeterRow(
+                            name: "Context", value: Self.share(context).map(Self.percent) ?? "–",
+                            fraction: Self.share(context) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
+                            note: "Aitvaras added \(context.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
+                        if context.canCompact || context.compactQueued {
+                            compactButton(context, for: chat).buttonStyle(.aitvaras(.secondary))
+                        }
+                    }
+                }
+                .padding(AitvarasTokens.Space.lg)
+                .frame(width: 230)
+                // The system's own glass turns gray in a background window.
+                .presentationBackground(AitvarasTokens.Color.Surface.card)
+            }
+    }
+
+    private static func share(_ gauge: ContextGauge) -> Double? {
+        guard let used = gauge.usedTokens, let window = gauge.windowTokens, window > 0 else { return nil }
+        return Double(used) / Double(window)
+    }
+
+    private static func percent(_ share: Double) -> String {
+        share.formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    private static func summary(_ gauge: ContextGauge) -> String {
+        share(gauge).map { "Context: \(percent($0)) used" } ?? "Context: not reported"
+    }
+
+    private func compactButton(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
+        Button(gauge.compactQueued ? "Compact Queued" : "Compact Now") {
+            requestingCompaction = true
+            Task {
+                defer { requestingCompaction = false }
+                await session.compact(chat)
+            }
+        }
+        .disabled(isMoving || gauge.compactQueued || requestingCompaction)
     }
 
     /// A new chat's device and agent.
@@ -445,13 +609,8 @@ struct Composer: View {
 
     /// The context pill; its menu says how much is used and compacts.
     private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        let fraction: Double? = if let used = gauge.usedTokens, let window = gauge.windowTokens, window > 0 {
-            Double(used) / Double(window)
-        } else {
-            nil
-        }
-        let summary = fraction.map { "Context: \($0.formatted(.percent.precision(.fractionLength(0)))) used" }
-            ?? "Context: not reported"
+        let fraction = Self.share(gauge)
+        let summary = Self.summary(gauge)
         return Menu {
             Section(summary) {
                 if let used = gauge.usedTokens, let window = gauge.windowTokens {
@@ -462,14 +621,7 @@ struct Composer: View {
                 }
             }
             if gauge.canCompact || gauge.compactQueued {
-                Button(gauge.compactQueued ? "Compact Queued" : "Compact Now") {
-                    requestingCompaction = true
-                    Task {
-                        defer { requestingCompaction = false }
-                        await session.compact(chat)
-                    }
-                }
-                .disabled(isMoving || gauge.compactQueued || requestingCompaction)
+                compactButton(gauge, for: chat)
             }
         } label: {
             ContextPill(used: fraction ?? 0)

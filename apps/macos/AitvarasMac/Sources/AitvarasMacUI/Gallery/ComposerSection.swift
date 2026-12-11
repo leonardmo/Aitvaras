@@ -1,0 +1,81 @@
+import AitvarasTokens
+import SwiftUI
+
+/// The composer's row and its usage figures.
+struct ComposerSection: View {
+    private let calm = [reading("5h", "5 hours", 22), reading("W", "Week", 13)]
+    private let busy = [reading("5h", "5 hours", 64), reading("W", "Week", 88)]
+    private let outdated = [reading("5h", "5 hours", nil), reading("W", "Week", 100)]
+
+    var body: some View {
+        sample("Usage: low, elevated and high, after a reset, one limit only") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                UsageCapsule(readings: calm)
+                UsageCapsule(readings: busy)
+                UsageCapsule(readings: outdated)
+                UsageCapsule(readings: [busy[1]])
+            }
+        }
+        sample("Context, and both in one") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                ContextPill(used: 0.35)
+                MiniUsageCapsule(readings: busy, context: 0.35)
+                MiniUsageCapsule(readings: calm)
+                MiniUsageCapsule(readings: [], context: 0.72)
+            }
+        }
+        sample("The row with room, less room and little room") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                row.frame(width: 640)
+                row.frame(width: 440)
+                row.frame(width: 300)
+            }
+        }
+        sample("Usage details") {
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+                UsageDetails(agent: "Claude", readings: busy, now: .distantPast)
+                MeterRow(
+                    name: "Context", value: "72%", fraction: 0.72, gradient: AitvarasTokens.Gradient.dusk,
+                    note: "Aitvaras added 4 KB since the last reset")
+            }
+            .padding(AitvarasTokens.Space.lg)
+            .frame(width: 230)
+            .background(
+                AitvarasTokens.Color.Surface.card,
+                in: .rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+        }
+    }
+
+    private var row: some View {
+        ComposerControls {
+            Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
+            Chip(text: "Claude Code", symbol: "cloud", opensMenu: true)
+            Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
+        } meters: { fold in
+            if fold == .full {
+                ContextPill(used: 0.35)
+                UsageCapsule(readings: busy)
+            } else {
+                MiniUsageCapsule(readings: busy, context: 0.35)
+            }
+        }
+        .frame(height: AitvarasTokens.Composer.sendSize)
+        .padding(.horizontal, AitvarasTokens.Space.sm)
+        .background(
+            AitvarasTokens.Color.Surface.card,
+            in: .rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
+    }
+
+    private static func reading(_ short: String, _ name: String, _ percent: Int?) -> UsageReading {
+        UsageReading(short: short, name: name, percent: percent, resets: nil)
+    }
+
+    private func sample(_ caption: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            Text(caption)
+                .font(.system(size: AitvarasTokens.Text.caption))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            content()
+        }
+    }
+}

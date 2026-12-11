@@ -18,6 +18,7 @@
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
+//! - [`usage`]: the last usage limits each agent reported (owned).
 //! - [`replication`]: what a peer sends another so op logs converge.
 //! - [`backup`]: a copy before each migration, restored if one fails.
 //!
@@ -40,6 +41,7 @@ pub mod replication;
 pub mod settings;
 mod store;
 pub mod turns;
+pub mod usage;
 pub mod worktrees;
 mod writer;
 

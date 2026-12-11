@@ -135,8 +135,10 @@ issues from that app that are still wanted.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
-    core (D14, #251). Not built yet: today Auto uses `acceptEdits` and
-    `on-request`. Edit
+    core (D14, #251). Built for Ask and Plan, where Claude Code's own plan
+    classifier is off too, and Codex runs in Aitvaras's own home in every
+    mode. Not built yet: Auto still uses `acceptEdits` and `on-request`,
+    and switches together with the reviewer (D33). Edit
     requests in Ask go through the ordinary approval card with Allow once,
     Always allow in this project, and Deny. The CLIs' own allow rules don't
     skip Aitvaras (D14).

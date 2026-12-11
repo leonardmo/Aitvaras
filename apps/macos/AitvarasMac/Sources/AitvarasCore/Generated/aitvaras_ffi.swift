@@ -1142,6 +1142,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) throws  -> WindowScreenSubscription
     
     /**
+     * This device's usage limits.
+     */
+    func subscribeUsage(listener: UsageListener)  -> ScreenSubscription
+    
+    /**
      * The composer's default for "Work in a worktree".
      */
     func suggestsWorktree(projectId: String) async throws  -> Bool
@@ -2398,6 +2403,19 @@ open func subscribeTranscript(chatId: String, window: WindowRequest, listener: T
         FfiConverterString.lower(chatId),
         FfiConverterTypeWindowRequest_lower(window),
         FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * This device's usage limits.
+     */
+open func subscribeUsage(listener: UsageListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeUsageListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -4546,6 +4564,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() != 22686) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() != 52355) {
