@@ -85,12 +85,10 @@ extension View {
                 ], startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
         }
+        // A line on the edge, half of it clipped away: an inner border
+        // drawn separately misses the fills' edges where two meet.
+        .overlay { Capsule().stroke(AitvarasTokens.Color.Surface.glassShade, lineWidth: 1) }
         .clipShape(.capsule)
-        .overlay {
-            // Not a Capsule: its border gets stray lines at both ends.
-            RoundedRectangle(cornerRadius: AitvarasTokens.Control.heightMd / 2, style: .circular)
-                .strokeBorder(AitvarasTokens.Color.Surface.glassShade, lineWidth: 0.5)
-        }
         .contentShape(.capsule)
     }
 }
@@ -148,9 +146,10 @@ struct MiniUsageCapsule: View {
                         gradient: AitvarasTokens.Gradient.dusk, startPoint: .leading, endPoint: .trailing)
                         .frame(width: space.size.width * min(max(context, 0), 1))
                 }
-                .background(AitvarasTokens.Color.Fill.pressed)
             }
         }
+        // Behind the whole capsule, so the empty part has no edge of its own.
+        .background(AitvarasTokens.Color.Fill.pressed)
         .frame(width: AitvarasTokens.Composer.usageMiniWidth, height: AitvarasTokens.Control.heightMd)
         .gauge()
     }

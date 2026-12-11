@@ -18,7 +18,7 @@ public enum AttachmentConversion {
     }
 
     /// HEIC and HEIF, by their ISO `ftyp` brand (as the core checks).
-    static func isHEIC(_ data: Data) -> Bool {
+    public static func isHEIC(_ data: Data) -> Bool {
         guard data.count >= 12 else { return false }
         let bytes = [UInt8](data.prefix(12))
         guard bytes[4...7] == [0x66, 0x74, 0x79, 0x70] else { return false } // "ftyp"

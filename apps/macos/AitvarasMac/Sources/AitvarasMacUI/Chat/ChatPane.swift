@@ -3,6 +3,7 @@ import AitvarasTokens
 import AppKit
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A chat: header, transcript, and the composer. For a new chat the
 /// transcript is empty and the composer offers the agent; the first Send
@@ -12,6 +13,10 @@ struct ChatPane: View {
     /// The room below the header, and what the composer takes of it.
     @State private var paneHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 0
+    @State private var dropping = false
+
+    /// Files can be dropped while the composer is there.
+    private var takesFiles: Bool { openMirror == nil && summary?.archived != true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,12 +45,39 @@ struct ChatPane: View {
             }
             .frame(maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+            .overlay { if dropping { DropToAttach() } }
+            .onDrop(of: [.fileURL, .image], isTargeted: Binding(
+                get: { dropping }, set: { dropping = $0 && takesFiles })
+            ) { providers in
+                guard takesFiles else { return false }
+                Self.attach(providers, to: session)
+                return true
+            }
         }
         .background(AitvarasTokens.Color.Surface.content)
         .quickLookPreview(Binding(
             get: { session.attachmentPreview },
             set: { session.attachmentPreview = $0 }
         ))
+    }
+
+    /// Files, or pictures without a file (dragged from some apps).
+    private static func attach(_ providers: [NSItemProvider], to session: AppSession) {
+        for provider in providers {
+            if provider.canLoadObject(ofClass: URL.self) {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    Task { @MainActor in session.attach(files: [url]) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data,
+                          let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+                    else { return }
+                    Task { @MainActor in session.attach(picture: png) }
+                }
+            }
+        }
     }
 
     /// The composer, or what stands in for it.
@@ -304,7 +336,8 @@ struct Composer: View {
     @State private var manualHeight: CGFloat?
     /// The composer without its editor.
     @State private var chromeHeight: CGFloat = 0
-    @FocusState private var focused: Bool
+    /// Raised to put the caret in the message field.
+    @State private var focusRequest = 0
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -371,7 +404,23 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let staged = session.staged
+        let ready = staged.contains { $0.core != nil }
+        let adding = staged.contains { $0.state == .staging }
+        let text = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !sending && !settingMode && !isMoving && !adding && (text || ready)
+    }
+
+    /// The system's file picker; what's chosen is attached.
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Attach"
+        panel.begin { response in
+            guard response == .OK else { return }
+            session.attach(files: panel.urls)
+        }
     }
 
     /// The open chat's queue and stopped row.
@@ -385,19 +434,26 @@ struct Composer: View {
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
             }
-            TextEditor(text: Bindable(session).draft)
-                .font(.system(size: AitvarasTokens.Chat.size))
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.never)
+            if !session.staged.isEmpty {
+                AttachmentTiles(
+                    tiles: session.staged.map(AttachmentTileModel.init),
+                    open: { tile in UUID(uuidString: tile.id).map(session.preview(staged:)) },
+                    remove: { tile in UUID(uuidString: tile.id).map(session.removeStaged) })
+                    .padding(.top, AitvarasTokens.Space.xs)
+                    .padding(.trailing, AitvarasTokens.Space.sm)
+            }
+            ComposerEditor(
+                text: Bindable(session).draft, focusRequest: focusRequest, submit: send,
+                pasteFiles: { urls in
+                    session.attach(files: urls)
+                    return true
+                },
+                pastePicture: { png in
+                    session.attach(picture: png)
+                    return true
+                })
                 .frame(height: editorHeight)
                 .background(alignment: .top) { textMeasure }
-                .focused($focused)
-                .onKeyPress(.return, phases: .down) { press in
-                    // Shift-Return is a new line; Return sends.
-                    if press.modifiers.contains(.shift) { return .ignored }
-                    send()
-                    return .handled
-                }
                 .overlay(alignment: .topLeading) {
                     if session.draft.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
@@ -409,6 +465,12 @@ struct Composer: View {
                 }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
+                    Button(action: pickFiles) {
+                        Image(systemName: "paperclip").font(.system(size: AitvarasTokens.Text.body))
+                    }
+                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                    .help("Attach files (or paste, or drop them on the chat)")
+                    .accessibilityLabel("Attach files")
                     if let chat = session.openChat {
                         deviceChip(chat)
                     } else {
@@ -455,10 +517,10 @@ struct Composer: View {
         .glassPanel()
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
-        .onAppear { focused = true }
+        .onAppear { focusRequest += 1 }
         .onChange(of: session.selection) {
             draftMode = nil
-            focused = true
+            focusRequest += 1
         }
         .onChange(of: runOn) { draftMode = nil }
         .onChange(of: newChatProject) { place = nil }
@@ -643,16 +705,28 @@ struct Composer: View {
         guard canSend else { return }
         let mode = selectedMode
         let message = session.draft
+        let attachments = session.staged.compactMap(\.core?.id)
         sending = true
         Task {
             let sent: Bool
             if session.openChat == nil {
-                sent = await session.startChat(in: newChatProject, on: runOn, agent: agent, text: message, mode: mode)
+                sent = await session.startChat(
+                    in: newChatProject, on: runOn, agent: agent, text: message, mode: mode, attachments: attachments)
             } else {
-                sent = await session.send(message)
+                sent = await session.send(message, attachments: attachments)
             }
-            // A refused message stays in the field.
-            if sent, session.draft == message { session.draft = "" }
+            // A refused message stays in the field, with its files.
+            if sent {
+                if session.draft == message { session.draft = "" }
+                // The sent ones and the refused ones; any still being added stay.
+                session.staged.removeAll { item in
+                    switch item.state {
+                    case .staging: false
+                    case .refused: true
+                    case .ready(let view): attachments.contains(view.id)
+                    }
+                }
+            }
             sending = false
         }
     }
