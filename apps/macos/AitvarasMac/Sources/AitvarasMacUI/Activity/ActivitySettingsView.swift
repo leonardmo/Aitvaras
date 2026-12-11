@@ -56,7 +56,7 @@ struct ActivitySettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 480)
+        .frame(minWidth: 440, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
     }
 
     private func requestClear(days: UInt32) {

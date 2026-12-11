@@ -100,8 +100,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
             return
         }
         let host = NSHostingController(rootView: ActivitySettingsView(session: session))
+        host.sizingOptions = [.minSize]
         let settingsWindow = NSWindow(contentViewController: host)
-        settingsWindow.styleMask = [.titled, .closable]
+        settingsWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        settingsWindow.setContentSize(NSSize(width: 520, height: 480))
         settingsWindow.title = "Settings"
         settingsWindow.isReleasedWhenClosed = false
         settingsWindow.center()
