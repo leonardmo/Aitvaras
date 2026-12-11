@@ -1,0 +1,327 @@
+//! The Auto reviewer for a chat's agent requests (D33).
+//!
+//! The policy asks for a verdict only where it uses one (a change in
+//! Auto); this module gives it what the reviewer needs: the user's own
+//! messages in the chat, the project from Aitvaras's settings, and the
+//! call. Never the agent's text, tool results or files (D19).
+
+use std::path::{Path, PathBuf};
+
+use aitvaras_agents::AgentKind;
+use aitvaras_model::{ChatId, CommandWarning, ProjectId};
+use aitvaras_policy::{CallReview, ReviewVerdict};
+use aitvaras_review::agent::{Launch, OneShot};
+use aitvaras_review::{Call, MAX_MESSAGES, Project, ReviewInput, Reviewer, Verdict};
+use aitvaras_store::{Store, StoreError, chats, ops};
+use async_trait::async_trait;
+use serde_json::Value;
+
+use crate::bridge::{agent_name, is_command};
+
+/// The reviewer for one agent request.
+pub(crate) struct ChatReview {
+    reviewer: Reviewer<OneShot>,
+    store: Store,
+    chat: ChatId,
+    project: ProjectId,
+    /// The folder the agent works in.
+    folder: Option<PathBuf>,
+    call: Call,
+}
+
+impl ChatReview {
+    pub(crate) fn new(
+        launch: Launch,
+        store: Store,
+        chat: ChatId,
+        project: ProjectId,
+        folder: Option<PathBuf>,
+        call: Call,
+    ) -> Self {
+        ChatReview {
+            reviewer: Reviewer::new(OneShot::new(launch)),
+            store,
+            chat,
+            project,
+            folder,
+            call,
+        }
+    }
+
+    /// What the reviewer sees, read when the review starts.
+    async fn input(&self) -> Result<ReviewInput, StoreError> {
+        let (store, chat, project) = (self.store.clone(), self.chat, self.project);
+        let (messages, earlier, name) = tokio::task::spawn_blocking(move || {
+            store.read(|conn| {
+                let (messages, earlier) = chats::user_messages(conn, chat, MAX_MESSAGES)?;
+                let name = ops::get_project(conn, project)?.map(|project| project.name);
+                Ok((messages, earlier, name))
+            })
+        })
+        .await
+        .map_err(|_| StoreError::Closed)??;
+        let project = name.map(|name| Project {
+            name,
+            description: None,
+            folders: self
+                .folder
+                .iter()
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .collect(),
+            git_remotes: self.folder.as_deref().map(git_remotes).unwrap_or_default(),
+        });
+        Ok(ReviewInput {
+            user_messages: messages,
+            earlier_messages: earlier,
+            project,
+            call: self.call.clone(),
+        })
+    }
+}
+
+#[async_trait]
+impl CallReview for ChatReview {
+    async fn review(&self) -> ReviewVerdict {
+        let input = match self.input().await {
+            Ok(input) => input,
+            Err(error) => {
+                return ReviewVerdict::Block {
+                    reason: format!("The reviewer couldn't read this chat: {error}"),
+                };
+            }
+        };
+        // The stage shows in the "Reviewing…" row once the apps have one.
+        match self.reviewer.review(&input, &|_stage| {}).await.verdict {
+            Verdict::Allow => ReviewVerdict::Allow,
+            Verdict::Block { reason } => ReviewVerdict::Block { reason },
+        }
+    }
+}
+
+/// The call as the reviewer sees it: a command with its warnings, or the
+/// agent's tool with its input.
+pub(crate) fn review_call(
+    kind: AgentKind,
+    tool: &str,
+    input: &Value,
+    folder: Option<&Path>,
+    warnings: &[CommandWarning],
+) -> Call {
+    if is_command(kind, tool) {
+        let command = match &input["command"] {
+            Value::String(command) => Some(command.clone()),
+            Value::Array(args) => args
+                .iter()
+                .map(|arg| arg.as_str().map(quote))
+                .collect::<Option<Vec<_>>>()
+                .map(|args| args.join(" ")),
+            _ => None,
+        };
+        if let Some(command) = command {
+            return Call::Command {
+                command,
+                cwd: input["cwd"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| folder.map(|folder| folder.to_string_lossy().into_owned())),
+                warnings: warnings.to_vec(),
+            };
+        }
+    }
+    Call::Tool {
+        server: agent_name(kind).to_owned(),
+        tool: tool.to_owned(),
+        input: input.clone(),
+    }
+}
+
+/// One argument as the shell would need it written.
+fn quote(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c));
+    if plain {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
+}
+
+/// The most remotes, and the longest URL, the reviewer is told about.
+const MAX_REMOTES: usize = 10;
+const MAX_URL: usize = 300;
+
+/// The URLs of the repository's remotes in `folder`, read from its git
+/// config without running git (the folder is the agent's). Credentials in
+/// a URL are left out. Nothing for a folder that isn't a repository.
+pub(crate) fn git_remotes(folder: &Path) -> Vec<String> {
+    let Some(config) = git_config(folder) else {
+        return Vec::new();
+    };
+    let mut remotes = Vec::new();
+    let mut in_remote = false;
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_remote = line.starts_with("[remote ");
+            continue;
+        }
+        if !in_remote {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        let url = without_credentials(value.trim().trim_matches('"'));
+        if !url.is_empty() && url.len() <= MAX_URL && !remotes.contains(&url) {
+            remotes.push(url);
+        }
+        if remotes.len() == MAX_REMOTES {
+            break;
+        }
+    }
+    remotes
+}
+
+/// The text of the repository's config: `.git/config`, or for a worktree
+/// the config of the repository it belongs to.
+fn git_config(folder: &Path) -> Option<String> {
+    const MAX_CONFIG: u64 = 256 * 1024;
+    let read = |path: &Path| -> Option<String> {
+        let file = std::fs::File::open(path).ok()?;
+        if file.metadata().ok()?.len() > MAX_CONFIG {
+            return None;
+        }
+        std::fs::read_to_string(path).ok()
+    };
+    let dot_git = folder.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        // A worktree: `.git` is a file that says where its git folder is,
+        // and that folder's `commondir` leads to the repository.
+        let pointer = read(&dot_git)?;
+        let dir = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            folder.join(dir)
+        };
+        match read(&dir.join("commondir")) {
+            Some(common) => {
+                let common = PathBuf::from(common.trim());
+                if common.is_absolute() {
+                    common
+                } else {
+                    dir.join(common)
+                }
+            }
+            None => dir,
+        }
+    };
+    read(&git_dir.join("config"))
+}
+
+/// `https://user:token@host/x` as `https://host/x`.
+fn without_credentials(url: &str) -> String {
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let end = rest.find('/').unwrap_or(rest.len());
+        if let Some(at) = rest[..end].rfind('@') {
+            return format!("{scheme}://{}", &rest[at + 1..]);
+        }
+    }
+    url.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn remotes_come_from_the_config_without_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(
+            repo.join(".git/config"),
+            "[core]\n\turl = not-a-remote\n[remote \"origin\"]\n\turl = https://person:secret@example.invalid/team/repo.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[remote \"backup\"]\n\tURL = git@example.invalid:team/repo.git\n[branch \"main\"]\n\tremote = origin\n",
+        )
+        .unwrap();
+        assert_eq!(
+            git_remotes(&repo),
+            [
+                "https://example.invalid/team/repo.git",
+                "git@example.invalid:team/repo.git"
+            ]
+        );
+        // A worktree of it.
+        let tree = dir.path().join("tree");
+        let tree_git = repo.join(".git/worktrees/tree");
+        std::fs::create_dir_all(&tree_git).unwrap();
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree_git.join("commondir"), "../..\n").unwrap();
+        std::fs::write(
+            tree.join(".git"),
+            format!("gitdir: {}\n", tree_git.display()),
+        )
+        .unwrap();
+        assert_eq!(git_remotes(&tree).len(), 2);
+        // Not a repository, or garbage.
+        assert!(git_remotes(dir.path()).is_empty());
+        std::fs::write(dir.path().join(".git"), "garbage").unwrap();
+        assert!(git_remotes(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_command_is_reviewed_as_a_command() {
+        let folder = Some(Path::new("/work/project"));
+        let warnings = [CommandWarning::DeletesFiles];
+        assert_eq!(
+            review_call(
+                AgentKind::Claude,
+                "Bash",
+                &json!({"command": "rm -rf build"}),
+                folder,
+                &warnings
+            ),
+            Call::Command {
+                command: "rm -rf build".into(),
+                cwd: Some("/work/project".into()),
+                warnings: warnings.to_vec(),
+            }
+        );
+        assert_eq!(
+            review_call(
+                AgentKind::Codex,
+                "shell",
+                &json!({"command": ["bash", "-lc", "rm -rf 'a b'"], "cwd": "/work/project/sub"}),
+                folder,
+                &[]
+            ),
+            Call::Command {
+                command: r"bash -lc 'rm -rf '\''a b'\'''".into(),
+                cwd: Some("/work/project/sub".into()),
+                warnings: Vec::new(),
+            }
+        );
+        // Anything else, and a command it can't read, goes as the tool.
+        for (tool, input) in [
+            ("WebFetch", json!({"url": "https://example.invalid"})),
+            ("Bash", json!({"command": 5})),
+        ] {
+            assert_eq!(
+                review_call(AgentKind::Claude, tool, &input, folder, &[]),
+                Call::Tool {
+                    server: "claude".into(),
+                    tool: tool.into(),
+                    input,
+                }
+            );
+        }
+    }
+}

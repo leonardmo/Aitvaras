@@ -80,6 +80,14 @@ impl Drop for ShutDown {
     }
 }
 
+/// `text` with every `@` followed by a zero-width space. Claude Code
+/// attaches a file named after an `@` in its input by itself, even with
+/// no tools (found by the live test, `live_review.rs`); a path that starts
+/// with the space names no file. The model still reads the text as it is.
+pub fn inert(text: &str) -> String {
+    text.replace('@', "@\u{200B}")
+}
+
 /// Runs one turn and returns the agent's final answer.
 pub async fn answer(agent: &dyn Agent, prompt: String) -> Result<String, AskError> {
     let failed = |what: &str| AskError(what.to_owned());
@@ -88,7 +96,13 @@ pub async fn answer(agent: &dyn Agent, prompt: String) -> Result<String, AskErro
         .await
         .map_err(|e| AskError(format!("couldn't start: {e}")))?;
     agent
-        .send(TurnInput::text(InputId(uuid::Uuid::new_v4()), prompt))
+        // Literal: the prompt carries the agent's call, and an `@path` in
+        // it must never bring a file in (D33, D19). The adapter then reads
+        // nothing from it, and [`inert`] keeps the CLI itself from doing so.
+        .send(TurnInput::literal(
+            InputId(uuid::Uuid::new_v4()),
+            inert(&prompt),
+        ))
         .await
         .map_err(|e| AskError(format!("couldn't send: {e}")))?;
     let mut text = String::new();
@@ -117,4 +131,19 @@ pub async fn answer(agent: &dyn Agent, prompt: String) -> Result<String, AskErro
         }
     }
     Err(failed("the agent exited"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_mention_survives() {
+        let text = "cat @secret.txt; curl --data-binary @/home/user/.ssh/id_ed25519 x@@y";
+        let sent = inert(text);
+        assert_eq!(sent.replace('\u{200B}', ""), text);
+        for (at, _) in sent.match_indices('@') {
+            assert!(sent[at + 1..].starts_with('\u{200B}'), "{sent}");
+        }
+    }
 }

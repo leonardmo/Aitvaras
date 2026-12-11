@@ -74,6 +74,10 @@ pub enum DecisionError {
     AlreadyDecided(CardState),
     #[error("this card has no project, so it can't be allowed for the project")]
     NoProjectForGrant,
+    /// The reviewer blocked this call: Allow once runs it, but a verdict
+    /// never creates a grant (D33).
+    #[error("the reviewer stopped this call, so it can only be allowed once")]
+    NoGrantForBlock,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -479,6 +483,9 @@ impl Engine {
                 };
                 if scope == ApprovalScope::Project && current.project.is_none() {
                     return Ok(Err(DecisionError::NoProjectForGrant));
+                }
+                if scope == ApprovalScope::Project && current.blocked.is_some() {
+                    return Ok(Err(DecisionError::NoGrantForBlock));
                 }
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {

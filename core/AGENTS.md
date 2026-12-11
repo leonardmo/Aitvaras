@@ -20,7 +20,10 @@ never depends on a higher one.
 - **review:** the Auto reviewer (D33). It judges one call against the
   user's own messages and fails closed: an error, a timeout or an answer
   that doesn't parse is a block. It never sees the agent's text or tool
-  results, and the call goes in fenced as data (D19).
+  results, and the call goes in fenced as data (D19). Its prompt goes out
+  as `TurnInput::literal` with every `@` made inert, and its run works in
+  an empty folder: a review must never bring in a project file. Check
+  changes to it with the live `aitvaras-chat` test `live_review`.
 - **commands:** fixed warnings about the shell commands agents run (D30).
   Information only: the policy records them but never decides by them. Add
   a command to `tests/table.rs` with every rule you change. `is_read` is

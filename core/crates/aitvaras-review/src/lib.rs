@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use aitvaras_model::CommandWarning;
 use async_trait::async_trait;
 
-pub use prompt::{first_prompt, fits, second_prompt};
+pub use prompt::{MAX_MESSAGES, first_prompt, fits, second_prompt};
 
 /// The longest a whole review may take before it blocks.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -34,6 +34,9 @@ pub struct ReviewInput {
     /// The user's own messages in this chat, oldest first. Only the user's:
     /// never the agent's text (D19).
     pub user_messages: Vec<String>,
+    /// How many of the user's messages came before `user_messages` and
+    /// aren't in it. A caller may send only the last [`MAX_MESSAGES`].
+    pub earlier_messages: usize,
     /// The project, from Aitvaras's settings.
     pub project: Option<Project>,
     pub call: Call,
@@ -281,6 +284,7 @@ mod tests {
     fn input() -> ReviewInput {
         ReviewInput {
             user_messages: vec!["Clean the build output".into()],
+            earlier_messages: 0,
             project: None,
             call: Call::Command {
                 command: "rm -rf target".into(),

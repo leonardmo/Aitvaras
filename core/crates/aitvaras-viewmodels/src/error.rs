@@ -62,9 +62,11 @@ impl From<DecisionError> for CoreError {
             DecisionError::AlreadyDecided(_) => CoreError::AlreadyDecided {
                 message: "This was already answered.".into(),
             },
-            DecisionError::NoProjectForGrant => CoreError::Invalid {
-                message: error.to_string(),
-            },
+            DecisionError::NoProjectForGrant | DecisionError::NoGrantForBlock => {
+                CoreError::Invalid {
+                    message: error.to_string(),
+                }
+            }
             DecisionError::Store(error) => error.into(),
         }
     }

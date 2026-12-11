@@ -48,24 +48,24 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14014,
+      "context_tokens": 14013,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 13989,
+      "input_tokens": 13988,
       "output_tokens": 25
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796626804,
+          "resets_at": 1797046566,
           "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796626804,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -73,12 +73,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 58
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -100,74 +100,60 @@ expression: snapshot(&run)
       "event": "context_added"
     },
     {
-      "event": "text_delta",
-      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
-    },
-    {
-      "commentary": true,
-      "event": "message",
-      "input": null,
-      "item": "msg_000000000000000000000009",
-      "role": "assistant",
-      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
-    },
-    {
-      "call": "exec-00000000-0000-4000-8000-000000000010",
+      "call": "exec-00000000-0000-4000-8000-000000000009",
       "event": "tool_started",
       "input": {
-        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
+        "command": "/bin/zsh -lc 'printf hi > hello.txt && pwd && ls -l hello.txt && cat hello.txt'",
         "cwd": "/tmp/project"
       },
       "name": "shell"
     },
     {
-      "call": "exec-00000000-0000-4000-8000-000000000010",
+      "call": "exec-00000000-0000-4000-8000-000000000009",
+      "event": "request",
+      "id": "0",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'printf hi > hello.txt && pwd && ls -l hello.txt && cat hello.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "0"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000009",
       "event": "tool_finished",
-      "output": {
-        "aggregatedOutput": null,
-        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
-        "commandActions": [
-          {
-            "command": "printf 'hi' > hello.txt",
-            "type": "unknown"
-          }
-        ],
-        "completedAtMs": 1796608808534,
-        "cwd": "/tmp/project",
-        "durationMs": 0,
-        "exitCode": 0,
-        "id": "exec-00000000-0000-4000-8000-000000000010",
-        "pluginId": null,
-        "processId": "33928",
-        "scriptPath": null,
-        "source": "unifiedExecStartup",
-        "startedAtMs": 1796608808534,
-        "status": "completed",
-        "type": "commandExecution"
-      },
+      "output": "/tmp/project\n-rw-r--r--@ 1 user  wheel  2 Dec 11 23:39 hello.txt\nhi",
       "status": "succeeded"
     },
     {
-      "cache_read_tokens": 13824,
+      "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14903,
+      "context_tokens": 14072,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14832,
-      "output_tokens": 71
+      "input_tokens": 14024,
+      "output_tokens": 48
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796626806,
+          "resets_at": 1797046566,
           "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796626806,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -175,12 +161,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 58
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -191,31 +177,31 @@ expression: snapshot(&run)
       "commentary": false,
       "event": "message",
       "input": null,
-      "item": "msg_000000000000000000000011",
+      "item": "msg_000000000000000000000010",
       "role": "assistant",
       "text": "Created [hello.txt](/tmp/project/hello.txt) with the contents `hi`."
     },
     {
-      "cache_read_tokens": 14720,
+      "cache_read_tokens": 13824,
       "cache_write_tokens": null,
-      "context_tokens": 14960,
+      "context_tokens": 14165,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14930,
-      "output_tokens": 30
+      "input_tokens": 14134,
+      "output_tokens": 31
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796626806,
+          "resets_at": 1797046566,
           "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796626806,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -223,12 +209,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 58
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -266,25 +252,35 @@ expression: snapshot(&run)
       "row": "card"
     },
     {
-      "commentary": true,
-      "item": "msg_000000000000000000000009",
-      "row": "assistant",
-      "text": "I’ll create `hello.txt` in the workspace with the contents `hi`."
-    },
-    {
-      "call": "exec-00000000-0000-4000-8000-000000000010",
+      "call": "exec-00000000-0000-4000-8000-000000000009",
       "input": {
-        "command": "/bin/zsh -lc \"printf 'hi' > hello.txt\"",
+        "command": "/bin/zsh -lc 'printf hi > hello.txt && pwd && ls -l hello.txt && cat hello.txt'",
         "cwd": "/tmp/project"
       },
       "name": "shell",
-      "output": "",
+      "output": "/tmp/project\n-rw-r--r--@ 1 user  wheel  2 Dec 11 23:39 hello.txt\nhi",
       "row": "tool",
       "state": "succeeded"
     },
     {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000009",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'printf hi > hello.txt && pwd && ls -l hello.txt && cat hello.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      },
+      "request": "0",
+      "row": "card"
+    },
+    {
       "commentary": false,
-      "item": "msg_000000000000000000000011",
+      "item": "msg_000000000000000000000010",
       "row": "assistant",
       "text": "Created [hello.txt](/tmp/project/hello.txt) with the contents `hi`."
     }

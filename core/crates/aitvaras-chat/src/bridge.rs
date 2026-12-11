@@ -115,25 +115,56 @@ pub(crate) fn command_warnings(
     }
 }
 
-/// How much one request of the agent risks (D14). The definition's risk
-/// is `confirmable` for every agent tool; this is the one call's:
-/// - a command that only reads ([`aitvaras_commands::is_read`]) is a read,
-///   which runs in every mode without a card;
-/// - a native edit whose files all lie in the chat's folder is a
-///   reversible write, as an edit by Aitvaras's own tools is;
-/// - anything else, and anything not understood, stays `confirmable`.
-///
-/// Judged here, before the policy, because the policy decides by risk
-/// level alone, never by input text (#104).
-pub(crate) fn risk(
+/// What one request of the agent is, for the policy (D14, D33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Judged {
+    /// A command that only reads ([`aitvaras_commands::is_read`]): runs in
+    /// every mode without a card.
+    Read,
+    /// A native edit whose files all lie in the chat's folder: the sandbox
+    /// contains it, so in Auto it runs without the reviewer, as an edit by
+    /// Aitvaras's own tools does.
+    InFolder,
+    /// Any other change: in Auto the reviewer judges it.
+    Change,
+    /// Leaving the sandbox, D30's fixed list, and input that isn't
+    /// understood: asks in Ask and Auto.
+    Critical,
+}
+
+impl Judged {
+    /// The risk level the policy decides by.
+    pub(crate) fn risk(self) -> Risk {
+        match self {
+            Judged::Read => Risk::Read,
+            Judged::InFolder | Judged::Change => Risk::ReversibleWrite,
+            Judged::Critical => Risk::Confirmable,
+        }
+    }
+
+    /// The same call where no reviewer can judge it: Auto falls back to
+    /// D30's rules. A command with a warning is critical, one without runs;
+    /// any other change asks, as before the reviewer existed.
+    pub(crate) fn without_reviewer(self, command: bool, warnings: &[CommandWarning]) -> Judged {
+        match self {
+            Judged::Change if !command || !warnings.is_empty() => Judged::Critical,
+            other => other,
+        }
+    }
+}
+
+/// What one request of the agent is ([`Judged`]). Judged here, before the
+/// policy, because the policy decides by risk level alone, never by input
+/// text (#104).
+pub(crate) fn judge(
     kind: AgentKind,
     tool: &str,
     input: &Value,
     folder: Option<&Path>,
     moved: bool,
-) -> Risk {
+) -> Judged {
     if runs_outside(tool) {
-        return Risk::Confirmable;
+        return Judged::Critical;
     }
     if is_command(kind, tool) {
         let cwd = input["cwd"].as_str().map(PathBuf::from);
@@ -142,15 +173,29 @@ pub(crate) fn risk(
             cwd,
             ..folder.map(Place::new).unwrap_or_default()
         };
-        let read = match &input["command"] {
-            Value::String(command) => aitvaras_commands::is_read(command, &place),
+        let (read, fixed) = match &input["command"] {
+            Value::String(command) => (
+                aitvaras_commands::is_read(command, &place),
+                aitvaras_commands::always_asks(command, &place),
+            ),
             Value::Array(args) => {
-                let args: Option<Vec<&str>> = args.iter().map(Value::as_str).collect();
-                args.is_some_and(|args| aitvaras_commands::is_read_args(&args, &place))
+                match args.iter().map(Value::as_str).collect::<Option<Vec<_>>>() {
+                    Some(args) => (
+                        aitvaras_commands::is_read_args(&args, &place),
+                        aitvaras_commands::always_asks_args(&args, &place),
+                    ),
+                    None => return Judged::Critical,
+                }
             }
-            _ => false,
+            _ => return Judged::Critical,
         };
-        return if read { Risk::Read } else { Risk::Confirmable };
+        return if read {
+            Judged::Read
+        } else if fixed {
+            Judged::Critical
+        } else {
+            Judged::Change
+        };
     }
     let mut paths = edited_paths(kind, tool, input);
     // Where Codex renames a file to (`kind.move_path`): it must be inside too.
@@ -165,7 +210,7 @@ pub(crate) fn risk(
                 if let Some(target) = target.as_str() {
                     paths.push(target);
                 } else if !target.is_null() {
-                    return Risk::Confirmable;
+                    return Judged::Change;
                 }
             }
         }
@@ -196,9 +241,9 @@ pub(crate) fn risk(
             && full.starts_with(folder)
     };
     if !paths.is_empty() && paths.iter().all(inside) {
-        Risk::ReversibleWrite
+        Judged::InFolder
     } else {
-        Risk::Confirmable
+        Judged::Change
     }
 }
 
@@ -322,20 +367,22 @@ impl AgentApproval {
 }
 
 impl AgentApproval {
-    /// The one call's risk level ([`risk`]); `confirmable` until set.
-    /// A lower level gets a definition of its own, so "Always allow in
-    /// this project" given to an edit in the folder never covers one
-    /// outside it (grants are per definition hash, which has no risk).
-    pub(crate) fn with_risk(mut self, risk: Risk) -> Self {
-        if risk != self.definition.risk {
-            let scope = match risk {
-                Risk::Read => "reads only",
-                Risk::ReversibleWrite => "in the chat's folder",
-                Risk::Confirmable => "",
-            };
+    /// The one call's risk level ([`judge`]); `confirmable` until set.
+    /// A read and an edit in the folder get a definition of their own, so
+    /// "Always allow in this project" given to an edit in the folder never
+    /// covers one outside it (grants are per definition hash, which has no
+    /// risk). Other changes keep the tool's definition: they asked before
+    /// the reviewer existed, and the grants given to them still cover them.
+    pub(crate) fn judged(mut self, judged: Judged) -> Self {
+        let scope = match judged {
+            Judged::Read => Some("reads only"),
+            Judged::InFolder => Some("in the chat's folder"),
+            Judged::Change | Judged::Critical => None,
+        };
+        if let Some(scope) = scope {
             self.definition.description = format!("{} ({scope})", self.definition.description);
-            self.definition.risk = risk;
         }
+        self.definition.risk = judged.risk();
         self
     }
 }
@@ -460,23 +507,57 @@ mod tests {
     }
 
     #[test]
-    fn known_reads_and_edits_in_the_folder_ask_less() {
+    fn reads_edits_in_the_folder_changes_and_critical_calls() {
+        use Judged::*;
         let folder = Some(Path::new("/work/project"));
         let claude =
-            |tool: &str, input: Value| risk(AgentKind::Claude, tool, &input, folder, false);
-        let codex = |tool: &str, input: Value| risk(AgentKind::Codex, tool, &input, folder, false);
-        assert_eq!(claude("Bash", json!({"command": "git status"})), Risk::Read);
+            |tool: &str, input: Value| judge(AgentKind::Claude, tool, &input, folder, false);
+        let codex = |tool: &str, input: Value| judge(AgentKind::Codex, tool, &input, folder, false);
+        assert_eq!(claude("Bash", json!({"command": "git status"})), Read);
+        // How Codex sends a read under `untrusted` (fixture codex/multi-tool).
         assert_eq!(
-            claude("Bash", json!({"command": "rm -rf src"})),
-            Risk::Confirmable
+            codex(
+                "shell",
+                json!({"command": "/bin/zsh -lc 'cat a.txt'", "cwd": "/work/project"})
+            ),
+            Read
         );
-        assert_eq!(claude("Bash", json!({"command": 3})), Risk::Confirmable);
+        assert_eq!(claude("Bash", json!({"command": "rm -rf src"})), Change);
+        assert_eq!(claude("Bash", json!({"command": "npm test"})), Change);
+        assert_eq!(
+            claude("Bash", json!({"command": 3})),
+            Critical,
+            "a command it can't read"
+        );
+        assert_eq!(
+            codex("shell", json!({"command": ["git", "push", null]})),
+            Critical
+        );
+        // D30's fixed list asks whatever the reviewer would say.
+        for fixed in [
+            "git push --force",
+            "git push origin :old",
+            "cd sub && git push -f",
+        ] {
+            assert_eq!(
+                claude("Bash", json!({ "command": fixed })),
+                Critical,
+                "{fixed}"
+            );
+        }
+        assert_eq!(
+            codex(
+                "shell",
+                json!({"command": ["git", "push", "--mirror", "backup"]})
+            ),
+            Critical
+        );
         assert_eq!(
             codex(
                 "shell",
                 json!({"command": ["bash", "-lc", "ls -la"], "cwd": "/work/project"})
             ),
-            Risk::Read
+            Read
         );
         // Git only where its config is protected.
         assert_eq!(
@@ -484,32 +565,32 @@ mod tests {
                 "shell",
                 json!({"command": "git status", "cwd": "/work/project/libs/inner"})
             ),
-            Risk::Confirmable
+            Change
         );
         assert_eq!(
-            risk(
+            judge(
                 AgentKind::Claude,
                 "Bash",
                 &json!({"command": "git status"}),
                 folder,
                 true
             ),
-            Risk::Confirmable,
+            Change,
             "the shell moved: where git runs isn't known"
         );
         assert_eq!(
             claude("Write", json!({"file_path": "/work/project/src/a.rs"})),
-            Risk::ReversibleWrite
+            InFolder
         );
         assert_eq!(
-            risk(
+            judge(
                 AgentKind::Claude,
                 "Edit",
                 &json!({"file_path": "relative.rs"}),
                 folder,
                 true
             ),
-            Risk::Confirmable,
+            Change,
             "the shell moved: a relative path could be anywhere"
         );
         assert_eq!(
@@ -517,7 +598,7 @@ mod tests {
                 "edit",
                 json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/etc/a"}}]})
             ),
-            Risk::Confirmable,
+            Change,
             "renamed out of the folder"
         );
         assert_eq!(
@@ -525,22 +606,17 @@ mod tests {
                 "edit",
                 json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/work/project/b"}}]})
             ),
-            Risk::ReversibleWrite
+            InFolder
         );
-        for outside in [
-            "/work/other/a.rs",
-            "/work/project/../other/a.rs",
-            "relative.rs",
+        for (path, expected) in [
+            ("/work/other/a.rs", Change),
+            ("/work/project/../other/a.rs", Change),
+            ("relative.rs", InFolder),
         ] {
-            let expected = if outside == "relative.rs" {
-                Risk::ReversibleWrite
-            } else {
-                Risk::Confirmable
-            };
             assert_eq!(
-                claude("Edit", json!({"file_path": outside})),
+                claude("Edit", json!({ "file_path": path })),
                 expected,
-                "{outside}"
+                "{path}"
             );
         }
         assert_eq!(
@@ -548,38 +624,51 @@ mod tests {
                 "edit",
                 json!({"changes": [{"path": "/work/project/a"}, {"path": "/etc/hosts"}]})
             ),
-            Risk::Confirmable,
+            Change,
             "one file outside is enough"
         );
-        assert_eq!(codex("edit", json!({"changes": []})), Risk::Confirmable);
+        assert_eq!(codex("edit", json!({"changes": []})), Change);
         assert_eq!(
             claude("WebFetch", json!({"url": "https://example.invalid"})),
-            Risk::Confirmable
+            Change
         );
         assert_eq!(
             claude(
                 "mcp__aitvaras__run_outside_sandbox",
                 json!({"command": "ls"})
             ),
-            Risk::Confirmable
+            Critical,
+            "leaving the sandbox always asks"
         );
         assert_eq!(
-            risk(
+            judge(
                 AgentKind::Claude,
                 "Write",
                 &json!({"file_path": "/work/project/a"}),
                 None,
                 false
             ),
-            Risk::Confirmable,
+            Change,
             "no folder, nothing is inside"
         );
     }
 
     #[test]
+    fn without_a_reviewer_the_rules_decide() {
+        use Judged::*;
+        let deletes = [CommandWarning::DeletesFiles];
+        assert_eq!(Change.without_reviewer(true, &deletes), Critical);
+        assert_eq!(Change.without_reviewer(true, &[]), Change);
+        assert_eq!(Change.without_reviewer(false, &[]), Critical);
+        for judged in [Read, InFolder, Critical] {
+            assert_eq!(judged.without_reviewer(true, &deletes), judged);
+        }
+    }
+
+    #[test]
     fn a_grant_for_an_edit_in_the_folder_doesnt_cover_one_outside() {
         let agent = aitvaras_testkit::FakeAgent::new();
-        let make = |risk| {
+        let make = |judged| {
             AgentApproval::new(
                 AgentKind::Claude,
                 "Edit",
@@ -589,17 +678,20 @@ mod tests {
                 RequestId("e".into()),
                 Arc::new(ApprovalGate::default()),
             )
-            .with_risk(risk)
+            .judged(judged)
         };
-        let inside = make(Risk::ReversibleWrite);
-        let outside = make(Risk::Confirmable);
+        let inside = make(Judged::InFolder);
+        let outside = make(Judged::Change);
         assert_eq!(inside.definition().name, outside.definition().name);
         assert_ne!(inside.definition().hash(), outside.definition().hash());
-        assert_eq!(
-            outside.definition().hash(),
-            definition(AgentKind::Claude, "Edit").hash(),
-            "grants given before keep covering what they covered"
-        );
+        assert_eq!(outside.definition().risk, Risk::ReversibleWrite);
+        for judged in [Judged::Change, Judged::Critical] {
+            assert_eq!(
+                make(judged).definition().hash(),
+                definition(AgentKind::Claude, "Edit").hash(),
+                "grants given before keep covering what they covered"
+            );
+        }
     }
 
     #[tokio::test]

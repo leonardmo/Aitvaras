@@ -1008,6 +1008,18 @@ async fn a_block_is_a_card_with_its_reason_and_never_a_grant() {
         Some("The user asked for a summary, not a deletion.")
     );
     assert_eq!(tool.runs(), 0, "nothing runs before the user answers");
+    assert!(
+        matches!(
+            s.engine.approve(card.id, ApprovalScope::Project).await,
+            Err(DecisionError::NoGrantForBlock)
+        ),
+        "a verdict never creates a grant"
+    );
+    assert!(
+        s.store.read(approvals::pending).unwrap()[0]
+            .state
+            .is_pending()
+    );
     s.engine
         .approve(card.id, ApprovalScope::Once)
         .await

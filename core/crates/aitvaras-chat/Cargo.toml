@@ -15,6 +15,7 @@ aitvaras-agents.workspace = true
 aitvaras-commands.workspace = true
 aitvaras-model.workspace = true
 aitvaras-policy.workspace = true
+aitvaras-review.workspace = true
 aitvaras-store.workspace = true
 aitvaras-tools.workspace = true
 async-trait.workspace = true
@@ -22,6 +23,7 @@ async-trait.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 url.workspace = true
@@ -31,5 +33,4 @@ uuid.workspace = true
 [dev-dependencies]
 aitvaras-testkit.workspace = true
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-async-rw"] }
-tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }

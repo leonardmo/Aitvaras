@@ -27,7 +27,8 @@ pub struct ApprovalCardView {
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub warnings: Vec<String>,
     pub project_name: Option<String>,
-    /// Whether "Always allow in this project" can be offered.
+    /// Whether "Always allow in this project" can be offered: not without
+    /// a project, and not for a call the reviewer stopped (D33).
     pub can_allow_for_project: bool,
     pub created_ms: u64,
 }
@@ -49,7 +50,7 @@ impl ApprovalCardView {
             detail: card.detail.clone(),
             warnings: labels(&card.warnings),
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
-            can_allow_for_project: card.project.is_some(),
+            can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
             created_ms: card.created_ms,
         }
     }

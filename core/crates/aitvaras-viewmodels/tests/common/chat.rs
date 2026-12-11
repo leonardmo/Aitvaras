@@ -60,6 +60,25 @@ impl Launcher for FakeLauncher {
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
     }
+
+    /// The Auto reviewer blocks every change: each review run answers
+    /// with something it can't read, which blocks (D33).
+    fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_chat::reviewer::agent::Launch> {
+        Some(Box::new(|| {
+            Box::pin(async {
+                let agent = FakeAgent::new();
+                agent.emit(AgentEvent::Message {
+                    item: "review".into(),
+                    role: Role::Assistant,
+                    text: "BLOCK".into(),
+                    input: None,
+                    commentary: false,
+                });
+                agent.end_turn();
+                Ok(agent as Arc<dyn Agent>)
+            })
+        }))
+    }
 }
 
 pub struct ChatHarness {

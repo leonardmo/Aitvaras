@@ -44,24 +44,24 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 11392,
       "cache_write_tokens": null,
-      "context_tokens": 14694,
+      "context_tokens": 13963,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14689,
+      "input_tokens": 13958,
       "output_tokens": 5
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796579119,
-          "used_percent": 28
+          "resets_at": 1797046566,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -69,12 +69,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -98,13 +98,13 @@ expression: snapshot(&run)
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796579119,
-          "used_percent": 28
+          "resets_at": 1797046566,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -112,12 +112,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -128,7 +128,7 @@ expression: snapshot(&run)
     {
       "cache_read_tokens": 0,
       "cache_write_tokens": null,
-      "context_tokens": 17793,
+      "context_tokens": 16916,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",

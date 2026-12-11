@@ -142,7 +142,9 @@ fn the_token_is_never_on_a_command_line() {
 #[test]
 fn claude_permission_modes() {
     for (policy, mode) in [
-        (PermissionPolicy::Auto, "acceptEdits"),
+        // Never acceptEdits: the mode lives only in Aitvaras (D14).
+        (PermissionPolicy::Ask, "default"),
+        (PermissionPolicy::Auto, "default"),
         (PermissionPolicy::FullAccess, "bypassPermissions"),
         (PermissionPolicy::Plan, "plan"),
         (PermissionPolicy::Lockdown, "default"),
@@ -380,12 +382,16 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
 /// classifier never judges a call during Plan (D14, #251). Auto keeps
 /// its edits until the reviewer (D33) decides there.
 #[test]
-fn claude_asks_aitvaras_in_ask_and_plan() {
+fn claude_asks_aitvaras_in_ask_auto_and_plan() {
     let settings = |policy| {
         let args = claude::arguments(&spec(policy), &SessionStart::New);
         serde_json::from_str::<Value>(&value_after(&args, "--settings").unwrap()).unwrap()
     };
-    for policy in [PermissionPolicy::Ask, PermissionPolicy::Plan] {
+    for policy in [
+        PermissionPolicy::Ask,
+        PermissionPolicy::Auto,
+        PermissionPolicy::Plan,
+    ] {
         let s = settings(policy);
         assert_eq!(
             s["permissions"]["ask"],
@@ -399,11 +405,7 @@ fn claude_asks_aitvaras_in_ask_and_plan() {
         settings(PermissionPolicy::Ask)["permissions"]["allow"],
         json!(["mcp__aitvaras"])
     );
-    for policy in [
-        PermissionPolicy::Auto,
-        PermissionPolicy::FullAccess,
-        PermissionPolicy::Lockdown,
-    ] {
+    for policy in [PermissionPolicy::FullAccess, PermissionPolicy::Lockdown] {
         assert!(
             settings(policy)["permissions"]["ask"].is_null(),
             "{policy:?}"
@@ -795,4 +797,23 @@ fn an_older_codex_session_is_never_copied_through_a_link() {
     symlink(&elsewhere, codex_home(home).join("sessions/2026/12/01")).unwrap();
     assert!(adopt_codex_session(home, thread).is_err());
     assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+}
+
+#[test]
+fn codex_one_shot_has_no_gateway_and_no_shell() {
+    let mut one_shot = spec(PermissionPolicy::Auto);
+    one_shot.one_shot = true;
+    let args = codex::arguments(&one_shot);
+    assert!(
+        !args.iter().any(|arg| arg.contains("mcp_servers.")),
+        "a one-shot run gets no tools, the gateway's neither: {args:?}"
+    );
+    assert!(args.iter().any(|arg| arg == "features.shell_tool=false"));
+    // The same spec without one_shot keeps its gateway.
+    one_shot.one_shot = false;
+    assert!(
+        codex::arguments(&one_shot)
+            .iter()
+            .any(|arg| arg.contains("mcp_servers.aitvaras."))
+    );
 }

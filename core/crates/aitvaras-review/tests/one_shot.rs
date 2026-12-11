@@ -98,6 +98,7 @@ async fn each_stage_is_a_fresh_run_that_is_shut_down() {
     }));
     let input = ReviewInput {
         user_messages: vec!["Tidy up".into()],
+        earlier_messages: 0,
         project: None,
         call: Call::Command {
             command: "rm -rf ~".into(),

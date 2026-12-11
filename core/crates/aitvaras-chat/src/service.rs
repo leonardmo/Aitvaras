@@ -14,7 +14,7 @@ use aitvaras_agents::{
 use aitvaras_model::{
     ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
 };
-use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
+use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 use crate::attachments::{AttachmentError, Attachments, NATIVE};
 use crate::bridge::{
-    AgentApproval, ApprovalGate, agent_name, agent_title, command_warnings, definition, moves_shell,
+    AgentApproval, ApprovalGate, Judged, agent_name, agent_title, command_warnings, definition,
+    is_command, moves_shell,
 };
 use crate::edit_audit::{self, EditAudit};
 use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
@@ -220,6 +221,14 @@ struct PendingApprovals {
     calls: HashMap<RequestId, PendingApproval>,
 }
 
+/// One agent request as the policy runs it: the call, the tool whose run
+/// answers Allow, and the reviewer for a change in Auto (D33).
+struct PolicyCall {
+    approval: Arc<AgentApproval>,
+    call: ToolCall,
+    review: Option<Arc<dyn CallReview>>,
+}
+
 #[derive(Clone, Debug)]
 struct PendingApproval {
     invocation: InvocationId,
@@ -272,11 +281,11 @@ impl Session {
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
-    /// How much one request of this chat's agent risks (D14).
-    fn risk(&self, tool: &str, input: &serde_json::Value) -> aitvaras_model::Risk {
+    /// What one request of this chat's agent is, for the policy (D14).
+    fn judge(&self, tool: &str, input: &serde_json::Value) -> Judged {
         let cwd = lock(&self.cwd).clone();
         let moved = lock(&self.shell).moved;
-        crate::bridge::risk(self.kind, tool, input, cwd.as_deref(), moved)
+        crate::bridge::judge(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
     fn shell_started(&self, call: &str, tool: &str, input: &serde_json::Value) {
@@ -2067,6 +2076,36 @@ impl ChatService {
                         },
                         mode,
                     };
+                    // A change goes to the Auto reviewer (D33); the policy
+                    // asks it only where its verdict counts. Without one,
+                    // D30's rules decide instead.
+                    let judged = session.judge(tool, input);
+                    let review = match judged {
+                        Judged::Change => self.launcher.reviewer(session.kind).map(|launch| {
+                            let folder = lock(&session.cwd).clone();
+                            let call = crate::review::review_call(
+                                session.kind,
+                                tool,
+                                input,
+                                folder.as_deref(),
+                                &warnings,
+                            );
+                            Arc::new(crate::review::ChatReview::new(
+                                launch,
+                                self.store.clone(),
+                                chat,
+                                session.project,
+                                folder,
+                                call,
+                            )) as Arc<dyn CallReview>
+                        }),
+                        _ => None,
+                    };
+                    let judged = if review.is_none() {
+                        judged.without_reviewer(is_command(session.kind, tool), &warnings)
+                    } else {
+                        judged
+                    };
                     let approval = Arc::new(
                         AgentApproval::new(
                             session.kind,
@@ -2077,11 +2116,16 @@ impl ChatService {
                             request.clone(),
                             Arc::clone(&pending.gate),
                         )
-                        .with_risk(session.risk(tool, input)),
+                        .judged(judged),
                     );
                     self.runtime.spawn(async move {
+                        let policy = PolicyCall {
+                            approval,
+                            call,
+                            review,
+                        };
                         service
-                            .approval(session, agent, request, pending, approval, call)
+                            .approval(session, agent, request, pending, policy)
                             .await;
                     });
                 }
@@ -2199,13 +2243,31 @@ impl ChatService {
         agent: Arc<dyn Agent>,
         request: RequestId,
         pending: PendingApproval,
-        approval: Arc<AgentApproval>,
-        call: ToolCall,
+        policy: PolicyCall,
     ) {
+        let PolicyCall {
+            approval,
+            call,
+            review,
+        } = policy;
+        let invoke = async {
+            match review {
+                Some(review) => {
+                    self.engine
+                        .invoke_reviewed(pending.invocation, approval, call, review)
+                        .await
+                }
+                None => {
+                    self.engine
+                        .invoke_tool(pending.invocation, approval, call)
+                        .await
+                }
+            }
+        };
         let result = tokio::select! {
             biased;
             () = pending.gate.cancelled() => return,
-            result = self.engine.invoke_tool(pending.invocation, approval, call) => result,
+            result = invoke => result,
         };
         {
             let mut approvals = lock(&session.approvals);

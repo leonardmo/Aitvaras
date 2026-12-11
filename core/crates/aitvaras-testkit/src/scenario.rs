@@ -322,7 +322,8 @@ pub fn all() -> Vec<Scenario> {
                     text: read_both,
                     catch_up: None,
                 },
-                Step::Until(Wait::TurnEnded),
+                // The CLIs ask Aitvaras even for reads in Auto (D14, #251).
+                Step::AnswerAllUntilEnd(Reply::Allow),
             ],
             files: files.clone(),
         });
