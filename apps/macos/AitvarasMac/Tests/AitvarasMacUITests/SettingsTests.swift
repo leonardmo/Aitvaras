@@ -12,10 +12,14 @@ final class SettingsTests: XCTestCase {
     private var directory: URL!
     private var session: AppSession!
     private var savedMode: Appearance.Mode = .system
+    private var savedBackdrop: Appearance.Backdrop = .dusk
+    private var savedColors: [String] = []
 
     override func setUp() async throws {
         _ = NSApplication.shared
         savedMode = Appearance.shared.mode
+        savedBackdrop = Appearance.shared.backdrop
+        savedColors = Appearance.shared.customColors
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("aitvaras-settings-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -27,7 +31,11 @@ final class SettingsTests: XCTestCase {
 
     override func tearDown() async throws {
         Appearance.shared.onChange = nil
-        Appearance.shared.applyingFromCore { Appearance.shared.mode = savedMode }
+        Appearance.shared.applyingFromCore {
+            Appearance.shared.mode = savedMode
+            Appearance.shared.backdrop = savedBackdrop
+            Appearance.shared.customColors = savedColors
+        }
         await session.close()
         session = nil
         try? FileManager.default.removeItem(at: directory)
@@ -127,6 +135,21 @@ final class SettingsTests: XCTestCase {
         }
         let log = try await session.core.searchActivity(query: "colors", limit: 100)
         XCTAssertEqual(log.hits.count, 1, "\(log.hits.map(\.summary))")
+    }
+
+    /// A color still waiting to be sent goes to the core when the session
+    /// closes, and a change of mode doesn't wait at all.
+    func testNothingWaitingIsLostOnClose() async throws {
+        let settings = session.settings
+        Appearance.shared.mode = .dark
+        try await until("the mode at once") {
+            settings.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+        }
+        Appearance.shared.customColors = ["0A0B0C", "0D0E0F"]
+        await settings.flush()
+        try await until("the waiting colors") {
+            settings.row(SettingIds.backdropColors)?.valueJson == "[\"0A0B0C\",\"0D0E0F\"]"
+        }
     }
 
     func testEveryPageRenders() {

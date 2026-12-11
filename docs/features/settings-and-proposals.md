@@ -18,7 +18,9 @@ never store settings their own way.
 - **Class:** what an agent may do with it.
   - **Normal:** agents may propose changes.
   - **Sensitive:** agents may propose, and the card says what gets less
-    secure ("Agents could then run commands without asking").
+    secure ("Agents could then run commands without asking"). No setting
+    is Sensitive yet: the new-chat mode offers only Ask and Auto, and
+    Full access is chosen per chat on each device.
   - **User only:** agents can't propose it (below).
 - **Changes apply at once,** and a running turn keeps what it started with.
   Every change is in the activity log.

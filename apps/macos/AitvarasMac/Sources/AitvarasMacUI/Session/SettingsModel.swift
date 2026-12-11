@@ -38,6 +38,7 @@ public final class SettingsModel {
     /// Changes made in the window, waiting a moment so a drag across the
     /// color picker sends one value, the last.
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var latest: [String: String] = [:]
 
     init(core: AitvarasCore, defaults: UserDefaults = .standard, appearance: Appearance = .shared) {
         self.core = core
@@ -62,7 +63,11 @@ public final class SettingsModel {
         subscriptions.append(core.subscribeMcpServers(listener: PatchFeed<McpServersPatch> { [weak self] in
             self?.mcpServers.apply($0)
         }))
-        appearance.onChange = { [weak self] id, json in self?.setSoon(id, json) }
+        // Only a drag across the color picker waits; the rest goes at once,
+        // so quitting right after a change doesn't lose it.
+        appearance.onChange = { [weak self] id, json in
+            if id == SettingIds.backdropColors { self?.setSoon(id, json) } else { self?.set(id, json) }
+        }
     }
 
     /// The rows on a page, in registry order.
@@ -88,11 +93,24 @@ public final class SettingsModel {
     /// Like `set`, but only the last of quick changes is sent.
     func setSoon(_ id: String, _ json: String) {
         pending[id]?.cancel()
+        latest[id] = json
         pending[id] = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
             pending[id] = nil
+            latest[id] = nil
             set(id, json)
+        }
+    }
+
+    /// Sends what is still waiting, at once; for closing.
+    func flush() async {
+        let waiting = latest
+        for task in pending.values { task.cancel() }
+        pending = [:]
+        latest = [:]
+        for (id, json) in waiting {
+            try? await core.setSetting(settingId: id, projectId: nil, valueJson: json)
         }
     }
 

@@ -134,6 +134,7 @@ public final class AppSession {
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        await settings.flush()
         keepAwake.set(false)
         await openChat?.close()
         openChat = nil

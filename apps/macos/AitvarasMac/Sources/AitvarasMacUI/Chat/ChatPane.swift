@@ -401,7 +401,7 @@ struct Composer: View {
             focused = true
         }
         .onChange(of: runOn) { draftMode = nil }
-        .onChange(of: newChatProject) { place = nil }
+        .onChange(of: newChatProject) { place = nil; agentPicked = false }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
@@ -430,7 +430,7 @@ struct Composer: View {
         .help("Which agent runs this chat")
         // The project's agent for new chats (settings, #232), from this
         // Mac's settings for a chat that runs here, unless the user picked.
-        .task(id: newChatProject) {
+        .task(id: AgentDefaultKey(project: newChatProject, place: runOn)) {
             guard runOn == .mac, !agentPicked,
                   let chosen = await session.newChatAgent(in: newChatProject),
                   !agentPicked
@@ -551,4 +551,10 @@ extension ChatMode {
         case .fullAccess: "Skips routine approvals"
         }
     }
+}
+
+/// What the new chat's default agent depends on.
+private struct AgentDefaultKey: Equatable {
+    let project: String?
+    let place: Place
 }
