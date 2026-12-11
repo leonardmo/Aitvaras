@@ -6,7 +6,7 @@
 //! All of it is the chat's own state: owned by the device that owns the
 //! chat, carried by a Move, and never replicated as ops.
 
-use aitvaras_model::ChatId;
+use aitvaras_model::{ChatId, attachment::AttachmentRef};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ pub struct Queued {
     /// The user is editing it: it and everything behind it wait.
     pub held: bool,
     pub created_ms: u64,
+    pub attachments: Vec<AttachmentRef>,
 }
 
 fn uuid(bytes: &[u8], what: &str) -> Result<Uuid, StoreError> {
@@ -36,7 +37,7 @@ fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
 /// The chat's queue, in the order it goes out.
 pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, text, held, created_ms FROM chat_queue WHERE chat = ?1 ORDER BY pos",
+        "SELECT id, text, held, created_ms, attachments FROM chat_queue WHERE chat = ?1 ORDER BY pos",
     )?;
     let mut rows = statement.query(params![chat.as_bytes().as_slice()])?;
     let mut out = Vec::new();
@@ -47,6 +48,7 @@ pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError>
             text: row.get(1)?,
             held: row.get::<_, i64>(2)? != 0,
             created_ms: row.get::<_, i64>(3)? as u64,
+            attachments: serde_json::from_str(&row.get::<_, String>(4)?)?,
         });
     }
     Ok(out)
@@ -54,17 +56,27 @@ pub fn queue(conn: &Connection, chat: ChatId) -> Result<Vec<Queued>, StoreError>
 
 /// Adds a message at the end of the queue. Returns its ID.
 pub fn enqueue(ctx: &mut WriteCtx<'_>, chat: ChatId, text: &str) -> Result<Uuid, StoreError> {
+    enqueue_with(ctx, chat, text, &[])
+}
+
+pub fn enqueue_with(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    text: &str,
+    attachments: &[AttachmentRef],
+) -> Result<Uuid, StoreError> {
     let id = ctx.ids().new_uuid();
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "INSERT INTO chat_queue (id, chat, pos, text, held, created_ms) \
+        "INSERT INTO chat_queue (id, chat, pos, text, held, created_ms, attachments) \
          VALUES (?1, ?2, (SELECT coalesce(max(pos), 0) + 1 FROM chat_queue WHERE chat = ?2), \
-                 ?3, 0, ?4)",
+                 ?3, 0, ?4, ?5)",
         params![
             id.as_bytes().as_slice(),
             chat.as_bytes().as_slice(),
             text,
-            now
+            now,
+            serde_json::to_string(attachments)?
         ],
     )?;
     ctx.changed(Change::Chat(chat));
@@ -244,9 +256,38 @@ pub fn set_last_input(
     chat: ChatId,
     text: Option<&str>,
 ) -> Result<(), StoreError> {
+    set_last_input_with(ctx, chat, text, &[])
+}
+
+pub fn last_input_attachments(
+    conn: &Connection,
+    chat: ChatId,
+) -> Result<Option<Vec<AttachmentRef>>, StoreError> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT last_input_attachments FROM chats WHERE id = ?1",
+            [chat.as_bytes().as_slice()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    json.map(|json| serde_json::from_str(&json).map_err(StoreError::from))
+        .transpose()
+}
+
+pub fn set_last_input_with(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    text: Option<&str>,
+    attachments: &[AttachmentRef],
+) -> Result<(), StoreError> {
     ctx.conn().execute(
-        "UPDATE chats SET last_input = ?2 WHERE id = ?1",
-        params![chat.as_bytes().as_slice(), text],
+        "UPDATE chats SET last_input = ?2, last_input_attachments = ?3 WHERE id = ?1",
+        params![
+            chat.as_bytes().as_slice(),
+            text,
+            serde_json::to_string(attachments)?
+        ],
     )?;
     Ok(())
 }
@@ -527,14 +568,16 @@ pub fn wakeups(conn: &Connection, chat: ChatId) -> Result<Vec<(Option<u64>, Stri
 
 /// The queue and wake-ups that came with a Move, behind anything already
 /// there.
-pub fn import_moved(
+pub fn import_moved_with_attachments(
     ctx: &mut WriteCtx<'_>,
     chat: ChatId,
     queue: &[String],
+    attachments: &[Vec<AttachmentRef>],
     wakeups: &[(Option<u64>, String)],
 ) -> Result<(), StoreError> {
-    for text in queue {
-        enqueue(ctx, chat, text)?;
+    for (index, text) in queue.iter().enumerate() {
+        let refs = attachments.get(index).map_or(&[][..], Vec::as_slice);
+        enqueue_with(ctx, chat, text, refs)?;
     }
     for (due_ms, prompt) in wakeups {
         add_trigger(
@@ -594,6 +637,7 @@ pub struct Outgoing {
     pub id: Uuid,
     pub chat: ChatId,
     pub text: String,
+    pub attachments: Vec<Uuid>,
 }
 
 /// Puts a message for `chat` on `device` (its hex ID) at the end of its
@@ -605,23 +649,47 @@ pub fn outbox_add(
     text: &str,
 ) -> Result<Uuid, StoreError> {
     let id = ctx.ids().new_uuid();
+    outbox_add_with(ctx, device, chat, id, text, &[])?;
+    Ok(id)
+}
+
+pub fn outbox_add_with(
+    ctx: &mut WriteCtx<'_>,
+    device: &str,
+    chat: ChatId,
+    id: Uuid,
+    text: &str,
+    attachments: &[Uuid],
+) -> Result<(), StoreError> {
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
-        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms) \
+        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms, attachments) \
          VALUES (?1, ?2, ?3, \
                  (SELECT coalesce(max(pos), 0) + 1 FROM remote_outbox \
                   WHERE device = ?2 AND chat = ?3), \
-                 ?4, ?5)",
+                 ?4, ?5, ?6)",
         params![
             id.as_bytes().as_slice(),
             device,
             chat.as_bytes().as_slice(),
             text,
-            now
+            now,
+            serde_json::to_string(attachments)?,
         ],
     )?;
     ctx.changed(Change::Chat(chat));
-    Ok(id)
+    Ok(())
+}
+
+pub fn outbox_contains(conn: &Connection, id: Uuid) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM remote_outbox WHERE id = ?1",
+            [id.as_bytes().as_slice()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// What waits for `device`, per chat in the order it goes out. With
@@ -632,7 +700,7 @@ pub fn outbox(
     chat: Option<ChatId>,
 ) -> Result<Vec<Outgoing>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT id, chat, text FROM remote_outbox \
+        "SELECT id, chat, text, attachments FROM remote_outbox \
          WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
     )?;
     let chat = chat.map(|c| c.as_bytes().to_vec());
@@ -645,6 +713,7 @@ pub fn outbox(
             id: uuid(&id, "outbox message id")?,
             chat: chat_id(&chat)?,
             text: row.get(2)?,
+            attachments: serde_json::from_str(&row.get::<_, String>(3)?)?,
         });
     }
     Ok(out)

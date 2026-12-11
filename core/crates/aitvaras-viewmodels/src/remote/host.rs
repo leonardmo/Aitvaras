@@ -206,6 +206,15 @@ impl ScreenHost {
                 Ok(reply) => reply,
                 Err(error) => failed(error),
             }),
+            AppMessage::ChatAttachment { request } if !request.mirror => {
+                let core = self.core.upgrade().ok_or_else(unreachable_core)?;
+                Ok(
+                    match super::attachments::serve_chat(&core, from, request).await {
+                        Ok(reply) => reply,
+                        Err(error) => failed(error),
+                    },
+                )
+            }
             _ => Err("not a host message".into()),
         }
     }
@@ -317,6 +326,24 @@ impl ScreenHost {
             }
             Action::SendMessage { chat, text } => {
                 core.send_message(&chat, &text).await?;
+                Reply::Done
+            }
+            Action::SendMessageWithAttachments {
+                chat,
+                text,
+                transfer,
+                attachments,
+            } => {
+                super::attachments::receive_send(
+                    &core,
+                    self.mesh.clone(),
+                    from,
+                    chat,
+                    text,
+                    transfer,
+                    attachments,
+                )
+                .await?;
                 Reply::Done
             }
             Action::StopChat { chat } => {

@@ -164,8 +164,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     replaced by one whose chain doesn't continue it.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as
     shortened; long tool inputs are cut too, and messages over 32 KB keep
-    their beginning. Attachments will be references
-    (chats have none yet).
+    their beginning. Attachment references travel with the signed row.
+    The first preview needs a direct connection to the paired owner.
+    A verified cached copy can reopen while the owner is offline.
   - A device keeps copies only under a setting it knows: none for a
     project it hasn't synced yet, or under a value from a newer version.
   - With "all devices" (the default) every device keeps a copy, so a

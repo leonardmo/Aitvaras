@@ -425,6 +425,11 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_metrics(uint64_t ptr, Rust
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_OPEN_ATTACHMENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_OPEN_ATTACHMENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_open_attachment(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer attachment_id, int8_t mirror
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_OPEN_PULL_REQUEST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_OPEN_PULL_REQUEST
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pull_request(uint64_t ptr, RustBuffer chat_id, RustBuffer request
@@ -741,6 +746,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_mark_chat_seen(uint64_t ptr, R
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_move_chat(uint64_t ptr, RustBuffer chat_id, RustBuffer device, RustBuffer options
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_ATTACHMENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_ATTACHMENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer attachment_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_paste_login_code(uint64_t ptr, RustBuffer login, RustBuffer code
@@ -764,6 +774,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message(uint64_t ptr, RustBuffer chat_id, RustBuffer text
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE_WITH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SEND_MESSAGE_WITH
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(uint64_t ptr, RustBuffer chat_id, RustBuffer text, RustBuffer attachments
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_ARCHIVED
@@ -1292,6 +1307,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_OPEN_ATTACHMENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_OPEN_ATTACHMENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_attachment(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_OPEN_PULL_REQUEST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_OPEN_PULL_REQUEST
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request(void
@@ -1622,6 +1643,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_move_chat(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_OPEN_ATTACHMENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_PASTE_LOGIN_CODE
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_paste_login_code(void
@@ -1649,6 +1676,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with(void
     
 );
 #endif

@@ -301,7 +301,7 @@ impl AitvarasCore {
     }
 
     /// Sends a message with staged attachments; the text may be empty
-    /// when there are some. Refused while a turn runs (they stay staged).
+    /// when there are some. A busy chat queues the message and its files.
     pub async fn send_message_with(
         &self,
         chat_id: String,
@@ -311,6 +311,21 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.send_message_with(&chat_id, &text, &attachments).await })
             .await
+    }
+
+    pub async fn open_attachment(
+        &self,
+        chat_id: String,
+        seq: u64,
+        attachment_id: String,
+        mirror: bool,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.open_attachment(&chat_id, seq, &attachment_id, mirror)
+                .await
+        })
+        .await
     }
 
     /// Stages a copy of a file for the message being written. Refused,
@@ -936,6 +951,28 @@ impl RemoteCore {
     pub async fn send_message(&self, chat_id: String, text: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.send_message(&chat_id, &text).await })
+            .await
+    }
+
+    pub async fn send_message_with(
+        &self,
+        chat_id: String,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.send_message_with(&chat_id, &text, &attachments).await })
+            .await
+    }
+
+    pub async fn open_attachment(
+        &self,
+        chat_id: String,
+        seq: u64,
+        attachment_id: String,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.open_attachment(&chat_id, seq, &attachment_id).await })
             .await
     }
 

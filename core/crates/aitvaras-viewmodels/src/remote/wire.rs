@@ -82,6 +82,14 @@ pub enum AppMessage {
     MoveOutcome {
         id: String,
     },
+    StagedAttachmentChunk {
+        transfer: uuid::Uuid,
+        attachment: uuid::Uuid,
+        offset: u64,
+    },
+    ChatAttachment {
+        request: AttachmentRequest,
+    },
     // Mirrors (`crate::mirrors`). Every device answers these.
     /// The chats this device owns or mirrors, and deleted ones, after the
     /// chat `after` in ID order.
@@ -195,6 +203,8 @@ pub enum MovePart {
     Transcript,
     Bundle,
     Fingerprint,
+    Attachments,
+    AttachmentFile(u32),
 }
 
 /// A part's size and SHA-256 (hex).
@@ -203,6 +213,33 @@ pub enum MovePart {
 pub struct PartInfo {
     pub bytes: u64,
     pub sha256: String,
+}
+
+/// A referenced original. A chunk request must carry its read lease.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentRequest {
+    pub chat: String,
+    pub seq: u64,
+    pub attachment: uuid::Uuid,
+    pub chunk: Option<AttachmentChunk>,
+    pub mirror: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentChunk {
+    pub lease: uuid::Uuid,
+    pub offset: u64,
+}
+
+/// A staged original the sender is offering to the chat's owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedAttachment {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub info: PartInfo,
 }
 
 /// What the source asks before freezing the chat.
@@ -256,6 +293,8 @@ pub struct MoveOffer {
     /// The source's name, for the catch-up.
     pub from_name: String,
     pub transcript: PartInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<PartInfo>,
     pub files: OfferedFiles,
     /// A folder the user picked on the target.
     pub folder: Option<String>,
@@ -360,6 +399,13 @@ pub enum Action {
     SendMessage {
         chat: String,
         text: String,
+    },
+    /// Distinct wire tag so an older owner cannot send just the text.
+    SendMessageWithAttachments {
+        chat: String,
+        text: String,
+        transfer: uuid::Uuid,
+        attachments: Vec<OfferedAttachment>,
     },
     StopChat {
         chat: String,
@@ -475,6 +521,11 @@ pub enum Reply {
     Chunk {
         data: String,
         total: u64,
+    },
+    AttachmentInfo {
+        lease: uuid::Uuid,
+        name: String,
+        info: PartInfo,
     },
     MoveState {
         state: MoveAnswer,

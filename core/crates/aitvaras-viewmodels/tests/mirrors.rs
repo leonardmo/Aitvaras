@@ -157,7 +157,22 @@ fn agent(text: &str) -> Row {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AttachmentFilter {
+    Legacy,
+    Tamper,
+}
+
 async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
+    peer_with_filter(net, n, name, None).await
+}
+
+async fn peer_with_filter(
+    net: &MemoryNetwork,
+    n: u8,
+    name: &'static str,
+    filter: Option<AttachmentFilter>,
+) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
@@ -169,6 +184,49 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     // A real key: mirrors count only with their owner's signature.
     let (mesh, inbox) = net.join_identity(DeviceIdentity::generate().unwrap());
+    let inbox = if let Some(filter) = filter {
+        use aitvaras_viewmodels::remote::wire::{Action, AppMessage, Reply};
+        let (forward, received) = tokio::sync::mpsc::channel(32);
+        tokio::spawn(async move {
+            let mut inbox = inbox;
+            while let Some(incoming) = inbox.recv().await {
+                let message = serde_json::from_slice::<Envelope<Request>>(&incoming.body)
+                    .ok()
+                    .and_then(|envelope| match envelope.body {
+                        Request::App { body } => serde_json::from_value::<AppMessage>(body).ok(),
+                        _ => None,
+                    });
+                let answer = match (filter, message) {
+                    (
+                        AttachmentFilter::Legacy,
+                        Some(AppMessage::Action {
+                            action: Action::SendMessageWithAttachments { .. },
+                        }),
+                    ) => Some(Response::Error {
+                        message: "malformed app message".into(),
+                    }),
+                    (AttachmentFilter::Tamper, Some(AppMessage::StagedAttachmentChunk { .. })) => {
+                        Some(Response::App {
+                            body: serde_json::to_value(Reply::Chunk {
+                                data: "dGFtcGVyZWQ=".into(),
+                                total: 8,
+                            })
+                            .unwrap(),
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(answer) = answer {
+                    incoming.reply(Envelope::new(answer).encode());
+                } else if forward.send(incoming).await.is_err() {
+                    break;
+                }
+            }
+        });
+        received
+    } else {
+        inbox
+    };
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
@@ -2074,4 +2132,482 @@ async fn removing_a_device_keeps_pairings_saved_since() {
     saved.save(&file).unwrap();
     mac.core.unpair(&server.id()).await.unwrap();
     assert_eq!(aitvaras_peer::Peers::load(&file).pinned, [newer]);
+}
+
+fn sent_attachment(peer: &Peer, chat: ChatId) -> Option<(u64, aitvaras_agents::AttachmentRef)> {
+    peer.store()
+        .read(|conn| chats::range(conn, chat, 1, i64::MAX as u64))
+        .unwrap()
+        .into_iter()
+        .find_map(
+            |row| match serde_json::from_str::<Row>(&row.json).unwrap() {
+                Row::User { attachments, .. } => {
+                    attachments.into_iter().next().map(|file| (row.seq, file))
+                }
+                _ => None,
+            },
+        )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
+    let (server, mac, phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![]).await;
+    // More than one mesh message, even before base64 encoding.
+    let bytes = vec![b'a'; 1_100_000];
+    let staged = mac
+        .core
+        .stage_attachment_data("notes.txt", bytes.clone())
+        .await
+        .unwrap();
+    let source_id = staged.id.parse().unwrap();
+    let remote = mac.core.on(&server.id()).unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "", &[staged.id])
+        .await
+        .unwrap();
+    let replay = aitvaras_viewmodels::remote::wire::AppMessage::Action {
+        action: aitvaras_viewmodels::remote::wire::Action::SendMessageWithAttachments {
+            chat: chat.to_string(),
+            text: "Repeat".into(),
+            transfer: uuid::Uuid::new_v4(),
+            attachments: vec![aitvaras_viewmodels::remote::wire::OfferedAttachment {
+                id: source_id,
+                name: "notes.txt".into(),
+                info: aitvaras_viewmodels::remote::wire::PartInfo {
+                    bytes: bytes.len() as u64,
+                    sha256: String::new(),
+                },
+            }],
+        },
+    };
+    let reply = aitvaras_peer::PeerClient::new(
+        Arc::new(mac.mesh.clone()),
+        server.mesh.local_id(),
+        Duration::from_secs(2),
+    )
+    .app(serde_json::to_value(replay).unwrap())
+    .await
+    .unwrap();
+    assert!(matches!(
+        serde_json::from_value(reply).unwrap(),
+        aitvaras_viewmodels::remote::wire::Reply::Done
+    ));
+    let users = server
+        .store()
+        .read(|conn| chats::range(conn, chat, 1, i64::MAX as u64))
+        .unwrap()
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                serde_json::from_str::<Row>(&row.json).unwrap(),
+                Row::User { .. }
+            )
+        })
+        .count();
+    assert_eq!(users, 1);
+    assert_attachment_log(&mac, &server, chat, "share", true);
+    assert_attachment_log(&server, &mac, chat, "receive", true);
+    let (seq, ref_file) = sent_attachment(&server, chat).unwrap();
+    let id = ref_file.id.to_string();
+    let owned = server
+        .core
+        .open_attachment(&chat.to_string(), seq, &id, false)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&owned).unwrap(), bytes);
+    assert!(!Path::new(&staged.path.unwrap()).exists());
+
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| phone.mirror(chat).is_some_and(|m| m.head.rows >= seq)).await;
+    assert!(!phone.dir.path().join("attachments/cache").exists());
+    let mirrored = phone
+        .core
+        .open_attachment(&chat.to_string(), seq, &id, true)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&mirrored).unwrap(), bytes);
+    assert!(Path::new(&mirrored).starts_with(phone.dir.path().join("attachments/cache")));
+
+    net.set_online(server.mesh.local_id(), false);
+    assert_eq!(
+        phone
+            .core
+            .open_attachment(&chat.to_string(), seq, &id, true)
+            .await
+            .unwrap(),
+        mirrored
+    );
+    assert!(
+        phone
+            .core
+            .open_attachment(&chat.to_string(), seq + 1, &id, true)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_carries_original_scaled_and_queued_attachments() {
+    use aitvaras_chat::attachments::{Attachments, NATIVE};
+    use aitvaras_store::turns;
+    let (server, mac, _phone, _net, _) = three().await;
+    let chat = mac
+        .chat(&ProjectId::GENERAL.to_string(), "Moves", vec![])
+        .await;
+    let source = Attachments::new(mac.dir.path().join("attachments"));
+    let image = base64::Engine::decode(&base64::engine::general_purpose::STANDARD,
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4qyQIAALwARE+e2GwAAAAAElFTkSuQmCC").unwrap();
+    let original = source.stage_data("image.png", &image).unwrap();
+    let queued = source.stage_data("queued.txt", b"queued file").unwrap();
+    let mut files = source
+        .commit(chat, &[original.id, queued.id], NATIVE)
+        .unwrap();
+    let waiting = files.pop().unwrap();
+    let expected_scaled =
+        std::fs::read(source.committed_path(chat, &files[0], true).unwrap()).unwrap();
+    mac.add_rows(
+        chat,
+        vec![Row::User {
+            input: InputId(uuid::Uuid::nil()),
+            text: String::new(),
+            accepted: true,
+            attachments: files,
+        }],
+    )
+    .await;
+    mac.store()
+        .write(move |ctx| turns::enqueue_with(ctx, chat, "", &[waiting]))
+        .await
+        .unwrap();
+
+    mac.core
+        .move_chat(&chat.to_string(), &server.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| {
+        server
+            .store()
+            .read(|conn| chats::get(conn, chat))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert!(!source.root().join(chat.to_string()).exists());
+    let (seq, received) = sent_attachment(&server, chat).unwrap();
+    let path = server
+        .core
+        .open_attachment(&chat.to_string(), seq, &received.id.to_string(), false)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), image);
+    let target = Attachments::new(server.dir.path().join("attachments"));
+    assert_eq!(
+        std::fs::read(target.committed_path(chat, &received, true).unwrap()).unwrap(),
+        expected_scaled
+    );
+    let queue = server
+        .store()
+        .read(|conn| turns::queue(conn, chat))
+        .unwrap();
+    assert_eq!(
+        std::fs::read(target.original(chat, &queue[0].attachments[0]).unwrap()).unwrap(),
+        b"queued file"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachment_read_leases_bind_the_peer_row_and_mirror_access() {
+    use aitvaras_chat::attachments::{Attachments, NATIVE};
+    use aitvaras_viewmodels::remote::wire::{
+        AppMessage, AttachmentChunk, AttachmentRequest, Reply,
+    };
+    let (server, mac, phone, net, project) = three().await;
+    let outsider = peer(&net, 4, "Laptop").await;
+    let chat = server.chat(&project, "Shared", vec![]).await;
+    let files = Attachments::new(server.dir.path().join("attachments"));
+    let file = files.stage_data("notes.txt", b"example").unwrap();
+    let attachments = files.commit(chat, &[file.id], NATIVE).unwrap();
+    server
+        .add_rows(
+            chat,
+            vec![Row::User {
+                input: InputId(uuid::Uuid::nil()),
+                text: String::new(),
+                accepted: true,
+                attachments,
+            }],
+        )
+        .await;
+    let client = |peer: &Peer| {
+        aitvaras_peer::PeerClient::new(
+            Arc::new(peer.mesh.clone()),
+            server.mesh.local_id(),
+            Duration::from_secs(2),
+        )
+    };
+    let request = AttachmentRequest {
+        chat: chat.to_string(),
+        seq: 1,
+        attachment: file.id,
+        chunk: None,
+        mirror: true,
+    };
+    let body = |request| serde_json::to_value(AppMessage::ChatAttachment { request }).unwrap();
+    let Reply::AttachmentInfo { lease, .. } =
+        serde_json::from_value(client(&mac).app(body(request.clone())).await.unwrap()).unwrap()
+    else {
+        panic!("no read lease for a paired mirror")
+    };
+    let chunk = AttachmentRequest {
+        chunk: Some(AttachmentChunk { lease, offset: 0 }),
+        ..request.clone()
+    };
+    let invalid_seq = AttachmentRequest {
+        seq: 2,
+        ..chunk.clone()
+    };
+    let no_lease = AttachmentRequest {
+        chunk: Some(AttachmentChunk {
+            lease: uuid::Uuid::nil(),
+            offset: 0,
+        }),
+        ..request.clone()
+    };
+    for (peer, request) in [
+        (&phone, chunk.clone()),
+        (&mac, invalid_seq),
+        (&mac, no_lease),
+    ] {
+        let reply = client(peer).app(body(request)).await.unwrap();
+        assert!(matches!(
+            serde_json::from_value(reply).unwrap(),
+            Reply::Failed { .. }
+        ));
+    }
+    assert!(client(&outsider).app(body(request.clone())).await.is_err());
+    let reply = client(&mac).app(body(chunk.clone())).await.unwrap();
+    assert!(matches!(
+        serde_json::from_value(reply).unwrap(),
+        Reply::Chunk { .. }
+    ));
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let reply = client(&mac).app(body(chunk.clone())).await.unwrap();
+    assert!(matches!(
+        serde_json::from_value(reply).unwrap(),
+        Reply::Failed { .. }
+    ));
+    server.core.unpair(&mac.id()).await.unwrap();
+    assert!(client(&mac).app(body(chunk)).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_attachment_waits_behind_the_outbox_and_delivers_on_reconnect() {
+    use aitvaras_store::turns;
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Remote", vec![]).await;
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    // Establish the offline status before adding text, which intentionally
+    // uses the same outbox rules as before.
+    net.set_online(server.mesh.local_id(), false);
+    assert!(
+        remote
+            .rename_chat(&chat.to_string(), "Unreachable")
+            .await
+            .is_err()
+    );
+    remote
+        .send_message(&chat.to_string(), "First")
+        .await
+        .unwrap();
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"saved offline".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "Second", std::slice::from_ref(&file.id))
+        .await
+        .unwrap();
+    let queued = || {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, Some(chat)))
+            .unwrap()
+    };
+    let held = queued();
+    assert_eq!(
+        held.iter()
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["First", "Second"]
+    );
+    assert_eq!(
+        held[1].attachments,
+        [file.id.parse::<uuid::Uuid>().unwrap()]
+    );
+    assert!(!Path::new(&file.path.unwrap()).exists());
+    let outbox_dir = mac
+        .dir
+        .path()
+        .join("attachments/outbox")
+        .join(held[1].id.to_string());
+    assert!(outbox_dir.is_dir());
+
+    net.bring_back(server.mesh.local_id());
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    eventually(|| queued().is_empty() && !outbox_dir.exists()).await;
+    let rows = server
+        .store()
+        .read(|conn| chats::range(conn, chat, 1, i64::MAX as u64))
+        .unwrap();
+    let users: Vec<String> = rows
+        .into_iter()
+        .filter_map(
+            |row| match serde_json::from_str::<Row>(&row.json).unwrap() {
+                Row::User { text, .. } => Some(text),
+                _ => None,
+            },
+        )
+        .collect();
+    // The disabled agent may fail the text turn before the next delivery,
+    // or the attachment can be waiting in the now-paused owner's queue.
+    let queued_at_owner = server
+        .store()
+        .read(|conn| turns::queue(conn, chat))
+        .unwrap();
+    let mut order = users;
+    order.extend(queued_at_owner.iter().map(|message| message.text.clone()));
+    assert_eq!(order, ["First", "Second"]);
+}
+
+fn assert_attachment_log(peer: &Peer, other: &Peer, chat: ChatId, action: &str, succeeded: bool) {
+    use aitvaras_model::Outcome;
+    use aitvaras_store::activity;
+    let entries = peer
+        .store()
+        .read(|conn| activity::range(conn, 1, i64::MAX as u64))
+        .unwrap();
+    let tool = format!("chat.attachment.{action}");
+    let other = other.id();
+    let log = entries
+        .iter()
+        .find(|entry| entry.tool == tool && entry.provenance.chat == Some(chat))
+        .unwrap_or_else(|| panic!("no log for {tool} on {chat}"));
+    assert!(
+        log.provenance
+            .input
+            .as_deref()
+            .is_some_and(|input| input.ends_with(&other))
+    );
+    assert!(if succeeded {
+        matches!(log.outcome, Outcome::Succeeded { .. })
+    } else {
+        matches!(log.outcome, Outcome::Failed { .. })
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tampering_refuses_the_send_and_logs_the_failed_transfer_on_both_devices() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let mac = peer_with_filter(&net, 2, "Mac", Some(AttachmentFilter::Tamper)).await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let chat = server
+        .chat(&ProjectId::GENERAL.to_string(), "Remote", vec![])
+        .await;
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"original".to_vec())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&server.id()).unwrap();
+    let error = remote
+        .send_message_with(&chat.to_string(), "", &[file.id])
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("doesn't match"));
+    assert!(sent_attachment(&server, chat).is_none());
+    assert!(Path::new(&file.path.unwrap()).is_file());
+    assert_attachment_log(&mac, &server, chat, "share", false);
+    assert_attachment_log(&server, &mac, chat, "receive", false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_owner_rejects_an_attachment_without_blocking_another_chats_outbox() {
+    use aitvaras_store::turns;
+    let net = MemoryNetwork::new();
+    let server = peer_with_filter(&net, 1, "Server", Some(AttachmentFilter::Legacy)).await;
+    let mac = peer(&net, 2, "Mac").await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let project = ProjectId::GENERAL.to_string();
+    let first = server.chat(&project, "Attachment", vec![]).await;
+    let second = server.chat(&project, "Text", vec![]).await;
+    assert!(first < second);
+    let server_id = server.id();
+    let remote = mac.core.on(&server_id).unwrap();
+    net.set_online(server.mesh.local_id(), false);
+    assert!(
+        remote
+            .rename_chat(&first.to_string(), "Unreachable")
+            .await
+            .is_err()
+    );
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"example".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&first.to_string(), "With file", &[file.id])
+        .await
+        .unwrap();
+    remote
+        .send_message(&second.to_string(), "Only text")
+        .await
+        .unwrap();
+    net.bring_back(server.mesh.local_id());
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let queue = || {
+        mac.store()
+            .read(|conn| turns::outbox(conn, &server_id, None))
+            .unwrap()
+    };
+    eventually(|| queue().len() == 1).await;
+    let held = queue().pop().unwrap();
+    assert_eq!(held.chat, first);
+    assert!(sent_attachment(&server, first).is_none());
+    let text = server
+        .store()
+        .read(|conn| chats::range(conn, second, 1, 1))
+        .unwrap();
+    assert!(
+        matches!(serde_json::from_str(&text[0].json).unwrap(), Row::User { text, .. } if text == "Only text")
+    );
+    remote
+        .turn_action(
+            &first.to_string(),
+            aitvaras_viewmodels::TurnAction::DeleteQueued {
+                id: held.id.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(queue().is_empty());
 }

@@ -466,7 +466,7 @@ async fn compact_never_carries_attachments() {
 }
 
 #[tokio::test]
-async fn attachments_stay_staged_while_a_turn_runs() {
+async fn attachments_join_the_queue_while_a_turn_runs() {
     let launcher = Arc::new(FakeLauncher::default());
     let s = setup(launcher.clone()).await;
     let chat = s
@@ -480,19 +480,14 @@ async fn attachments_stay_staged_while_a_turn_runs() {
         .stage_attachment_data("notes.md".into(), b"# notes".to_vec())
         .await
         .unwrap();
-    let error = s
+    let sent = s
         .service
         .send_with(chat, "and this", vec![staged.id])
         .await
-        .unwrap_err();
-    assert!(matches!(error, ChatError::Busy));
-    launcher.latest().end_turn();
-    s.finish_turn(chat, None).await;
-    // Send again: the staged file went nowhere.
-    s.service
-        .send_with(chat, "and this", vec![staged.id])
-        .await
         .unwrap();
+    assert!(matches!(sent, aitvaras_chat::Sent::Queued(_)));
+    assert!(s.service.attachments().staged_file(&staged).is_none());
+    launcher.latest().end_turn();
     let sent = s
         .wait_until("the second message", |_| {
             launcher
@@ -676,4 +671,54 @@ async fn deleting_a_chat_deletes_its_attachments_and_a_restart_sweeps_the_rest()
         "only what Aitvaras made is removed"
     );
     drop(s);
+}
+
+#[tokio::test]
+async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
+    use aitvaras_model::Mode;
+    use aitvaras_store::moves::{self, ArrivingChat};
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = ChatId::new(s.ids.as_ref());
+    let orphan = ChatId::new(s.ids.as_ref());
+    let transfer = uuid::Uuid::new_v4();
+    let attachments = s.service.attachments().clone();
+    let incoming = attachments
+        .stage_data("arrived.txt", b"from another device")
+        .unwrap();
+    let gone = attachments.stage_data("obsolete.txt", b"obsolete").unwrap();
+    s.store
+        .write(move |ctx| {
+            moves::stage(
+                ctx,
+                transfer,
+                &ArrivingChat {
+                    id: chat,
+                    project: ProjectId::GENERAL,
+                    agent: "claude".into(),
+                    title: "Arriving".into(),
+                    glyph: String::new(),
+                    archived: false,
+                    title_pending: false,
+                    mode: Mode::Auto,
+                    user_started: true,
+                    created_ms: 0,
+                    hops: 1,
+                    continued_from: None,
+                    handovers: "[]".into(),
+                },
+                "source",
+            )?;
+            moves::mark_ready(ctx, transfer)
+        })
+        .await
+        .unwrap();
+    attachments.commit(chat, &[incoming.id], NATIVE).unwrap();
+    attachments.commit(orphan, &[gone.id], NATIVE).unwrap();
+    let _s = s.restart(launcher).await;
+    assert_eq!(
+        std::fs::read(attachments.original(chat, &incoming).unwrap()).unwrap(),
+        b"from another device"
+    );
+    assert!(attachments.original(orphan, &gone).is_none());
 }

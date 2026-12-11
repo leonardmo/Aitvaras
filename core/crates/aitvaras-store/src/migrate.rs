@@ -62,6 +62,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0014_chat_labels.sql"),
     ),
     ("0015_memory", include_str!("../migrations/0015_memory.sql")),
+    (
+        "0016_turn_attachments",
+        include_str!("../migrations/0016_turn_attachments.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

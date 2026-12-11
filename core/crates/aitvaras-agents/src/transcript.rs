@@ -53,7 +53,7 @@ pub enum Row {
         /// Left out when empty, so rows from before attachments (and
         /// their mirrors' signatures) stay as they were.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        attachments: Vec<crate::input::AttachmentRef>,
+        attachments: Vec<crate::AttachmentRef>,
     },
     Assistant {
         item: String,
@@ -157,7 +157,7 @@ impl Transcript {
         &mut self,
         input: InputId,
         text: impl Into<String>,
-        attachments: Vec<crate::input::AttachmentRef>,
+        attachments: Vec<crate::AttachmentRef>,
     ) {
         self.push(Row::User {
             input,

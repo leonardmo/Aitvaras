@@ -97,6 +97,61 @@ impl RemoteClient {
         Ok(())
     }
 
+    /// Persists an attachment message behind older sends or while offline.
+    pub(super) async fn keep_attachments(
+        &self,
+        core: &crate::Core,
+        device: DeviceId,
+        chat: ChatId,
+        text: String,
+        ids: Vec<uuid::Uuid>,
+    ) -> Result<(), CoreError> {
+        if !self.paired().contains(&device) {
+            return Err(CoreError::not_found("device"));
+        }
+        let id = uuid::Uuid::new_v4();
+        let store = core.chats().attachments().clone();
+        let held = store.clone();
+        let attachments = ids.clone();
+        let path = store.outbox_dir(id);
+        let result = async {
+            super::attachments::on_disk(move || {
+                held.keep_outgoing(id, &attachments)
+                    .map_err(|error| CoreError::Storage {
+                        message: error.to_string(),
+                    })
+            })
+            .await?;
+            let device = device.to_hex();
+            let held_ids = ids.clone();
+            self.store()
+                .write(move |ctx| turns::outbox_add_with(ctx, &device, chat, id, &text, &held_ids))
+                .await?;
+            Ok::<_, CoreError>(())
+        }
+        .await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_dir_all(path).await;
+        }
+        result?;
+        super::attachments::discard_staged(store, ids).await;
+        self.kick.notify_one();
+        Ok(())
+    }
+
+    async fn remove_kept(&self, message: &Outgoing) -> Result<(), CoreError> {
+        let (chat, id) = (message.chat, message.id);
+        self.store()
+            .write(move |ctx| turns::outbox_remove(ctx, chat, id))
+            .await?;
+        if !message.attachments.is_empty()
+            && let Some(core) = self.core.upgrade()
+        {
+            let _ = tokio::fs::remove_dir_all(core.chats().attachments().outbox_dir(id)).await;
+        }
+        Ok(())
+    }
+
     /// A queue action on a message that waits here: Delete removes it;
     /// the others need the device. None when `action` isn't about a
     /// message kept here.
@@ -118,7 +173,7 @@ impl RemoteClient {
             Ok(kept) => kept,
             Err(error) => return Some(Err(error)),
         };
-        kept.iter().find(|k| k.id == id)?;
+        let message = kept.iter().find(|k| k.id == id)?;
         if !matches!(action, TurnAction::DeleteQueued { .. }) {
             return Some(Err(CoreError::Invalid {
                 message: format!(
@@ -127,19 +182,13 @@ impl RemoteClient {
                 ),
             }));
         }
-        Some(
-            self.store()
-                .write(move |ctx| turns::outbox_remove(ctx, chat, id))
-                .await
-                .map(|_| ())
-                .map_err(CoreError::from),
-        )
+        Some(self.remove_kept(message).await)
     }
 
     /// Delivers what waits for `device`, chat by chat in order. Stops a
     /// chat's messages at the first that doesn't go through, so none
     /// overtakes another; the rest wait for the next round.
-    pub(crate) async fn deliver_kept(&self, device: DeviceId) {
+    pub(crate) async fn deliver_kept(self: &Arc<Self>, device: DeviceId) {
         let Ok(all) = waiting(self.store(), device, None).await else {
             return;
         };
@@ -148,8 +197,8 @@ impl RemoteClient {
             if stuck.contains(&message.chat) {
                 continue;
             }
-            let sent = self
-                .act(
+            let sent = if message.attachments.is_empty() {
+                self.act(
                     device,
                     Action::DeliverQueued {
                         chat: message.chat.to_string(),
@@ -157,19 +206,23 @@ impl RemoteClient {
                         text: message.text.clone(),
                     },
                 )
-                .await;
+                .await
+                .map(|_| ())
+            } else {
+                self.deliver_attachments(device, &message).await
+            };
             match sent {
-                Ok(_) => {
-                    let (chat, id) = (message.chat, message.id);
-                    let _ = self
-                        .store()
-                        .write(move |ctx| turns::outbox_remove(ctx, chat, id))
-                        .await;
+                Ok(()) => {
+                    let _ = self.remove_kept(&message).await;
                 }
                 // Gone again: everything waits for the next round.
-                Err(CoreError::Unreachable { .. }) => return,
-                // Refused there (the chat moved on, or is moving): this
-                // chat's messages wait; the user sees them and can delete.
+                Err(CoreError::Unreachable { .. })
+                    if self.link(&device) != Some(DeviceLink::Online) =>
+                {
+                    return;
+                }
+                // Refused there (including an older peer that cannot open
+                // the action): only this chat's messages wait.
                 Err(_) => stuck.push(message.chat),
             }
         }

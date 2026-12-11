@@ -22,6 +22,8 @@
 pub mod fingerprint;
 pub(crate) mod git;
 
+mod attachments;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -42,7 +44,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncWrite;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
@@ -63,7 +65,7 @@ pub const RECEIVE_TOOL: &str = "chat.receive";
 
 /// Raw bytes per `MoveFetch` answer; base64 keeps it under the mesh's
 /// 1 MiB message limit.
-const CHUNK: usize = 512 * 1024;
+use crate::remote::attachments::{CHUNK, file_chunk, file_info};
 /// Largest transcript and bundle a Move carries.
 const MAX_TRANSCRIPT: u64 = 256 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 4 * 1024 * 1024 * 1024;
@@ -139,6 +141,7 @@ pub(crate) struct Mover {
     dir: PathBuf,
     timeout: Duration,
     outgoing: Mutex<HashMap<Uuid, Outgoing>>,
+    source_commit: tokio::sync::Mutex<()>,
     /// Moves arriving here: who sends them, their project, and whether
     /// they bring a git repository.
     incoming: Mutex<HashMap<Uuid, (DeviceId, ProjectId, bool)>>,
@@ -206,29 +209,6 @@ fn hash_hex(hash: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn bundle_info(path: &Path) -> Result<PartInfo, CoreError> {
-    let read_error = |e| invalid(format!("Can't read the bundle: {e}"));
-    let mut file = tokio::fs::File::open(path).await.map_err(read_error)?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; CHUNK];
-    let mut bytes = 0;
-    loop {
-        let n = file.read(&mut buffer).await.map_err(read_error)?;
-        if n == 0 {
-            break;
-        }
-        bytes += n as u64;
-        if bytes > MAX_BUNDLE {
-            return Err(invalid("The Move is too large."));
-        }
-        hash.update(&buffer[..n]);
-    }
-    Ok(PartInfo {
-        bytes,
-        sha256: hash_hex(&hash.finalize()),
-    })
-}
-
 fn digest_of(parts: &[&PartInfo]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
@@ -240,6 +220,15 @@ fn digest_of(parts: &[&PartInfo]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn offer_digest(offer: &MoveOffer) -> String {
+    let mut parts = vec![&offer.transcript];
+    if let OfferedFiles::Git { bundle, .. } = &offer.files {
+        parts.push(bundle);
+    }
+    parts.extend(offer.attachments.as_ref());
+    digest_of(&parts)
 }
 
 /// Removes a chat from the waiting Moves when its task ends, however.
@@ -332,6 +321,7 @@ impl Mover {
             dir,
             timeout,
             outgoing: Mutex::new(HashMap::new()),
+            source_commit: tokio::sync::Mutex::new(()),
             incoming: Mutex::new(HashMap::new()),
             waiting: Mutex::new(std::collections::HashSet::new()),
             preparing: Mutex::new(HashMap::new()),
@@ -944,10 +934,7 @@ impl Mover {
         let (queue, wakeups) = self
             .read(move |conn| {
                 Ok((
-                    turns::queue(conn, chat)?
-                        .into_iter()
-                        .map(|q| q.text)
-                        .collect::<Vec<_>>(),
+                    turns::queue(conn, chat)?,
                     turns::wakeups(conn, chat)?
                         .into_iter()
                         .map(|(due_ms, prompt)| MovedWakeup { due_ms, prompt })
@@ -960,7 +947,11 @@ impl Mover {
             bytes: transcript.len() as u64,
             sha256: sha256_hex(&transcript),
         };
-        let mut parts = HashMap::from([(MovePart::Transcript, Part::Bytes(Arc::new(transcript)))]);
+        let mut parts = HashMap::new();
+        let attachments =
+            attachments::offer(core.chats().attachments(), chat, &rows, &queue, &mut parts).await?;
+        parts.insert(MovePart::Transcript, Part::Bytes(Arc::new(transcript)));
+        let queue = queue.into_iter().map(|message| message.text).collect();
         let scratch = self.dir.join(id.to_string());
         let cleanup = Cleanup(scratch.clone());
         let files = match storage {
@@ -994,7 +985,7 @@ impl Mover {
                     .map_err(|e| invalid(e.to_string()))?;
                 drop(locked);
                 let info = if packed.has_bundle {
-                    let info = bundle_info(&bundle).await?;
+                    let info = file_info(&bundle, MAX_BUNDLE).await?;
                     parts.insert(MovePart::Bundle, Part::File(bundle, info.bytes));
                     info
                 } else {
@@ -1015,10 +1006,6 @@ impl Mover {
             }
             StorageMode::LinkedFolder => OfferedFiles::Linked { differences },
             StorageMode::OneDevice { .. } => return Err(invalid("This chat can't move.")),
-        };
-        let digest = match &files {
-            OfferedFiles::Git { bundle, .. } => digest_of(&[&transcript_info, bundle]),
-            _ => digest_of(&[&transcript_info]),
         };
         let chat_id = frozen.id;
         let (hops, continued, held) = self
@@ -1066,11 +1053,13 @@ impl Mover {
             created_ms: frozen.created_ms,
             from_name: self.my_name(),
             transcript: transcript_info,
+            attachments,
             files,
             folder: options.folder,
             queue,
             wakeups,
         };
+        let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
         lock(&self.outgoing).insert(
             id,
@@ -1119,6 +1108,7 @@ impl Mover {
     /// `MoveReady` from the target: commit, unless the Move already ended.
     async fn ready(&self, from: DeviceId, id: Uuid, digest: &str) -> Result<MoveAnswer, CoreError> {
         let core = self.core()?;
+        let committing = self.source_commit.lock().await;
         let expected = {
             let outgoing = lock(&self.outgoing);
             outgoing
@@ -1127,6 +1117,7 @@ impl Mover {
                 .map(|out| out.digest.clone())
         };
         let Some(expected) = expected else {
+            drop(committing);
             return self.outcome(from, id).await;
         };
         if expected.as_deref() != Some(digest) {
@@ -1160,6 +1151,7 @@ impl Mover {
 
     /// How a Move this device was the source of ended, as `from` may know.
     async fn outcome(&self, from: DeviceId, id: Uuid) -> Result<MoveAnswer, CoreError> {
+        let _committing = self.source_commit.lock().await;
         let record = self
             .read(move |conn| stored::get(conn, id))
             .await?
@@ -1226,19 +1218,7 @@ impl Mover {
                 let end = (start + CHUNK).min(bytes.len());
                 bytes[start..end].to_vec()
             }
-            Part::File(path, _) => {
-                let mut file = tokio::fs::File::open(&path)
-                    .await
-                    .map_err(|e| invalid(e.to_string()))?;
-                file.seek(std::io::SeekFrom::Start(offset))
-                    .await
-                    .map_err(|e| invalid(e.to_string()))?;
-                let mut data = vec![0u8; CHUNK.min((total - offset) as usize)];
-                file.read_exact(&mut data)
-                    .await
-                    .map_err(|e| invalid(e.to_string()))?;
-                data
-            }
+            Part::File(path, _) => return file_chunk(&path, total, offset).await,
         };
         Ok(Reply::Chunk {
             data: base64::engine::general_purpose::STANDARD.encode(data),
@@ -1419,7 +1399,6 @@ impl Mover {
         Ok(data)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn download_into(
         &self,
         from: DeviceId,
@@ -1429,56 +1408,28 @@ impl Mover {
         max: u64,
         output: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), CoreError> {
-        if info.bytes > max {
-            return Err(invalid("The Move is too large."));
-        }
-        let mut offset = 0;
-        let mut hash = Sha256::new();
-        loop {
-            let reply = self
-                .call(
-                    from,
-                    &AppMessage::MoveFetch {
-                        id: id.to_string(),
-                        part,
-                        offset,
-                    },
-                )
-                .await?;
-            let Reply::Chunk { data: chunk, total } = reply else {
-                return Err(invalid("The other device sent an unexpected answer."));
-            };
-            if total != info.bytes {
-                return Err(invalid("The part's size changed during the Move."));
-            }
-            let chunk = base64::engine::general_purpose::STANDARD
-                .decode(chunk)
-                .map_err(|_| invalid("A broken piece arrived."))?;
-            if chunk.is_empty() && offset < total {
-                return Err(invalid("The part ended early."));
-            }
-            offset += chunk.len() as u64;
-            if offset > total || chunk.len() > CHUNK {
-                return Err(invalid("More arrived than was offered."));
-            }
-            hash.update(&chunk);
-            output
-                .write_all(&chunk)
-                .await
-                .map_err(|e| invalid(format!("Can't keep the arriving part: {e}")))?;
-            // Finish this write before asking for another network chunk.
-            output
-                .flush()
-                .await
-                .map_err(|e| invalid(format!("Can't keep the arriving part: {e}")))?;
-            if offset == total {
-                break;
-            }
-        }
-        if hash_hex(&hash.finalize()) != info.sha256 {
-            return Err(invalid("What arrived doesn't match what was offered."));
-        }
-        Ok(())
+        crate::remote::attachments::download_into(info, max, output, |offset| {
+            self.fetch_part(from, id, part, offset)
+        })
+        .await
+    }
+
+    async fn fetch_part(
+        &self,
+        from: DeviceId,
+        id: Uuid,
+        part: MovePart,
+        offset: u64,
+    ) -> Result<Reply, CoreError> {
+        self.call(
+            from,
+            &AppMessage::MoveFetch {
+                id: id.to_string(),
+                part,
+                offset,
+            },
+        )
+        .await
     }
 
     /// `MoveOffer` from the source: checks it, lets this device's policy
@@ -1610,6 +1561,7 @@ impl Mover {
                 .map(|c| (c, offer.continued_owner.clone().unwrap_or_default())),
         };
         let peer = from.to_hex();
+        let _source_commit = self.source_commit.lock().await;
         self.store
             .write(move |ctx| stored::stage(ctx, id, &arriving, &peer))
             .await
@@ -1672,10 +1624,7 @@ impl Mover {
             self.drop_arrival(id, Some(arrival)).await;
             return;
         }
-        let digest = match &arrival.offer.files {
-            OfferedFiles::Git { bundle, .. } => digest_of(&[&arrival.offer.transcript, bundle]),
-            _ => digest_of(&[&arrival.offer.transcript]),
-        };
+        let digest = offer_digest(&arrival.offer);
         // Record ready before contacting the source so a restart can
         // resolve the fully received arrival.
         if self
@@ -1735,11 +1684,8 @@ impl Mover {
             .await?;
         let rows: Vec<String> =
             serde_json::from_slice(&bytes).map_err(|_| invalid("A broken transcript arrived."))?;
-        // Every row must be one this build can show; nothing else is stored.
-        for row in &rows {
-            serde_json::from_str::<Row>(row)
-                .map_err(|_| invalid("A broken transcript arrived."))?;
-        }
+        let refs = attachments::references(&rows)?;
+        self.receive_attachments(from, id, &offer, refs).await?;
         self.store
             .write(move |ctx| stored::write_arriving_rows(ctx, id, chat, &rows))
             .await?;
@@ -2009,8 +1955,13 @@ impl Mover {
             note.push_str("\n\nThe conversation so far, most recent last:\n");
             note.push_str(&summary);
         }
+        let queue_attachments = match self.install_attachments(id, offer, recovered_as).await {
+            Ok(queue) => queue,
+            Err(_) => return, // Keep the ready Move for recovery and retry.
+        };
         let carried = Carried {
             queue: offer.queue.clone(),
+            queue_attachments,
             wakeups: offer
                 .wakeups
                 .iter()
@@ -2019,6 +1970,12 @@ impl Mover {
         };
         if self.own(id, recovered_as, note, Some(carried)).await {
             let _ = tokio::fs::remove_dir_all(self.dir.join(id.to_string())).await;
+            if recovered_as.is_some()
+                && let (Some(chat), Ok(core)) = (chat, self.core())
+            {
+                let attachments = core.chats().attachments().clone();
+                let _ = tokio::task::spawn_blocking(move || attachments.remove_chat(chat)).await;
+            }
         }
     }
 
@@ -2047,7 +2004,13 @@ impl Mover {
                 let owned = stored::own(ctx, id, recovered_as, &note, &row)?;
                 if let (true, Some(record), Some(carried)) = (owned, first, carried) {
                     let chat = recovered_as.unwrap_or(record.chat);
-                    turns::import_moved(ctx, chat, &carried.queue, &carried.wakeups)?;
+                    turns::import_moved_with_attachments(
+                        ctx,
+                        chat,
+                        &carried.queue,
+                        &carried.queue_attachments,
+                        &carried.wakeups,
+                    )?;
                 }
                 Ok(owned)
             })
@@ -2283,6 +2246,7 @@ impl Tool for MoveTool {
 /// The chat's own state that came with a Move.
 struct Carried {
     queue: Vec<String>,
+    queue_attachments: Vec<Vec<aitvaras_agents::AttachmentRef>>,
     wakeups: Vec<(Option<u64>, String)>,
 }
 

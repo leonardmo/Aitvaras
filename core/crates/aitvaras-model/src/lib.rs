@@ -14,6 +14,7 @@
 //! - [`warning`]: fixed warnings about commands agents run (D30).
 //! - [`mcp`]: MCP server definitions the user set up (#123).
 
+pub mod attachment;
 pub mod capability;
 pub mod id;
 pub mod mcp;

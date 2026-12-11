@@ -7,6 +7,7 @@
 //!   syncing, and relaying a sign-in's browser callback.
 //! - [`devices`]: the Devices screens.
 
+pub(crate) mod attachments;
 pub mod client;
 pub mod devices;
 pub mod host;
@@ -118,6 +119,26 @@ impl AppHandler for AppRouter {
         let reply = match message {
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?
+            }
+            AppMessage::StagedAttachmentChunk {
+                transfer,
+                attachment,
+                offset,
+            } => {
+                match self
+                    .client
+                    .attachment_chunk(from, transfer, attachment, offset)
+                    .await
+                {
+                    Ok(reply) => reply,
+                    Err(error) => Reply::Failed { error },
+                }
+            }
+            AppMessage::ChatAttachment { request } if request.mirror => {
+                match self.mirrorer.attachment(from, request).await {
+                    Ok(reply) => reply,
+                    Err(error) => Reply::Failed { error },
+                }
             }
             m @ (AppMessage::MoveCheck { .. }
             | AppMessage::MoveOffer { .. }

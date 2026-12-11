@@ -154,6 +154,79 @@ impl Attachments {
         self.stage(name, data)
     }
 
+    /// Stages a verified mesh download using the local attachment rules.
+    pub fn stage_download(
+        &self,
+        name: &str,
+        from: impl Read,
+    ) -> Result<AttachmentRef, AttachmentError> {
+        self.stage(clean_name(name), from)
+    }
+
+    pub fn staged(&self, id: Uuid) -> Result<PathBuf, AttachmentError> {
+        only_file(&self.staged_dir(id))
+    }
+
+    pub fn outbox_dir(&self, delivery: Uuid) -> PathBuf {
+        self.root.join("outbox").join(delivery.to_string())
+    }
+
+    pub fn outgoing(&self, delivery: Uuid, attachment: Uuid) -> Result<PathBuf, AttachmentError> {
+        only_file(&self.outbox_dir(delivery).join(attachment.to_string()))
+    }
+
+    /// Keep a second name for the staged original until the database
+    /// records the queue entry. The composer still has its copy on error.
+    pub fn keep_outgoing(
+        &self,
+        delivery: Uuid,
+        attachments: &[Uuid],
+    ) -> Result<(), AttachmentError> {
+        let outbox = self.outbox_dir(delivery);
+        for id in attachments {
+            let from = self.staged(*id)?;
+            let dir = outbox.join(id.to_string());
+            std::fs::create_dir_all(&dir).map_err(storage)?;
+            let name = from.file_name().ok_or(AttachmentError::NotFound)?;
+            std::fs::hard_link(&from, dir.join(name)).map_err(storage)?;
+        }
+        Ok(())
+    }
+
+    pub fn sweep_outbox(&self, keep: impl Fn(Uuid) -> bool) {
+        let Ok(entries) = std::fs::read_dir(self.root.join("outbox")) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if let Some(id) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<Uuid>().ok())
+                && !keep(id)
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// The fixed layout used by both the agent and a chat Move.
+    pub fn committed_path(
+        &self,
+        chat: ChatId,
+        attachment: &AttachmentRef,
+        scaled: bool,
+    ) -> Option<PathBuf> {
+        let dir = self.committed_dir(chat, attachment.id);
+        if scaled {
+            Some(
+                dir.join("scaled")
+                    .join(clean_name(&attachment.sent.as_ref()?.file)),
+            )
+        } else {
+            Some(dir.join(clean_name(&attachment.name)))
+        }
+    }
+
     fn stage(&self, name: String, mut from: impl Read) -> Result<AttachmentRef, AttachmentError> {
         let id = Uuid::new_v4();
         let dir = self.staged_dir(id);
@@ -312,6 +385,12 @@ impl Attachments {
             .collect()
     }
 
+    pub fn remove_committed(&self, chat: ChatId, attachments: &[AttachmentRef]) {
+        for attachment in attachments {
+            let _ = std::fs::remove_dir_all(self.committed_dir(chat, attachment.id));
+        }
+    }
+
     /// Deletes a chat's attachments, with the chat.
     pub fn remove_chat(&self, chat: ChatId) -> Result<(), AttachmentError> {
         match std::fs::remove_dir_all(chat_dir(&self.root, chat)) {
@@ -323,7 +402,9 @@ impl Attachments {
     /// At startup: staged attachments of messages never sent, and the
     /// folders of chats that no longer exist here, are removed.
     pub fn sweep(&self, exists: impl Fn(ChatId) -> bool) {
-        let _ = std::fs::remove_dir_all(self.root.join("staged"));
+        for folder in ["staged", "incoming", "cache"] {
+            let _ = std::fs::remove_dir_all(self.root.join(folder));
+        }
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return;
         };

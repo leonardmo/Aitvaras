@@ -178,6 +178,7 @@ struct TranscriptActions {
     var approve: (_ cardId: String, _ forProject: Bool) -> Void = { _, _ in }
     var deny: (_ cardId: String) -> Void = { _ in }
     var answerPlan: (_ request: String, _ approve: Bool) -> Void = { _, _ in }
+    var openAttachment: (_ seq: UInt64, _ id: String) -> Void = { _, _ in }
     var answerQuestions: (_ request: String, _ answers: [QuestionAnswer]) -> Void = { _, _ in }
 }
 
@@ -193,14 +194,25 @@ enum TranscriptLayouts {
     static let outputLines = 12
 
     static func layout(
-        _ item: TranscriptItem, actions: TranscriptActions, inputs: QuestionInputs = QuestionInputs()
+        _ item: TranscriptItem, actions: TranscriptActions, inputs: QuestionInputs = QuestionInputs(), seq: UInt64 = 0
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
-        case .user(let message, let accepted, _):
+        case .user(let message, let accepted, let attachments):
+            var parts: [RowLayout.Part] = []
+            if !message.isEmpty || attachments.isEmpty {
+                parts.append(.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary)))
+            }
+            for attachment in attachments {
+                parts.append(.buttons([
+                    RowButton(title: attachment.name, kind: .normal) {
+                        actions.openAttachment(seq, attachment.id)
+                    }
+                ]))
+            }
             return RowLayout(
                 style: .block(background: AitvarasTokens.Color.Surface.userBubble),
-                parts: [.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary))])
+                parts: parts)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings):

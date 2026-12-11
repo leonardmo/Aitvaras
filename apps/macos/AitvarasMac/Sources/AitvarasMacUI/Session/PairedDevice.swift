@@ -133,11 +133,24 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
-    func send(chat: String, text: String) async throws {
+    func send(chat: String, text: String, attachments: [String] = []) async throws {
         switch self {
-        case .mac(let c): try await c.sendMessage(chatId: chat, text: text)
-        case .device(let r): try await r.sendMessage(chatId: chat, text: text)
+        case .mac(let c):
+            try await c.sendMessageWith(chatId: chat, text: text, attachments: attachments)
+        case .device(let r):
+            try await r.sendMessageWith(chatId: chat, text: text, attachments: attachments)
         }
+    }
+
+    func openAttachment(chat: String, seq: UInt64, id: String, mirror: Bool) async throws -> URL {
+        let path: String
+        switch self {
+        case .mac(let c):
+            path = try await c.openAttachment(chatId: chat, seq: seq, attachmentId: id, mirror: mirror)
+        case .device(let r):
+            path = try await r.openAttachment(chatId: chat, seq: seq, attachmentId: id)
+        }
+        return URL(filePath: path)
     }
 
     func stop(chat: String) async throws {

@@ -187,6 +187,8 @@ pub struct Core {
     moves_dir: PathBuf,
     move_timeout: Duration,
     move_retry: Duration,
+    pub(crate) attachment_reads: crate::remote::attachments::ReadLeases,
+    pub(crate) attachment_receives: tokio::sync::Semaphore,
 }
 
 pub(crate) struct MeshLink {
@@ -366,6 +368,8 @@ impl Core {
             moves_dir,
             move_timeout,
             move_retry,
+            attachment_reads: Default::default(),
+            attachment_receives: tokio::sync::Semaphore::new(4),
         });
         core.chats
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
@@ -487,6 +491,7 @@ impl Core {
         }
         let mesh: Arc<dyn aitvaras_mesh::Mesh> = setup.network.clone();
         let client = RemoteClient::new(
+            Arc::downgrade(self),
             mesh.clone(),
             self.store.clone(),
             setup.info.app_version(),
@@ -890,13 +895,14 @@ impl Core {
     }
 
     /// Another device's screens and actions.
-    pub fn on(&self, device: &str) -> Result<RemoteDevice, CoreError> {
+    pub fn on(self: &Arc<Self>, device: &str) -> Result<RemoteDevice, CoreError> {
         let mesh = self.mesh_link()?;
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         if !mesh.client.paired().contains(&id) {
             return Err(CoreError::not_found("device"));
         }
         Ok(RemoteDevice {
+            core: Arc::downgrade(self),
             client: mesh.client.clone(),
             device: id,
             runtime: self.runtime.clone(),
@@ -1423,8 +1429,7 @@ impl Core {
 
     /// Sends a message with attachments staged for it
     /// ([`Core::stage_attachment`]). The text may be empty when there are
-    /// attachments. It doesn't join the queue: while a turn runs, or
-    /// messages wait, it is refused and the attachments stay staged.
+    /// attachments. Busy chats keep both the text and files in their queue.
     pub async fn send_message_with(
         &self,
         chat: &str,
@@ -1435,6 +1440,24 @@ impl Core {
             .send_with(chat_id(chat)?, text, attachment_ids(attachments)?)
             .await?;
         Ok(())
+    }
+
+    /// Opens a referenced original. A mirror only fetches from its verified owner.
+    pub async fn open_attachment(
+        &self,
+        chat: &str,
+        seq: u64,
+        id: &str,
+        mirror: bool,
+    ) -> Result<String, CoreError> {
+        let chat = chat_id(chat)?;
+        let id = uuid::Uuid::parse_str(id).map_err(|_| CoreError::not_found("attachment"))?;
+        if mirror {
+            let client = &self.mesh_link()?.client;
+            crate::remote::attachments::open_mirror(self, client, chat, seq, id).await
+        } else {
+            crate::remote::attachments::open_local(self, chat, seq, id).await
+        }
     }
 
     /// Copies a file for the message being written (dropped, picked or
@@ -1925,6 +1948,7 @@ pub(crate) fn facts_line(name: &str, folder: &std::path::Path, others: &[String]
 /// them. The same listeners as for this device's screens (D6).
 #[derive(Clone)]
 pub struct RemoteDevice {
+    core: std::sync::Weak<Core>,
     client: Arc<RemoteClient>,
     device: DeviceId,
     runtime: Handle,
@@ -2128,6 +2152,65 @@ impl RemoteDevice {
             .map_err(|_| CoreError::Storage {
                 message: "the core is shutting down".into(),
             })?
+    }
+
+    pub async fn send_message_with(
+        &self,
+        chat: &str,
+        text: &str,
+        attachments: &[String],
+    ) -> Result<(), CoreError> {
+        if attachments.is_empty() {
+            return self.send_message(chat, text).await;
+        }
+        let chat = chat_id(chat)?;
+        let ids = attachment_ids(attachments)?;
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| CoreError::not_found("device"))?;
+        let client = self.client.clone();
+        let device = self.device;
+        let text = text.to_owned();
+        self.runtime
+            .spawn(async move {
+                client
+                    .send_with_attachments(&core, device, chat, text, ids)
+                    .await
+            })
+            .await
+            .map_err(|_| unexpected())?
+    }
+
+    pub async fn open_attachment(
+        &self,
+        chat: &str,
+        seq: u64,
+        id: &str,
+    ) -> Result<String, CoreError> {
+        let chat = chat_id(chat)?;
+        let id = uuid::Uuid::parse_str(id).map_err(|_| CoreError::not_found("attachment"))?;
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| CoreError::not_found("device"))?;
+        let client = self.client.clone();
+        let device = self.device;
+        self.runtime
+            .spawn(async move {
+                crate::remote::attachments::open_remote(
+                    &client,
+                    core.chats().attachments(),
+                    device,
+                    chat,
+                    seq,
+                    id,
+                    None,
+                )
+                .await
+            })
+            .await
+            .map_err(|_| unexpected())?
     }
 
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {

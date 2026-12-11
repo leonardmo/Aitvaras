@@ -117,6 +117,29 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(session.openChat)
     }
 
+    func testTranscriptAttachmentOpensTheLocalPreviewURL() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        let project = try XCTUnwrap(session.generalProjectId)
+        let bytes = Data("Preview check".utf8)
+        let file = try await session.core.stageAttachmentData(name: "Example.txt", data: bytes)
+        let id = try await session.core.startChatWith(
+            projectId: project, agent: .claudeCode, text: "", mode: nil,
+            worktree: false, attachments: [file.id])
+        session.select(.chat(id))
+        let chat = try XCTUnwrap(session.openChat)
+        try await until("the attachment row") { !chat.transcript.window.rows.isEmpty }
+        let layout = chat.transcript.layout(ofRow: 0)
+        guard case .buttons(let buttons) = layout.parts.first else {
+            return XCTFail("the attachment should be a preview button")
+        }
+        let button = try XCTUnwrap(buttons.first)
+        XCTAssertEqual(button.title, file.name)
+        button.action()
+        try await until("the preview URL") { session.attachmentPreview != nil }
+        let url = try XCTUnwrap(session.attachmentPreview)
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
     func testRenamingAndArchivingKeepTheOpenChatSelected() async throws {
         let started = await session.startChat(in: nil, agent: .codex, text: "Tidy the notes")
         XCTAssertTrue(started)

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh, MeshError};
@@ -67,7 +67,9 @@ struct Route {
 
 /// The remote half of this device's core.
 pub struct RemoteClient {
-    mesh: Arc<dyn Mesh>,
+    pub(super) core: Weak<crate::Core>,
+    pub(super) mesh: Arc<dyn Mesh>,
+    pub(super) attachment_offers: super::attachments::Offers,
     store: Store,
     app_version: String,
     peers_file: PathBuf,
@@ -77,7 +79,7 @@ pub struct RemoteClient {
     devices: watch::Sender<Vec<DeviceRow>>,
     /// What each device last said about itself: OS and agent CLIs found.
     reports: Mutex<HashMap<DeviceId, Report>>,
-    kick: Notify,
+    pub(super) kick: Notify,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -92,6 +94,7 @@ fn short(id: &DeviceId) -> String {
 
 impl RemoteClient {
     pub(crate) fn new(
+        core: Weak<crate::Core>,
         mesh: Arc<dyn Mesh>,
         store: Store,
         app_version: String,
@@ -110,7 +113,9 @@ impl RemoteClient {
             })
             .collect();
         Arc::new(RemoteClient {
+            core,
             mesh,
+            attachment_offers: Default::default(),
             store,
             app_version,
             peers_file,
@@ -294,7 +299,11 @@ impl RemoteClient {
         CoreError::Unreachable { message }
     }
 
-    async fn call(&self, device: DeviceId, message: &AppMessage) -> Result<Reply, CoreError> {
+    pub(super) async fn call(
+        &self,
+        device: DeviceId,
+        message: &AppMessage,
+    ) -> Result<Reply, CoreError> {
         // A relayed sign-in waits for the CLI's answer (up to 20 s there),
         // and can't be retried once used: never give up before the peer.
         let deadline = match message {
@@ -313,6 +322,9 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::PreviewMove { .. },
             } => MOVE_MARGIN,
+            AppMessage::Action {
+                action: Action::SendMessageWithAttachments { .. },
+            } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
             _ => CALL_DEADLINE,
         };
         if !self.paired().contains(&device) {
