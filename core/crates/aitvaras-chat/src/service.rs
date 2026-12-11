@@ -268,6 +268,13 @@ impl Session {
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
+    /// How much one request of this chat's agent risks (D14).
+    fn risk(&self, tool: &str, input: &serde_json::Value) -> aitvaras_model::Risk {
+        let cwd = lock(&self.cwd).clone();
+        let moved = lock(&self.shell).moved;
+        crate::bridge::risk(self.kind, tool, input, cwd.as_deref(), moved)
+    }
+
     fn shell_started(&self, call: &str, tool: &str, input: &serde_json::Value) {
         let cwd = lock(&self.cwd).clone();
         let mut shell = lock(&self.shell);
@@ -2005,6 +2012,7 @@ impl ChatService {
                         session.kind,
                         tool,
                         input,
+                        session.risk(tool, input),
                         warnings,
                         agent.clone(),
                         request.clone(),

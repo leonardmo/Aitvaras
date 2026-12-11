@@ -14,6 +14,7 @@
 //! whatever could be made out, possibly nothing; it never fails.
 
 mod place;
+mod reads;
 mod rules;
 mod scan;
 mod words;
@@ -22,6 +23,7 @@ use std::path::PathBuf;
 
 use aitvaras_model::CommandWarning;
 pub use place::Place;
+pub use reads::{is_read, is_read_args};
 
 /// The longest command looked at. Longer ones are judged by their start.
 pub const MAX_COMMAND: usize = 64 * 1024;

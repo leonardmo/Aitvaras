@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use aitvaras_commands::{Place, warnings};
+use aitvaras_commands::{Place, is_read, warnings};
+use aitvaras_model::CommandWarning;
 use proptest::prelude::*;
 
 proptest! {
@@ -22,6 +23,26 @@ proptest! {
         "then", "fi", "#", "=", "*", "&",
     ]), 0..60)) {
         warnings(&parts.concat(), &Place::new(Path::new("/home/user/project")));
+    }
+
+    /// What counts as a read (D14) never deletes, downloads, rewrites git,
+    /// sends data or needs admin rights by the warnings' own rules.
+    #[test]
+    fn a_read_raises_no_warning_but_place(parts in prop::collection::vec(prop::sample::select(vec![
+        "ls", "cat", "grep", "find", "git", "status", "log", "push", "-delete", "-exec", "rm",
+        "sudo", "curl", "sh", "-c", "sort", "-o", "rg", "--pre", "x", "/etc/hosts", "|", "&&",
+        ";", ">", "/dev/null", "2>&1", "'", "\"", "$(", ")", "`", "<", "cd", "..", "*", " ", " ",
+        "echo", "tee", "xargs", "--output=f", "-C", "branch", "new",
+    ]), 0..30)) {
+        let command = parts.concat();
+        let place = Place::new(Path::new("/home/user/project"));
+        if is_read(&command, &place) {
+            let found = warnings(&command, &place);
+            prop_assert!(
+                found.iter().all(|w| *w == CommandWarning::OutsideProject),
+                "{command}: {found:?}"
+            );
+        }
     }
 }
 

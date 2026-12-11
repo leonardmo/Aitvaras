@@ -1868,3 +1868,45 @@ async fn archived_chats_keep_their_history_and_can_be_reopened() {
         && entry.provenance.chat == Some(chat)
         && entry.provenance.trigger == Trigger::User));
 }
+
+/// A command that only reads is answered without a card, even in Ask
+/// (D14); one that changes something still gets one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_known_read_runs_without_a_card_in_ask() {
+    use aitvaras_agents::{Answer, RequestId, RequestKind};
+    use serde_json::json;
+
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let _chat = s
+        .service
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "go", Some(aitvaras_model::Mode::Ask))
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    let request = |id: &str, command: &str| AgentEvent::Request {
+        id: RequestId(id.into()),
+        call: None,
+        kind: RequestKind::Approval {
+            tool: "Bash".into(),
+            input: json!({ "command": command }),
+        },
+    };
+    agent.emit(request("read", "ls -la | wc -l"));
+    s.wait_until("the read's answer", |_| {
+        agent
+            .answers()
+            .iter()
+            .any(|(id, answer)| id == "read" && matches!(answer, Answer::Allow { .. }))
+            .then_some(())
+    })
+    .await;
+    assert!(s.entries().is_empty(), "a read isn't logged as an effect");
+
+    agent.emit(request("change", "rm -rf src"));
+    let card = s.pending_card().await;
+    assert!(card.summary.contains("rm -rf src"), "{}", card.summary);
+    assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
+}
