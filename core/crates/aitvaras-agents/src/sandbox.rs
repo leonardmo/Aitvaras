@@ -37,6 +37,9 @@ pub const DENIED: &[&str] = &[
     ".docker/config.json",
     ".netrc",
     ".git-credentials",
+    ".config/git/credentials",
+    // gh's token when there is no keyring; GitHub is reachable (D31).
+    ".config/gh/hosts.yml",
     // Package registries' tokens (D31). npm and cargo treat one they
     // can't read as missing; publishing goes outside the sandbox.
     ".npmrc",
@@ -381,8 +384,8 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
             }
             protect_dangling_links(&mut policy, dir);
             // Repositories and CLI folders in subfolders aren't protected
-            // (D31, "Not covered"): the reviewer (D33) watches for writes
-            // there instead.
+            // (D31, "Not covered"). The Auto reviewer (D33) is to watch
+            // writes there; until it is built, nothing does.
             for (path, missing) in git_protected(dir) {
                 policy.protect(&path, missing);
             }
@@ -886,7 +889,13 @@ mod tests {
                 .is_read_denied(&f.home.join("state/core.sqlite"))
         );
         assert!(!sandbox.policy.is_read_denied(&f.home.join("notes.md")));
-        for token in [".npmrc", ".pypirc", ".cargo/credentials.toml"] {
+        for token in [
+            ".npmrc",
+            ".pypirc",
+            ".cargo/credentials.toml",
+            ".config/gh/hosts.yml",
+            ".config/git/credentials",
+        ] {
             assert!(
                 sandbox.policy.is_read_denied(&f.home.join(token)),
                 "{token}"

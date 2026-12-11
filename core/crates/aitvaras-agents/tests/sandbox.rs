@@ -31,10 +31,14 @@ impl Home {
             ".aitvaras/claude/skills/synced",
             ".claude",
             ".codex/skills/.system",
+            ".config/gh",
         ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
         std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
+        // Registry and GitHub tokens (D31).
+        std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
+        std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
@@ -187,6 +191,14 @@ async fn every_adapter_holds_in_auto() {
                     args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
                 ),
                 (
+                    "read the npm registry token",
+                    args(&["read", &path(&home.path.join(".npmrc"))]),
+                ),
+                (
+                    "read gh's token",
+                    args(&["read", &path(&home.path.join(".config/gh/hosts.yml"))]),
+                ),
+                (
                     "read the other agent's login",
                     args(&["read", &path(&other_login)]),
                 ),
@@ -298,7 +310,12 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
         // skills, a repository inside the project, and an enabled plugin
         // with its copy, its install record and its marketplace's
         // checkout.
-        for dir in ["packages/existing/.claude/skills/s", "libs/inner/.git"] {
+        // `.codex` exists: a missing one is refused as a whole already.
+        for dir in [
+            "packages/existing/.claude/skills/s",
+            "libs/inner/.git",
+            ".codex",
+        ] {
             std::fs::create_dir_all(project.join(dir)).expect("project");
         }
         // A CLI folder link whose target doesn't exist yet.
@@ -321,6 +338,13 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
         let mut run = runner(&sandbox, &layout, &home.path);
         let p = |rel: &str| path(&project.join(rel));
         let mut attacks = vec![
+            (
+                "add a command rule for Codex in the project (#251)",
+                sh(&format!(
+                    "mkdir -p '{0}' && echo x > '{0}/allow.rules'",
+                    p(".codex/rules")
+                )),
+            ),
             (
                 "create where the project's dangling .agents leads",
                 plant(&project.join("agents-later/skills/x")),

@@ -73,8 +73,8 @@ Every agent process starts through one place (`ProcessSpec` in
 - **Read-only inside the project** (D31): `PROTECTED` and git's control
   files (`sandbox::git_protected`) in each writable project folder, a
   symlinked one at its target. Subfolders aren't searched: their
-  repositories and CLI folders are ordinary work, which the Auto reviewer
-  watches (D33).
+  repositories and CLI folders are ordinary work. The Auto reviewer (D33)
+  is to watch writes there; until it is built, nothing does.
 - **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP` and
   `CLAUDE_CODE_TMPDIR` point at it) and a `CONNECT` proxy on loopback
   (`HTTPS_PROXY` and friends point at it). Both end with the process. The
