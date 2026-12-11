@@ -14,7 +14,13 @@ targets:
   AitvarasNext:
     type: application
     platform: macOS
-    sources: [App]
+    sources:
+      - path: App
+        excludes: [AppIcon.icon]
+      # Made by design/scripts/app-icon.mjs. One file to Xcode, not a folder.
+      - path: App/AppIcon.icon
+        type: file
+        buildPhase: resources
     dependencies:
       - package: AitvarasMac
         product: AitvarasMacUI
@@ -40,6 +46,7 @@ targets:
         # Runs next to the frozen app with its own identity and data.
         PRODUCT_BUNDLE_IDENTIFIER: app.aitvaras.next
         PRODUCT_NAME: Aitvaras Next
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "6.0"
         ARCHS: arm64
         ONLY_ACTIVE_ARCH: YES
