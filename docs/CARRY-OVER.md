@@ -168,7 +168,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 
 - [ ] **Agents help set up Aitvaras** (#72): read settings, propose changes,
   complete setup with prefilled permission scopes. The user only approves.
-- [ ] **One home per setting, flat menus** (#16): no hidden pickers inside
+- [x] **One home per setting, flat menus** (#16, done in #232): no hidden pickers inside
   tabs, no duplicate entry points (project settings had four), no overlapping
   pages ("cloud agents & privacy" vs. providers).
 

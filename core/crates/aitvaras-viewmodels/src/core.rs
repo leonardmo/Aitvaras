@@ -289,6 +289,8 @@ impl Core {
         let home = config.home.unwrap_or_else(folders::home_from_environment);
         tools.register(CreateFolderTool::new(store.clone(), home.clone()));
         tools.register(SetFolderTool::new(store.clone()));
+        tools.register(crate::settings::SetSettingTool::new(store.clone()));
+        tools.register(crate::permissions::RemoveGrantTool::new(store.clone()));
         let runner = config
             .logins
             .unwrap_or_else(|| Arc::new(InstalledLogins::from_environment()));
@@ -953,16 +955,32 @@ impl Core {
         project: aitvaras_model::ProjectId,
         requested_by: &DeviceId,
     ) -> Result<(), CoreError> {
+        self.user_call(tool, input, Some(project), Some(requested_by))
+            .await
+    }
+
+    /// Runs a tool the user asked for, here or from another device
+    /// (`requested_by`), through this device's policy: logged, and asking
+    /// only if its risk needs it in Auto.
+    async fn user_call(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: Option<aitvaras_model::ProjectId>,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
         let call = ToolCall {
             tool: tool.to_owned(),
             input,
-            project: Some(project),
+            project,
             provenance: Provenance {
-                input: Some(format!(
-                    "request from device {}",
-                    requested_by.to_hex().chars().take(12).collect::<String>()
-                )),
+                input: requested_by.map(|device| {
+                    format!(
+                        "request from device {}",
+                        device.to_hex().chars().take(12).collect::<String>()
+                    )
+                }),
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
@@ -1043,6 +1061,179 @@ impl Core {
                 }
                 ctx.set_mcp_server_enabled(server, project, on)
             })
+            .await?;
+        Ok(())
+    }
+
+    /// Settings (#232): every setting with the value that applies; with a
+    /// project, that project's own too. A project that doesn't exist shows
+    /// none.
+    pub fn subscribe_settings(
+        &self,
+        project: Option<&str>,
+        listener: Arc<dyn crate::settings::SettingsListener>,
+    ) -> Result<Subscription, CoreError> {
+        let project = project.map(project_id).transpose()?;
+        let (_keep, request) = watch::channel(crate::settings::SettingsRequest {
+            project,
+            device_only: false,
+        });
+        Ok(spawn(
+            &self.runtime,
+            crate::settings::SettingsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        ))
+    }
+
+    /// Changes a setting on this device, or with `value_json` `None` resets
+    /// it. It passes the policy and is in the activity log, like every
+    /// change; `requested_by` is the device that asked, for another
+    /// device's settings page.
+    pub async fn set_setting(
+        &self,
+        setting: &str,
+        project: Option<&str>,
+        value_json: Option<&str>,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let project = project.map(project_id).transpose()?;
+        let value: serde_json::Value = match value_json {
+            Some(text) => serde_json::from_str(text).map_err(|_| CoreError::Invalid {
+                message: "That isn't a value.".into(),
+            })?,
+            None => serde_json::Value::Null,
+        };
+        let input = serde_json::json!({
+            "setting": setting,
+            "project": project,
+            "value": value,
+        });
+        self.user_call(
+            crate::settings::SET_SETTING_TOOL,
+            input,
+            project,
+            requested_by,
+        )
+        .await
+    }
+
+    /// This device's own settings, for another device's page of it.
+    pub(crate) fn subscribe_device_settings(
+        &self,
+        listener: Arc<dyn crate::settings::SettingsListener>,
+    ) -> Subscription {
+        let (_keep, request) = watch::channel(crate::settings::SettingsRequest {
+            project: None,
+            device_only: true,
+        });
+        spawn(
+            &self.runtime,
+            crate::settings::SettingsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// Another device changes one of this device's own settings. Only
+    /// this-device settings: the others it changes on itself and they
+    /// arrive by sync. Then like any change, through this device's policy.
+    pub(crate) async fn set_device_setting_for(
+        &self,
+        setting: &str,
+        value_json: Option<&str>,
+        requested_by: &DeviceId,
+    ) -> Result<(), CoreError> {
+        let own = aitvaras_model::settings::find(setting).is_some_and(|def| {
+            def.kind == aitvaras_model::settings::SettingKind::ThisDevice && def.has_value()
+        });
+        if !own {
+            return Err(CoreError::Invalid {
+                message: "Only this device's own settings can be changed from another device."
+                    .into(),
+            });
+        }
+        self.set_setting(setting, None, value_json, Some(requested_by))
+            .await
+    }
+
+    /// Settings → Permissions: every "Always allow", per project.
+    pub fn subscribe_permissions(
+        &self,
+        listener: Arc<dyn crate::permissions::PermissionsListener>,
+    ) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            crate::permissions::PermissionsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// Removes one "Always allow" (a row's `id`); the tool asks again.
+    pub async fn remove_grant(&self, grant: &str) -> Result<(), CoreError> {
+        let store = self.store.clone();
+        let id = grant.to_owned();
+        let found =
+            tokio::task::spawn_blocking(move || crate::permissions::find_grant(&store, &id))
+                .await
+                .map_err(|_| CoreError::Storage {
+                    message: "reading the permission was cancelled".into(),
+                })??;
+        let input = match found {
+            Some(found) => serde_json::json!({ "grant": grant, "tool": found.tool }),
+            None => serde_json::json!({ "grant": grant }),
+        };
+        self.user_call(crate::permissions::REMOVE_GRANT_TOOL, input, None, None)
+            .await
+    }
+
+    /// Settings and pages matching `query`.
+    pub fn search_settings(&self, query: &str) -> Vec<crate::settings::SettingsSearchHit> {
+        crate::settings::search(query)
+    }
+
+    /// What a new chat in the project starts with.
+    pub async fn new_chat_defaults(
+        &self,
+        project: &str,
+    ) -> Result<crate::settings::NewChatDefaultsView, CoreError> {
+        let project = project_id(project)?;
+        let store = self.store.clone();
+        let defaults = tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::settings::new_chat_defaults(conn, project))
+        })
+        .await
+        .map_err(|_| CoreError::Storage {
+            message: "reading the defaults was cancelled".into(),
+        })??;
+        Ok(crate::settings::NewChatDefaultsView {
+            agent: defaults.agent,
+            model: defaults.model,
+            effort: defaults.effort,
+            mode: defaults.mode.into(),
+        })
+    }
+
+    /// The user chose `value` for a new chat in the project (agent, model
+    /// or effort); new chats there start with it.
+    pub async fn remember_chat_choice(
+        &self,
+        project: &str,
+        setting: &str,
+        value: &str,
+    ) -> Result<(), CoreError> {
+        let project = project_id(project)?;
+        let (setting, value) = (setting.to_owned(), value.to_owned());
+        self.store
+            .write(move |ctx| ctx.remember_choice(project, &setting, &value))
             .await?;
         Ok(())
     }
@@ -2020,6 +2211,30 @@ impl RemoteDevice {
 
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
         self.plain::<ApprovalsPatch, _>(ScreenSpec::Approvals, listener, |l, p| l.on_patches(p))
+    }
+
+    /// The device's own settings, for its page in Settings (#232).
+    pub fn subscribe_settings(
+        &self,
+        listener: Arc<dyn crate::settings::SettingsListener>,
+    ) -> Subscription {
+        self.plain::<crate::settings::SettingsPatch, _>(ScreenSpec::Settings, listener, |l, p| {
+            l.on_patches(p)
+        })
+    }
+
+    /// Changes one of the device's own settings, or with `value_json`
+    /// `None` resets it. Offline, it fails at once with the reason.
+    pub async fn set_setting(
+        &self,
+        setting: &str,
+        value_json: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::SetSetting {
+            setting: setting.to_owned(),
+            value_json,
+        })
+        .await
     }
 
     /// The device's own page: status, agent CLIs, sign-ins.

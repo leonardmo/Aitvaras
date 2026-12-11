@@ -17,6 +17,10 @@ never depends on a higher one.
   is on `main` (`make rules` checks it), add the next number instead.
 - **policy:** every side effect passes `Engine::invoke` (D14). Decide by
   risk level and grants only, never by tool names or input text (#104).
+- **review:** the Auto reviewer (D33). It judges one call against the
+  user's own messages and fails closed: an error, a timeout or an answer
+  that doesn't parse is a block. It never sees the agent's text or tool
+  results, and the call goes in fenced as data (D19).
 - **commands:** fixed warnings about the shell commands agents run (D30).
   Information only: the policy records them but never decides by them. Add
   a command to `tests/table.rs` with every rule you change. `is_read` is

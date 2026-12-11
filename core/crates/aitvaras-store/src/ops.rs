@@ -37,7 +37,8 @@ pub enum EntityKind {
     /// One server's switch in one project.
     McpServerProject,
     /// The user's mark for one MCP tool. Device records
-    /// ([`crate::devices`]) use this kind too, told apart by their fields:
+    /// ([`crate::devices`]) and setting values ([`crate::settings`]) use
+    /// this kind too, told apart by their fields:
     /// a version that doesn't know a kind refuses the whole batch it is
     /// in, so a new kind would stop sync with every older device.
     ToolMark,
@@ -112,6 +113,10 @@ impl Op {
                 | field::KNOWN
                 | field::REPLACED_BY,
             ) => Change::Devices,
+            (
+                EntityKind::ToolMark,
+                field::SETTING | field::SETTING_PROJECT | field::SETTING_VALUE,
+            ) => Change::Settings,
             (kind, _) => kind.change(),
         }
     }
@@ -139,6 +144,9 @@ pub(crate) mod field {
     pub const REVOKED_MS: &str = "revokedMs";
     pub const KNOWN: &str = "known";
     pub const REPLACED_BY: &str = "replacedBy";
+    pub const SETTING: &str = "setting";
+    pub const SETTING_PROJECT: &str = "settingProject";
+    pub const SETTING_VALUE: &str = "settingValue";
 }
 
 /// Stores `op` and updates its register if it's the newest write to that

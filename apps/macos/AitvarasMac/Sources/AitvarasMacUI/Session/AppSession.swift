@@ -15,6 +15,8 @@ public final class AppSession {
     /// Other devices' chats kept here as read-only copies (D11).
     public let mirrors = KeyedList<MirrorsPatch>()
     public let activity: ActivityListController
+    /// Settings (#232): every setting, Always allow grants, MCP servers.
+    public let settings: SettingsModel
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -73,7 +75,9 @@ public final class AppSession {
         self.notifier = notifier
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
+        settings = SettingsModel(core: core)
 
+        settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         subscriptions.append(core.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
             guard let self else { return }
             projects.apply($0)
@@ -137,6 +141,7 @@ public final class AppSession {
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        await settings.flush()
         keepAwake.set(false)
         await openChat?.close()
         openChat = nil
@@ -442,6 +447,19 @@ public final class AppSession {
         switch place {
         case .mac: return projects.rows.first { $0.id == id }?.mode
         case .device(let deviceID): return device(deviceID)?.projects.rows.first { $0.id == id }?.mode
+        }
+    }
+
+    /// The agent new chats in the project start with: the project's own,
+    /// else the last one chosen there, else Settings > Chats.
+    func newChatAgent(in project: String?) async -> ChatAgent? {
+        guard let id = project ?? generalProjectId,
+              let defaults = try? await core.newChatDefaults(projectId: id)
+        else { return nil }
+        return switch defaults.agent {
+        case "codex": .codex
+        case "claude": .claudeCode
+        default: nil
         }
     }
 

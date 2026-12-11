@@ -1,0 +1,167 @@
+import AitvarasCore
+import AppKit
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+/// Settings (#232) against the real core: values come from the registry,
+/// changes go through the core and come back, search jumps to a page, and
+/// the look of this Mac is the core's.
+@MainActor
+final class SettingsTests: XCTestCase {
+    private var directory: URL!
+    private var session: AppSession!
+    private var savedMode: Appearance.Mode = .system
+    private var savedBackdrop: Appearance.Backdrop = .dusk
+    private var savedColors: [String] = []
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        savedMode = Appearance.shared.mode
+        savedBackdrop = Appearance.shared.backdrop
+        savedColors = Appearance.shared.customColors
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-settings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+        try await until("settings load") { session.settings.rows.hasLoaded }
+    }
+
+    override func tearDown() async throws {
+        Appearance.shared.onChange = nil
+        Appearance.shared.applyingFromCore {
+            Appearance.shared.mode = savedMode
+            Appearance.shared.backdrop = savedBackdrop
+            Appearance.shared.customColors = savedColors
+        }
+        await session.close()
+        session = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func until(
+        _ what: String, timeout: Duration = .seconds(20), _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func testAChangeGoesThroughTheCoreAndComesBack() async throws {
+        let settings = session.settings
+        XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
+        XCTAssertEqual(settings.rows(on: .chats).map(\.id), ["chats.agent", "chats.model", "chats.effort", "chats.mode"])
+        settings.set("chats.mode", SettingJSON.quoted("ask"))
+        try await until("the new mode") { settings.row("chats.mode")?.valueJson == "\"ask\"" }
+        XCTAssertEqual(settings.row("chats.mode")?.isDefault, false)
+        settings.set("chats.mode", nil)
+        try await until("the default again") { settings.row("chats.mode")?.isDefault == true }
+
+        // A value the core refuses changes nothing and says why.
+        settings.set("chats.mode", SettingJSON.quoted("turbo"))
+        try await until("the refusal") { session.lastError != nil }
+        XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
+    }
+
+    func testSearchOpensTheSettingsPage() {
+        let settings = session.settings
+        let hit = try? XCTUnwrap(settings.search("full access").first { $0.settingId == "chats.mode" })
+        XCTAssertNotNil(hit)
+        if let hit { XCTAssertEqual(settings.open(hit), .chats) }
+        XCTAssertEqual(settings.location, .chats)
+        XCTAssertEqual(settings.highlighted, "chats.mode")
+
+        let pair = settings.search("pair").first { $0.page == .addDevice }
+        XCTAssertNotNil(pair)
+        if let pair { XCTAssertEqual(settings.open(pair), .addDevice) }
+
+        // The project page isn't in Settings: found, but opened there.
+        let project = settings.search("full access").first { $0.page == .project }
+        XCTAssertNotNil(project)
+        if let project { XCTAssertNil(settings.open(project)) }
+    }
+
+    func testThisMacsLookIsTheCores() async throws {
+        let settings = session.settings
+        Appearance.shared.mode = .dark
+        try await until("the core has it") {
+            settings.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+        }
+        settings.set(SettingIds.appearanceMode, SettingJSON.quoted("light"))
+        try await until("the window follows") { Appearance.shared.mode == .light }
+    }
+
+    /// The look this Mac had before it moved into the core is carried over
+    /// once, not overwritten by the core's defaults first.
+    func testTheLookFromBeforeIsCarriedOver() async throws {
+        let suite = "aitvaras-settings-carry-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("dark", forKey: "appearance.mode")
+        defaults.set("moss", forKey: "appearance.backdrop")
+        defaults.set(true, forKey: Motion.alwaysAnimateKey)
+        let savedMotion = Motion.defaults
+        Motion.defaults = defaults
+        defer { Motion.defaults = savedMotion }
+        let appearance = Appearance(defaults: defaults, setAppearance: { _ in })
+        let model = SettingsModel(core: session.core, defaults: defaults, appearance: appearance)
+        try await until("the old look in the core") {
+            model.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+                && model.row(SettingIds.backdrop)?.valueJson == "\"moss\""
+                && model.row(SettingIds.alwaysAnimate)?.valueJson == "true"
+        }
+        XCTAssertEqual(appearance.mode, .dark)
+        XCTAssertEqual(appearance.backdrop, .moss)
+        XCTAssertTrue(Motion.alwaysAnimate)
+    }
+
+    /// Dragging across the color picker sends the last color only: it wins,
+    /// and the activity log has one entry, not one per step.
+    func testQuickChangesSendTheLastOne() async throws {
+        let settings = session.settings
+        for step in 0..<50 {
+            Appearance.shared.customColors = [String(format: "%06X", step), "000000"]
+        }
+        Appearance.shared.customColors = ["ABCDEF", "123456"]
+        try await until("the last colors") {
+            settings.row(SettingIds.backdropColors)?.valueJson == "[\"ABCDEF\",\"123456\"]"
+        }
+        let log = try await session.core.searchActivity(query: "colors", limit: 100)
+        XCTAssertEqual(log.hits.count, 1, "\(log.hits.map(\.summary))")
+    }
+
+    /// A color still waiting to be sent goes to the core when the session
+    /// closes, and a change of mode doesn't wait at all.
+    func testNothingWaitingIsLostOnClose() async throws {
+        let settings = session.settings
+        Appearance.shared.mode = .dark
+        try await until("the mode at once") {
+            settings.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+        }
+        Appearance.shared.customColors = ["0A0B0C", "0D0E0F"]
+        await settings.flush()
+        try await until("the waiting colors") {
+            settings.row(SettingIds.backdropColors)?.valueJson == "[\"0A0B0C\",\"0D0E0F\"]"
+        }
+    }
+
+    func testEveryPageRenders() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SettingsPane(session: session))
+        window.contentView = host
+        for location: SettingsLocation in [.chats, .mcpServers, .permissions, .thisMac, .appearance, .addDevice, .device("gone")] {
+            session.settings.location = location
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 0, "\(location)")
+        }
+    }
+}

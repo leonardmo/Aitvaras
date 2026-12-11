@@ -75,13 +75,13 @@ pub struct Deliveries {
 }
 
 impl Deliveries {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Deliveries {
             sender: Arc::new(watch::channel(0).0),
         }
     }
 
-    fn bump(&self) {
+    pub fn bump(&self) {
         self.sender.send_modify(|n| *n += 1);
     }
 
@@ -352,6 +352,52 @@ impl McpServersListener for McpServersMirror {
             }
         }
         self.batches.lock().unwrap().push(patches);
+        self.deliveries.bump();
+    }
+}
+
+#[derive(Clone)]
+pub struct SettingsMirror {
+    pub rows: Arc<Mutex<Vec<aitvaras_viewmodels::settings::SettingRow>>>,
+    pub deliveries: Deliveries,
+}
+
+impl SettingsMirror {
+    pub fn new() -> Arc<Self> {
+        Arc::new(SettingsMirror {
+            rows: Arc::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+
+    pub fn rows(&self) -> Vec<aitvaras_viewmodels::settings::SettingRow> {
+        self.rows.lock().unwrap().clone()
+    }
+
+    /// The JSON value of one row.
+    pub fn value(&self, id: &str) -> Option<String> {
+        self.rows()
+            .into_iter()
+            .find(|row| row.id == id)
+            .map(|row| row.value_json)
+    }
+}
+
+impl aitvaras_viewmodels::settings::SettingsListener for SettingsMirror {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::settings::SettingsPatch>) {
+        use aitvaras_viewmodels::settings::SettingsPatch;
+        {
+            let mut rows = self.rows.lock().unwrap();
+            for patch in &patches {
+                let (reset, edit) = match patch.clone() {
+                    SettingsPatch::Reset { rows } => (Some(rows), KeyedEdit::None),
+                    SettingsPatch::Insert { index, row } => (None, KeyedEdit::Insert(index, row)),
+                    SettingsPatch::Remove { index } => (None, KeyedEdit::Remove(index)),
+                    SettingsPatch::Update { index, row } => (None, KeyedEdit::Update(index, row)),
+                };
+                apply_keyed(&mut rows, reset, edit);
+            }
+        }
         self.deliveries.bump();
     }
 }

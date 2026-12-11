@@ -1,0 +1,24 @@
+[package]
+name = "aitvaras-review"
+description = "The action reviewer for Auto (D33): judges an agent's call against what the user asked for, and fails closed."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aitvaras-agents.workspace = true
+aitvaras-model.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+aitvaras-testkit.workspace = true
+proptest.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }

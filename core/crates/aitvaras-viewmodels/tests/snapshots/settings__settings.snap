@@ -1,0 +1,221 @@
+---
+source: crates/aitvaras-viewmodels/tests/settings.rs
+expression: rows
+---
+[
+  {
+    "id": "chats.agent",
+    "name": "Agent",
+    "hint": "",
+    "page": "chats",
+    "group": "New chats",
+    "scope": "allDevices",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "claude",
+        "codex"
+      ]
+    },
+    "valueJson": "\"claude\"",
+    "isDefault": true
+  },
+  {
+    "id": "chats.model",
+    "name": "Model",
+    "hint": "Empty uses the agent's own default.",
+    "page": "chats",
+    "group": "New chats",
+    "scope": "allDevices",
+    "sensitivity": "normal",
+    "control": {
+      "type": "text",
+      "maxLength": 120
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "chats.effort",
+    "name": "Effort",
+    "hint": "How hard the agent thinks. Empty uses the agent's own default.",
+    "page": "chats",
+    "group": "New chats",
+    "scope": "allDevices",
+    "sensitivity": "normal",
+    "control": {
+      "type": "text",
+      "maxLength": 40
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "chats.mode",
+    "name": "Mode",
+    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
+    "page": "chats",
+    "group": "New chats",
+    "scope": "allDevices",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "ask",
+        "auto"
+      ]
+    },
+    "valueJson": "\"ask\"",
+    "isDefault": false
+  },
+  {
+    "id": "project.chats.agent",
+    "name": "Agent",
+    "hint": "",
+    "page": "project",
+    "group": "New chats",
+    "scope": "project",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "claude",
+        "codex"
+      ]
+    },
+    "valueJson": "\"codex\"",
+    "isDefault": false
+  },
+  {
+    "id": "project.chats.model",
+    "name": "Model",
+    "hint": "Empty uses the agent's own default.",
+    "page": "project",
+    "group": "New chats",
+    "scope": "project",
+    "sensitivity": "normal",
+    "control": {
+      "type": "text",
+      "maxLength": 120
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.chats.effort",
+    "name": "Effort",
+    "hint": "How hard the agent thinks. Empty uses the agent's own default.",
+    "page": "project",
+    "group": "New chats",
+    "scope": "project",
+    "sensitivity": "normal",
+    "control": {
+      "type": "text",
+      "maxLength": 40
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.chats.mode",
+    "name": "Mode",
+    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
+    "page": "project",
+    "group": "New chats",
+    "scope": "project",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "ask",
+        "auto"
+      ]
+    },
+    "valueJson": "\"ask\"",
+    "isDefault": true
+  },
+  {
+    "id": "device.activity.clear",
+    "name": "Clear entries older than",
+    "hint": "Removes them from this device's activity log and search for good.",
+    "page": "device",
+    "group": "Activity",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "action"
+    },
+    "valueJson": "",
+    "isDefault": true
+  },
+  {
+    "id": "appearance.mode",
+    "name": "Light or dark",
+    "hint": "",
+    "page": "appearance",
+    "group": "Appearance",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    "valueJson": "\"system\"",
+    "isDefault": true
+  },
+  {
+    "id": "appearance.backdrop",
+    "name": "Backdrop",
+    "hint": "Behind the sidebar.",
+    "page": "appearance",
+    "group": "Appearance",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "dusk",
+        "ember",
+        "sea",
+        "moss",
+        "graphite",
+        "custom"
+      ]
+    },
+    "valueJson": "\"dusk\"",
+    "isDefault": true
+  },
+  {
+    "id": "appearance.backdropColors",
+    "name": "Custom colors",
+    "hint": "The two colors of the custom backdrop.",
+    "page": "appearance",
+    "group": "Appearance",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "colorPair"
+    },
+    "valueJson": "[\"8296FF\",\"C49EFF\"]",
+    "isDefault": true
+  },
+  {
+    "id": "appearance.alwaysAnimate",
+    "name": "Always animate",
+    "hint": "Move things even when Reduce motion is on.",
+    "page": "appearance",
+    "group": "Motion",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "false",
+    "isDefault": true
+  }
+]

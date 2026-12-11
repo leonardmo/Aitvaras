@@ -185,6 +185,16 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
             i64::from(chat.user_started),
         ],
     )?;
+    // The user's agent is the project's last choice; one Aitvaras starts
+    // itself, or an agent this version doesn't offer, isn't.
+    let offered = aitvaras_model::settings::AGENTS.contains(&chat.agent.as_str());
+    if chat.user_started && offered {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_AGENT,
+            &chat.agent,
+        )?;
+    }
     ctx.changed(Change::Chats);
     get(ctx.conn(), chat.id)?.ok_or_else(|| StoreError::Corrupt("chat vanished".into()))
 }
@@ -287,9 +297,15 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
     Ok(())
 }
 
-/// The mode new chats in `project` start in: the user's last choice
-/// there, or Auto.
+/// The mode new chats in the project start in: the project's fixed mode,
+/// else the last one chosen there, else the all-devices setting
+/// ([`crate::settings::new_chat_defaults`]).
 pub fn project_mode(conn: &Connection, project: ProjectId) -> Result<Mode, StoreError> {
+    Ok(crate::settings::new_chat_defaults(conn, project)?.mode)
+}
+
+/// The last mode the user chose in the project on this device, if any.
+pub fn last_mode(conn: &Connection, project: ProjectId) -> Result<Option<Mode>, StoreError> {
     let text: Option<String> = conn
         .query_row(
             "SELECT mode FROM project_modes WHERE project = ?1",
@@ -297,7 +313,7 @@ pub fn project_mode(conn: &Connection, project: ProjectId) -> Result<Mode, Store
             |row| row.get(0),
         )
         .optional()?;
-    Ok(text.as_deref().and_then(Mode::parse).unwrap_or(Mode::Auto))
+    Ok(text.as_deref().and_then(Mode::parse))
 }
 
 /// The user chose `mode` for a chat. It applies from the next turn, and
