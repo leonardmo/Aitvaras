@@ -393,6 +393,63 @@ async fn retry_resends_the_original_message() {
     assert_eq!(user_texts(&s, chat), ["build the site", "build the site"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_attachment_only_message_survives_and_retry_reuses_its_file() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "First").await;
+    let file = s
+        .service
+        .stage_attachment_data("notes.txt".into(), b"example".to_vec())
+        .await
+        .unwrap();
+    let result = s.service.send_with(chat, "", vec![file.id]).await.unwrap();
+    let Sent::Queued(queued) = result else {
+        panic!("attachment did not queue")
+    };
+    let saved = s.queue(chat);
+    assert_eq!(saved[0].id, queued);
+    assert_eq!(saved[0].attachments[0].id, file.id);
+    assert!(s.service.attachments().staged_file(&file).is_none());
+    assert!(s.service.attachments().original(chat, &file).is_some());
+    s.service.hold_queued(chat, queued).await.unwrap();
+    s.service.save_queued(chat, queued, "").await.unwrap();
+
+    agent.end_turn();
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.attachments.lock().unwrap()[1].len(), 1);
+    agent.emit(AgentEvent::Exited {
+        failure: Some(FailureKind::Offline),
+    });
+    idle(&s, chat, ChatStatus::Failed).await;
+    s.service.retry(chat, s.chat(chat).rows).await.unwrap();
+    s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    let retry = fake.latest();
+    wait_sent(&retry, 1).await;
+    let attached = retry.attachments.lock().unwrap();
+    assert_eq!(attached[0].len(), 1);
+    assert_eq!(std::fs::read(&attached[0][0].original).unwrap(), b"example");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_queued_attachment_removes_its_file() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, _) = running(&s, &fake, "First").await;
+    let file = s
+        .service
+        .stage_attachment_data("notes.txt".into(), b"example".to_vec())
+        .await
+        .unwrap();
+    let Sent::Queued(id) = s.service.send_with(chat, "", vec![file.id]).await.unwrap() else {
+        panic!("attachment did not queue");
+    };
+    s.service.delete_queued(chat, id).await.unwrap();
+    assert!(s.queue(chat).is_empty());
+    assert!(s.service.attachments().original(chat, &file).is_none());
+}
+
 /// The attempt and its turn's first row are stored together; the app
 /// quits before the agent got the message. After the restart, the old
 /// row's Continue does nothing, and the new stop can be continued once.

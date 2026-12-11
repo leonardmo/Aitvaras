@@ -210,10 +210,22 @@ issues from that app that are still wanted.
   - **Cleanup.** Deleting a chat deletes its attachments. Attached but
     never sent: removed when taken off the message, and at the next start.
     Archived chats keep theirs, like their transcript.
-  - Attachments are stored with the transcript on the device that owns the
-    chat. For a chat on another device, they travel there over the mesh
-    before the turn starts; mirrors carry only a reference, fetched when
-    opened (#246).
+  - Attachments enter the chat's folder when its owner queues or starts the
+    message. A queued file survives a restart and is removed if the message
+    is deleted. Retry uses the attachments from the original message.
+  - For a chat on another device, the owner pulls staged originals over the
+    encrypted mesh in 512 KiB chunks, checks their size and SHA-256, then
+    applies its own attachment rules. While the owner is offline, the files
+    wait with the message in the sender's outbox. A remote message can carry
+    up to 32 attachments totaling 400 MiB.
+  - Mirrors keep references. Opening a file fetches the original directly
+    from the owner while the project permits sharing. The signed row supplies
+    the expected size. A verified copy can be reopened while the owner is
+    offline. The preview cache is cleared at the next app start.
+  - Move carries originals, scaled copies and queued attachments. The target
+    verifies all files before it tells the source to commit. Once the source
+    gives up ownership, it removes its copy. A peer that cannot move the files
+    cannot take over a chat that has attachments.
 - Dictation and voice mode are in [voice-and-meetings.md](voice-and-meetings.md).
 
 ## Turns, activity and cards

@@ -463,8 +463,13 @@ impl ChatService {
             attachments.sweep(|chat| {
                 // When in doubt, keep.
                 store
-                    .read(|conn| chats::get(conn, chat))
-                    .map_or(true, |record| record.is_some())
+                    .read(|conn| aitvaras_store::mirrors::owns(conn, chat))
+                    .unwrap_or(true)
+            });
+            attachments.sweep_outbox(|id| {
+                store
+                    .read(|conn| turns::outbox_contains(conn, id))
+                    .unwrap_or(true)
             });
         })
         .await
@@ -656,10 +661,8 @@ impl ChatService {
 
     /// Sends a message with staged attachments
     /// ([`ChatService::stage_attachment`]); either may be empty, not both.
-    /// The attachments move into the chat when the turn starts. A message
-    /// with attachments doesn't wait in the queue: while a turn runs (or
-    /// messages wait) it is refused as busy and they stay staged, so Send
-    /// can be tried again.
+    /// Attachments move into the chat when the message joins its queue
+    /// or starts a turn.
     pub async fn send_with(
         self: &Arc<Self>,
         chat: ChatId,
@@ -716,6 +719,7 @@ impl ChatService {
             && matches!(opening, Opening::User)
             && text == COMPACT_COMMAND
             && start.delivery.is_none()
+            && !start.attachments.is_some()
         {
             let mut live = lock(&session.live);
             if !live.compacting && !live.compact_queued {
@@ -735,14 +739,13 @@ impl ChatService {
             // Behind messages still waiting in a chat that isn't paused, so
             // the order holds.
             let behind = record.status == ChatStatus::Idle && !paused && !waiting.is_empty();
-            if (record.status.is_active() || behind) && start.attachments.is_some() {
-                // The queue keeps text only: attachments stay staged.
-                return Err(ChatError::Busy);
-            }
             if record.status.is_active() || behind {
+                let (attachments, committed_here) =
+                    self.commit_attachments(chat, &mut start).await?;
                 let queued_text = text.clone();
                 let delivery = start.delivery;
-                let id = self
+                let queued_attachments = attachments.clone();
+                let queued = self
                     .store
                     .write(move |ctx| {
                         if let Some(id) = delivery
@@ -750,9 +753,13 @@ impl ChatService {
                         {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
                         }
-                        turns::enqueue(ctx, chat, &queued_text)
+                        turns::enqueue_with(ctx, chat, &queued_text, &queued_attachments)
                     })
-                    .await?;
+                    .await;
+                if queued.is_err() && committed_here {
+                    self.restore_attachments(chat, attachments).await;
+                }
+                let id = queued?;
                 // Always: the turn may have ended between the status read
                 // above and this write, after its own kick found the queue
                 // empty. The kick only sends while the chat is idle, and a
@@ -765,7 +772,23 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
-        let (attachments, committed_here) = match std::mem::take(&mut start.attachments) {
+        let (attachments, committed_here) = self.commit_attachments(chat, &mut start).await?;
+        start.attachments = Attaching::Committed(attachments.clone());
+        let result = self
+            .start_idle_turn(session, record, text, opening, start, false)
+            .await;
+        if result.is_err() && committed_here {
+            self.restore_attachments(chat, attachments).await;
+        }
+        result.map(|()| Sent::Started)
+    }
+
+    async fn commit_attachments(
+        &self,
+        chat: ChatId,
+        start: &mut TurnStart,
+    ) -> Result<(Vec<aitvaras_agents::AttachmentRef>, bool), ChatError> {
+        Ok(match std::mem::take(&mut start.attachments) {
             Attaching::Staged(ids) if ids.is_empty() => (Vec::new(), false),
             Attaching::Staged(ids) => {
                 let store = self.attachments().clone();
@@ -774,22 +797,23 @@ impl ChatService {
                     true,
                 )
             }
-            // The caller restores them if this fails.
             Attaching::Committed(refs) => (refs, false),
-        };
-        start.attachments = Attaching::Committed(attachments.clone());
-        let result = self
-            .start_idle_turn(session, record, text, opening, start, false)
-            .await;
-        if result.is_err() && committed_here {
-            // The message wasn't stored: its attachments can go again.
-            let store = self.attachments().clone();
-            let _ = tokio::task::spawn_blocking(move || store.restore(chat, &attachments)).await;
-        }
-        result.map(|()| Sent::Started)
+        })
     }
 
-    /// The caller holds the session's sending lock.
+    async fn restore_attachments(
+        &self,
+        chat: ChatId,
+        attachments: Vec<aitvaras_agents::AttachmentRef>,
+    ) {
+        let store = self.attachments().clone();
+        let _ = blocking(move || {
+            store.restore(chat, &attachments);
+            Ok(())
+        })
+        .await;
+    }
+
     async fn start_idle_turn(
         self: &Arc<Self>,
         session: Arc<Session>,
@@ -800,13 +824,14 @@ impl ChatService {
         from_queue: bool,
     ) -> Result<(), ChatError> {
         // Moved into the chat's folder by now (`start_turn`).
-        let attachments = match std::mem::take(&mut start.attachments) {
-            Attaching::Committed(refs) => refs,
+        let attachments = match &start.attachments {
+            Attaching::Committed(refs) => refs.clone(),
             Attaching::Staged(_) => Vec::new(),
         };
         // A turn the agent starts in a stopped or failed chat keeps its queue
         // paused; the user's own turns resume it.
-        start.retryable = opening != Opening::Note && text != COMPACT_COMMAND;
+        start.retryable =
+            opening != Opening::Note && (text != COMPACT_COMMAND || !attachments.is_empty());
         start.queue_paused = match opening {
             Opening::Autonomous(_) => {
                 matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed).then_some(true)
@@ -837,7 +862,9 @@ impl ChatService {
         let input = InputId(self.input_ids.new_uuid());
         let turn = {
             let mut state = session.state.lock().await;
-            let compacting = matches!(opening, Opening::User) && text == COMPACT_COMMAND;
+            let compacting = matches!(opening, Opening::User)
+                && text == COMPACT_COMMAND
+                && attachments.is_empty();
             let turn = {
                 let mut live = lock(&session.live);
                 // Stop sees either the queued request or its turn number,
@@ -1244,23 +1271,27 @@ impl ChatService {
     /// false when the Move was aborted (or isn't this peer's).
     pub async fn commit_move(&self, move_id: uuid::Uuid, peer: &str) -> Result<bool, ChatError> {
         let peer = peer.to_owned();
-        let committed = self
+        let (committed, chat) = self
             .store
-            .write(move |ctx| moves::commit(ctx, move_id, &peer))
+            .write(move |ctx| {
+                let first = moves::get(ctx.conn(), move_id)?
+                    .filter(|record| record.state == moves::MoveState::Offered);
+                let committed = moves::commit(ctx, move_id, &peer)?;
+                Ok((
+                    committed,
+                    first.filter(|_| committed).map(|record| record.chat),
+                ))
+            })
             .await?;
-        if committed {
-            let chat = self
-                .read(move |store| store.read(|conn| moves::get(conn, move_id)))
-                .await?
-                .map(|record| record.chat);
-            let session = chat.and_then(|chat| lock(&self.sessions).remove(&chat));
+        if let Some(chat) = chat {
+            let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
-            if let Some(chat) = chat {
-                self.release_moved_worktree(chat).await;
-            }
+            self.release_moved_worktree(chat).await;
+            let attachments = self.attachments().clone();
+            let _ = blocking(move || attachments.remove_chat(chat)).await;
         }
         Ok(committed)
     }

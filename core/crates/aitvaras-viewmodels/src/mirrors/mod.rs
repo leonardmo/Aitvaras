@@ -387,6 +387,18 @@ impl Mirrorer {
         }
     }
 
+    pub(crate) async fn attachment(
+        &self,
+        from: DeviceId,
+        request: crate::remote::wire::AttachmentRequest,
+    ) -> Result<Reply, CoreError> {
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| CoreError::not_found("device"))?;
+        crate::remote::attachments::serve_chat(&core, from, request).await
+    }
+
     /// The branches chats here work on, or only what `chat` needs.
     async fn branches(&self, chat: Option<ChatId>) -> Branches {
         let (folders, worktrees) = self
@@ -1034,7 +1046,7 @@ impl Branches {
 
 /// Whether the project's mirror setting lets `asker` have its chats'
 /// mirrors. An unknown project or setting lets no one.
-fn may_have(
+pub(crate) fn may_have(
     conn: &rusqlite::Connection,
     project: ProjectId,
     asker: &str,

@@ -1,6 +1,7 @@
 import AitvarasCore
 import AitvarasTokens
 import AppKit
+import QuickLook
 import SwiftUI
 
 /// A chat: header, transcript, and the composer. For a new chat the
@@ -31,6 +32,10 @@ struct ChatPane: View {
             }
         }
         .background(AitvarasTokens.Color.Surface.content)
+        .quickLookPreview(Binding(
+            get: { session.attachmentPreview },
+            set: { session.attachmentPreview = $0 }
+        ))
     }
 
     /// The open chat when it's a read-only copy of another device's.

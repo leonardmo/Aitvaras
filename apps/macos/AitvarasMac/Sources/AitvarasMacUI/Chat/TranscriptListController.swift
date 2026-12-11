@@ -217,7 +217,7 @@ public final class TranscriptListController: NSObject {
         }
         if row < window.rows.count {
             let entry = window.rows[row]
-            return TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq))
+            return TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq)
         }
         return RowLayout(parts: [])
     }

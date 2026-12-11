@@ -152,7 +152,11 @@ impl TurnStart {
             }
         }
         // Retry resends what this turn starts with, if anything.
-        turns::set_last_input(ctx, chat, self.retryable.then_some(text))?;
+        let attachments = match &self.attachments {
+            Attaching::Committed(refs) if self.retryable => refs.as_slice(),
+            _ => &[],
+        };
+        turns::set_last_input_with(ctx, chat, self.retryable.then_some(text), attachments)?;
         if let Some(id) = self.trigger
             && turns::take_trigger(ctx, id)?.is_none()
         {
@@ -170,6 +174,14 @@ impl TurnStart {
     }
 }
 
+fn queue_is_mutable(ctx: &aitvaras_store::WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    let chat = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+    if chat.status == ChatStatus::Moving {
+        return Err(StoreError::Refused("the chat is moving to another device"));
+    }
+    Ok(())
+}
+
 impl ChatService {
     // MARK: Queue
 
@@ -185,7 +197,10 @@ impl ChatService {
     /// [`ChatService::release_queued`].
     pub async fn hold_queued(&self, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
         self.store
-            .write(move |ctx| turns::set_held(ctx, chat, id, true))
+            .write(move |ctx| {
+                queue_is_mutable(ctx, chat)?;
+                turns::set_held(ctx, chat, id, true)
+            })
             .await?;
         Ok(())
     }
@@ -193,7 +208,10 @@ impl ChatService {
     /// The user cancelled the edit: the message waits as it was.
     pub async fn release_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
         self.store
-            .write(move |ctx| turns::set_held(ctx, chat, id, false))
+            .write(move |ctx| {
+                queue_is_mutable(ctx, chat)?;
+                turns::set_held(ctx, chat, id, false)
+            })
             .await?;
         self.kick_queue(chat);
         Ok(())
@@ -206,10 +224,27 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
-        let text = validate(text)?;
+        let text = text.to_owned();
         self.store
-            .write(move |ctx| turns::edit(ctx, chat, id, &text))
-            .await?;
+            .write(move |ctx| {
+                queue_is_mutable(ctx, chat)?;
+                let queued = turns::queue(ctx.conn(), chat)?
+                    .into_iter()
+                    .find(|q| q.id == id);
+                let text = super::validate_message(
+                    &text,
+                    queued
+                        .as_ref()
+                        .is_some_and(|message| !message.attachments.is_empty()),
+                )
+                .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                turns::edit(ctx, chat, id, &text)
+            })
+            .await
+            .map_err(|error| match error {
+                StoreError::Invalid(message) => ChatError::Invalid(message),
+                other => other.into(),
+            })?;
         self.kick_queue(chat);
         Ok(())
     }
@@ -218,11 +253,25 @@ impl ChatService {
     pub async fn delete_queued(self: &Arc<Self>, chat: ChatId, id: Uuid) -> Result<(), ChatError> {
         let removed = self
             .store
-            .write(move |ctx| turns::dequeue(ctx, chat, id))
-            .await?;
-        if !removed {
-            return Err(ChatError::NotFound("queued message"));
-        }
+            .write(move |ctx| {
+                queue_is_mutable(ctx, chat)?;
+                let removed = turns::queue(ctx.conn(), chat)?
+                    .into_iter()
+                    .find(|q| q.id == id)
+                    .ok_or(StoreError::NotFound("queued message"))?;
+                turns::dequeue(ctx, chat, id)?;
+                Ok(removed)
+            })
+            .await
+            .map_err(|error| match error {
+                StoreError::NotFound(what) => ChatError::NotFound(what),
+                other => other.into(),
+            })?;
+        let attachments = self.attachments().clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            attachments.remove_committed(chat, &removed.attachments);
+        })
+        .await;
         self.kick_queue(chat);
         Ok(())
     }
@@ -253,6 +302,7 @@ impl ChatService {
         let start = TurnStart {
             dequeue: Some(id),
             from_user: true,
+            attachments: Attaching::Committed(queued.attachments),
             ..TurnStart::default()
         };
         self.start_turn(chat, queued.text, Opening::User, start, false)
@@ -310,6 +360,7 @@ impl ChatService {
                 dequeue: Some(next.id),
                 next_only: true,
                 from_user: true,
+                attachments: Attaching::Committed(next.attachments),
                 ..TurnStart::default()
             };
             match self
@@ -333,7 +384,17 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
-        let text = validate(text)?;
+        self.deliver_with(chat, id, text, Vec::new()).await
+    }
+
+    pub async fn deliver_with(
+        self: &Arc<Self>,
+        chat: ChatId,
+        id: Uuid,
+        text: &str,
+        attachments: Vec<Uuid>,
+    ) -> Result<(), ChatError> {
+        let text = super::validate_message(text, !attachments.is_empty())?;
         if self
             .read(move |store| store.read(|conn| turns::was_delivered(conn, id)))
             .await?
@@ -343,6 +404,7 @@ impl ChatService {
         let start = TurnStart {
             from_user: true,
             delivery: Some(id),
+            attachments: Attaching::Staged(attachments),
             ..TurnStart::default()
         };
         match self
@@ -395,15 +457,48 @@ impl ChatService {
             return Ok(false);
         }
         self.stopped_row(chat, after_seq).await?;
-        let text = match kind {
+        let (text, attachments) = match kind {
             AttemptKind::Retry => self
-                .read(move |store| store.read(|conn| turns::last_input(conn, chat)))
+                .read(move |store| {
+                    store.read(|conn| {
+                        let Some(text) = turns::last_input(conn, chat)? else {
+                            return Ok(None);
+                        };
+                        let attachments = match turns::last_input_attachments(conn, chat)? {
+                            Some(refs) => refs,
+                            // Before attachments were journaled, Retry's text can
+                            // be matched against the last user opening.
+                            None => chats::range(conn, chat, 1, after_seq)?
+                                .into_iter()
+                                .rev()
+                                .filter_map(|row| serde_json::from_str::<Row>(&row.json).ok())
+                                .find_map(|row| match row {
+                                    Row::User {
+                                        text: original,
+                                        attachments,
+                                        ..
+                                    } => Some(if original == text {
+                                        attachments
+                                    } else {
+                                        Vec::new()
+                                    }),
+                                    Row::Marker(Marker::Autonomous(_)) => Some(Vec::new()),
+                                    _ => None,
+                                })
+                                .unwrap_or_default(),
+                        };
+                        Ok(Some((text, attachments)))
+                    })
+                })
                 .await?
                 .ok_or_else(|| ChatError::Invalid("There's no message to retry.".into()))?,
-            AttemptKind::Continue | AttemptKind::AutoContinue => CONTINUE_TEXT.to_owned(),
+            AttemptKind::Continue | AttemptKind::AutoContinue => {
+                (CONTINUE_TEXT.to_owned(), Vec::new())
+            }
         };
         let start = TurnStart {
             attempt: Some((after_seq, kind)),
+            attachments: Attaching::Committed(attachments),
             ..TurnStart::default()
         };
         match self

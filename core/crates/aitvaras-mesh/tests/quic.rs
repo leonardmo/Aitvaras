@@ -450,10 +450,15 @@ async fn replayed_datagrams_create_nothing() {
 
     let link = server.open_pairing(vec![relay]);
     phone.pair(&link).await.expect("pair through the relay");
+    let attachment_chunk =
+        br#"{"type":"chunk","data":"ZXhhbXBsZSBhdHRhY2htZW50IGNodW5r","total":24}"#;
     let reply = phone
-        .request(server.local_id(), b"once".to_vec(), DEADLINE)
+        .request(server.local_id(), attachment_chunk.to_vec(), DEADLINE)
         .await;
-    assert_eq!(reply.expect("request"), b"echo:once");
+    assert_eq!(
+        reply.expect("request"),
+        [b"echo:".as_slice(), attachment_chunk.as_slice()].concat()
+    );
     let connections = server.stats().connections;
     assert_eq!(count(&seen), 1);
 
@@ -486,7 +491,7 @@ async fn replayed_datagrams_create_nothing() {
         .collect();
     assert_eq!(
         bodies,
-        vec![b"once".to_vec(), b"twice".to_vec()],
+        vec![attachment_chunk.to_vec(), b"twice".to_vec()],
         "replay was delivered"
     );
     assert!(!server.trust().is_pinned(&DeviceId::from_bytes([0; 32])));
@@ -495,7 +500,7 @@ async fn replayed_datagrams_create_nothing() {
     let wire = both_ways.lock().expect("lock").concat();
     let server_fp = server.local_id();
     for needle in [
-        &b"once"[..],
+        &b"ZXhhbXBsZSBhdHRhY2htZW50IGNodW5r"[..],
         b"echo:",
         b"aitvaras",
         b"Aitvaras",

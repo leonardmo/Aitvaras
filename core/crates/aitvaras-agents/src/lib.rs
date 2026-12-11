@@ -30,6 +30,7 @@ pub mod transcript;
 mod transport;
 
 pub use agent::{Agent, AgentKind, Answer, PermissionPolicy, SessionStart};
+pub use aitvaras_model::attachment::{AttachmentRef, SentCopy};
 pub use capability::{CapabilityTable, Feature, Generic, Support};
 pub use error::AgentError;
 pub use event::{
@@ -37,7 +38,7 @@ pub use event::{
     Question, QuestionOption, RateLimit, RequestId, RequestKind, Role, SetupReport, StepStatus,
     ToolStatus, TurnOrigin, TurnOutcome, Usage, WakeReason,
 };
-pub use input::{Attachment, AttachmentRef, CatchUp, MAX_INLINE_PDF, SentCopy, TurnInput};
+pub use input::{Attachment, CatchUp, MAX_INLINE_PDF, TurnInput};
 pub use launch::{McpOrigin, McpReach};
 pub use transport::{
     MAX_LINE_BYTES, Prepared, ProcessSpec, ProcessTransport, Transport, TransportError,

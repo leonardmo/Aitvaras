@@ -25,6 +25,7 @@ public final class AppSession {
     var draft = ""
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    var attachmentPreview: URL?
     /// The paired devices, in the Devices list's order.
     public private(set) var devices: [PairedDevice] = []
     /// This Mac's device id once it's connected to other devices.
@@ -360,6 +361,7 @@ public final class AppSession {
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         self.selection = selection
+        attachmentPreview = nil
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
@@ -368,7 +370,7 @@ public final class AppSession {
                 let owner = mirror(id)?.owner
                 openChat = try OpenChat(
                     id: id, place: owner.map { .device($0) } ?? .mac, target: .mac(core),
-                    actions: TranscriptActions(), mirror: true)
+                    actions: mirrorTranscriptActions(), mirror: true)
             } catch {
                 lastError = Self.describe(error)
             }
@@ -443,10 +445,10 @@ public final class AppSession {
 
     /// Sends a message to the open chat. False when it was refused (the
     /// composer keeps the text).
-    public func send(_ text: String) async -> Bool {
+    public func send(_ text: String, attachments: [String] = []) async -> Bool {
         guard let chat = openChat else { return false }
         do {
-            try await chat.target.send(chat: chat.id, text: text)
+            try await chat.target.send(chat: chat.id, text: text, attachments: attachments)
             return true
         } catch {
             lastError = Self.describe(error)
@@ -576,6 +578,26 @@ public final class AppSession {
         return offered.first ?? .mac
     }
 
+    private func previewAttachment(seq: UInt64, id: String) {
+        guard let chat = openChat else { return }
+        Task { [weak self, weak chat] in
+            guard let self, let chat else { return }
+            do {
+                let url = try await chat.target.openAttachment(
+                    chat: chat.id, seq: seq, id: id, mirror: chat.isMirror)
+                if self.openChat === chat { self.attachmentPreview = url }
+            } catch {
+                if self.openChat === chat { self.lastError = Self.describe(error) }
+            }
+        }
+    }
+
+    private func mirrorTranscriptActions() -> TranscriptActions {
+        var actions = TranscriptActions()
+        actions.openAttachment = { [weak self] seq, id in self?.previewAttachment(seq: seq, id: id) }
+        return actions
+    }
+
     private func transcriptActions(_ target: ChatTarget) -> TranscriptActions {
         TranscriptActions(
             approve: { [weak self] card, forProject in
@@ -588,6 +610,7 @@ public final class AppSession {
                 guard let self, let id = openChat?.id else { return }
                 run(target) { try await $0.answerPlan(chat: id, request: request, approve: approve) }
             },
+            openAttachment: { [weak self] seq, id in self?.previewAttachment(seq: seq, id: id) },
             answerQuestions: { [weak self] request, answers in
                 guard let self, let id = openChat?.id else { return }
                 run(target) { try await $0.answerQuestions(chat: id, request: request, answers: answers) }
