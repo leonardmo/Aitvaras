@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use aitvaras_model::{LimitWindow, UsageLimits};
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -1484,13 +1485,8 @@ impl CodexProtocol {
                 }
             }
             "account/rateLimits/updated" => {
-                for (window, limit) in rate_limits(params) {
-                    out.events.push(AgentEvent::RateLimit(RateLimit {
-                        window: Some(window),
-                        rejected: false,
-                        resets_at: limit,
-                    }));
-                }
+                out.events
+                    .extend(rate_limits(params).map(AgentEvent::RateLimit));
             }
             "error" => {
                 if params["willRetry"] != true
@@ -1636,11 +1632,70 @@ fn failure_kind(error: &Value) -> FailureKind {
     }
 }
 
-fn rate_limits(params: &Value) -> Vec<(String, Option<u64>)> {
+/// One event per limit. The limits of single models (another `limitId`)
+/// are no part of the usage figures.
+fn rate_limits(params: &Value) -> impl Iterator<Item = RateLimit> + '_ {
     let snapshot = &params["rateLimits"];
+    let account = matches!(snapshot["limitId"].as_str(), None | Some("codex"));
     ["primary", "secondary"]
         .into_iter()
         .filter(|name| snapshot[*name].is_object())
-        .map(|name| (name.to_owned(), snapshot[name]["resetsAt"].as_u64()))
-        .collect()
+        .map(move |name| {
+            let window = &snapshot[name];
+            let resets_at = window["resetsAt"].as_u64();
+            let used = window["usedPercent"]
+                .as_f64()
+                .filter(|_| account)
+                .and_then(|percent| LimitWindow::new(percent, resets_at));
+            let mut limits = UsageLimits::default();
+            // By length: an account with only a weekly limit has it first.
+            match window["windowDurationMins"].as_u64() {
+                Some(300) => limits.five_hour = used,
+                Some(10_080) => limits.weekly = used,
+                _ => {}
+            }
+            RateLimit {
+                window: Some(name.to_owned()),
+                rejected: false,
+                resets_at,
+                limits,
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits(rate_limits_frame: Value) -> UsageLimits {
+        rate_limits(&json!({ "rateLimits": rate_limits_frame }))
+            .fold(UsageLimits::default(), |all, limit| {
+                all.updated(limit.limits)
+            })
+    }
+
+    #[test]
+    fn usage_windows_go_by_their_length() {
+        let weekly_first = json!({
+            "limitId": "codex",
+            "primary": { "usedPercent": 63, "windowDurationMins": 10_080, "resetsAt": 5 },
+            "secondary": null,
+        });
+        assert_eq!(
+            limits(weekly_first),
+            UsageLimits {
+                five_hour: None,
+                weekly: LimitWindow::new(63.0, Some(5)),
+            }
+        );
+    }
+
+    #[test]
+    fn a_single_models_limits_are_no_usage_figures() {
+        let model = json!({
+            "limitId": "codex_other",
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 5 },
+        });
+        assert!(limits(model).is_empty());
+    }
 }

@@ -2699,6 +2699,206 @@ public func FfiConverterTypeTranscriptListener_lift(_ handle: UInt64) throws -> 
 
 
 
+
+
+public protocol UsageListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [UsagePatch]) 
+    
+}
+open class UsageListenerImpl: UsageListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_usagelistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_usagelistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [UsagePatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeUsagePatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceUsageListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceUsageListener = UniffiVTableCallbackInterfaceUsageListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeUsageListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface UsageListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeUsageListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface UsageListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeUsageListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeUsagePatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceUsageListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceUsageListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitUsageListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_usagelistener(UniffiCallbackInterfaceUsageListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsageListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<UsageListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = UsageListener
+
+    public static func lift(_ handle: UInt64) throws -> UsageListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return UsageListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: UsageListener) -> UInt64 {
+         if let rustImpl = value as? UsageListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsageListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: UsageListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsageListener_lift(_ handle: UInt64) throws -> UsageListener {
+    return try FfiConverterTypeUsageListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsageListener_lower(_ value: UsageListener) -> UInt64 {
+    return FfiConverterTypeUsageListener.lower(value)
+}
+
+
+
+
 public struct ActivityEntry: Equatable, Hashable {
     /**
      * The transcript row it is.
@@ -3105,6 +3305,67 @@ public func FfiConverterTypeActivityStep_lift(_ buf: RustBuffer) throws -> Activ
 #endif
 @Sendable public func FfiConverterTypeActivityStep_lower(_ value: ActivityStep) -> RustBuffer {
     return FfiConverterTypeActivityStep.lower(value)
+}
+
+
+/**
+ * One agent's limits. Agents that reported none are left out.
+ */
+public struct AgentUsage: Equatable, Hashable {
+    public var agent: ChatAgent
+    public var fiveHour: UsageWindow?
+    public var weekly: UsageWindow?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: ChatAgent, fiveHour: UsageWindow?, weekly: UsageWindow?) {
+        self.agent = agent
+        self.fiveHour = fiveHour
+        self.weekly = weekly
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AgentUsage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAgentUsage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AgentUsage {
+        return
+            try AgentUsage(
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                fiveHour: FfiConverterOptionTypeUsageWindow.read(from: &buf), 
+                weekly: FfiConverterOptionTypeUsageWindow.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AgentUsage, into buf: inout [UInt8]) {
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterOptionTypeUsageWindow.write(value.fiveHour, into: &buf)
+        FfiConverterOptionTypeUsageWindow.write(value.weekly, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAgentUsage_lift(_ buf: RustBuffer) throws -> AgentUsage {
+    return try FfiConverterTypeAgentUsage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAgentUsage_lower(_ value: AgentUsage) -> RustBuffer {
+    return FfiConverterTypeAgentUsage.lower(value)
 }
 
 
@@ -3958,6 +4219,10 @@ public struct DeviceDetails: Equatable, Hashable {
      * Sign-ins in progress or just ended.
      */
     public var logins: [LoginRow]
+    /**
+     * Its agents' usage limits. An older peer sends none.
+     */
+    public var usage: [AgentUsage]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3967,13 +4232,17 @@ public struct DeviceDetails: Equatable, Hashable {
          */clis: [CliRow], 
         /**
          * Sign-ins in progress or just ended.
-         */logins: [LoginRow]) {
+         */logins: [LoginRow], 
+        /**
+         * Its agents' usage limits. An older peer sends none.
+         */usage: [AgentUsage] = []) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
         self.tools = tools
         self.clis = clis
         self.logins = logins
+        self.usage = usage
     }
 
     
@@ -3997,7 +4266,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 update: FfiConverterTypeDeviceUpdate.read(from: &buf), 
                 tools: FfiConverterSequenceTypeToolRow.read(from: &buf), 
                 clis: FfiConverterSequenceTypeCliRow.read(from: &buf), 
-                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf)
+                logins: FfiConverterSequenceTypeLoginRow.read(from: &buf), 
+                usage: FfiConverterSequenceTypeAgentUsage.read(from: &buf)
         )
     }
 
@@ -4008,6 +4278,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterSequenceTypeToolRow.write(value.tools, into: &buf)
         FfiConverterSequenceTypeCliRow.write(value.clis, into: &buf)
         FfiConverterSequenceTypeLoginRow.write(value.logins, into: &buf)
+        FfiConverterSequenceTypeAgentUsage.write(value.usage, into: &buf)
     }
 }
 
@@ -6688,6 +6959,75 @@ public func FfiConverterTypeUsageLimitOptions_lift(_ buf: RustBuffer) throws -> 
 #endif
 @Sendable public func FfiConverterTypeUsageLimitOptions_lower(_ value: UsageLimitOptions) -> RustBuffer {
     return FfiConverterTypeUsageLimitOptions.lower(value)
+}
+
+
+/**
+ * How much of one limit is used, as last reported.
+ */
+public struct UsageWindow: Equatable, Hashable {
+    /**
+     * 0 to 100.
+     */
+    public var usedPercent: UInt8
+    /**
+     * Unix ms. Once it has passed, `used_percent` is out of date.
+     */
+    public var resetsMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * 0 to 100.
+         */usedPercent: UInt8, 
+        /**
+         * Unix ms. Once it has passed, `used_percent` is out of date.
+         */resetsMs: UInt64?) {
+        self.usedPercent = usedPercent
+        self.resetsMs = resetsMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension UsageWindow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsageWindow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsageWindow {
+        return
+            try UsageWindow(
+                usedPercent: FfiConverterUInt8.read(from: &buf), 
+                resetsMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UsageWindow, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.usedPercent, into: &buf)
+        FfiConverterOptionUInt64.write(value.resetsMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsageWindow_lift(_ buf: RustBuffer) throws -> UsageWindow {
+    return try FfiConverterTypeUsageWindow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsageWindow_lower(_ value: UsageWindow) -> RustBuffer {
+    return FfiConverterTypeUsageWindow.lower(value)
 }
 
 
@@ -10941,6 +11281,68 @@ public func FfiConverterTypeTurnPhase_lift(_ buf: RustBuffer) throws -> TurnPhas
 
 
 
+public enum UsagePatch: Equatable, Hashable {
+    
+    case reset(agents: [AgentUsage]
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension UsagePatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUsagePatch: FfiConverterRustBuffer {
+    typealias SwiftType = UsagePatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UsagePatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(agents: try FfiConverterSequenceTypeAgentUsage.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: UsagePatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(agents):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeAgentUsage.write(agents, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUsagePatch_lift(_ buf: RustBuffer) throws -> UsagePatch {
+    return try FfiConverterTypeUsagePatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUsagePatch_lower(_ value: UsagePatch) -> RustBuffer {
+    return FfiConverterTypeUsagePatch.lower(value)
+}
+
+
+
+
 public enum WindowRequest: Equatable, Hashable {
     
     /**
@@ -11462,6 +11864,30 @@ fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeUsageWindow: FfiConverterRustBuffer {
+    typealias SwiftType = UsageWindow?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeUsageWindow.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeUsageWindow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
     typealias SwiftType = ChatMode?
 
@@ -11723,6 +12149,31 @@ fileprivate struct FfiConverterSequenceTypeActivityStep: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeActivityStep.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAgentUsage: FfiConverterRustBuffer {
+    typealias SwiftType = [AgentUsage]
+
+    public static func write(_ value: [AgentUsage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAgentUsage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [AgentUsage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [AgentUsage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAgentUsage.read(from: &buf))
         }
         return seq
     }
@@ -12556,6 +13007,31 @@ fileprivate struct FfiConverterSequenceTypeTranscriptPatch: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeUsagePatch: FfiConverterRustBuffer {
+    typealias SwiftType = [UsagePatch]
+
+    public static func write(_ value: [UsagePatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeUsagePatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UsagePatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UsagePatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeUsagePatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceSequenceTypeMdSpan: FfiConverterRustBuffer {
     typealias SwiftType = [[MdSpan]]
 
@@ -12651,6 +13127,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches() != 44610) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_usagelistener_on_patches() != 31747) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
     uniffiCallbackInitActivityListener()
     uniffiCallbackInitApprovalsListener()
@@ -12662,6 +13141,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitMirrorsListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitTranscriptListener()
+    uniffiCallbackInitUsageListener()
     return InitializationResult.ok
 }()
 

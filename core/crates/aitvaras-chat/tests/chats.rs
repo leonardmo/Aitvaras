@@ -109,6 +109,80 @@ async fn codex_context_and_compaction_are_reported_from_a_recording() {
     recorded_context(CODEX, (14_694, 258_400), Some((17_793, 258_400))).await;
 }
 
+/// The usage figures of a recorded turn are kept, and garbage changes
+/// nothing.
+#[tokio::test]
+async fn usage_limits_are_kept_from_a_recording() {
+    use aitvaras_model::{LimitWindow, UsageLimits};
+    use aitvaras_store::usage;
+    use aitvaras_testkit::fixture::{Entry, Fixture};
+    use serde_json::json;
+
+    for (kind, dir, name) in [(CLAUDE, "claude", "claude"), (CODEX, "codex", "codex")] {
+        let mut fixture = Fixture::named(dir, "plain");
+        for garbage in [false, true] {
+            for entry in &mut fixture.entries {
+                let Entry::Recv(frame) = entry else { continue };
+                let (five_hour, weekly) = if garbage {
+                    (json!("much"), json!(null))
+                } else if kind == CLAUDE {
+                    (json!(0.29), json!(0.4))
+                } else {
+                    (json!(29), json!(40))
+                };
+                if frame["type"] == "rate_limit_event" {
+                    let windows = &mut frame["rate_limit_info"]["unifiedWindows"];
+                    windows["five_hour"] = json!({ "utilization": five_hour, "resetsAt": 1000 });
+                    windows["seven_day"] = json!({ "utilization": weekly, "resetsAt": 2000 });
+                } else if frame["method"] == "account/rateLimits/updated" {
+                    let limits = &mut frame["params"]["rateLimits"];
+                    limits["primary"]["usedPercent"] = five_hour;
+                    limits["primary"]["resetsAt"] = json!(1000);
+                    limits["secondary"]["usedPercent"] = weekly;
+                    limits["secondary"]["resetsAt"] = json!(2000);
+                }
+            }
+            let launcher = ReplayLauncher::with_fixture(kind, "plain", &fixture);
+            let s = setup(launcher).await;
+            if garbage {
+                s.store
+                    .write(move |ctx| {
+                        let five_hour = LimitWindow::new(7.0, None);
+                        usage::record(
+                            ctx,
+                            name,
+                            UsageLimits {
+                                five_hour,
+                                weekly: None,
+                            },
+                        )
+                    })
+                    .await
+                    .unwrap();
+            }
+            let chat = s
+                .service
+                .start_chat(ProjectId::GENERAL, kind, sent_text(kind, "plain", 0))
+                .await
+                .unwrap();
+            assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
+            let expected = if garbage {
+                UsageLimits {
+                    five_hour: LimitWindow::new(7.0, None),
+                    weekly: None,
+                }
+            } else {
+                UsageLimits {
+                    five_hour: LimitWindow::new(29.0, Some(1000)),
+                    weekly: LimitWindow::new(40.0, Some(2000)),
+                }
+            };
+            let kept = s.store.read(move |conn| usage::limits(conn, name)).unwrap();
+            assert_eq!(kept, expected, "{kind:?}, garbage: {garbage}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn garbage_and_missing_context_reports_leave_the_gauge_empty() {
     use aitvaras_testkit::fixture::{Entry, Fixture};

@@ -249,9 +249,9 @@ fn remote_messages_as_json() {
         Action, AppMessage, MirrorEntry, Reply, ScreenSpec, WireHandover, WireHead, WireRow,
     };
     use aitvaras_viewmodels::{
-        ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
+        AgentUsage, ChatMode, CliRow, CoreError, DeviceDetails, DeviceLink, DevicePatch, DeviceRow,
         DeviceUpdate, DevicesPatch, FolderEntry, FolderListing, LoginRow, LoginStage, SignInCli,
-        SignInState, ToolRow,
+        SignInState, ToolRow, UsageWindow,
     };
 
     let messages = vec![
@@ -475,6 +475,14 @@ fn remote_messages_as_json() {
                 callback_port: None,
                 message: None,
                 expires_ms: 1_700_000_000_000,
+            }],
+            usage: vec![AgentUsage {
+                agent: ChatAgent::Codex,
+                five_hour: None,
+                weekly: Some(UsageWindow {
+                    used_percent: 58,
+                    resets_ms: Some(1_700_000_000_000),
+                }),
             }],
         },
     }];

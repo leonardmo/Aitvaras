@@ -54,6 +54,7 @@ use crate::subscription::{Subscription, WindowSubscription, spawn};
 use crate::transcript::AttachmentView;
 use crate::transcript::TranscriptPatch;
 use crate::transcript::{TranscriptListener, TranscriptScreen};
+use crate::usage::{UsageListener, UsageScreen};
 use aitvaras_mesh::{DeviceId, Incoming, PairingLink};
 use aitvaras_peer::{PeerHost, PeerServer};
 use std::sync::OnceLock;
@@ -1051,6 +1052,20 @@ impl Core {
         spawn(
             &self.runtime,
             ApprovalsScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    /// This device's usage limits. Another device's come with its
+    /// [`DeviceDetails`](crate::DeviceDetails).
+    pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            UsageScreen { listener },
             self.store.clone(),
             request,
             self.frame,

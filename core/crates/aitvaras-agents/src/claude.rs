@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use aitvaras_model::{LimitWindow, UsageLimits};
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -1332,7 +1333,24 @@ impl ClaudeProtocol {
             window,
             rejected,
             resets_at,
+            limits: usage_limits(info),
         }));
+    }
+}
+
+/// The account-wide limits; those of single models are left out.
+fn usage_limits(info: &Value) -> UsageLimits {
+    let window = |name: &str| {
+        let window = &info["unifiedWindows"][name];
+        // Claude Code reports a share, 0 to 1.
+        LimitWindow::new(
+            window["utilization"].as_f64()? * 100.0,
+            window["resetsAt"].as_u64(),
+        )
+    };
+    UsageLimits {
+        five_hour: window("five_hour"),
+        weekly: window("seven_day"),
     }
 }
 
