@@ -497,3 +497,56 @@ fn where_the_shell_ends() {
         );
     }
 }
+
+/// D30's fixed list: what always asks in Auto, whatever the reviewer says.
+#[test]
+fn the_fixed_list() {
+    use aitvaras_commands::{always_asks, always_asks_args};
+    let on = [
+        "git push --force origin main",
+        "git push -f",
+        "git push --force-with-lease",
+        "git push origin +main",
+        "git push origin :old-branch",
+        "git push origin --delete old-branch",
+        "git push -d origin v1.0",
+        "git push --mirror backup",
+        "git push --prune origin",
+        "cd sub && git push -f",
+        "sh -c 'git push --force'",
+        "git -C other push -f",
+        "echo done; git push origin +HEAD:main",
+    ];
+    let off = [
+        "git push",
+        "git push origin main",
+        "git push -u origin feature",
+        "git push --force --dry-run",
+        "git push -n -f",
+        "git reset --hard HEAD~1",
+        "git branch -D old",
+        "git rebase main",
+        "echo git push --force",
+        "grep -r 'push -f' .",
+        "",
+    ];
+    for command in on {
+        assert!(always_asks(command, &place()), "on the list: {command}");
+    }
+    for command in off {
+        assert!(
+            !always_asks(command, &place()),
+            "not on the list: {command}"
+        );
+    }
+    assert!(always_asks_args(&["git", "push", "-f"], &place()));
+    assert!(!always_asks_args(&["git", "push"], &place()));
+    let long = format!(
+        "git status; {}git push -f",
+        " ".repeat(aitvaras_commands::MAX_COMMAND)
+    );
+    assert!(
+        always_asks(&long, &place()),
+        "the end of a long command isn't seen"
+    );
+}

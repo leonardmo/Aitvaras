@@ -23,13 +23,13 @@ pub enum Decide {
 }
 
 const COLUMNS: &str = "id, invocation, project, tool, tool_title, definition_hash, risk, summary,
-    detail, provenance, created_ms, state_json, warnings";
+    detail, provenance, created_ms, state_json, warnings, blocked";
 
 pub fn insert(ctx: &mut WriteCtx<'_>, card: &ApprovalCard) -> Result<(), StoreError> {
     ctx.conn().execute(
         "INSERT INTO approvals (id, invocation, project, tool, tool_title, definition_hash, risk,
-             summary, detail, provenance, created_ms, state, state_json, warnings)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             summary, detail, provenance, created_ms, state, state_json, warnings, blocked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             card.id.as_bytes().as_slice(),
             card.invocation.as_bytes().as_slice(),
@@ -45,6 +45,7 @@ pub fn insert(ctx: &mut WriteCtx<'_>, card: &ApprovalCard) -> Result<(), StoreEr
             state_tag(&card.state),
             serde_json::to_string(&card.state)?,
             serde_json::to_string(&card.warnings)?,
+            card.blocked,
         ],
     )?;
     ctx.changed(Change::Approvals);
@@ -195,6 +196,7 @@ struct RawCard {
     created_ms: i64,
     state: String,
     warnings: String,
+    blocked: Option<String>,
 }
 
 fn raw_card(row: &Row<'_>) -> rusqlite::Result<RawCard> {
@@ -212,6 +214,7 @@ fn raw_card(row: &Row<'_>) -> rusqlite::Result<RawCard> {
         created_ms: row.get(10)?,
         state: row.get(11)?,
         warnings: row.get(12)?,
+        blocked: row.get(13)?,
     })
 }
 
@@ -238,6 +241,7 @@ impl RawCard {
             warnings: CommandWarning::read_list(&mut serde_json::Deserializer::from_str(
                 &self.warnings,
             ))?,
+            blocked: self.blocked,
             provenance: serde_json::from_str(&self.provenance)?,
             created_ms: u64::try_from(self.created_ms)
                 .map_err(|_| StoreError::Corrupt("negative time".into()))?,

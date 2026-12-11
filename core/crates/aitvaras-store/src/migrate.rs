@@ -70,6 +70,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0017_settings",
         include_str!("../migrations/0017_settings.sql"),
     ),
+    (
+        "0018_review_block",
+        include_str!("../migrations/0018_review_block.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

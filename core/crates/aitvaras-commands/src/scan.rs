@@ -23,8 +23,17 @@ pub(crate) struct Scan<'a> {
     /// Files this command downloaded so far.
     downloads: BTreeSet<PathBuf>,
     found: BTreeSet<CommandWarning>,
+    /// It does something on D30's fixed list, which always asks in Auto.
+    pub(crate) always_asks: bool,
     depth: usize,
     programs: usize,
+}
+
+/// What a scan found in one command.
+pub(crate) struct Found {
+    pub(crate) warnings: Vec<CommandWarning>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) always_asks: bool,
 }
 
 /// What an interpreter runs.
@@ -50,13 +59,15 @@ impl<'a> Scan<'a> {
             cwd: place.start(),
             downloads: BTreeSet::new(),
             found: BTreeSet::new(),
+            always_asks: false,
             depth: 0,
             programs: 0,
         }
     }
 
-    /// The warnings, and the folder the shell is in afterwards.
-    pub(crate) fn run(mut self, command: &str) -> (Vec<CommandWarning>, Option<PathBuf>) {
+    /// What the command does: its warnings, the folder the shell is in
+    /// afterwards, and whether it is on the fixed list.
+    pub(crate) fn run(mut self, command: &str) -> Found {
         if !command.trim().is_empty()
             && let Some(cwd) = self.cwd.clone()
             && self.place.is_outside(&cwd)
@@ -64,7 +75,11 @@ impl<'a> Scan<'a> {
             self.warn(CommandWarning::OutsideProject);
         }
         self.script(command);
-        (self.found.into_iter().collect(), self.cwd)
+        Found {
+            warnings: self.found.into_iter().collect(),
+            cwd: self.cwd,
+            always_asks: self.always_asks,
+        }
     }
 
     pub(crate) fn warn(&mut self, warning: CommandWarning) {
