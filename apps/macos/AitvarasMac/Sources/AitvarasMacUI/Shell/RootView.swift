@@ -18,11 +18,9 @@ public struct RootView: View {
             SidebarView(session: session, appearance: appearance)
         } content: {
             switch session.selection {
-            case .devices:
-                DevicesPane(session: session)
             case .activity:
                 ActivityPane(session: session)
-            case .settings:
+            case .devices, .settings:
                 SettingsPane(session: session)
             case .chat, .mirror, .newChat:
                 ChatPane(session: session)

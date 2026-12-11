@@ -25,6 +25,17 @@ never store settings their own way.
 - **A value from a newer version** that this one doesn't know is kept and
   ignored; the default applies.
 - **Choices that belong to a single chat** stay in the chat.
+- **Where it lives** (#232): the entries in `aitvaras-model` (`settings.rs`),
+  the values in `aitvaras-store` (`settings.rs`). All-devices and project
+  values are replicated registers; they travel as `toolMark` ops with their
+  own fields, like device records, so devices on protocol 1.4 keep syncing.
+  This-device values are rows in `device_settings` and never become an op.
+  Every change goes through the `settings.set` tool, so it passes the
+  policy and is in the activity log.
+- **New chats** start with the agent, model, effort and mode the project
+  fixes on its page, else what was last chosen in the project on this
+  device, else Settings > Chats. A chat Aitvaras starts itself isn't a
+  choice.
 
 ## The Settings page
 
@@ -39,7 +50,9 @@ sidebar shows where a setting applies:
 | Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |
 | | Add device | pairing |
 
-- **Another device's page** works while that device is online, for example
+- **Another device's page** shows and changes only that device's own
+  (this-device) settings; the others it changes on itself and they arrive
+  by sync. It works while that device is online, for example
   for a server without a screen. The change passes that device's policy.
   Offline, its settings are greyed out with the reason.
 - **Not in here:** project settings (the project page) and memory (the

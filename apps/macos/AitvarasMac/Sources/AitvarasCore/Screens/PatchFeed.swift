@@ -55,3 +55,15 @@ extension PatchFeed: DeviceListener where Patch == DevicePatch {
 extension PatchFeed: MirrorsListener where Patch == MirrorsPatch {
     public func onPatches(patches: [MirrorsPatch]) { forward(patches) }
 }
+
+extension PatchFeed: SettingsListener where Patch == SettingsPatch {
+    public func onPatches(patches: [SettingsPatch]) { forward(patches) }
+}
+
+extension PatchFeed: PermissionsListener where Patch == PermissionsPatch {
+    public func onPatches(patches: [PermissionsPatch]) { forward(patches) }
+}
+
+extension PatchFeed: McpServersListener where Patch == McpServersPatch {
+    public func onPatches(patches: [McpServersPatch]) { forward(patches) }
+}

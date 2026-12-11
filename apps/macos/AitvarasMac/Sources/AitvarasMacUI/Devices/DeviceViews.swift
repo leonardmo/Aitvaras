@@ -3,48 +3,18 @@ import AitvarasTokens
 import AppKit
 import SwiftUI
 
-/// The Devices page (devices-and-sync.md): paired devices and how they're
-/// reached, pairing by link, and each device's own page with its agent CLIs
-/// and sign-ins (agents.md, "Signing in from another device").
-struct DevicesPane: View {
+/// Pairing by link (devices-and-sync.md): Settings > Add device.
+struct PairBox: View {
     let session: AppSession
     @State private var link = ""
     @State private var pairing = false
-    @State private var unpairing: PairedDevice?
 
     var body: some View {
-        VStack(spacing: 0) {
-        PaneHeader("Devices")
-        ScrollView {
-            VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
-                if let problem = session.devicesProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(AitvarasTokens.Color.State.failed)
-                }
-                pairBox
-                ForEach(session.devices) { device in
-                    DeviceSection(session: session, device: device) { unpairing = device }
-                }
-            }
-            .frame(maxWidth: AitvarasTokens.Chat.size * AitvarasTokens.ChatRatio.columnWidth, alignment: .leading)
-            .padding(AitvarasTokens.Space.lg)
-            .frame(maxWidth: .infinity)
-        }
-        }
-        .background(AitvarasTokens.Color.Surface.content)
-        .confirmationDialog(
-            "Unpair \(unpairing?.name ?? "")?",
-            isPresented: Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } }),
-            presenting: unpairing
-        ) { device in
-            Button("Unpair", role: .destructive) { session.unpair(device) }
-        } message: { device in
-            Text("\(device.name) is removed from all your devices. To bring it back, pair it again. Its chats stay on it, and the copies you have stay readable.")
-        }
-    }
-
-    private var pairBox: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            if let problem = session.devicesProblem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(AitvarasTokens.Color.State.failed)
+            }
             Text("Pair a device")
                 .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
             Text("On the server, run `aitvarasd pair` and paste the link it prints. A link works once, for ten minutes.")
@@ -76,7 +46,7 @@ struct DevicesPane: View {
 }
 
 /// One paired device: its status and, while it's online, its page.
-private struct DeviceSection: View {
+struct DeviceSection: View {
     let session: AppSession
     let device: PairedDevice
     let unpair: () -> Void

@@ -25,6 +25,8 @@ public final class PairedDevice {
     public let projects = KeyedList<ProjectsPatch>()
     public let chats = KeyedList<ChatsPatch>()
     public let approvals = KeyedList<ApprovalsPatch>()
+    /// Its own settings, for its page in Settings (#232).
+    public let settings = KeyedList<SettingsPatch>()
     /// Its own page, once it sent one.
     public private(set) var details: DeviceDetails?
     /// The approval card each sign-in this Mac started waits on.
@@ -52,6 +54,9 @@ public final class PairedDevice {
             self?.approvals.apply($0)
             self?.onChange()
         }))
+        subscriptions.append(remote.subscribeSettings(listener: PatchFeed<SettingsPatch> { [weak self] in
+            self?.settings.apply($0)
+        }))
         subscriptions.append(remote.subscribeDevice(listener: PatchFeed<DevicePatch> { [weak self] patches in
             guard let self else { return }
             for case .reset(let details) in patches {
@@ -71,6 +76,11 @@ public final class PairedDevice {
     /// This device's folder for `project`, if one was chosen there.
     public func folder(for project: String) -> String? {
         projects.rows.first { $0.id == project }?.folder
+    }
+
+    /// Changes one of its own settings; it passes that device's policy.
+    func setSetting(_ id: String, _ json: String?) async throws {
+        try await remote.setSetting(settingId: id, valueJson: json)
     }
 
     func remember(login: LoginRequest) {

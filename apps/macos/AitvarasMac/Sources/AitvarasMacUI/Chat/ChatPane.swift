@@ -426,6 +426,10 @@ struct Composer: View {
             Button("Codex") { agent = .codex }
         }
         .help("Which agent runs this chat")
+        // The project's agent for new chats (settings, #232), on this Mac.
+        .task(id: newChatProject) {
+            if let chosen = await session.newChatAgent(in: newChatProject) { agent = chosen }
+        }
     }
 
     private func deviceSymbol(_ place: Place) -> String {

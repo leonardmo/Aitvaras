@@ -96,3 +96,36 @@ extension MirrorsPatch: KeyedListPatch {
         }
     }
 }
+
+extension SettingsPatch: KeyedListPatch {
+    public var edit: ListEdit<SettingRow> {
+        switch self {
+        case .reset(let rows): .reset(rows)
+        case .insert(let index, let row): .insert(Int(index), row)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let row): .update(Int(index), row)
+        }
+    }
+}
+
+extension PermissionsPatch: KeyedListPatch {
+    public var edit: ListEdit<GrantRow> {
+        switch self {
+        case .reset(let rows): .reset(rows)
+        case .insert(let index, let row): .insert(Int(index), row)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let row): .update(Int(index), row)
+        }
+    }
+}
+
+extension McpServersPatch: KeyedListPatch {
+    public var edit: ListEdit<McpServerRow> {
+        switch self {
+        case .reset(let rows): .reset(rows)
+        case .insert(let index, let row): .insert(Int(index), row)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let row): .update(Int(index), row)
+        }
+    }
+}

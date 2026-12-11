@@ -1,0 +1,105 @@
+import AitvarasCore
+import AppKit
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+/// Settings (#232) against the real core: values come from the registry,
+/// changes go through the core and come back, search jumps to a page, and
+/// the look of this Mac is the core's.
+@MainActor
+final class SettingsTests: XCTestCase {
+    private var directory: URL!
+    private var session: AppSession!
+    private var savedMode: Appearance.Mode = .system
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        savedMode = Appearance.shared.mode
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-settings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        session = try await AppSession.open(
+            database: directory.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+        try await until("settings load") { session.settings.rows.hasLoaded }
+    }
+
+    override func tearDown() async throws {
+        Appearance.shared.onChange = nil
+        Appearance.shared.applyingFromCore { Appearance.shared.mode = savedMode }
+        await session.close()
+        session = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func until(
+        _ what: String, timeout: Duration = .seconds(20), _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func testAChangeGoesThroughTheCoreAndComesBack() async throws {
+        let settings = session.settings
+        XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
+        XCTAssertEqual(settings.rows(on: .chats).map(\.id), ["chats.agent", "chats.model", "chats.effort", "chats.mode"])
+        settings.set("chats.mode", SettingJSON.quoted("ask"))
+        try await until("the new mode") { settings.row("chats.mode")?.valueJson == "\"ask\"" }
+        XCTAssertEqual(settings.row("chats.mode")?.isDefault, false)
+        settings.set("chats.mode", nil)
+        try await until("the default again") { settings.row("chats.mode")?.isDefault == true }
+
+        // A value the core refuses changes nothing and says why.
+        settings.set("chats.mode", SettingJSON.quoted("turbo"))
+        try await until("the refusal") { session.lastError != nil }
+        XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
+    }
+
+    func testSearchOpensTheSettingsPage() {
+        let settings = session.settings
+        let hit = try? XCTUnwrap(settings.search("full access").first { $0.settingId == "chats.mode" })
+        XCTAssertNotNil(hit)
+        if let hit { XCTAssertEqual(settings.open(hit), .chats) }
+        XCTAssertEqual(settings.location, .chats)
+        XCTAssertEqual(settings.highlighted, "chats.mode")
+
+        let pair = settings.search("pair").first { $0.page == .addDevice }
+        XCTAssertNotNil(pair)
+        if let pair { XCTAssertEqual(settings.open(pair), .addDevice) }
+
+        // The project page isn't in Settings: found, but opened there.
+        let project = settings.search("full access").first { $0.page == .project }
+        XCTAssertNotNil(project)
+        if let project { XCTAssertNil(settings.open(project)) }
+    }
+
+    func testThisMacsLookIsTheCores() async throws {
+        let settings = session.settings
+        Appearance.shared.mode = .dark
+        try await until("the core has it") {
+            settings.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+        }
+        settings.set(SettingIds.appearanceMode, SettingJSON.quoted("light"))
+        try await until("the window follows") { Appearance.shared.mode == .light }
+    }
+
+    func testEveryPageRenders() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SettingsPane(session: session))
+        window.contentView = host
+        for location: SettingsLocation in [.chats, .mcpServers, .permissions, .thisMac, .appearance, .addDevice, .device("gone")] {
+            session.settings.location = location
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 0, "\(location)")
+        }
+    }
+}
