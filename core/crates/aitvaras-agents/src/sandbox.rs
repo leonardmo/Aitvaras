@@ -37,6 +37,16 @@ pub const DENIED: &[&str] = &[
     ".docker/config.json",
     ".netrc",
     ".git-credentials",
+    ".config/git/credentials",
+    // gh's token when there is no keyring; GitHub is reachable (D31).
+    ".config/gh/hosts.yml",
+    // Package registries' tokens (D31). npm and cargo treat one they
+    // can't read as missing; publishing goes outside the sandbox.
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".gem/credentials",
     ".password-store",
     ".local/share/keyrings",
     ".mozilla",
@@ -71,6 +81,9 @@ pub const PROTECTED: &[(&str, Missing)] = &[
     // Codex's project skills (and other CLIs' that share the folder).
     (".agents/skills", Missing::Folder),
     (".codex/config.toml", Missing::File("")),
+    // Codex's command rules: an allow rule there runs a command without
+    // asking Aitvaras, even with `untrusted` (#251).
+    (".codex/rules", Missing::Folder),
     (".vscode", Missing::Folder),
     (".idea", Missing::Folder),
 ];
@@ -114,100 +127,6 @@ const WORKTREE_CONTROL: &[(&str, Missing)] = &[
 /// `.git/worktrees`, so a planted tree can't hold up a launch.
 const MAX_GIT_FOLDERS: usize = 2_000;
 
-/// How deep repositories inside a project folder are looked for, and how
-/// many folders at most, so a launch never waits on a huge tree.
-const NESTED_REPO_DEPTH: usize = 3;
-const NESTED_REPO_FOLDERS: usize = 20_000;
-
-/// Folders never searched for repositories: build output and packages.
-const NOT_SEARCHED: &[&str] = &[
-    "node_modules",
-    "target",
-    "build",
-    "dist",
-    ".build",
-    "vendor",
-    "Pods",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".git",
-];
-
-/// What the CLIs discover in subfolders of their project by themselves
-/// (#189): Claude Code loads a subfolder's skills (and commands, the same
-/// mechanism) once it works on a file there, in a later launch outside the
-/// sandbox too. Subagents and Codex's skills are found by walking up from
-/// the working folder, so a subfolder's load once it is a project of its
-/// own. The ones that exist when a launch starts stay read-only, in the
-/// subfolders [`scan`] looks at. Not by name: that would also refuse every
-/// clone, checkout or package install that brings a `.claude` folder, and
-/// an agent can put one into a commit without creating it anyway (D31).
-pub const NESTED_CLI: &[&str] = &[
-    ".claude/skills",
-    ".claude/commands",
-    ".claude/agents",
-    ".agents/skills",
-];
-
-/// What [`scan`] finds inside a project folder.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Found {
-    /// The folder itself and the repositories inside it.
-    pub repositories: Vec<PathBuf>,
-    /// Folders below it that hold one of [`NESTED_CLI`]'s first
-    /// parts (`.claude`, `.agents`), as a folder or a symlink.
-    pub cli_folders: Vec<PathBuf>,
-}
-
-/// Looks through `dir` up to [`NESTED_REPO_DEPTH`] levels down, never
-/// through a symlink: the repositories inside it (a project folder that
-/// holds several) and the subfolders with CLI folders of their own.
-pub fn scan(dir: &Path) -> Found {
-    let mut found = Found {
-        repositories: vec![dir.to_path_buf()],
-        cli_folders: Vec::new(),
-    };
-    let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), 0)]);
-    let mut visited = 0;
-    while let Some((folder, depth)) = queue.pop_front() {
-        visited += 1;
-        if depth == NESTED_REPO_DEPTH || visited > NESTED_REPO_FOLDERS {
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if NOT_SEARCHED.iter().any(|skip| name == *skip) {
-                continue;
-            }
-            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-                continue;
-            }
-            let path = entry.path();
-            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
-                found.repositories.push(path.clone());
-            }
-            if cli_parts(&path).next().is_some() {
-                found.cli_folders.push(path.clone());
-            }
-            queue.push_back((path, depth + 1));
-        }
-    }
-    found
-}
-
-/// The entries of [`NESTED_CLI`] whose first part exists in
-/// `folder` (as anything, a symlink included).
-fn cli_parts(folder: &Path) -> impl Iterator<Item = &'static str> + '_ {
-    NESTED_CLI.iter().copied().filter(move |path| {
-        let first = path.split('/').next().unwrap_or(path);
-        std::fs::symlink_metadata(folder.join(first)).is_ok()
-    })
-}
-
 /// A CLI folder in `folder` that is a symlink to nothing yet
 /// (`.claude -> ../shared` before `shared` exists): its own protected
 /// paths can't be resolved, so the link is protected as a whole, which keeps its target from being
@@ -217,7 +136,6 @@ fn protect_dangling_links(policy: &mut Policy, folder: &Path) {
     let firsts = PROTECTED
         .iter()
         .map(|(path, _)| *path)
-        .chain(NESTED_CLI.iter().copied())
         .filter_map(|path| path.split('/').next());
     for first in firsts {
         let link = folder.join(first);
@@ -227,11 +145,6 @@ fn protect_dangling_links(policy: &mut Policy, folder: &Path) {
             policy.protect(&link, Missing::Folder);
         }
     }
-}
-
-/// `dir` and the repositories inside it (see [`scan`]).
-pub fn repositories(dir: &Path) -> Vec<PathBuf> {
-    scan(dir).repositories
 }
 
 /// How deep submodules inside submodules are followed.
@@ -470,27 +383,11 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
                 policy.protect(&dir.join(path), *missing);
             }
             protect_dangling_links(&mut policy, dir);
-            let found = scan(dir);
-            for repo in &found.repositories {
-                // A repository inside is a project of its own in a later
-                // chat, which loads its settings, commands and skills.
-                if repo != dir {
-                    for (path, missing) in PROTECTED {
-                        policy.protect(&repo.join(path), *missing);
-                    }
-                    protect_dangling_links(&mut policy, repo);
-                }
-                for (path, missing) in git_protected(repo) {
-                    policy.protect(&path, missing);
-                }
-            }
-            // The CLI folders already in subfolders (a symlinked one at
-            // its target).
-            for folder in &found.cli_folders {
-                for path in cli_parts(folder) {
-                    policy.protect(&folder.join(path), Missing::Folder);
-                }
-                protect_dangling_links(&mut policy, folder);
+            // Repositories and CLI folders in subfolders aren't protected
+            // (D31, "Not covered"). The Auto reviewer (D33) is to watch
+            // writes there; until it is built, nothing does.
+            for (path, missing) in git_protected(dir) {
+                policy.protect(&path, missing);
             }
         }
     }
@@ -992,6 +889,24 @@ mod tests {
                 .is_read_denied(&f.home.join("state/core.sqlite"))
         );
         assert!(!sandbox.policy.is_read_denied(&f.home.join("notes.md")));
+        for token in [
+            ".npmrc",
+            ".pypirc",
+            ".cargo/credentials.toml",
+            ".config/gh/hosts.yml",
+            ".config/git/credentials",
+        ] {
+            assert!(
+                sandbox.policy.is_read_denied(&f.home.join(token)),
+                "{token}"
+            );
+        }
+        // The rest of cargo's home stays readable (its registry cache).
+        assert!(
+            !sandbox
+                .policy
+                .is_read_denied(&f.home.join(".cargo/registry/index"))
+        );
     }
 
     #[test]
@@ -1120,31 +1035,10 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_inside_the_project_gets_the_cli_folders_protected() {
+    fn only_the_project_folder_itself_is_protected_not_its_subfolders() {
         let f = fixture();
         std::fs::create_dir_all(f.project.join("libs/inner/.git")).unwrap();
-        let sandbox = for_launch(
-            AgentKind::Claude,
-            &spec(&f, PermissionPolicy::Auto),
-            &host(&f),
-        )
-        .unwrap();
-        let inner = f.project.join("libs/inner");
-        for (path, _) in PROTECTED {
-            assert!(sandbox.policy.protect.contains(&inner.join(path)), "{path}");
-        }
-        assert!(sandbox.policy.protect.contains(&inner.join(".git/hooks")));
-    }
-
-    #[test]
-    fn cli_folders_in_subfolders_are_protected_where_they_exist() {
-        let f = fixture();
         std::fs::create_dir_all(f.project.join("packages/a/.claude/skills")).unwrap();
-        std::fs::create_dir_all(f.project.join("packages/b/.agents")).unwrap();
-        // A symlinked one, at its target.
-        std::fs::create_dir_all(f.project.join("shared")).unwrap();
-        std::fs::create_dir_all(f.project.join("packages/c")).unwrap();
-        std::os::unix::fs::symlink("../../shared", f.project.join("packages/c/.claude")).unwrap();
         let sandbox = for_launch(
             AgentKind::Claude,
             &spec(&f, PermissionPolicy::Auto),
@@ -1152,64 +1046,14 @@ mod tests {
         )
         .unwrap();
         let protect = &sandbox.policy.protect;
-        for path in [
-            "packages/a/.claude/skills",
-            "packages/a/.claude/commands",
-            "packages/a/.claude/agents",
-            "packages/b/.agents/skills",
-            "shared/skills",
-            "shared/commands",
-        ] {
-            assert!(
-                protect.contains(&f.project.join(path)),
-                "{path}: {protect:?}"
-            );
+        for (path, _) in PROTECTED {
+            assert!(protect.contains(&f.project.join(path)), "{path}");
         }
-        // Only the CLI folders a subfolder has: no `.agents` placeholder
-        // next to a `.claude`.
-        assert!(!protect.contains(&f.project.join("packages/a/.agents/skills")));
-        assert!(!protect.contains(&f.project.join("packages/a/.mcp.json")));
-    }
-
-    #[test]
-    fn the_scan_finds_cli_folders_but_not_in_build_output_or_too_deep() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        for folder in [
-            "a/.claude",
-            "b/c/.agents",
-            "node_modules/p/.claude",
-            "d/e/f/g/.claude",
-        ] {
-            std::fs::create_dir_all(root.join(folder)).unwrap();
-        }
-        let found = scan(&root).cli_folders;
-        assert!(found.contains(&root.join("a")));
-        assert!(found.contains(&root.join("b/c")));
-        assert!(!found.contains(&root.join("node_modules/p")));
-        assert!(
-            !found.contains(&root.join("d/e/f/g")),
-            "deeper than the limit"
-        );
-        assert!(!found.contains(&root), "the folder itself has PROTECTED");
-    }
-
-    #[test]
-    fn repositories_inside_a_project_are_found_but_not_in_build_output() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        for repo in ["a", "group/b", "node_modules/pkg", "deep/x/y/z"] {
-            std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
-        }
-        let found = repositories(&root);
-        assert!(found.contains(&root));
-        assert!(found.contains(&root.join("a")));
-        assert!(found.contains(&root.join("group/b")));
-        assert!(!found.contains(&root.join("node_modules/pkg")));
-        assert!(
-            !found.contains(&root.join("deep/x/y/z")),
-            "deeper than the limit"
-        );
+        // D31, "Not covered": no scan below the project (#189 dropped).
+        let below = |p: &Path| {
+            p.starts_with(f.project.join("libs")) || p.starts_with(f.project.join("packages"))
+        };
+        assert!(!protect.iter().any(|p| below(p)), "{protect:?}");
     }
 
     #[test]

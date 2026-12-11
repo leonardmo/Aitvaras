@@ -579,8 +579,8 @@ command comes with something they can judge.
   that point git at another config (`commondir`, `config.worktree`, a
   worktree's `.git` file), the same in each submodule's and linked
   worktree's git folder; `.mcp.json`, the CLIs' project settings,
-  commands, agents and skills (`.claude/skills`, `.agents/skills`), and
-  editors' task folders; in a project that is the home folder, git's and
+  commands, agents and skills (`.claude/skills`, `.agents/skills`),
+  Codex's command rules (`.codex/rules`, #251), and editors' task folders; in a project that is the home folder, git's and
   the shells' startup files too. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins), commands, subagents,
   skills and memory file (Claude Code), and its config, `AGENTS.md`,

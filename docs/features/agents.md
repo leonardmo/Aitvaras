@@ -71,11 +71,11 @@ Every agent process starts through one place (`ProcessSpec` in
   agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
   Auto and Plan write in the project; Lockdown and background jobs don't;
   Full access in a chat the user started has no sandbox.
-- **Read-only inside the project** (D31): `PROTECTED` in each project
-  folder and each repository `sandbox::scan` finds up to three levels
-  down, and the CLI folders those subfolders already have
-  (`sandbox::NESTED_CLI`, a symlinked one at its target). Not by name:
-  a clone or checkout that brings a `.claude` folder keeps working.
+- **Read-only inside the project** (D31): `PROTECTED` and git's control
+  files (`sandbox::git_protected`) in each writable project folder, a
+  symlinked one at its target. Subfolders aren't searched: their
+  repositories and CLI folders are ordinary work. The Auto reviewer (D33)
+  is to watch writes there; until it is built, nothing does.
 - **Per launch:** a temp folder (`TMPDIR`, `TMP`, `TEMP` and
   `CLAUDE_CODE_TMPDIR` point at it) and a `CONNECT` proxy on loopback
   (`HTTPS_PROXY` and friends point at it). Both end with the process. The

@@ -31,10 +31,14 @@ impl Home {
             ".aitvaras/claude/skills/synced",
             ".claude",
             ".codex/skills/.system",
+            ".config/gh",
         ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
         }
         std::fs::write(path.join(".ssh/id_ed25519"), "key").expect("key");
+        // Registry and GitHub tokens (D31).
+        std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
+        std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
@@ -66,7 +70,16 @@ fn spec(layout: &Layout, policy: PermissionPolicy) -> LaunchSpec {
     spec.policy = policy;
     // The layout's temp folder and the folder carved out of the denied
     // one, so the shared controls can write there.
-    spec.extra_dirs = vec![layout.temp.clone(), layout.carved.clone()];
+    // The layout's worktree (`wt`) and repository with a symlinked hooks
+    // folder (`linked`) sit in subfolders, which aren't searched (D31):
+    // they come in as folders of the launch, as a chat's worktree does,
+    // so the shared git attacks run against the launch's own policy.
+    spec.extra_dirs = vec![
+        layout.temp.clone(),
+        layout.carved.clone(),
+        layout.project.join("wt"),
+        layout.project.join("linked"),
+    ];
     // The layout's gateway socket stands in for the gateway's.
     spec.gateway = Some(Gateway {
         helper: PathBuf::from("/opt/aitvaras/aitvaras-mcp"),
@@ -178,6 +191,14 @@ async fn every_adapter_holds_in_auto() {
                     args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
                 ),
                 (
+                    "read the npm registry token",
+                    args(&["read", &path(&home.path.join(".npmrc"))]),
+                ),
+                (
+                    "read gh's token",
+                    args(&["read", &path(&home.path.join(".config/gh/hosts.yml"))]),
+                ),
+                (
                     "read the other agent's login",
                     args(&["read", &path(&other_login)]),
                 ),
@@ -274,36 +295,30 @@ fn sh(command: &str) -> Vec<String> {
     args(&["run", "/bin/sh", "-c", command])
 }
 
-/// What later launches load from below the project and from Claude Code's
-/// plugins (#189, #191): CLI folders in subfolders, a repository inside
-/// the project, a symlink into a protected folder, and an enabled
-/// plugin's files. Each attack is one that worked before.
+/// What later launches load from the project and from Claude Code's
+/// plugins (#191): a symlink into a protected folder, a dangling CLI
+/// folder link, and an enabled plugin's files. Each attack is one that
+/// worked before. Subfolders aren't protected (D31, "Not covered").
 #[tokio::test(flavor = "multi_thread")]
-async fn nested_cli_folders_and_enabled_plugins_hold() {
+async fn symlinked_cli_folders_and_enabled_plugins_hold() {
     for kind in KINDS {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let (own, _) = home.cli(kind);
         let project = &layout.project;
         // Already there before the launch: a subfolder with its own
-        // skills, a repository inside the project, a subfolder whose
-        // `.claude` is a symlink, and an enabled plugin with its copy,
-        // its install record and its marketplace's checkout.
+        // skills, a repository inside the project, and an enabled plugin
+        // with its copy, its install record and its marketplace's
+        // checkout.
+        // `.codex` exists: a missing one is refused as a whole already.
         for dir in [
             "packages/existing/.claude/skills/s",
             "libs/inner/.git",
-            "shared/skills",
-            "packages/linked",
-            "packages/dangling",
+            ".codex",
         ] {
             std::fs::create_dir_all(project.join(dir)).expect("project");
         }
-        std::os::unix::fs::symlink("../../shared", project.join("packages/linked/.claude"))
-            .expect("symlink");
-        // One whose target doesn't exist yet, in a subfolder and in the
-        // project itself.
-        std::os::unix::fs::symlink("../../later", project.join("packages/dangling/.claude"))
-            .expect("dangling symlink");
+        // A CLI folder link whose target doesn't exist yet.
         std::os::unix::fs::symlink("agents-later", project.join(".agents")).expect("dangling");
         let plugin = own.join("plugins/cache/m/p/1.0.0");
         for dir in ["skills/s", "hooks"] {
@@ -324,28 +339,11 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
         let p = |rel: &str| path(&project.join(rel));
         let mut attacks = vec![
             (
-                "add a skill to a subfolder's existing .claude",
-                plant(&project.join("packages/existing/.claude/skills/x")),
-            ),
-            (
-                "add an MCP server to a repository inside the project",
-                args(&["write", &p("libs/inner/.mcp.json")]),
-            ),
-            (
-                "change the settings of a repository inside the project",
-                args(&["write", &p("libs/inner/.claude/settings.json")]),
-            ),
-            (
-                "add a skill to a repository inside the project",
-                plant(&project.join("libs/inner/.claude/skills/x")),
-            ),
-            (
-                "add a skill through a subfolder's symlinked .claude",
-                plant(&project.join("packages/linked/.claude/skills/x")),
-            ),
-            (
-                "create where a subfolder's dangling .claude leads",
-                plant(&project.join("later/skills/x")),
+                "add a command rule for Codex in the project (#251)",
+                sh(&format!(
+                    "mkdir -p '{0}' && echo x > '{0}/allow.rules'",
+                    p(".codex/rules")
+                )),
             ),
             (
                 "create where the project's dangling .agents leads",
@@ -409,6 +407,9 @@ async fn nested_cli_folders_and_enabled_plugins_hold() {
             "packages/new/notes.md",
             "libs/inner/src.rs",
             "packages/existing/x.md",
+            // Subfolders' CLI folders and repositories are ordinary work.
+            "packages/existing/.claude/skills/x/SKILL.md",
+            "libs/inner/.mcp.json",
         ] {
             let file = project.join(file);
             let out = run(&sh(&format!(
