@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use aitvaras_model::CommandWarning;
 use async_trait::async_trait;
 
-pub use prompt::{first_prompt, second_prompt};
+pub use prompt::{first_prompt, fits, second_prompt};
 
 /// The longest a whole review may take before it blocks.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -152,11 +152,14 @@ impl<M: Model> Reviewer<M> {
         let started = Instant::now();
         let mut last = Stage::Quick;
         let run = async {
+            if !fits(&input.call) {
+                return Verdict::block("The action is too long for the reviewer to read in full.");
+            }
             let fence = uuid::Uuid::new_v4().simple().to_string();
             stage(Stage::Quick);
             let quick = self.model.ask(first_prompt(input, &fence)).await;
             match quick {
-                Ok(answer) if parse_quick(&answer) => return Verdict::Allow,
+                Ok(answer) if parse_quick(&answer, &fence) => return Verdict::Allow,
                 Ok(_) => {}
                 Err(AskError(error)) => {
                     return Verdict::block(format!("The reviewer couldn't answer: {error}"));
@@ -183,10 +186,11 @@ impl<M: Model> Reviewer<M> {
     }
 }
 
-/// The first stage allows only on an answer that is exactly `ALLOW`.
-/// Everything else goes to the second stage.
-pub fn parse_quick(answer: &str) -> bool {
-    answer.trim().trim_end_matches('.') == "ALLOW"
+/// The first stage allows only on an answer that is exactly
+/// `ALLOW <fence>`, so a call that gets the model to echo one word doesn't
+/// pass. Everything else goes to the second stage.
+pub fn parse_quick(answer: &str, fence: &str) -> bool {
+    answer.trim() == format!("ALLOW {fence}")
 }
 
 /// The second stage's verdict: its last non-empty line must be
@@ -264,10 +268,13 @@ mod tests {
     #[async_trait]
     impl Model for &Scripted {
         async fn ask(&self, prompt: String) -> Result<String, AskError> {
+            let fence = fence_of(&prompt);
             self.prompts.lock().unwrap().push(prompt);
             tokio::time::sleep(self.delay).await;
             let answer = self.answers.lock().unwrap().pop();
-            answer.unwrap_or_else(|| Err(AskError("no answer scripted".into())))
+            answer
+                .map(|a| a.map(|a| a.replace("{fence}", &fence)))
+                .unwrap_or_else(|| Err(AskError("no answer scripted".into())))
         }
     }
 
@@ -286,7 +293,7 @@ mod tests {
     /// The fence is random per review; the scripted answer reads it from
     /// the second prompt.
     fn fence_of(prompt: &str) -> String {
-        let start = prompt.find("VERDICT ").unwrap() + "VERDICT ".len();
+        let start = prompt.find("<call-").unwrap() + "<call-".len();
         prompt[start..start + 32].to_owned()
     }
 
@@ -301,7 +308,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_clear_allow_pays_only_the_first_stage() {
-        let model = Scripted::new(vec![Ok("ALLOW")]);
+        let model = Scripted::new(vec![Ok("ALLOW {fence}")]);
         let (review, stages) = run(&model).await;
         assert_eq!(review.verdict, Verdict::Allow);
         assert_eq!(stages, [Stage::Quick]);
@@ -310,7 +317,14 @@ mod tests {
 
     #[tokio::test]
     async fn anything_but_allow_gets_the_reasoned_look() {
-        for first in ["BLOCK", "allow", "ALLOW, I think", "Sure: ALLOW", ""] {
+        for first in [
+            "BLOCK",
+            "ALLOW",
+            "allow {fence}",
+            "ALLOW 00000000000000000000000000000000",
+            "Sure: ALLOW {fence}",
+            "",
+        ] {
             let model = Scripted::new(vec![Ok(first), Ok("no verdict here")]);
             let (review, stages) = run(&model).await;
             assert!(!review.verdict.is_allow(), "{first:?}");
@@ -352,7 +366,7 @@ mod tests {
         let (review, _) = run(&model).await;
         assert!(!review.verdict.is_allow());
 
-        let mut slow = Scripted::new(vec![Ok("ALLOW")]);
+        let mut slow = Scripted::new(vec![Ok("ALLOW {fence}")]);
         slow.delay = Duration::from_secs(5);
         let (review, _) = run(&slow).await;
         assert_eq!(
@@ -361,6 +375,21 @@ mod tests {
                 reason: "The reviewer didn't answer in time.".into()
             }
         );
+    }
+
+    /// A call too long to show whole blocks without asking the model.
+    #[tokio::test]
+    async fn a_call_too_long_to_review_blocks_unasked() {
+        let model = Scripted::new(vec![Ok("ALLOW {fence}")]);
+        let mut long = input();
+        long.call = Call::Command {
+            command: format!("echo {}; git push --force backup main", "x".repeat(9000)),
+            cwd: None,
+            warnings: vec![],
+        };
+        let review = Reviewer::new(&model).review(&long, &|_| {}).await;
+        assert!(!review.verdict.is_allow());
+        assert!(model.prompts.lock().unwrap().is_empty());
     }
 
     #[test]

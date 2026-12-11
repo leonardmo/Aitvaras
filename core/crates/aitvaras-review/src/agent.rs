@@ -15,7 +15,12 @@ use async_trait::async_trait;
 
 use crate::{AskError, Model};
 
-/// Launches a fresh one-shot agent for one prompt.
+/// Launches a fresh one-shot agent for one prompt. It must be the chat's
+/// agent kind and model with `one_shot` set, no gateway, and an empty
+/// folder of its own as the working folder: the prompt goes through the
+/// agent's ordinary input, where `@path` mentions resolve against that
+/// folder and Codex loads its `AGENTS.md`, and the reviewer must never
+/// see project files (D33, D19).
 pub type Launch = Box<
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<Arc<dyn Agent>, AskError>> + Send>>
         + Send
