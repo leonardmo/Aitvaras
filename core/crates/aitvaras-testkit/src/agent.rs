@@ -22,6 +22,8 @@ pub struct FakeAgent {
     pub catch_ups: Mutex<Vec<Option<String>>>,
     /// The attachments that went with each message sent.
     pub attachments: Mutex<Vec<Vec<aitvaras_agents::Attachment>>>,
+    /// Whether each message sent was literal (`TurnInput::literal`).
+    pub literal: Mutex<Vec<bool>>,
     ended: AtomicBool,
     pub interrupted: AtomicBool,
     /// `shutdown` was called (the process would have ended).
@@ -41,6 +43,7 @@ impl FakeAgent {
             sent: Mutex::new(Vec::new()),
             catch_ups: Mutex::new(Vec::new()),
             attachments: Mutex::new(Vec::new()),
+            literal: Mutex::new(Vec::new()),
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
@@ -120,6 +123,10 @@ impl Agent for FakeAgent {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(input.text);
+        self.literal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(input.literal);
         self.attachments
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

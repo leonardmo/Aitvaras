@@ -51,6 +51,17 @@ pub(crate) fn definition(kind: AgentKind, tool: &str) -> ToolDefinition {
     }
 }
 
+/// Whether `tool` is one of the agent's native file edits.
+pub(crate) fn is_edit(kind: AgentKind, tool: &str) -> bool {
+    matches!(
+        (kind, tool),
+        (
+            AgentKind::Claude,
+            "Write" | "Edit" | "MultiEdit" | "NotebookEdit"
+        ) | (AgentKind::Codex, "edit")
+    )
+}
+
 /// Paths reported by native edit tools. Command output and MCP rows
 /// don't describe native edits.
 pub(crate) fn edited_paths<'a>(kind: AgentKind, tool: &str, input: &'a Value) -> Vec<&'a str> {
@@ -125,10 +136,16 @@ pub(crate) enum Judged {
     /// contains it, so in Auto it runs without the reviewer, as an edit by
     /// Aitvaras's own tools does.
     InFolder,
-    /// Any other change: in Auto the reviewer judges it.
+    /// Any other command, a native edit outside the folder, or a fetch:
+    /// in Auto the reviewer judges it.
     Change,
+    /// What the reviewer doesn't judge yet (other native and MCP tools,
+    /// Codex's permission requests), and a change where no reviewer can
+    /// judge it: asks in Ask and Auto, and a project grant covers it, as
+    /// before the reviewer existed.
+    Asks,
     /// Leaving the sandbox, D30's fixed list, and input that isn't
-    /// understood: asks in Ask and Auto.
+    /// understood: always asks, and no grant covers it (D30).
     Critical,
 }
 
@@ -138,16 +155,16 @@ impl Judged {
         match self {
             Judged::Read => Risk::Read,
             Judged::InFolder | Judged::Change => Risk::ReversibleWrite,
-            Judged::Critical => Risk::Confirmable,
+            Judged::Asks | Judged::Critical => Risk::Confirmable,
         }
     }
 
     /// The same call where no reviewer can judge it: Auto falls back to
-    /// D30's rules. A command with a warning is critical, one without runs;
-    /// any other change asks, as before the reviewer existed.
+    /// D30's rules. A command with a warning asks, one without runs; any
+    /// other change asks, as before the reviewer existed.
     pub(crate) fn without_reviewer(self, command: bool, warnings: &[CommandWarning]) -> Judged {
         match self {
-            Judged::Change if !command || !warnings.is_empty() => Judged::Critical,
+            Judged::Change if !command || !warnings.is_empty() => Judged::Asks,
             other => other,
         }
     }
@@ -197,6 +214,12 @@ pub(crate) fn judge(
             Judged::Change
         };
     }
+    if !is_edit(kind, tool) {
+        return match (kind, tool) {
+            (AgentKind::Claude, "WebFetch") => Judged::Change,
+            _ => Judged::Asks,
+        };
+    }
     let mut paths = edited_paths(kind, tool, input);
     // Where Codex renames a file to (`kind.move_path`): it must be inside too.
     if (kind, tool) == (AgentKind::Codex, "edit") {
@@ -210,7 +233,7 @@ pub(crate) fn judge(
                 if let Some(target) = target.as_str() {
                     paths.push(target);
                 } else if !target.is_null() {
-                    return Judged::Change;
+                    return Judged::Critical;
                 }
             }
         }
@@ -377,12 +400,17 @@ impl AgentApproval {
         let scope = match judged {
             Judged::Read => Some("reads only"),
             Judged::InFolder => Some("in the chat's folder"),
-            Judged::Change | Judged::Critical => None,
+            Judged::Change | Judged::Asks | Judged::Critical => None,
         };
         if let Some(scope) = scope {
             self.definition.description = format!("{} ({scope})", self.definition.description);
         }
         self.definition.risk = judged.risk();
+        // A critical call has a definition of its own that no grant covers:
+        // a grant for the agent's shell must never let a force push run.
+        if judged == Judged::Critical {
+            self.definition.always_asks = true;
+        }
         self
     }
 }
@@ -604,6 +632,14 @@ mod tests {
         assert_eq!(
             codex(
                 "edit",
+                json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": 7}}]})
+            ),
+            Critical,
+            "a rename it can't read"
+        );
+        assert_eq!(
+            codex(
+                "edit",
                 json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/work/project/b"}}]})
             ),
             InFolder
@@ -632,6 +668,15 @@ mod tests {
             claude("WebFetch", json!({"url": "https://example.invalid"})),
             Change
         );
+        // Tools the reviewer doesn't judge yet ask as before (#275).
+        for (kind, tool) in [
+            (AgentKind::Claude, "mcp__browser__navigate"),
+            (AgentKind::Claude, "SomethingNew"),
+            (AgentKind::Codex, "permissions"),
+            (AgentKind::Codex, "mcp__computer__click"),
+        ] {
+            assert_eq!(judge(kind, tool, &json!({}), folder, false), Asks, "{tool}");
+        }
         assert_eq!(
             claude(
                 "mcp__aitvaras__run_outside_sandbox",
@@ -657,10 +702,10 @@ mod tests {
     fn without_a_reviewer_the_rules_decide() {
         use Judged::*;
         let deletes = [CommandWarning::DeletesFiles];
-        assert_eq!(Change.without_reviewer(true, &deletes), Critical);
+        assert_eq!(Change.without_reviewer(true, &deletes), Asks);
         assert_eq!(Change.without_reviewer(true, &[]), Change);
-        assert_eq!(Change.without_reviewer(false, &[]), Critical);
-        for judged in [Read, InFolder, Critical] {
+        assert_eq!(Change.without_reviewer(false, &[]), Asks);
+        for judged in [Read, InFolder, Asks, Critical] {
             assert_eq!(judged.without_reviewer(true, &deletes), judged);
         }
     }
@@ -685,13 +730,20 @@ mod tests {
         assert_eq!(inside.definition().name, outside.definition().name);
         assert_ne!(inside.definition().hash(), outside.definition().hash());
         assert_eq!(outside.definition().risk, Risk::ReversibleWrite);
-        for judged in [Judged::Change, Judged::Critical] {
+        for judged in [Judged::Change, Judged::Asks] {
             assert_eq!(
                 make(judged).definition().hash(),
                 definition(AgentKind::Claude, "Edit").hash(),
                 "grants given before keep covering what they covered"
             );
         }
+        let critical = make(Judged::Critical);
+        assert!(critical.definition().always_asks);
+        assert_ne!(
+            critical.definition().hash(),
+            definition(AgentKind::Claude, "Edit").hash(),
+            "no grant covers a critical call"
+        );
     }
 
     #[tokio::test]

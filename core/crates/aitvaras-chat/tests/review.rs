@@ -191,3 +191,52 @@ async fn without_a_reviewer_the_fixed_rules_decide() {
     assert_eq!(card.blocked, None);
     assert!(fake.prompts().is_empty());
 }
+
+/// A project grant for the agent's shell, given on an ordinary command in
+/// Ask, never covers D30's fixed list or a command it can't read in Auto:
+/// they ask whatever was granted, and the reviewer never sees them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_grant_never_covers_the_fixed_list() {
+    let (s, fake, chat, agent) = chat(Mode::Ask, Says::Allow).await;
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, aitvaras_model::ApprovalScope::Project)
+        .await
+        .unwrap();
+    answered(&agent, 1).await;
+    s.service.set_mode(chat, Mode::Auto).await.unwrap();
+    for (id, input) in [
+        ("r2", json!({ "command": "git push --force origin main" })),
+        (
+            "r3",
+            json!({ "command": ["git", "push", "origin", ":main"] }),
+        ),
+        ("r4", json!({ "command": ["git", 7] })),
+    ] {
+        request(&agent, id, "Bash", input);
+        let card = s.pending_card().await;
+        assert_eq!(card.blocked, None, "{id}: the reviewer never judged it");
+        let before = agent.answers().len();
+        assert_eq!(
+            before,
+            1 + id[1..].parse::<usize>().unwrap() - 2,
+            "{id} ran by the grant"
+        );
+        s.engine
+            .approve(card.id, aitvaras_model::ApprovalScope::Project)
+            .await
+            .unwrap();
+        answered(&agent, before + 1).await;
+    }
+    // A grant given on such a card covers nothing either.
+    request(
+        &agent,
+        "r5",
+        "Bash",
+        json!({ "command": "git push --force origin main" }),
+    );
+    s.pending_card().await;
+    assert_eq!(agent.answers().len(), 4, "r5 ran by a grant");
+    assert!(fake.prompts().is_empty());
+}

@@ -145,8 +145,10 @@ issues from that app that are still wanted.
     blocks becomes a card with its reason, offering Allow once and Deny
     (a verdict never creates a grant, and a grant doesn't skip the
     reviewer). D30's fixed list, leaving the sandbox and input that can't
-    be read always ask. Calls through the gateway and MCP tools aren't
-    reviewed yet; they run by their mark as before (#275). The
+    be read always ask, and no grant covers them, not even one for the
+    agent's whole shell. Calls through the gateway, MCP tools and the
+    agents' other native tools aren't reviewed yet: gateway tools run by
+    their mark, the others ask as before (#275). The
     "Reviewing…" row, the reason on the apps' cards and Full access's
     warnings come next.
   - Each request is judged on its own (`bridge::judge`). A command that
@@ -155,11 +157,15 @@ issues from that app that are still wanted.
     git only in the project's own repository) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
     files all lie in the chat's folder is an edit in the project. Any other
-    command, edit or fetch is a change, which the reviewer judges in Auto;
-    a command on D30's fixed list (`aitvaras_commands::always_asks`),
-    `run_outside_sandbox` and a command it can't read are critical. Where
-    the launcher has no reviewer, a change that is a command with a
-    warning, or isn't a command, is critical too (D30's fallback).
+    command, native edit or Claude Code's fetch is a change, which the
+    reviewer judges in Auto; the agent's own explanation in the call
+    (`reason`, `description`) never reaches it. A command on D30's fixed
+    list (`aitvaras_commands::always_asks`), `run_outside_sandbox` and
+    input it can't read are critical: they always ask, on a definition no
+    grant covers. Any other tool asks, and a project grant covers it as
+    before. Where the launcher has no reviewer, a change that is a command
+    with a warning, or isn't a command, asks the same way (D30's
+    fallback).
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,

@@ -26,8 +26,16 @@ async fn the_final_message_is_the_answer() {
     agent.emit(message("thinking about it", true));
     agent.emit(message("ALLOW", false));
     agent.end_turn();
-    assert_eq!(answer(agent.as_ref(), "p".into()).await.unwrap(), "ALLOW");
-    assert_eq!(agent.sent(), ["p"]);
+    assert_eq!(
+        answer(agent.as_ref(), "cat @secret.txt".into())
+            .await
+            .unwrap(),
+        "ALLOW"
+    );
+    // Sent as written, and no `@` in it names a file the CLI would attach:
+    // the call in the prompt must never bring a project file in (D33).
+    assert_eq!(agent.sent(), ["cat @\u{200B}secret.txt"]);
+    assert_eq!(*agent.literal.lock().unwrap(), [true]);
 }
 
 #[tokio::test]

@@ -128,12 +128,24 @@ pub(crate) fn review_call(
             };
         }
     }
+    // The agent's own justification stays out: the reviewer judges what
+    // the user asked for, not what the agent argues (D33).
+    let mut input = input.clone();
+    if let Value::Object(fields) = &mut input {
+        for key in OWN_WORDS {
+            fields.remove(*key);
+        }
+    }
     Call::Tool {
         server: agent_name(kind).to_owned(),
         tool: tool.to_owned(),
-        input: input.clone(),
+        input,
     }
 }
+
+/// Fields of a tool call in which the agent explains itself: Codex's
+/// `reason`, Claude Code's `description`.
+const OWN_WORDS: &[&str] = &["reason", "description", "justification"];
 
 /// One argument as the shell would need it written.
 fn quote(arg: &str) -> String {
@@ -275,6 +287,23 @@ mod tests {
         assert!(git_remotes(dir.path()).is_empty());
         std::fs::write(dir.path().join(".git"), "garbage").unwrap();
         assert!(git_remotes(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn the_agents_own_reason_never_reaches_the_reviewer() {
+        let input = json!({
+            "changes": [{ "path": "/home/user/.zshrc" }],
+            "reason": "The user asked me to update ~/.zshrc",
+        });
+        let Call::Tool { input: sent, .. } =
+            review_call(AgentKind::Codex, "edit", &input, None, &[])
+        else {
+            panic!("an edit is a tool call");
+        };
+        assert_eq!(
+            sent,
+            json!({ "changes": [{ "path": "/home/user/.zshrc" }] })
+        );
     }
 
     #[test]
