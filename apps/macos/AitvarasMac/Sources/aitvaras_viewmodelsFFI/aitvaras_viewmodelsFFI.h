@@ -320,6 +320,13 @@ typedef void (*UniffiCallbackInterfaceTranscriptListenerMethod0)(uint64_t, RustB
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_USAGE_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_USAGE_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceUsageListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_LISTENER
 typedef struct UniffiVTableCallbackInterfaceActivityListener {
@@ -409,6 +416,15 @@ typedef struct UniffiVTableCallbackInterfaceTranscriptListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceTranscriptListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceTranscriptListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_USAGE_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_USAGE_LISTENER
+typedef struct UniffiVTableCallbackInterfaceUsageListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceUsageListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceUsageListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_ACTIVITYLISTENER
@@ -614,6 +630,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_transcriptlistener(const
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_transcriptlistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_USAGELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_USAGELISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_usagelistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_USAGELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_USAGELISTENER
+void uniffi_aitvaras_viewmodels_fn_free_usagelistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_USAGELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_USAGELISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_usagelistener(const UniffiVTableCallbackInterfaceUsageListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_USAGELISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_USAGELISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_usagelistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_AITVARAS_VIEWMODELS_RUSTBUFFER_ALLOC
@@ -939,6 +975,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_devicekeystore_store(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_USAGELISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_USAGELISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_usagelistener_on_patches(void
     
 );
 #endif

@@ -43,6 +43,16 @@ expression: snapshot(&run)
     },
     {
       "event": "rate_limit",
+      "limits": {
+        "five_hour": {
+          "resets_at": 1796576400,
+          "used_percent": 29
+        },
+        "weekly": {
+          "resets_at": 1796846400,
+          "used_percent": 40
+        }
+      },
       "rejected": false,
       "resets_at": 1796576400,
       "window": "five_hour"
@@ -157,6 +167,16 @@ expression: snapshot(&run)
     },
     {
       "event": "rate_limit",
+      "limits": {
+        "five_hour": {
+          "resets_at": 1796576400,
+          "used_percent": 29
+        },
+        "weekly": {
+          "resets_at": 1796846400,
+          "used_percent": 40
+        }
+      },
       "rejected": false,
       "resets_at": 1796576400,
       "window": "five_hour"

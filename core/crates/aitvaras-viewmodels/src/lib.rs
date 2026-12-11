@@ -41,6 +41,7 @@ mod subscription;
 pub mod transcript;
 pub mod turn_activity;
 pub mod turn_flow;
+pub mod usage;
 mod window;
 
 pub use crate::core::{
@@ -91,6 +92,7 @@ pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
 pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
+pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

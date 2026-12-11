@@ -11,6 +11,7 @@
 //! - [`capability`]: what the app implements for the core, such as
 //!   notifications (D5).
 //! - [`record`]: projects, grants, approval cards and activity entries.
+//! - [`usage`]: subscription usage limits.
 //! - [`warning`]: fixed warnings about commands agents run (D30).
 //! - [`mcp`]: MCP server definitions the user set up (#123).
 
@@ -23,6 +24,7 @@ pub mod provenance;
 pub mod record;
 pub mod risk;
 pub mod tool;
+pub mod usage;
 pub mod warning;
 
 pub use capability::{NoNotifier, Notification, NotificationKind, Notifier};
@@ -38,4 +40,5 @@ pub use risk::Risk;
 pub use tool::{
     DefinitionHash, MEMORY_TOOLS, Tool, ToolDefinition, ToolError, ToolOutput, is_memory_call,
 };
+pub use usage::{LimitWindow, UsageLimits};
 pub use warning::CommandWarning;

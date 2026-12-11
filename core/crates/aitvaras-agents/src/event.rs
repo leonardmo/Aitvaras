@@ -3,6 +3,7 @@
 //! Events carry only what the transcript, the activity panel and the
 //! composer need. Raw CLI frames never leave the adapter.
 
+use aitvaras_model::UsageLimits;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -139,6 +140,9 @@ pub struct RateLimit {
     pub rejected: bool,
     /// Unix seconds.
     pub resets_at: Option<u64>,
+    /// The share of each limit used, where the CLI reports it.
+    #[serde(default, skip_serializing_if = "UsageLimits::is_empty")]
+    pub limits: UsageLimits,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

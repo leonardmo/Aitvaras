@@ -15,6 +15,7 @@ struct Chip: View {
     var tone: Tone = .neutral
     /// The up-down arrows of a chip that opens a menu.
     var opensMenu = false
+    @Environment(\.chipLabelsHidden) private var labelHidden
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.s) {
@@ -23,7 +24,9 @@ struct Chip: View {
                     .foregroundStyle(dim)
                     .accessibilityHidden(true)
             }
-            Text(text)
+            if symbol == nil || !labelHidden {
+                Text(text)
+            }
             if opensMenu {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: AitvarasTokens.FontWeight.medium))
@@ -46,6 +49,8 @@ struct Chip: View {
                     .strokeBorder(AitvarasTokens.Color.Line.focus)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 
     private var label: Color {

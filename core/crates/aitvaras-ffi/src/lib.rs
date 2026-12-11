@@ -22,7 +22,8 @@ use aitvaras_viewmodels::{
     McpServerInput, McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
     MoveStarted, NewChatsRunOn, OpenError, ProjectMirrors, ProjectRow, ProjectStorage,
     ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
-    TranscriptListener, TurnAction, WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
+    WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -218,6 +219,12 @@ impl AitvarasCore {
     ) -> Arc<ScreenSubscription> {
         let _guard = self.runtime.enter();
         ScreenSubscription::new(self.core.subscribe_approvals(listener), &self.runtime)
+    }
+
+    /// This device's usage limits.
+    pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_usage(listener), &self.runtime)
     }
 
     pub fn subscribe_activity(

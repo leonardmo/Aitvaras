@@ -7,6 +7,7 @@ use aitvaras_peer::{StatusReport, UpdateStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::logins::{CliRow, LoginRow};
+use crate::usage::AgentUsage;
 
 /// How this device reaches a paired one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,10 +118,19 @@ pub struct DeviceDetails {
     pub clis: Vec<CliRow>,
     /// Sign-ins in progress or just ended.
     pub logins: Vec<LoginRow>,
+    /// Its agents' usage limits. An older peer sends none.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub usage: Vec<AgentUsage>,
 }
 
 impl DeviceDetails {
-    pub(crate) fn new(report: &StatusReport, clis: Vec<CliRow>, logins: Vec<LoginRow>) -> Self {
+    pub(crate) fn new(
+        report: &StatusReport,
+        clis: Vec<CliRow>,
+        logins: Vec<LoginRow>,
+        usage: Vec<AgentUsage>,
+    ) -> Self {
         DeviceDetails {
             name: report.name.clone(),
             app_version: report.app_version.clone(),
@@ -137,6 +147,7 @@ impl DeviceDetails {
                 .collect(),
             clis,
             logins,
+            usage,
         }
     }
 }

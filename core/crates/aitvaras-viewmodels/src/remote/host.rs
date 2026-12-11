@@ -16,7 +16,7 @@ use aitvaras_mesh::{DeviceId, Mesh};
 use aitvaras_model::{InvocationId, Mode, Provenance, Trigger};
 use aitvaras_peer::{PeerClient, PeerHost};
 use aitvaras_policy::{CallResult, ToolCall};
-use aitvaras_store::{Change, approvals};
+use aitvaras_store::{Change, Store, approvals};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
@@ -31,6 +31,7 @@ use crate::remote::devices::{DeviceDetails, DevicePatch};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::{Subscription, WindowSubscription};
 use crate::transcript::{TranscriptListener, TranscriptPatch};
+use crate::usage;
 
 /// Subscriptions one device may hold here at once.
 pub const MAX_SUBSCRIPTIONS: usize = 64;
@@ -265,6 +266,7 @@ impl ScreenHost {
             ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
                 self.info.clone(),
                 self.logins.clone(),
+                core.store().clone(),
                 from.to_hex(),
                 forward,
             ))),
@@ -580,10 +582,12 @@ async fn forward_batches(
 async fn device_screen(
     info: Arc<dyn PeerHost>,
     logins: Arc<Logins>,
+    store: Store,
     viewer: String,
     forward: Arc<Forward>,
 ) {
     let mut changed = logins.watch();
+    let mut stored = store.subscribe();
     // Stops with the screen: the screen's task is aborted when it closes,
     // which drops this guard.
     let _refresh = AbortOnDrop(tokio::spawn({
@@ -597,13 +601,15 @@ async fn device_screen(
     }));
     let mut last: Option<DeviceDetails> = None;
     loop {
-        let report = {
-            let info = info.clone();
-            tokio::task::spawn_blocking(move || info.status())
-                .await
-                .unwrap_or_default()
+        let (report, usage) = {
+            let (info, store) = (info.clone(), store.clone());
+            tokio::task::spawn_blocking(move || {
+                (info.status(), store.read(usage::load).unwrap_or_default())
+            })
+            .await
+            .unwrap_or_default()
         };
-        let details = DeviceDetails::new(&report, logins.clis(), logins.rows_for(&viewer));
+        let details = DeviceDetails::new(&report, logins.clis(), logins.rows_for(&viewer), usage);
         if last.as_ref() != Some(&details) {
             forward.push(vec![DevicePatch::Reset {
                 details: details.clone(),
@@ -612,7 +618,18 @@ async fn device_screen(
         }
         tokio::select! {
             r = changed.changed() => if r.is_err() { break },
+            () = usage_changed(&mut stored) => {}
             () = tokio::time::sleep(DEVICE_REFRESH) => {}
+        }
+    }
+}
+
+async fn usage_changed(changes: &mut broadcast::Receiver<Change>) {
+    loop {
+        match changes.recv().await {
+            Ok(Change::Usage) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
         }
     }
 }
