@@ -1880,7 +1880,12 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     let s = setup(fake.clone()).await;
     let _chat = s
         .service
-        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "go", Some(aitvaras_model::Mode::Ask))
+        .start_chat_in_mode(
+            ProjectId::GENERAL,
+            CLAUDE,
+            "go",
+            Some(aitvaras_model::Mode::Ask),
+        )
         .await
         .unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
