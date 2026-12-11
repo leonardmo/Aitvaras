@@ -114,6 +114,11 @@ impl ApprovalsListener for Forward {
         self.push(patches);
     }
 }
+impl crate::settings::SettingsListener for Forward {
+    fn on_patches(&self, patches: Vec<crate::settings::SettingsPatch>) {
+        self.push(patches);
+    }
+}
 impl TranscriptListener for Forward {
     fn on_patches(&self, patches: Vec<TranscriptPatch>) {
         self.push(patches);
@@ -262,6 +267,7 @@ impl ScreenHost {
                     Err(error) => return failed(error),
                 }
             }
+            ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Device => Handle::Task(tokio::spawn(device_screen(
                 self.info.clone(),
                 self.logins.clone(),
@@ -386,6 +392,14 @@ impl ScreenHost {
             Action::Deny { card, reason } => {
                 let reason = reason.or_else(|| Some(format!("denied on device {}", short(&from))));
                 core.deny(&card, reason).await?;
+                Reply::Done
+            }
+            Action::SetSetting {
+                setting,
+                value_json,
+            } => {
+                core.set_device_setting_for(&setting, value_json.as_deref(), &from)
+                    .await?;
                 Reply::Done
             }
             Action::SetProjectFolder { project, folder } => {

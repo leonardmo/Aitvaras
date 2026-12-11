@@ -1179,3 +1179,178 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
     remote.send_message(&chat, "fourth").await.unwrap();
     eventually("the direct message", || agent.sent().len() == 4).await;
 }
+
+#[derive(Clone)]
+struct SettingsFeed {
+    rows: Arc<Mutex<Vec<aitvaras_viewmodels::settings::SettingRow>>>,
+    tx: mpsc::UnboundedSender<()>,
+}
+
+impl aitvaras_viewmodels::settings::SettingsListener for SettingsFeed {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::settings::SettingsPatch>) {
+        use aitvaras_viewmodels::settings::SettingsPatch;
+        let mut rows = self.rows.lock().unwrap();
+        for patch in patches {
+            match patch {
+                SettingsPatch::Reset { rows: all } => *rows = all,
+                SettingsPatch::Insert { index, row } => rows.insert(index as usize, row),
+                SettingsPatch::Remove { index } => {
+                    rows.remove(index as usize);
+                }
+                SettingsPatch::Update { index, row } => rows[index as usize] = row,
+            }
+        }
+        let _ = self.tx.send(());
+    }
+}
+
+fn value_of(rows: &[aitvaras_viewmodels::settings::SettingRow], id: &str) -> Option<String> {
+    rows.iter()
+        .find(|row| row.id == id)
+        .map(|row| row.value_json.clone())
+}
+
+/// Another device's page (#232): only its own settings, changed through its
+/// policy and in its activity log; the Mac's own stay as they are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_own_settings_are_changed_from_the_mac_through_its_policy() {
+    use aitvaras_model::settings::id;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let _sub = remote.subscribe_settings(Arc::new(SettingsFeed {
+        rows: rows.clone(),
+        tx,
+    }));
+    wait_on(&mut rx, || !rows.lock().unwrap().is_empty()).await;
+    assert!(
+        rows.lock()
+            .unwrap()
+            .iter()
+            .all(|row| row.scope == aitvaras_viewmodels::settings::SettingScope::ThisDevice),
+        "only the server's own settings"
+    );
+
+    remote
+        .set_setting(id::APPEARANCE_ALWAYS_ANIMATE, Some("true".into()))
+        .await
+        .unwrap();
+    wait_on(&mut rx, || {
+        value_of(&rows.lock().unwrap(), id::APPEARANCE_ALWAYS_ANIMATE).as_deref() == Some("true")
+    })
+    .await;
+    let logged = server
+        .core
+        .search_activity("animate".into(), 10)
+        .await
+        .unwrap();
+    assert_eq!(logged.hits.len(), 1, "in the server's log");
+    let mine = mac
+        .core
+        .search_activity("animate".into(), 10)
+        .await
+        .unwrap();
+    assert!(mine.hits.is_empty(), "not the Mac's change");
+
+    let ours = common::SettingsMirror::new();
+    let _ours = mac.core.subscribe_settings(None, ours.clone()).unwrap();
+    ours.deliveries
+        .until(|| ours.value(id::APPEARANCE_ALWAYS_ANIMATE).is_some())
+        .await;
+    assert_eq!(
+        ours.value(id::APPEARANCE_ALWAYS_ANIMATE).as_deref(),
+        Some("false"),
+        "the Mac's own value is untouched"
+    );
+
+    remote
+        .set_setting(id::APPEARANCE_ALWAYS_ANIMATE, None)
+        .await
+        .unwrap();
+    wait_on(&mut rx, || {
+        value_of(&rows.lock().unwrap(), id::APPEARANCE_ALWAYS_ANIMATE).as_deref() == Some("false")
+    })
+    .await;
+}
+
+/// Through another device, only its own settings: not all-devices or
+/// project ones (those it changes on itself and syncs), not actions, not
+/// unknown settings or bad values; and nothing at all when it's offline,
+/// unpaired or revoked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_settings_refuse_what_isnt_its_own_and_fail_offline() {
+    use aitvaras_model::settings::id;
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    for (setting, value) in [
+        (id::CHATS_MODE, Some("\"fullAccess\"")),
+        (id::PROJECT_MODE, Some("\"fullAccess\"")),
+        (id::ACTIVITY_CLEAR, Some("1")),
+        ("no.such", Some("1")),
+        (id::APPEARANCE_MODE, Some("\"turbo\"")),
+        (id::APPEARANCE_MODE, Some("{not json")),
+    ] {
+        let result = remote.set_setting(setting, value.map(Into::into)).await;
+        assert!(
+            matches!(result, Err(CoreError::Invalid { .. })),
+            "{setting}: {result:?}"
+        );
+    }
+    let server_rows = common::SettingsMirror::new();
+    let _sub = server
+        .core
+        .subscribe_settings(None, server_rows.clone())
+        .unwrap();
+    server_rows
+        .deliveries
+        .until(|| server_rows.value(id::CHATS_MODE).is_some())
+        .await;
+    assert!(
+        server_rows.rows().iter().all(|row| row.is_default),
+        "nothing changed"
+    );
+
+    // A raw action from a device that never paired gets nowhere.
+    let (stranger, _inbox) = net.join(device(9));
+    let action = serde_json::json!({"type": "action", "action": {
+        "type": "setSetting", "setting": id::APPEARANCE_MODE, "valueJson": "\"dark\""
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    assert!(
+        stranger
+            .request(device(1), body.clone(), Duration::from_secs(1))
+            .await
+            .is_err()
+    );
+
+    // Offline: refused at once with the reason, and nothing changes.
+    net.set_online(device(1), false);
+    assert!(matches!(
+        remote
+            .set_setting(id::APPEARANCE_MODE, Some("\"dark\"".into()))
+            .await,
+        Err(CoreError::Unreachable { .. })
+    ));
+    net.set_online(device(1), true);
+
+    // Revoked: the key is refused.
+    server.core.unpair(&device(2).to_hex()).await.unwrap();
+    assert!(
+        mac.mesh
+            .request(device(1), body, Duration::from_secs(1))
+            .await
+            .is_err(),
+        "a revoked key is refused"
+    );
+    assert!(
+        remote
+            .set_setting(id::APPEARANCE_MODE, Some("\"dark\"".into()))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        server_rows.value(id::APPEARANCE_MODE).as_deref(),
+        Some("\"system\"")
+    );
+}

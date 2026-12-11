@@ -361,8 +361,13 @@ pub enum ScreenSpec {
     Projects,
     Chats,
     Approvals,
-    Transcript { chat: String, window: WindowRequest },
+    Transcript {
+        chat: String,
+        window: WindowRequest,
+    },
     Device,
+    /// The device's own settings (#232); the others reach it by sync.
+    Settings,
 }
 
 /// What a user can do on another device's screens.
@@ -482,6 +487,12 @@ pub enum Action {
     },
     DeleteChat {
         chat: String,
+    },
+    /// Changes one of the device's own settings, or with `value_json`
+    /// `None` resets it. It passes that device's policy (#232).
+    SetSetting {
+        setting: String,
+        value_json: Option<String>,
     },
 }
 

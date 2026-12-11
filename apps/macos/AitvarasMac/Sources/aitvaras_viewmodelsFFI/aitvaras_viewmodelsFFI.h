@@ -278,6 +278,13 @@ typedef void (*UniffiCallbackInterfaceMcpServersListenerMethod0)(uint64_t, RustB
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfacePermissionsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECTS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECTS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceProjectsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -309,6 +316,13 @@ typedef void (*UniffiCallbackInterfaceDeviceKeyStoreMethod0)(uint64_t, RustBuffe
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_DEVICE_KEY_STORE_METHOD1
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_DEVICE_KEY_STORE_METHOD1
 typedef void (*UniffiCallbackInterfaceDeviceKeyStoreMethod1)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_SETTINGS_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_SETTINGS_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceSettingsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -365,6 +379,15 @@ typedef struct UniffiVTableCallbackInterfaceMcpServersListener {
 } UniffiVTableCallbackInterfaceMcpServersListener;
 
 #endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERMISSIONS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERMISSIONS_LISTENER
+typedef struct UniffiVTableCallbackInterfacePermissionsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfacePermissionsListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfacePermissionsListener;
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECTS_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECTS_LISTENER
 typedef struct UniffiVTableCallbackInterfaceProjectsListener {
@@ -400,6 +423,15 @@ typedef struct UniffiVTableCallbackInterfaceDeviceKeyStore {
     UniffiCallbackInterfaceDeviceKeyStoreMethod0 _Nonnull load;
     UniffiCallbackInterfaceDeviceKeyStoreMethod1 _Nonnull store;
 } UniffiVTableCallbackInterfaceDeviceKeyStore;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_SETTINGS_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_SETTINGS_LISTENER
+typedef struct UniffiVTableCallbackInterfaceSettingsListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceSettingsListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceSettingsListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_TRANSCRIPT_LISTENER
@@ -511,6 +543,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mcpserverslistener(const
 void uniffi_aitvaras_viewmodels_fn_method_mcpserverslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PERMISSIONSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PERMISSIONSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_permissionslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_PERMISSIONSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_PERMISSIONSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_permissionslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_PERMISSIONSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_PERMISSIONSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_permissionslistener(const UniffiVTableCallbackInterfacePermissionsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PERMISSIONSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PERMISSIONSLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_permissionslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PROJECTSLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PROJECTSLISTENER
 uint64_t uniffi_aitvaras_viewmodels_fn_clone_projectslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -594,6 +646,26 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_method_devicekeystore_load(uint64_t ptr
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DEVICEKEYSTORE_STORE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DEVICEKEYSTORE_STORE
 void uniffi_aitvaras_viewmodels_fn_method_devicekeystore_store(uint64_t ptr, RustBuffer name, RustBuffer value, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_SETTINGSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_SETTINGSLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_settingslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_SETTINGSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_SETTINGSLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_settingslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_SETTINGSLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_SETTINGSLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_settingslistener(const UniffiVTableCallbackInterfaceSettingsListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_SETTINGSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_SETTINGSLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_settingslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_TRANSCRIPTLISTENER
@@ -906,6 +978,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patche
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PERMISSIONSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PERMISSIONSLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_permissionslistener_on_patches(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PROJECTSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PROJECTSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_projectslistener_on_patches(void
@@ -933,6 +1011,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_devicekeystore_load(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DEVICEKEYSTORE_STORE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DEVICEKEYSTORE_STORE
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_devicekeystore_store(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_SETTINGSLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_SETTINGSLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_settingslistener_on_patches(void
     
 );
 #endif

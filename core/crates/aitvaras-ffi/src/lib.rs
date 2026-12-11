@@ -212,6 +212,44 @@ impl AitvarasCore {
         ScreenSubscription::new(self.core.subscribe_mcp_servers(listener), &self.runtime)
     }
 
+    /// Settings (#232): every setting with its value; with a project, that
+    /// project's own too.
+    pub fn subscribe_settings(
+        &self,
+        project_id: Option<String>,
+        listener: Arc<dyn aitvaras_viewmodels::settings::SettingsListener>,
+    ) -> Result<Arc<ScreenSubscription>, CoreError> {
+        let _guard = self.runtime.enter();
+        let subscription = self
+            .core
+            .subscribe_settings(project_id.as_deref(), listener)?;
+        Ok(ScreenSubscription::new(subscription, &self.runtime))
+    }
+
+    /// Settings → Permissions: every "Always allow", per project.
+    pub fn subscribe_permissions(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::permissions::PermissionsListener>,
+    ) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_permissions(listener), &self.runtime)
+    }
+
+    /// Removes one "Always allow" (a row's id); the tool asks again.
+    pub async fn remove_grant(&self, grant_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_grant(&grant_id).await })
+            .await
+    }
+
+    /// Settings and pages matching `query`.
+    pub fn search_settings(
+        &self,
+        query: String,
+    ) -> Vec<aitvaras_viewmodels::settings::SettingsSearchHit> {
+        self.core.search_settings(&query)
+    }
+
     pub fn subscribe_approvals(
         &self,
         listener: Arc<dyn ApprovalsListener>,
@@ -694,6 +732,53 @@ impl AitvarasCore {
             .await
     }
 
+    /// Changes a setting, or with `value_json` `None` resets it. It passes
+    /// the policy and is in the activity log.
+    pub async fn set_setting(
+        &self,
+        setting_id: String,
+        project_id: Option<String>,
+        value_json: Option<String>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_setting(
+                &setting_id,
+                project_id.as_deref(),
+                value_json.as_deref(),
+                None,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// What a new chat in the project starts with.
+    pub async fn new_chat_defaults(
+        &self,
+        project_id: String,
+    ) -> Result<aitvaras_viewmodels::settings::NewChatDefaultsView, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.new_chat_defaults(&project_id).await })
+            .await
+    }
+
+    /// The user chose `value` for a new chat in the project (agent, model
+    /// or effort).
+    pub async fn remember_chat_choice(
+        &self,
+        project_id: String,
+        setting_id: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.remember_chat_choice(&project_id, &setting_id, &value)
+                .await
+        })
+        .await
+    }
+
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
@@ -885,6 +970,26 @@ impl RemoteCore {
     /// The device's own page: status, agent CLIs, sign-ins.
     pub fn subscribe_device(&self, listener: Arc<dyn DeviceListener>) -> Arc<ScreenSubscription> {
         ScreenSubscription::new(self.remote.subscribe_device(listener), &self.runtime)
+    }
+
+    /// The device's own settings, for its page in Settings (#232).
+    pub fn subscribe_settings(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::settings::SettingsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::new(self.remote.subscribe_settings(listener), &self.runtime)
+    }
+
+    /// Changes one of the device's own settings through its policy, or with
+    /// `value_json` `None` resets it.
+    pub async fn set_setting(
+        &self,
+        setting_id: String,
+        value_json: Option<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.set_setting(&setting_id, value_json).await })
+            .await
     }
 
     pub fn subscribe_transcript(

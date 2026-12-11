@@ -940,6 +940,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func moveChat(chatId: String, device: String, options: MoveOptions) async throws  -> MoveStarted
     
+    /**
+     * What a new chat in the project starts with.
+     */
+    func newChatDefaults(projectId: String) async throws  -> NewChatDefaultsView
+    
     func openAttachment(chatId: String, seq: UInt64, attachmentId: String, mirror: Bool) async throws  -> String
     
     /**
@@ -971,7 +976,18 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func recreateWorktree(chatId: String) async throws 
     
+    /**
+     * The user chose `value` for a new chat in the project (agent, model
+     * or effort).
+     */
+    func rememberChatChoice(projectId: String, settingId: String, value: String) async throws 
+    
     func removeChatWorktree(chatId: String, confirmed: Bool) async throws  -> WorktreeRemovalResult
+    
+    /**
+     * Removes one "Always allow" (a row's id); the tool asks again.
+     */
+    func removeGrant(grantId: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
     
@@ -981,6 +997,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func runDemo(action: DemoAction, projectId: String?) throws  -> String
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
+    
+    /**
+     * Settings and pages matching `query`.
+     */
+    func searchSettings(query: String)  -> [SettingsSearchHit]
     
     /**
      * Adds `entries` logged demo calls, for trying long lists.
@@ -1029,6 +1050,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func setProjectStorage(projectId: String, storage: ProjectStorage) async throws 
     
     func setProjectWorktreeRoot(projectId: String, folder: String?) async throws 
+    
+    /**
+     * Changes a setting, or with `value_json` `None` resets it. It passes
+     * the policy and is in the activity log.
+     */
+    func setSetting(settingId: String, projectId: String?, valueJson: String?) async throws 
     
     /**
      * Ends every agent process and lets another copy of the app open the
@@ -1096,7 +1123,18 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func subscribeMirrors(listener: MirrorsListener)  -> ScreenSubscription
     
+    /**
+     * Settings → Permissions: every "Always allow", per project.
+     */
+    func subscribePermissions(listener: PermissionsListener)  -> ScreenSubscription
+    
     func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
+    
+    /**
+     * Settings (#232): every setting with its value; with a project, that
+     * project's own too.
+     */
+    func subscribeSettings(projectId: String?, listener: SettingsListener) throws  -> ScreenSubscription
     
     /**
      * One chat's transcript as a window.
@@ -1589,6 +1627,25 @@ open func moveChat(chatId: String, device: String, options: MoveOptions)async th
         )
 }
     
+    /**
+     * What a new chat in the project starts with.
+     */
+open func newChatDefaults(projectId: String)async throws  -> NewChatDefaultsView  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_new_chat_defaults(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeNewChatDefaultsView_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func openAttachment(chatId: String, seq: UInt64, attachmentId: String, mirror: Bool)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
@@ -1732,6 +1789,26 @@ open func recreateWorktree(chatId: String)async throws   {
         )
 }
     
+    /**
+     * The user chose `value` for a new chat in the project (agent, model
+     * or effort).
+     */
+open func rememberChatChoice(projectId: String, settingId: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_remember_chat_choice(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(settingId),FfiConverterString.lower(value)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func removeChatWorktree(chatId: String, confirmed: Bool)async throws  -> WorktreeRemovalResult  {
     return
         try  await uniffiRustCallAsync(
@@ -1744,6 +1821,25 @@ open func removeChatWorktree(chatId: String, confirmed: Bool)async throws  -> Wo
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeWorktreeRemovalResult_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Removes one "Always allow" (a row's id); the tool asks again.
+     */
+open func removeGrant(grantId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_grant(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(grantId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1792,6 +1888,19 @@ open func searchActivity(query: String, limit: UInt32)async throws  -> ActivityS
             liftFunc: FfiConverterTypeActivitySearch_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Settings and pages matching `query`.
+     */
+open func searchSettings(query: String) -> [SettingsSearchHit]  {
+    return try!  FfiConverterSequenceTypeSettingsSearchHit.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_search_settings(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(query),uniffiCallStatus
+    )
+})
 }
     
     /**
@@ -1986,6 +2095,26 @@ open func setProjectWorktreeRoot(projectId: String, folder: String?)async throws
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_project_worktree_root(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterOptionString.lower(folder)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Changes a setting, or with `value_json` `None` resets it. It passes
+     * the policy and is in the activity log.
+     */
+open func setSetting(settingId: String, projectId: String?, valueJson: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_setting(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(settingId),FfiConverterOptionString.lower(projectId),FfiConverterOptionString.lower(valueJson)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2220,12 +2349,40 @@ open func subscribeMirrors(listener: MirrorsListener) -> ScreenSubscription  {
 })
 }
     
+    /**
+     * Settings → Permissions: every "Always allow", per project.
+     */
+open func subscribePermissions(listener: PermissionsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_permissions(
+            self.uniffiCloneHandle(),
+        FfiConverterTypePermissionsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
 open func subscribeProjects(listener: ProjectsListener) -> ScreenSubscription  {
     return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_projects(
             self.uniffiCloneHandle(),
         FfiConverterTypeProjectsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Settings (#232): every setting with its value; with a project, that
+     * project's own too.
+     */
+open func subscribeSettings(projectId: String?, listener: SettingsListener)throws  -> ScreenSubscription  {
+    return try  FfiConverterTypeScreenSubscription_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_settings(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionString.lower(projectId),
+        FfiConverterTypeSettingsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -2787,6 +2944,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func setProjectFolder(projectId: String, folder: String?) async throws 
     
+    /**
+     * Changes one of the device's own settings through its policy, or with
+     * `value_json` `None` resets it.
+     */
+    func setSetting(settingId: String, valueJson: String?) async throws 
+    
     func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
     
     func startChatInMode(projectId: String, agent: ChatAgent, text: String, mode: ChatMode) async throws  -> String
@@ -2808,6 +2971,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func subscribeDevice(listener: DeviceListener)  -> ScreenSubscription
     
     func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
+    
+    /**
+     * The device's own settings, for its page in Settings (#232).
+     */
+    func subscribeSettings(listener: SettingsListener)  -> ScreenSubscription
     
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)  -> WindowScreenSubscription
     
@@ -3226,6 +3394,26 @@ open func setProjectFolder(projectId: String, folder: String?)async throws   {
         )
 }
     
+    /**
+     * Changes one of the device's own settings through its policy, or with
+     * `value_json` `None` resets it.
+     */
+open func setSetting(settingId: String, valueJson: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_setting(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(settingId),FfiConverterOptionString.lower(valueJson)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func startChat(projectId: String, agent: ChatAgent, text: String)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
@@ -3332,6 +3520,19 @@ open func subscribeProjects(listener: ProjectsListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_projects(
             self.uniffiCloneHandle(),
         FfiConverterTypeProjectsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The device's own settings, for its page in Settings (#232).
+     */
+open func subscribeSettings(listener: SettingsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_settings(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeSettingsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -4018,6 +4219,31 @@ fileprivate struct FfiConverterSequenceTypeQuestionAnswer: FfiConverterRustBuffe
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSettingsSearchHit: FfiConverterRustBuffer {
+    typealias SwiftType = [SettingsSearchHit]
+
+    public static func write(_ value: [SettingsSearchHit], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSettingsSearchHit.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SettingsSearchHit] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SettingsSearchHit]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSettingsSearchHit.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -4184,6 +4410,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_move_chat() != 50634) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_new_chat_defaults() != 59031) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_attachment() != 47973) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4208,7 +4437,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_recreate_worktree() != 8945) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() != 1480) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_chat_worktree() != 60406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_grant() != 4548) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_chat() != 45094) {
@@ -4218,6 +4453,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_settings() != 51829) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo() != 54520) {
@@ -4251,6 +4489,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_worktree_root() != 15659) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_setting() != 34927) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_shutdown() != 6135) {
@@ -4295,7 +4536,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirrors() != 24343) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_permissions() != 36726) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_projects() != 59626) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_settings() != 54744) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
@@ -4382,6 +4629,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() != 49248) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_setting() != 43763) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat() != 47860) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4404,6 +4654,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects() != 27010) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_settings() != 61285) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript() != 48962) {
