@@ -6,13 +6,15 @@ import SwiftUI
 /// data. The catalog (`make catalog`) has the same sections; the snapshot
 /// tests render each one in light and dark. Sample content is fictional.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case sidebar, buttons, controls, states, glyphs, colors, text, radii
+    case sidebar, cards, rows, buttons, controls, states, glyphs, colors, text, radii
 
     var id: Self { self }
 
     var symbol: String {
         switch self {
         case .sidebar: "sidebar.left"
+        case .cards: "rectangle.on.rectangle"
+        case .rows: "text.alignleft"
         case .buttons: "button.horizontal"
         case .controls: "switch.2"
         case .states: "circle.lefthalf.filled"
@@ -26,6 +28,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .sidebar: "Sidebar"
+        case .cards: "Cards"
+        case .rows: "Quiet rows"
         case .colors: "Colors and gradients"
         case .text: "Text sizes"
         case .radii: "Corner radii"
@@ -39,6 +43,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
     @MainActor @ViewBuilder var content: some View {
         switch self {
         case .sidebar: SidebarSection()
+        case .cards: CardsSection()
+        case .rows: RowsSection()
         case .colors: ColorsSection()
         case .text: TextSection()
         case .radii: RadiiSection()

@@ -165,7 +165,7 @@ final class StreamingAnswer {
         let shown = visible()
         let parts = heights(of: shown, width: width)
         let total = parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * RowLayout.partGap
-        return ceil(total + 2 * RowLayout.rowPadding)
+        return ceil(total + 2 * RowLayout(parts: []).rowPadding)
     }
 
     // MARK: Partial parts

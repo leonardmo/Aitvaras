@@ -48,7 +48,14 @@ final class CommandWarningsTests: XCTestCase {
     }
 
     private func texts(_ layout: RowLayout) -> [String] {
-        layout.parts.compactMap { if case .text(let text) = $0 { text.string } else { nil } }
+        layout.parts.compactMap {
+            switch $0 {
+            case .text(let text): text.string
+            case .card(let content, _):
+                if case .request(let request) = content.body { CommandWarnings.line(request.warnings) } else { nil }
+            default: nil
+            }
+        }
     }
 
     private func labels(_ view: NSView) -> [String] {

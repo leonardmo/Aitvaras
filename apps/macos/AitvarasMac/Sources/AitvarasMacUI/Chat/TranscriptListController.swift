@@ -70,7 +70,7 @@ public final class TranscriptListController: NSObject {
     /// Row measurements so far (cache misses), for the resize budget.
     private(set) var measurements = 0
     /// Answers being typed in question cards, by row.
-    private var inputs: [UInt64: QuestionInputs] = [:]
+    private var inputs: [UInt64: CardInputs] = [:]
 
     public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
         self.request = request
@@ -222,9 +222,9 @@ public final class TranscriptListController: NSObject {
         return RowLayout(parts: [])
     }
 
-    private func inputs(for seq: UInt64) -> QuestionInputs {
+    private func inputs(for seq: UInt64) -> CardInputs {
         if let existing = inputs[seq] { return existing }
-        let created = QuestionInputs()
+        let created = CardInputs()
         inputs[seq] = created
         return created
     }
@@ -467,8 +467,7 @@ extension TranscriptListController: NSTableViewDataSource, NSTableViewDelegate {
             show(answer, in: view)
             return view
         }
-        let seq = row < window.rows.count ? window.rows[row].seq : nil
-        view.show(layout(ofRow: row), inputs: seq.map { inputs(for: $0) } ?? QuestionInputs())
+        view.show(layout(ofRow: row))
         return view
     }
 }
