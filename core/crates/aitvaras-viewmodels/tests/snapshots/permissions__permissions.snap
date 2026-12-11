@@ -1,0 +1,18 @@
+---
+source: crates/aitvaras-viewmodels/tests/permissions.rs
+expression: rows
+---
+[
+  {
+    "id": "d4d90413-8b17-89e2-a160-2cdd229f4b1b",
+    "projectId": "00000000-0000-0000-0000-000000000007",
+    "projectName": "Blog",
+    "tool": "demo.write_note"
+  },
+  {
+    "id": "644c9cc7-999d-8bdf-a1f9-7d4c67a563bb",
+    "projectId": "00000000-0000-0000-0000-000000000004",
+    "projectName": "Notes",
+    "tool": "demo.write_note"
+  }
+]

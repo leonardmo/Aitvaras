@@ -219,11 +219,11 @@ enum Step {
 
 /// Settings with values a step may pick, as JSON.
 const CHOICES: &[(&str, &[&str])] = &[
-    (id::CHATS_MODE, &["\"ask\"", "\"auto\"", "\"fullAccess\""]),
+    (id::CHATS_MODE, &["\"ask\"", "\"auto\""]),
     (id::CHATS_MODEL, &["\"\"", "\"opus\""]),
     (id::APPEARANCE_MODE, &["\"dark\"", "\"light\""]),
     (id::APPEARANCE_ALWAYS_ANIMATE, &["true", "false"]),
-    (id::PROJECT_MODE, &["\"ask\"", "\"fullAccess\""]),
+    (id::PROJECT_MODE, &["\"ask\"", "\"auto\""]),
     (id::PROJECT_AGENT, &["\"codex\""]),
 ];
 

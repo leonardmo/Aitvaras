@@ -90,6 +90,45 @@ final class SettingsTests: XCTestCase {
         try await until("the window follows") { Appearance.shared.mode == .light }
     }
 
+    /// The look this Mac had before it moved into the core is carried over
+    /// once, not overwritten by the core's defaults first.
+    func testTheLookFromBeforeIsCarriedOver() async throws {
+        let suite = "aitvaras-settings-carry-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("dark", forKey: "appearance.mode")
+        defaults.set("moss", forKey: "appearance.backdrop")
+        defaults.set(true, forKey: Motion.alwaysAnimateKey)
+        let savedMotion = Motion.defaults
+        Motion.defaults = defaults
+        defer { Motion.defaults = savedMotion }
+        let appearance = Appearance(defaults: defaults, setAppearance: { _ in })
+        let model = SettingsModel(core: session.core, defaults: defaults, appearance: appearance)
+        try await until("the old look in the core") {
+            model.row(SettingIds.appearanceMode)?.valueJson == "\"dark\""
+                && model.row(SettingIds.backdrop)?.valueJson == "\"moss\""
+                && model.row(SettingIds.alwaysAnimate)?.valueJson == "true"
+        }
+        XCTAssertEqual(appearance.mode, .dark)
+        XCTAssertEqual(appearance.backdrop, .moss)
+        XCTAssertTrue(Motion.alwaysAnimate)
+    }
+
+    /// Dragging across the color picker sends the last color only: it wins,
+    /// and the activity log has one entry, not one per step.
+    func testQuickChangesSendTheLastOne() async throws {
+        let settings = session.settings
+        for step in 0..<50 {
+            Appearance.shared.customColors = [String(format: "%06X", step), "000000"]
+        }
+        Appearance.shared.customColors = ["ABCDEF", "123456"]
+        try await until("the last colors") {
+            settings.row(SettingIds.backdropColors)?.valueJson == "[\"ABCDEF\",\"123456\"]"
+        }
+        let log = try await session.core.searchActivity(query: "colors", limit: 100)
+        XCTAssertEqual(log.hits.count, 1, "\(log.hits.map(\.summary))")
+    }
+
     func testEveryPageRenders() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),

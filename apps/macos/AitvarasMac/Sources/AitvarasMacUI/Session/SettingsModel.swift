@@ -31,17 +31,27 @@ public final class SettingsModel {
     @ObservationIgnored var report: @MainActor (Error) -> Void = { _ in }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let appearance: Appearance
+    /// This Mac's look as kept before it moved into the core, read before
+    /// the core's first values can overwrite the copy in `UserDefaults`.
+    @ObservationIgnored private var earlier: [(String, String)]?
+    /// Changes made in the window, waiting a moment so a drag across the
+    /// color picker sends one value, the last.
+    @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
 
-    init(core: AitvarasCore, defaults: UserDefaults = .standard) {
+    init(core: AitvarasCore, defaults: UserDefaults = .standard, appearance: Appearance = .shared) {
         self.core = core
         self.defaults = defaults
+        self.appearance = appearance
+        earlier = Self.earlierLook(in: defaults)
         do {
             subscriptions.append(try core.subscribeSettings(projectId: nil, listener: PatchFeed<SettingsPatch> { [weak self] in
                 guard let self else { return }
-                let first = !rows.hasLoaded
                 rows.apply($0)
+                // The first time, the earlier look goes to the core before
+                // the core's defaults reach the window.
+                if carryOver() { return }
                 applyToApp()
-                if first { carryOverFromDefaults() }
             }))
         } catch {
             report(error)
@@ -52,7 +62,7 @@ public final class SettingsModel {
         subscriptions.append(core.subscribeMcpServers(listener: PatchFeed<McpServersPatch> { [weak self] in
             self?.mcpServers.apply($0)
         }))
-        Appearance.shared.onChange = { [weak self] id, json in self?.set(id, json) }
+        appearance.onChange = { [weak self] id, json in self?.setSoon(id, json) }
     }
 
     /// The rows on a page, in registry order.
@@ -72,6 +82,17 @@ public final class SettingsModel {
             } catch {
                 report(error)
             }
+        }
+    }
+
+    /// Like `set`, but only the last of quick changes is sent.
+    func setSoon(_ id: String, _ json: String) {
+        pending[id]?.cancel()
+        pending[id] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            pending[id] = nil
+            set(id, json)
         }
     }
 
@@ -122,7 +143,6 @@ public final class SettingsModel {
 
     /// The core's values for this Mac's look, applied to the window.
     private func applyToApp() {
-        let appearance = Appearance.shared
         appearance.applyingFromCore {
             if let mode = string(SettingIds.appearanceMode).flatMap(Appearance.Mode.init) {
                 appearance.mode = mode
@@ -140,22 +160,37 @@ public final class SettingsModel {
         }
     }
 
-    /// Once: this Mac's look as it was kept before it moved into the core.
-    private func carryOverFromDefaults() {
-        let key = "settings.carriedOverToCore"
-        guard !defaults.bool(forKey: key) else { return }
-        defaults.set(true, forKey: key)
-        let carried: [(String, String?)] = [
+    private static let carriedKey = "settings.carriedOverToCore"
+
+    /// The look kept in `UserDefaults` before the core had it, unless it
+    /// was carried over already.
+    private static func earlierLook(in defaults: UserDefaults) -> [(String, String)]? {
+        guard !defaults.bool(forKey: carriedKey) else { return nil }
+        let animate = defaults.object(forKey: Motion.alwaysAnimateKey) == nil
+            ? nil : SettingJSON.bool(defaults.bool(forKey: Motion.alwaysAnimateKey))
+        let found: [(String, String?)] = [
             (SettingIds.appearanceMode, defaults.string(forKey: "appearance.mode").map(SettingJSON.quoted)),
             (SettingIds.backdrop, defaults.string(forKey: "appearance.backdrop").map(SettingJSON.quoted)),
             (SettingIds.backdropColors, defaults.stringArray(forKey: "appearance.backdropColors").map(SettingJSON.array)),
-            (SettingIds.alwaysAnimate, defaults.object(forKey: Motion.alwaysAnimateKey) == nil
-                ? nil : (defaults.bool(forKey: Motion.alwaysAnimateKey) ? "true" : "false")),
+            (SettingIds.alwaysAnimate, animate),
         ]
-        for (id, json) in carried {
-            guard let json, let row = row(id), row.isDefault, row.valueJson != json else { continue }
+        return found.compactMap { id, json in json.map { (id, $0) } }
+    }
+
+    /// Once, on the first values: sends the earlier look for settings the
+    /// core still has at their default. Whether it sent any; the window
+    /// then waits for them to come back instead of showing the defaults.
+    private func carryOver() -> Bool {
+        guard let earlier else { return false }
+        self.earlier = nil
+        defaults.set(true, forKey: Self.carriedKey)
+        var sent = false
+        for (id, json) in earlier {
+            guard let row = row(id), row.isDefault, row.valueJson != json else { continue }
             set(id, json)
+            sent = true
         }
+        return sent
     }
 
     private func string(_ id: String) -> String? {

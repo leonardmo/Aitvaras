@@ -45,7 +45,8 @@ pub enum ValueType {
     Bool,
     /// One of these strings.
     Choice(&'static [&'static str]),
-    /// A string of at most `max` characters, without control characters.
+    /// A string of at most `max` characters, without control characters,
+    /// not starting with `-`.
     /// Empty means "let the agent decide" where an entry says so.
     Text {
         max: usize,
@@ -208,13 +209,12 @@ pub mod id {
 
 /// The agents a chat can start with, as chats store them.
 pub const AGENTS: &[&str] = &["claude", "codex"];
-/// The modes (D14), as [`crate::Mode::as_str`] writes them.
-pub const MODES: &[&str] = &["ask", "auto", "fullAccess"];
+/// The modes (D14) a synced setting may choose, as [`crate::Mode::as_str`]
+/// writes them. Not Full access: it is chosen on each device
+/// (devices-and-sync.md), so it never arrives by sync.
+pub const MODES: &[&str] = &["ask", "auto"];
 pub const APPEARANCE_MODES: &[&str] = &["system", "light", "dark"];
 pub const BACKDROPS: &[&str] = &["dusk", "ember", "sea", "moss", "graphite", "custom"];
-
-const FULL_ACCESS_WARNING: &str =
-    "In Full access, agents could then run commands and change files without asking.";
 
 /// What every entry starts from; each sets what differs.
 const BASE: SettingDef = SettingDef {
@@ -292,12 +292,10 @@ const EFFORT: SettingDef = SettingDef {
 const MODE: SettingDef = SettingDef {
     id: id::CHATS_MODE,
     name: "Mode",
-    hint: "Ask, Auto or Full access.",
+    hint: "Ask or Auto. Full access is chosen per chat, on each device.",
     search: &["permissions", "ask", "auto", "full access"],
     value: ValueType::Choice(MODES),
     default: DefaultValue::Text("auto"),
-    class: SettingClass::Sensitive,
-    warning: Some(FULL_ACCESS_WARNING),
     ..BASE
 };
 
@@ -380,8 +378,12 @@ impl SettingDef {
         match (self.value, value) {
             (ValueType::Bool, Value::Bool(_)) => true,
             (ValueType::Choice(choices), Value::String(text)) => choices.contains(&text.as_str()),
+            // Never a leading `-`: model and effort go to an agent CLI as
+            // arguments, and a synced value must not read as a flag.
             (ValueType::Text { max }, Value::String(text)) => {
-                text.chars().count() <= max && !text.chars().any(char::is_control)
+                text.chars().count() <= max
+                    && !text.chars().any(char::is_control)
+                    && !text.starts_with('-')
             }
             (ValueType::ColorPair, Value::Array(colors)) => {
                 colors.len() == 2

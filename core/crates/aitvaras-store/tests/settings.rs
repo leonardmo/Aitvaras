@@ -167,7 +167,7 @@ fn two_devices_changing_one_setting_offline_converge() {
     set(&a, id::CHATS_MODE, None, json!("ask"));
     set(&a, id::PROJECT_AGENT, Some(project), json!("codex"));
     b.clock.advance_ms(5);
-    set(&b, id::CHATS_MODE, None, json!("fullAccess"));
+    set(&b, id::CHATS_MODE, None, json!("auto"));
     b.store
         .write_blocking(move |ctx| ctx.reset_setting(id::PROJECT_AGENT, Some(project)))
         .unwrap();
@@ -175,7 +175,7 @@ fn two_devices_changing_one_setting_offline_converge() {
     sync(&b, &a);
     sync(&a, &b);
     for peer in [&a, &b] {
-        assert_eq!(get(peer, id::CHATS_MODE, None), json!("fullAccess"));
+        assert_eq!(get(peer, id::CHATS_MODE, None), json!("auto"));
         // The later reset wins over the earlier change.
         assert_eq!(get(peer, id::PROJECT_AGENT, Some(project)), json!("claude"));
     }
@@ -191,7 +191,7 @@ fn changes_keep_only_the_newest_op_per_field() {
     let dir = tempfile::tempdir().unwrap();
     let peer = open(dir.path(), 1);
     for n in 0..200 {
-        let mode = ["ask", "auto", "fullAccess"][n % 3];
+        let mode = ["ask", "auto"][n % 2];
         set(&peer, id::CHATS_MODE, None, json!(mode));
     }
     let ops = peer.store.read(all_ops).unwrap();
@@ -286,11 +286,8 @@ fn a_project_default_replaces_the_all_devices_one_until_reset() {
     assert_eq!(get(&peer, id::PROJECT_MODE, Some(project)), json!("ask"));
     assert!(is_default(id::PROJECT_MODE));
 
-    set(&peer, id::PROJECT_MODE, Some(project), json!("fullAccess"));
-    assert_eq!(
-        get(&peer, id::PROJECT_MODE, Some(project)),
-        json!("fullAccess")
-    );
+    set(&peer, id::PROJECT_MODE, Some(project), json!("auto"));
+    assert_eq!(get(&peer, id::PROJECT_MODE, Some(project)), json!("auto"));
     assert_eq!(get(&peer, id::CHATS_MODE, None), json!("ask"));
     assert!(!is_default(id::PROJECT_MODE));
 
@@ -389,7 +386,7 @@ fn a_deleted_projects_defaults_dont_apply() {
         .write_blocking(|ctx| ctx.create_project("Site"))
         .unwrap()
         .id;
-    set(&peer, id::PROJECT_MODE, Some(project), json!("fullAccess"));
+    set(&peer, id::PROJECT_MODE, Some(project), json!("ask"));
     peer.store
         .write_blocking(move |ctx| ctx.delete_project(project))
         .unwrap();
@@ -398,4 +395,40 @@ fn a_deleted_projects_defaults_dont_apply() {
         .read(move |c| new_chat_defaults(c, project))
         .unwrap();
     assert_eq!(defaults.mode, Mode::Auto);
+}
+
+/// Full access is chosen on each device (devices-and-sync.md): no synced
+/// setting can make another device start chats in it.
+#[test]
+fn full_access_never_arrives_by_sync() {
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(a_dir.path(), 1), open(b_dir.path(), 2));
+    let project = b
+        .store
+        .write_blocking(|ctx| ctx.create_project("Site"))
+        .unwrap()
+        .id;
+    for (setting, place) in [(id::CHATS_MODE, None), (id::PROJECT_MODE, Some(project))] {
+        let refused = b
+            .store
+            .write_blocking(move |ctx| ctx.set_setting(setting, place, json!("fullAccess")));
+        assert!(matches!(refused, Err(StoreError::Invalid(_))), "{setting}");
+    }
+    // Even a value written by another build is ignored.
+    set(&b, id::CHATS_MODE, None, json!("ask"));
+    let mut ops = exported(&b);
+    for op in ops.iter_mut().filter(|op| op.field == "settingValue") {
+        op.value = json!("fullAccess");
+    }
+    a.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    let chat = ChatId(Uuid::from_u128(8));
+    let record = a
+        .store
+        .write_blocking(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(chat, project, "claude", "x"))
+        })
+        .unwrap();
+    assert_ne!(record.mode, Mode::FullAccess);
 }

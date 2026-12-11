@@ -231,6 +231,8 @@ struct TranscriptListView: NSViewRepresentable {
 struct Composer: View {
     let session: AppSession
     @State private var agent: ChatAgent = .claudeCode
+    /// The user picked the agent; the project's default no longer applies.
+    @State private var agentPicked = false
     /// The device the user picked for a new chat; `nil` follows the
     /// project's "New chats run on".
     @State private var place: Place?
@@ -422,13 +424,18 @@ struct Composer: View {
                 .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
         }
         ChipMenu(text: agent == .codex ? "Codex" : "Claude Code", symbol: "cloud") {
-            Button("Claude Code") { agent = .claudeCode }
-            Button("Codex") { agent = .codex }
+            Button("Claude Code") { agent = .claudeCode; agentPicked = true }
+            Button("Codex") { agent = .codex; agentPicked = true }
         }
         .help("Which agent runs this chat")
-        // The project's agent for new chats (settings, #232), on this Mac.
+        // The project's agent for new chats (settings, #232), from this
+        // Mac's settings for a chat that runs here, unless the user picked.
         .task(id: newChatProject) {
-            if let chosen = await session.newChatAgent(in: newChatProject) { agent = chosen }
+            guard runOn == .mac, !agentPicked,
+                  let chosen = await session.newChatAgent(in: newChatProject),
+                  !agentPicked
+            else { return }
+            agent = chosen
         }
     }
 

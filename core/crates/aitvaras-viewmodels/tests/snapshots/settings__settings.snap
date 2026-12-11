@@ -54,17 +54,16 @@ expression: rows
   {
     "id": "chats.mode",
     "name": "Mode",
-    "hint": "Ask, Auto or Full access.",
+    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
     "page": "chats",
     "group": "New chats",
     "scope": "allDevices",
-    "sensitivity": "sensitive",
+    "sensitivity": "normal",
     "control": {
       "type": "choice",
       "choices": [
         "ask",
-        "auto",
-        "fullAccess"
+        "auto"
       ]
     },
     "valueJson": "\"ask\"",
@@ -121,17 +120,16 @@ expression: rows
   {
     "id": "project.chats.mode",
     "name": "Mode",
-    "hint": "Ask, Auto or Full access.",
+    "hint": "Ask or Auto. Full access is chosen per chat, on each device.",
     "page": "project",
     "group": "New chats",
     "scope": "project",
-    "sensitivity": "sensitive",
+    "sensitivity": "normal",
     "control": {
       "type": "choice",
       "choices": [
         "ask",
-        "auto",
-        "fullAccess"
+        "auto"
       ]
     },
     "valueJson": "\"ask\"",

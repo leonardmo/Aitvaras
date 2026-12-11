@@ -128,7 +128,9 @@ fn defaults_are_accepted_and_values_are_checked() {
         }
     }
     let mode = find("chats.mode").unwrap();
-    assert!(mode.accepts(&json!("fullAccess")));
+    assert!(mode.accepts(&json!("ask")));
+    // Full access is chosen on each device; no synced setting holds it.
+    assert!(!mode.accepts(&json!("fullAccess")));
     assert!(
         !mode.accepts(&json!("turbo")),
         "a mode from a newer version"
@@ -137,6 +139,12 @@ fn defaults_are_accepted_and_values_are_checked() {
     let model = find("chats.model").unwrap();
     assert!(model.accepts(&json!("")));
     assert!(!model.accepts(&json!("a\nb")));
+    assert!(
+        !model.accepts(&json!("--dangerously-skip-permissions")),
+        "never a flag"
+    );
+    assert!(!model.accepts(&json!("-x")));
+    assert!(model.accepts(&json!("claude-opus")));
     assert!(!model.accepts(&json!("x".repeat(121))));
     let colors = find("appearance.backdropColors").unwrap();
     assert!(colors.accepts(&json!(["000000", "ffFFff"])));

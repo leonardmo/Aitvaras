@@ -78,6 +78,7 @@ async fn grants_are_listed_per_project_and_removed_through_the_policy() {
     always_allow(&h, &blog.id).await;
     mirror.deliveries.until(|| mirror.rows().len() == 2).await;
     let rows = mirror.rows();
+    insta::assert_json_snapshot!("permissions", rows);
     assert_eq!(
         rows.iter()
             .map(|r| r.project_name.as_str())
@@ -108,4 +109,78 @@ async fn grants_are_listed_per_project_and_removed_through_the_policy() {
             Err(CoreError::Invalid { .. })
         ));
     }
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    /// Always allow in the n-th project.
+    Grant(usize),
+    /// Remove the n-th row.
+    Remove(usize),
+    /// A new project; its name sorts it among the others.
+    Project(&'static str),
+}
+
+fn step() -> impl proptest::strategy::Strategy<Value = Step> {
+    use proptest::prelude::*;
+    prop_oneof![
+        3 => (0usize..4).prop_map(Step::Grant),
+        2 => (0usize..4).prop_map(Step::Remove),
+        1 => prop::sample::select(vec!["A", "M", "Z"]).prop_map(Step::Project),
+    ]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig { cases: 12, ..Default::default() })]
+
+    /// A mirror built from the patches equals a fresh load, through grants,
+    /// removals, grants again after removal, and projects that reorder rows.
+    #[test]
+    fn the_mirror_equals_a_fresh_load(steps in proptest::collection::vec(step(), 1..10)) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let h = open().await;
+            let mut projects = vec![h.core.create_project("N").await.unwrap().id];
+            let mirror = GrantsMirror::new();
+            let _sub = h.core.subscribe_permissions(mirror.clone());
+            mirror.deliveries.until(|| mirror.deliveries.count() >= 1).await;
+            for step in steps {
+                match step {
+                    Step::Grant(n) => {
+                        let project = projects[n % projects.len()].clone();
+                        let rows = fresh(&h).await;
+                        if !rows.iter().any(|r| r.project_id == project) {
+                            always_allow(&h, &project).await;
+                            mirror.deliveries.until(|| mirror.rows().len() == rows.len() + 1).await;
+                        }
+                    }
+                    Step::Remove(n) => {
+                        let rows = fresh(&h).await;
+                        if !rows.is_empty() {
+                            h.core.remove_grant(&rows[n % rows.len()].id).await.unwrap();
+                        }
+                    }
+                    Step::Project(name) => {
+                        projects.push(h.core.create_project(name).await.unwrap().id);
+                    }
+                }
+            }
+            let truth = fresh(&h).await;
+            mirror.deliveries.until(|| mirror.rows() == truth).await;
+        });
+    }
+}
+
+async fn fresh(h: &Harness) -> Vec<GrantRow> {
+    let mirror = GrantsMirror::new();
+    let _sub = h.core.subscribe_permissions(mirror.clone());
+    mirror
+        .deliveries
+        .until(|| mirror.deliveries.count() >= 1)
+        .await;
+    mirror.rows()
 }

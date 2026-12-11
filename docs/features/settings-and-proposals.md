@@ -36,6 +36,12 @@ never store settings their own way.
   fixes on its page, else what was last chosen in the project on this
   device, else Settings > Chats. A chat Aitvaras starts itself isn't a
   choice.
+- **Full access is never a synced default:** the mode in Settings > Chats
+  and on a project's page offers Ask and Auto only. Full access is chosen
+  per chat on each device (devices-and-sync.md), so a change on one device
+  can never start chats on another without Aitvaras's sandbox.
+- **Text settings never start with `-`**: model and effort reach an agent
+  CLI as arguments, and a synced value must not read as a flag.
 
 ## The Settings page
 
