@@ -10,6 +10,9 @@ public final class AppController: NSObject, NSApplicationDelegate {
     private var session: AppSession?
     private var window: NSWindow?
     private var settingsWindow: NSWindow?
+    #if DEBUG
+    private let gallery = GalleryWindow()
+    #endif
     /// Shown anyway after this long, so a slow disk never hides the app.
     private static let firstContentLimit: Duration = .seconds(3)
 
@@ -19,6 +22,13 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build(settingsTarget: self)
+        Appearance.shared.apply()
+        #if DEBUG
+        if GalleryWindow.only {
+            gallery.show()
+            return
+        }
+        #endif
         let notifier = MacNotifier.fromEnvironment()
         notifier.requestPermission()
         Task {
@@ -60,8 +70,11 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        #if DEBUG
+        if GalleryWindow.only { return true }
+        #endif
         // Not for the update notice: an alert may follow it.
-        window != nil
+        return window != nil
     }
 
     public func applicationShouldHandleReopen(
@@ -96,23 +109,24 @@ public final class AppController: NSObject, NSApplicationDelegate {
         settingsWindow.makeKeyAndOrderFront(nil)
     }
 
+    #if DEBUG
+    @objc func showGallery(_ sender: Any?) { gallery.show() }
+    #endif
+
+    @objc func switchAppearance(_ sender: Any?) {
+        Appearance.shared.switchMode(
+            from: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+
+    @objc func toggleSidebar(_ sender: Any?) {
+        Appearance.shared.sidebarShown.toggle()
+    }
+
     private func showWindow(_ session: AppSession) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
-        window.title = "Aitvaras"
-        window.contentMinSize = NSSize(
-            width: AitvarasTokens.Layout.windowMinWidth,
-            height: AitvarasTokens.Layout.windowMinHeight)
-        let host = NSHostingController(rootView: RootView(session: session))
-        // The window decides its size; SwiftUI never resizes it.
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 1100, height: 720))
-        window.center()
+        let window = NSWindow.shell(title: "Aitvaras", content: RootView(session: session) { [weak self] in
+            self?.showSettings(nil)
+        })
         window.setFrameAutosaveName("AitvarasMain")
-        window.isReleasedWhenClosed = false
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -171,9 +185,26 @@ enum MainMenu {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(submenu(edit, title: "Edit"))
 
+        let view = NSMenu(title: "View")
+        let sidebar = view.addItem(
+            withTitle: "Show or Hide Sidebar", action: #selector(AppController.toggleSidebar(_:)), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.command, .control]
+        sidebar.target = settingsTarget
+        let appearance = view.addItem(
+            withTitle: "Switch Appearance", action: #selector(AppController.switchAppearance(_:)), keyEquivalent: "l")
+        appearance.keyEquivalentModifierMask = [.command, .shift]
+        appearance.target = settingsTarget
+        menu.addItem(submenu(view, title: "View"))
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        #if DEBUG
+        window.addItem(.separator())
+        let gallery = window.addItem(
+            withTitle: "Component Gallery", action: #selector(AppController.showGallery(_:)), keyEquivalent: "")
+        gallery.target = settingsTarget
+        #endif
         menu.addItem(submenu(window, title: "Window"))
         NSApp.windowsMenu = window
         return menu

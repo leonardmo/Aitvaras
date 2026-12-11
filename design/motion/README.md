@@ -20,6 +20,10 @@ that isn't in the tokens or in `choreography.json`, it's added here first.
 duration or easing that doesn't exist. The catalog plays `choreography.json`
 directly (`catalog/motion.js`), so what you see there is the spec.
 
+`make tokens` also writes it as Swift (`../generated/swift/AitvarasMotion.swift`),
+one constant per track: `composer.resize` becomes
+`AitvarasMotion.Composer.Resize`. An app animates with a track's `animation`.
+
 ## Two classes of motion
 
 Every animation belongs to one of two classes; each entry in

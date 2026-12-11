@@ -13,7 +13,6 @@ struct ChatPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
             if let chat = session.openChat {
                 // Keyed by the object, not the chat's ID: a chat and its
                 // copy share the ID but not the transcript view.
@@ -74,35 +73,24 @@ struct ChatPane: View {
     }
 
     private var header: some View {
-        HStack(spacing: AitvarasTokens.Space.sm) {
+        PaneHeader {
             if let summary {
-                ChatGlyph(chat: summary)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(summary.title)
-                        .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                        .animation(.easeIn(duration: 0.18), value: summary.title)
-                    Text("\(summary.agentTitle) · \(projectName)\(whereSuffix)")
-                        .font(.system(size: AitvarasTokens.Text.footnote))
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                        .lineLimit(1)
-                }
+                GlyphIcon(name: summary.glyph, state: DotState(summary.state))
+                PaneTitle(title: summary.title, detail: "\(summary.agentTitle) · \(projectName)\(whereSuffix)")
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
+                Spacer()
+                if let worktree = summary.worktree, !worktree.gone {
+                    Chip(text: worktree.branch, symbol: "arrow.triangle.branch")
+                        .help("This chat works in its own worktree: \(worktree.path)")
+                }
+                if !summary.sandboxed {
+                    UnsandboxedBadge()
+                }
             } else {
-                Text("New chat")
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
-                Text(projectName)
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            }
-            Spacer()
-            if let summary, !summary.sandboxed {
-                UnsandboxedBadge()
+                PaneTitle(title: "New chat", detail: projectName)
+                Spacer()
             }
         }
-        .padding(.horizontal, AitvarasTokens.Space.lg)
-        .frame(height: AitvarasTokens.Control.heightLg + AitvarasTokens.Space.sm)
     }
 
     private var emptyTranscript: some View {
@@ -292,14 +280,16 @@ struct Composer: View {
     }
 
     private var modePicker: some View {
-        Picker("Mode", selection: Binding(get: { selectedMode ?? .auto }, set: changeMode)) {
-            Text("Ask").tag(ChatMode.ask)
-            Text("Auto").tag(ChatMode.auto)
-            Text("Full access").tag(ChatMode.fullAccess)
+        let mode = selectedMode ?? .auto
+        return ChipMenu(text: mode.title, symbol: mode.symbol, tone: mode == .fullAccess ? .risk : .neutral) {
+            ForEach([ChatMode.ask, .auto, .fullAccess], id: \.self) { choice in
+                Toggle(isOn: Binding(get: { choice == mode }, set: { if $0 { changeMode(choice) } })) {
+                    Text(choice.title)
+                    Text(choice.explanation)
+                }
+            }
         }
-        .labelsHidden()
-        .fixedSize()
-        .help("Ask confirms edits and commands. Auto lets the agent edit. Full access skips routine approvals.")
+        .help("\(mode.title): \(mode.explanation)")
         .disabled(selectedMode == nil || sending || settingMode || (isWorking && openSummary?.sandboxed == false))
     }
 
@@ -333,6 +323,7 @@ struct Composer: View {
             TextEditor(text: Bindable(session).draft)
                 .font(.system(size: AitvarasTokens.Chat.size))
                 .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
                 .frame(
                     minHeight: AitvarasTokens.Composer.editorMin,
                     maxHeight: AitvarasTokens.Composer.autoGrowMax)
@@ -353,34 +344,14 @@ struct Composer: View {
                             .allowsHitTesting(false)
                     }
                 }
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                if session.openChat == nil {
-                    Picker("Agent", selection: $agent) {
-                        Text("Claude Code").tag(ChatAgent.claudeCode)
-                        Text("Codex").tag(ChatAgent.codex)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("Which agent runs this chat")
-                    if places.count > 1 {
-                        Picker("Runs on", selection: Binding(get: { runOn }, set: { place = $0 })) {
-                            ForEach(places, id: \.self) { place in
-                                Text(session.name(of: place)).tag(place)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                        .help("Which device runs this chat")
-                    } else if runOn != .mac {
-                        Label(session.name(of: runOn), systemImage: "server.rack")
-                            .font(.system(size: AitvarasTokens.Text.footnote))
-                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                            .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
-                    }
+            HStack(spacing: AitvarasTokens.Space.s) {
+                if let chat = session.openChat {
+                    deviceChip(chat)
+                } else {
+                    newChatChips
                 }
-                if let chat = session.openChat { deviceChip(chat) }
                 if canChooseMode { modePicker }
-                Spacer()
+                Spacer(minLength: 0)
                 if let chat = session.openChat,
                    let gauge = chat.transcript.state.live.context {
                     contextControls(gauge, for: chat)
@@ -389,29 +360,37 @@ struct Composer: View {
                     Button {
                         session.stopOpenChat()
                     } label: {
-                        Label("Stop", systemImage: "stop.fill")
+                        Image(systemName: "stop.fill").font(.system(size: AitvarasTokens.Text.body))
                     }
+                    .buttonStyle(.aitvaras(.secondary, shape: .send))
                     .keyboardShortcut(".", modifiers: [.command])
                     .help("Stop the agent (⌘.)")
+                    .accessibilityLabel("Stop")
                 }
-                Button {
-                    send()
-                } label: {
-                    Label(isWorking ? "Queue" : "Send", systemImage: isWorking ? "text.line.last.and.arrowtriangle.forward" : "arrow.up")
+                if !isWorking || canSend {
+                    Button {
+                        send()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: AitvarasTokens.Text.title2, weight: AitvarasTokens.FontWeight.semibold))
+                    }
+                    .buttonStyle(.aitvaras(.primary, shape: .send))
+                    .disabled(!canSend)
+                    .help(isWorking ? "Queue: it goes out when this turn ends (Return)" : "Send (Return)")
+                    .accessibilityLabel(isWorking ? "Queue" : "Send")
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canSend)
-                .help(isWorking ? "Queue: it goes out when this turn ends (Return)" : "Send (Return)")
             }
-            .controlSize(.regular)
+            // Send comes and goes while a turn runs; the row stays as high.
+            .frame(height: AitvarasTokens.Composer.sendSize)
         }
-        .padding(AitvarasTokens.Space.md)
-        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
-        .overlay(
-            RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
-                .stroke(AitvarasTokens.Color.Line.border))
-        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size * 1.2)
-        .padding(AitvarasTokens.Space.lg)
+        .padding(.top, AitvarasTokens.Space.md)
+        .padding(.leading, AitvarasTokens.Space.md)
+        .padding([.trailing, .bottom], AitvarasTokens.Space.sm)
+        .glassPanel()
+        .frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size)
+        .padding(.horizontal, AitvarasTokens.Space.lg)
+        .padding(.bottom, AitvarasTokens.Space.lg)
+        .padding(.top, AitvarasTokens.Space.sm)
         .frame(maxWidth: .infinity)
         .onAppear { focused = true }
         .onChange(of: session.selection) {
@@ -427,50 +406,80 @@ struct Composer: View {
         }
     }
 
+    /// A new chat's device and agent.
     @ViewBuilder
-    private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        if let used = gauge.usedTokens, let window = gauge.windowTokens {
-            let fraction = Double(used) / Double(window)
-            ProgressView(value: fraction)
-                .frame(width: 48)
-                .accessibilityLabel("Context used")
-                .accessibilityValue(fraction.formatted(.percent))
-                .help("\(used.formatted()) of \(window.formatted()) tokens (\(fraction.formatted(.percent)))\nBreakdown not available for \(openSummary?.agentTitle ?? "this agent")")
-        }
-        if gauge.addedBytes > 0 {
-            Text("+\(gauge.addedBytes.formatted()) B")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .help("Prompt text Aitvaras sent since the last context reset, in UTF-8 bytes")
-                .accessibilityLabel("Aitvaras sent \(gauge.addedBytes.formatted()) bytes")
-        }
-        if gauge.canCompact || gauge.compactQueued {
-            Button(gauge.compactQueued ? "Compact queued" : "Compact now") {
-                requestingCompaction = true
-                Task {
-                    defer { requestingCompaction = false }
-                    await session.compact(chat)
+    private var newChatChips: some View {
+        if places.count > 1 {
+            ChipMenu(text: session.name(of: runOn), symbol: deviceSymbol(runOn)) {
+                ForEach(places, id: \.self) { choice in
+                    Button(session.name(of: choice)) { place = choice }
                 }
             }
-            .disabled(isMoving || gauge.compactQueued || requestingCompaction)
-            .help("Ask the agent to compact at the next turn boundary")
+            .help("Which device runs this chat")
+        } else if runOn != .mac {
+            Chip(text: session.name(of: runOn), symbol: deviceSymbol(runOn))
+                .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
         }
+        ChipMenu(text: agent == .codex ? "Codex" : "Claude Code", symbol: "cloud") {
+            Button("Claude Code") { agent = .claudeCode }
+            Button("Codex") { agent = .codex }
+        }
+        .help("Which agent runs this chat")
+    }
+
+    private func deviceSymbol(_ place: Place) -> String {
+        place == .mac ? "laptopcomputer" : "server.rack"
+    }
+
+    /// The context pill; its menu says how much is used and compacts.
+    private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
+        let fraction: Double? = if let used = gauge.usedTokens, let window = gauge.windowTokens, window > 0 {
+            Double(used) / Double(window)
+        } else {
+            nil
+        }
+        let summary = fraction.map { "Context: \($0.formatted(.percent.precision(.fractionLength(0)))) used" }
+            ?? "Context: not reported"
+        return Menu {
+            Section(summary) {
+                if let used = gauge.usedTokens, let window = gauge.windowTokens {
+                    Text("\(used.formatted()) of \(window.formatted()) tokens")
+                }
+                if gauge.addedBytes > 0 {
+                    Text("Aitvaras added \(gauge.addedBytes.formatted()) bytes since the last reset")
+                }
+            }
+            if gauge.canCompact || gauge.compactQueued {
+                Button(gauge.compactQueued ? "Compact Queued" : "Compact Now") {
+                    requestingCompaction = true
+                    Task {
+                        defer { requestingCompaction = false }
+                        await session.compact(chat)
+                    }
+                }
+                .disabled(isMoving || gauge.compactQueued || requestingCompaction)
+            }
+        } label: {
+            ContextPill(used: fraction ?? 0)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(summary)
+        .accessibilityLabel(summary)
     }
 
     /// Where the open chat runs; choosing another device moves it there.
-    @ViewBuilder
     private func deviceChip(_ chat: OpenChat) -> some View {
         let targets = session.moveTargets(from: chat.place)
-        Menu {
+        return ChipMenu(text: session.name(of: chat.place), symbol: deviceSymbol(chat.place)) {
             Section("Move to") {
                 ForEach(targets, id: \.self) { target in
                     Button(session.name(of: target)) { moving = target }
                 }
             }
-        } label: {
-            Label(session.name(of: chat.place), systemImage: chat.place == .mac ? "laptopcomputer" : "server.rack")
         }
-        .fixedSize()
         .disabled(targets.isEmpty || isMoving || sending)
         .help(targets.isEmpty
             ? "Runs on \(session.name(of: chat.place)); no other device is online"
@@ -496,56 +505,38 @@ struct Composer: View {
     }
 }
 
-/// One color and one shape per state (chat.md).
-struct ChatStateIcon: View {
-    let state: ChatState
-
-    var body: some View {
-        switch state {
-        case .running:
-            Image(systemName: "circle.fill")
-                .font(.system(size: AitvarasTokens.Icon.badge))
-                .foregroundStyle(AitvarasTokens.Color.State.running)
-                .symbolEffect(.pulse)
-                .help("Running")
-        case .needsYou:
-            Image(systemName: "bubble.left.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.needsYou)
-                .help("Needs you")
-        case .finished:
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.finished)
-                .help("Finished")
-        case .failed:
-            Image(systemName: "xmark.octagon.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.failed)
-                .help("Failed")
-        case .stopped:
-            Image(systemName: "pause.circle.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.stopped)
-                .help("Stopped")
-        case .moving:
-            Image(systemName: "arrow.right.circle.fill")
-                .foregroundStyle(AitvarasTokens.Color.State.running)
-                .symbolEffect(.pulse)
-                .help("Moving to another device")
-        case .seen:
-            EmptyView()
-        }
-    }
-}
-
 /// Full access in a chat the user started runs without Aitvaras's sandbox;
 /// the header always says so (D31).
 struct UnsandboxedBadge: View {
     var body: some View {
-        Label("Outside the sandbox", systemImage: "lock.open")
-            .font(.system(size: AitvarasTokens.Text.footnote, weight: .semibold))
-            .foregroundStyle(AitvarasTokens.Color.State.failed)
-            .padding(.horizontal, AitvarasTokens.Space.sm)
-            .padding(.vertical, AitvarasTokens.Space.xs)
-            .background(AitvarasTokens.Color.State.failed.opacity(0.12), in: Capsule())
+        Chip(text: "Outside the sandbox", symbol: "lock.open", tone: .risk)
             .help("Full access: this chat's agent runs with your full access to files and network, without Aitvaras's sandbox. It applies from the next message.")
             .accessibilityLabel("Full access, outside the sandbox")
+    }
+}
+
+extension ChatMode {
+    var title: String {
+        switch self {
+        case .ask: "Ask"
+        case .auto: "Auto"
+        case .fullAccess: "Full access"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .ask: "shield"
+        case .auto: "sparkle"
+        case .fullAccess: "exclamationmark.shield"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .ask: "Asks before edits and commands"
+        case .auto: "Edits on its own, asks when it's risky"
+        case .fullAccess: "Skips routine approvals"
+        }
     }
 }

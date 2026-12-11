@@ -261,9 +261,101 @@ function catalogGlyphs(set) {
   }, null, 2) + '\n';
 }
 
+// ---------- motion ----------
+
+const choreographyFile = join(root, 'motion/choreography.json');
+const camel = (s) => s.split(/[.\s-]/).map((w, i) => (i ? typeName(w) : w)).join('');
+
+// Seconds a track waits: "120ms", a spring's name (after it settles) or a
+// fraction of one ("0.45 × glide"). main() checks the form.
+export function delaySeconds(delay, springs) {
+  if (delay === undefined) return 0;
+  if (/^\d+ms$/.test(delay)) return parseFloat(delay) / 1000;
+  const [fraction, name] = delay.includes(' × ') ? delay.split(' × ') : ['1', delay];
+  return Number(fraction) * settle(springs[name]);
+}
+
+// Every track becomes a member named after its target and property, so a
+// track an app uses but the choreography lost fails to compile.
+export function swiftMotion(choreo, tokens) {
+  const springs = Object.fromEntries(tokens.filter((t) => t.type === 'spring').map((t) => [t.path.at(-1), t.light]));
+  const value = (v) => (v === undefined ? 'nil' : typeof v === 'number' ? `.number(${num(v)})` : `.named("${v}")`);
+  const groups = {};
+  for (const [key, c] of Object.entries(choreo)) {
+    if (key.startsWith('$')) continue;
+    const [group, ...rest] = key.split('.');
+    (groups[group] ??= []).push([key, rest.join('.'), c]);
+  }
+  const all = [];
+  let out = '';
+  for (const [group, entries] of Object.entries(groups)) {
+    out += `\n    public enum ${typeName(group)} {\n`;
+    for (const [key, name, c] of entries) {
+      const path = `${typeName(group)}.${typeName(camel(name))}`;
+      out += `        /// ${c.description}\n        public enum ${typeName(camel(name))} {\n`;
+      const members = [];
+      for (const t of c.tracks) {
+        const member = camel(`${t.target}.${t.property}`);
+        if (members.includes(member)) throw new Error(`motion/choreography.json ${key}: two tracks for ${t.target} ${t.property}`);
+        members.push(member);
+        const delay = delaySeconds(t.delay, springs);
+        const drive = t.spring
+          ? `AitvarasTokens.Spring.${t.spring}`
+          : `.timingCurve(AitvarasTokens.Easing.${t.easing}, duration: AitvarasTokens.Duration.${t.duration})`;
+        if (t.note) out += `            /// ${t.note}\n`;
+        out += `            public static let ${member} = Track(target: "${t.target}", property: .${t.property}, from: ${value(t.from)}, to: ${value(t.to)}, delay: ${num(delay)}, animation: ${drive}${delay ? `.delay(${num(delay)})` : ''})\n`;
+      }
+      out += `            public static let all = Choreography(name: "${key}", motionClass: .${c.class}, tracks: [${members.join(', ')}])\n        }\n`;
+      all.push(`${path}.all`);
+    }
+    out += '    }\n';
+  }
+  const properties = [...new Set(Object.entries(choreo).filter(([k]) => !k.startsWith('$')).flatMap(([, c]) => c.tracks.map((t) => t.property)))].sort();
+  return `// ${header.replace('design/tokens', 'design/motion/choreography.json').replace('change the tokens', 'change that file')}
+// swiftlint:disable all
+import SwiftUI
+
+/// What moves, how and in which order (design/motion/README.md). Animations
+/// in the app take their values from here, never from numbers of their own.
+public enum AitvarasMotion {
+    public enum Property: String, Sendable { case ${properties.join(', ')} }
+
+    /// Interface motion answers a click, agent motion shows the agent's work.
+    public enum MotionClass: String, Sendable { case interface, agent }
+
+    /// A number, or the name of a token, an element or "auto".
+    public enum Value: Equatable, Sendable {
+        case number(Double)
+        case named(String)
+    }
+
+    public struct Track: Sendable {
+        public let target: String
+        public let property: Property
+        public let from: Value?
+        public let to: Value?
+        /// Seconds; \`animation\` already waits this long.
+        public let delay: TimeInterval
+        public let animation: Animation
+    }
+
+    public struct Choreography: Sendable {
+        public let name: String
+        public let motionClass: MotionClass
+        public let tracks: [Track]
+    }
+
+    public static let all: [Choreography] = [
+        ${all.join(',\n        ')},
+    ]
+${out}}
+`;
+}
+
 export async function generate() {
   const tokens = await loadTokens();
   const glyphs = await loadGlyphs();
+  const choreo = JSON.parse(await readFile(choreographyFile, 'utf8'));
   return {
     tokens,
     glyphs,
@@ -271,6 +363,7 @@ export async function generate() {
       'generated/css/tokens.css': css(tokens),
       'generated/swift/AitvarasTokens.swift': swift(tokens),
       'generated/swift/AitvarasGlyphs.swift': swiftGlyphs(glyphs),
+      'generated/swift/AitvarasMotion.swift': swiftMotion(choreo, tokens),
       'generated/catalog/tokens.json': catalog(tokens),
       'generated/catalog/glyphs.json': catalogGlyphs(glyphs),
     },
@@ -288,7 +381,7 @@ async function main() {
     if (check) {
       const current = await readFile(full, 'utf8').catch(() => null);
       if (current !== content) {
-        console.error(`design/${path} is out of date with design/tokens. Run \`make tokens\` and commit the result.`);
+        console.error(`design/${path} is out of date with its source. Run \`make tokens\` and commit the result.`);
         failed = true;
       }
     } else {
@@ -308,7 +401,7 @@ async function main() {
     }
   }
   // Choreography may only name springs, durations and easings that exist.
-  const choreo = JSON.parse(await readFile(join(root, 'motion/choreography.json'), 'utf8'));
+  const choreo = JSON.parse(await readFile(choreographyFile, 'utf8'));
   const known = new Set(tokens.map((t) => t.key));
   for (const [name, c] of Object.entries(choreo)) {
     if (name.startsWith('$')) continue;

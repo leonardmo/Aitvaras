@@ -1,4 +1,5 @@
 import AitvarasCore
+import AitvarasTokens
 import SwiftUI
 
 struct ActivitySettingsView: View {
@@ -18,6 +19,7 @@ struct ActivitySettingsView: View {
 
     var body: some View {
         Form {
+            AppearanceSettings(appearance: .shared)
             Section("Motion") {
                 Toggle("Play animations even with Reduce Motion", isOn: $alwaysAnimate)
                     .onChange(of: alwaysAnimate) { _, on in Motion.alwaysAnimate = on }
@@ -54,7 +56,7 @@ struct ActivitySettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 340)
+        .frame(width: 520, height: 480)
     }
 
     private func requestClear(days: UInt32) {
@@ -110,5 +112,59 @@ private final class ActivityClearDialog: ActivityClearListener {
 
     func confirm(cardId: String, summary: String) {
         Task { @MainActor in present(cardId, summary) }
+    }
+}
+
+/// Light or dark, and the backdrop behind the sidebar.
+private struct AppearanceSettings: View {
+    @Bindable var appearance: Appearance
+
+    var body: some View {
+        Section("Appearance") {
+            LabeledContent("Mode") {
+                SegmentedControl(
+                    label: "Mode", options: Appearance.Mode.allCases.map { ($0, $0.title) },
+                    selection: $appearance.mode)
+            }
+            LabeledContent("Backdrop") {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    ForEach(Appearance.Backdrop.allCases, id: \.self, content: swatch)
+                }
+            }
+            if appearance.backdrop == .custom {
+                LabeledContent("Colors") {
+                    HStack(spacing: AitvarasTokens.Space.sm) {
+                        ColorPicker("From", selection: color(0), supportsOpacity: false)
+                        ColorPicker("To", selection: color(1), supportsOpacity: false)
+                    }
+                    .labelsHidden()
+                }
+            }
+        }
+    }
+
+    private func swatch(_ backdrop: Appearance.Backdrop) -> some View {
+        Button { appearance.backdrop = backdrop } label: {
+            Circle()
+                .fill(LinearGradient(
+                    gradient: appearance.gradient(backdrop), startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 22, height: 22)
+                .padding(2)
+                .overlay {
+                    if appearance.backdrop == backdrop {
+                        Circle().strokeBorder(AitvarasTokens.Color.Line.focus, lineWidth: 2)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(backdrop.rawValue.capitalized)
+        .accessibilityLabel("\(backdrop.rawValue.capitalized) backdrop")
+        .accessibilityAddTraits(appearance.backdrop == backdrop ? .isSelected : [])
+    }
+
+    private func color(_ index: Int) -> Binding<Color> {
+        Binding(
+            get: { Color(hex: appearance.customColors[index]) ?? .accentColor },
+            set: { if let hex = $0.hex { appearance.customColors[index] = hex } })
     }
 }

@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac mac-snapshots-accept app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -112,6 +112,12 @@ bindings-check: ## Fail if the checked-in Swift bindings differ from the core
 
 test-mac: bindings ## Mac app package tests (screen adapters, follow rule, real core)
 	cd $(MAC_DIR)/AitvarasMac && swift test
+
+# The references are drawn by CI's macOS, which draws text differently from
+# other versions, so they come from a CI run rather than from this Mac.
+mac-snapshots-accept: ## Make a CI run's Mac screenshots the references (RUN=<run id>)
+	@test -n "$(RUN)" || { echo "Which CI run? make mac-snapshots-accept RUN=<run id>"; exit 1; }
+	scripts/mac-snapshots-accept.sh "$(RUN)"
 
 app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
 	cd $(MAC_DIR) && xcodegen generate --quiet
