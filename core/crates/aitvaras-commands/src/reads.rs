@@ -160,7 +160,7 @@ const SORT_LONG: &[&str] = &[
 /// with every abbreviation the program would accept (`--out` for
 /// `--output`).
 const RG_RUNS: &[&str] = &["--pre", "--hostname-bin"];
-const GREP_RUNS: &[&str] = &["--filter", "--save-config", "--pager", "--view"];
+const GREP_RUNS: &[&str] = &["--filter", "--save-config", "--pager", "--view", "--config"];
 
 /// Shells a command may name by path: the system's own.
 const SYSTEM_BIN: &[&str] = &["/bin/", "/usr/bin/"];
@@ -347,7 +347,10 @@ impl Reads<'_> {
                 self.moved = true;
                 true
             }
-            "grep" | "egrep" | "fgrep" => !args.iter().any(|arg| long_option(arg, GREP_RUNS)),
+            // ugrep (where `grep` is ugrep) also loads a config with `---FILE`.
+            "grep" | "egrep" | "fgrep" => !args
+                .iter()
+                .any(|arg| long_option(arg, GREP_RUNS) || arg.starts_with("---")),
             name if READERS.contains(&name) => true,
             _ if globbed => false,
             "find" => args.iter().all(|arg| {
@@ -500,13 +503,16 @@ fn sort_allows(arg: &str) -> bool {
     true
 }
 
-/// A shell by bare name or in a system folder, never one the project ships.
+/// A shell whose quoting is bash's, by bare name or in a system folder,
+/// never one the project ships. Not fish or ksh: the same text splits
+/// differently there (fish reads `\'` inside single quotes as a quote), so
+/// the bash grammar can't judge their scripts.
 fn system_shell(name: &str) -> bool {
     let bare = SYSTEM_BIN
         .iter()
         .find_map(|bin| name.strip_prefix(bin))
         .unwrap_or(name);
-    !bare.contains('/') && crate::scan::is_shell(bare)
+    matches!(bare, "sh" | "bash" | "dash" | "zsh")
 }
 
 /// Whether redirect text is a plain file name.
@@ -588,6 +594,11 @@ mod tests {
             "grep --filt=x y",
             "/bin/zsh -lc 'rm -rf src'",
             "./bash -lc ls",
+            r#"fish -c "echo 'a\' b' ; rm -rf src ; echo 'x #'""#,
+            r#"/bin/zsh -lc "fish -c \"echo 'a\\' b' ; rm -rf src\"""#,
+            "ksh -c ls",
+            "grep ---evil.cfg x",
+            "grep --config=evil.cfg x",
             "bash -c 'bash -c \"bash -c \\\"bash -c ls\\\"\"'",
             "find . -exec sh -c 'rm {}' \\;",
             "find *",
