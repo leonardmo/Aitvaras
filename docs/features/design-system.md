@@ -24,7 +24,7 @@ Decisions: D23, D24.
 ## Checks
 
 - **Gallery.** Each app has a gallery screen rendering every component state
-  from the specs.
+  from the specs. A component is added when its first screen is built.
 - **Snapshot tests** compare the gallery against the app's own checked-in
   screenshots, so they catch unintended changes. A change that should be
   visible updates those screenshots in the same PR.

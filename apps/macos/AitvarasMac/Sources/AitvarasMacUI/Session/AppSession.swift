@@ -23,6 +23,8 @@ public final class AppSession {
     /// The unsent message. It lives here, not in the composer, which makes
     /// way for a bar while the open chat is a copy.
     var draft = ""
+    /// The folder being picked on a paired device.
+    var pickingFolder: FolderRequest?
     /// The last action that failed, in words for the user.
     public var lastError: String?
     var attachmentPreview: URL?

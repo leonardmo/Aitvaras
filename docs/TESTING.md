@@ -65,8 +65,8 @@ Jobs run in parallel and each is required:
      generated Swift tokens or the bindings script: binding drift (`scripts/core-bindings.sh --check`),
      package tests (`make test-mac`: screen adapters, the follow rule
      pixel-exact in an offscreen window, the session against the real core
-     with 100,000 entries), app build (`make app-mac`). Gallery screenshots
-     come later.
+     with 100,000 entries), the gallery against its
+     screenshots, app build (`make app-mac`).
    - Android (Linux runner): build + unit tests (JVM) + screenshot tests.
 5. **Only what changed is tested.** On PRs, the Core job's tests cover the
    crates whose files changed plus every workspace crate that depends on
@@ -122,6 +122,26 @@ Jobs run in parallel and each is required:
   - dependency audit.
 - **Failures** open or update one issue per suite, with the log tail. No
   private data goes into logs.
+
+## Screenshots of the Mac app
+
+The component gallery (Window > Component Gallery in debug builds, or the
+app started with `AITVARAS_GALLERY=1`, which opens only the gallery and no
+data) shows every component state from fixed sample data.
+`GallerySnapshotTests` draws each section offscreen at 2x, light and dark,
+and compares it with the pictures in
+`apps/macos/AitvarasMac/Tests/AitvarasMacUITests/Snapshots/`.
+
+- macOS versions draw text and symbols slightly differently, so the pictures
+  belong to the CI image's macOS, named in `macos-version.txt` there. On
+  another version the tests draw without comparing. In CI a different version
+  fails, so an updated image can't turn the comparison off unnoticed.
+- After a visible change, CI fails and uploads what it drew as
+  `mac-screenshots`. `make mac-snapshots-accept RUN=<run id>` makes those the
+  references; look at each changed picture before committing it.
+- To see them locally, set `AITVARAS_SNAPSHOT_DIR=<folder>` for
+  `make test-mac`.
+- Liquid Glass isn't drawn offscreen. Check it in the running app.
 
 ## Local commands
 

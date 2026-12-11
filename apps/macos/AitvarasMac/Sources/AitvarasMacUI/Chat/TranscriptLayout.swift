@@ -10,7 +10,9 @@ import SwiftUI
 struct RowLayout {
     enum Style {
         case plain
-        /// A filled, rounded block (user message, card, terminal output).
+        /// The user's message: only as wide as its text, at the trailing edge.
+        case bubble
+        /// A filled, rounded block (card, terminal output).
         case block(background: SwiftUI.Color)
     }
 
@@ -32,6 +34,9 @@ struct RowLayout {
 
     static let rowPadding = AitvarasTokens.Space.s
     static let blockPadding = AitvarasTokens.Space.md
+    static let bubblePadding = CGSize(width: AitvarasTokens.Space.md, height: AitvarasTokens.Space.sm)
+    /// The widest a bubble gets, as a share of the column.
+    static let bubbleShare: CGFloat = 0.8
     static let partGap = AitvarasTokens.Space.s
     static let buttonHeight = AitvarasTokens.Control.heightMd
     static let fieldHeight = AitvarasTokens.Control.heightSm + 2
@@ -49,8 +54,50 @@ struct RowLayout {
     /// Width available to the parts.
     func contentWidth(in width: CGFloat) -> CGFloat {
         var content = Self.column(in: width).width - indent
-        if case .block = style { content -= 2 * Self.blockPadding }
+        switch style {
+        case .plain: break
+        case .block: content -= 2 * Self.blockPadding
+        case .bubble:
+            content = content * Self.bubbleShare - 2 * Self.bubblePadding.width
+            let text = parts.map { part in
+                switch part {
+                case .text(let text): TextMeasure.width(of: text)
+                case .buttons(let buttons): ButtonBar.width(of: buttons)
+                case .question, .markdown: content
+                }
+            }.max() ?? 0
+            content = min(content, text)
+        }
         return max(20, content)
+    }
+
+    /// The fill behind the parts, in a row of `size`.
+    func blockFrame(in size: CGSize) -> NSRect {
+        let column = Self.column(in: size.width)
+        var width = column.width - indent
+        var x = column.x + indent
+        if case .bubble = style {
+            width = contentWidth(in: size.width) + 2 * Self.bubblePadding.width
+            x = column.x + column.width - width
+        }
+        return NSRect(x: x, y: Self.rowPadding, width: width, height: size.height - 2 * Self.rowPadding)
+    }
+
+    var background: SwiftUI.Color? {
+        switch style {
+        case .plain: nil
+        case .bubble: AitvarasTokens.Color.Surface.userBubble
+        case .block(let background): background
+        }
+    }
+
+    /// Between the fill and the parts.
+    var padding: CGSize {
+        switch style {
+        case .plain: .zero
+        case .bubble: Self.bubblePadding
+        case .block: CGSize(width: Self.blockPadding, height: Self.blockPadding)
+        }
     }
 
     func height(of part: Part, width: CGFloat) -> CGFloat {
@@ -70,7 +117,7 @@ struct RowLayout {
         let content = contentWidth(in: width)
         var total = parts.map { height(of: $0, width: content) }.reduce(0, +)
         total += CGFloat(max(0, parts.count - 1)) * Self.partGap
-        if case .block = style { total += 2 * Self.blockPadding }
+        total += 2 * padding.height
         return ceil(total + 2 * Self.rowPadding)
     }
 }
@@ -119,6 +166,12 @@ enum RowStyle {
         .monospacedSystemFont(
             ofSize: AitvarasTokens.Chat.size * CGFloat(AitvarasTokens.ChatRatio.codeSize),
             weight: .regular)
+    }
+
+    /// What the line height adds above each line of body text.
+    static var extraLeading: CGFloat {
+        let line = bodyFont.ascender - bodyFont.descender + bodyFont.leading
+        return max(0, line * (CGFloat(AitvarasTokens.ChatRatio.lineHeight) / 1.2 - 1))
     }
 
     static func paragraph() -> NSParagraphStyle {
@@ -211,7 +264,7 @@ enum TranscriptLayouts {
                 ]))
             }
             return RowLayout(
-                style: .block(background: AitvarasTokens.Color.Surface.userBubble),
+                style: .bubble,
                 parts: parts)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))

@@ -1,0 +1,165 @@
+import AitvarasCore
+import AitvarasTokens
+import SwiftUI
+
+/// The highlight of a sidebar row: selected, hovered or waiting.
+struct SidebarRowStyle: ButtonStyle {
+    var selected = false
+    var needsYou = false
+    var leading: CGFloat = AitvarasTokens.Space.sm
+    /// Space at the trailing edge for buttons that lie over the row.
+    var trailing: CGFloat = AitvarasTokens.Space.sm
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(style: self, configuration: configuration)
+    }
+
+    private struct Face: View {
+        let style: SidebarRowStyle
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .lineLimit(1)
+                .padding(.leading, style.leading)
+                .padding(.trailing, style.trailing)
+                .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight,
+                       maxHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
+                .background {
+                    if style.needsYou { NeedsYouBackground() }
+                    if style.selected {
+                        AitvarasTokens.Color.Surface.selection
+                    } else if hovering {
+                        AitvarasTokens.Color.Fill.hover
+                    }
+                }
+                .clipShape(.rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+                .contentShape(.rect)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// What a chat's row shows besides its title and state.
+struct RowMarks: Equatable {
+    /// The device that runs it, when it's not this Mac.
+    var device: String?
+    /// A read-only copy of that device's chat.
+    var copy = false
+    /// That device can't be reached.
+    var offline = false
+}
+
+struct ChatRowLabel: View {
+    let placed: PlacedChat
+    let marks: RowMarks
+    let now: Date
+
+    private var chat: ChatSummary { placed.chat }
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            GlyphIcon(name: chat.glyph, state: DotState(chat.state))
+            Text(chat.title)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+                .animation(
+                    .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.standard),
+                    value: chat.title)
+            Spacer(minLength: 0)
+            Group {
+                if chat.state == .moving {
+                    mark("arrow.left.arrow.right", "Moving to another device")
+                }
+                if let device = marks.device {
+                    mark(
+                        marks.copy ? "doc.on.doc" : "server.rack",
+                        marks.copy ? "A copy from \(device)" : "Runs on \(device)")
+                }
+                if chat.keepAwake {
+                    mark("cup.and.saucer", "Keeps this Mac awake until the chat continues")
+                }
+                if let age {
+                    Text(age)
+                        .font(.system(size: AitvarasTokens.Text.caption))
+                        .monospacedDigit()
+                }
+            }
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        }
+        .opacity(marks.offline ? 0.5 : 1)
+    }
+
+    private func mark(_ symbol: String, _ help: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: AitvarasTokens.Text.footnote))
+            .help(help)
+            .accessibilityLabel(help)
+    }
+
+    /// Only a chat that went quiet says how long ago: "2d".
+    private var age: String? {
+        guard chat.state == .seen else { return nil }
+        let days = Int(now.timeIntervalSince1970 - Double(chat.updatedMs) / 1000) / 86_400
+        guard days >= 1 else { return nil }
+        return days < 7 ? "\(days)d" : days < 365 ? "\(days / 7)w" : "\(days / 365)y"
+    }
+}
+
+/// Turns a row into a text field: Return keeps the text, Escape drops it.
+struct InlineName: View {
+    let prompt: String
+    let commit: (String) -> Void
+    let cancel: () -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(_ prompt: String, text: String = "", commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+        self.prompt = prompt
+        self.commit = commit
+        self.cancel = cancel
+        _text = State(initialValue: text)
+    }
+
+    var body: some View {
+        TextField(prompt, text: $text)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, AitvarasTokens.Space.sm)
+            .frame(height: AitvarasTokens.Layout.rowHeight)
+            .background(
+                AitvarasTokens.Color.Surface.content,
+                in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous)
+                    .strokeBorder(AitvarasTokens.Color.Line.focus)
+            }
+            .focused($focused)
+            .onAppear { focused = true }
+            .onSubmit {
+                let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.isEmpty { cancel() } else { commit(name) }
+            }
+            .onExitCommand(perform: cancel)
+    }
+}
+
+/// How many wait, on an icon's corner.
+struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Text("\(count)")
+                .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
+                .monospacedDigit()
+                .foregroundStyle(AitvarasTokens.Palette.Neutral.ink)
+                .padding(.horizontal, 3)
+                .frame(minWidth: 14, minHeight: 14, maxHeight: 14)
+                .background(
+                    LinearGradient(
+                        gradient: AitvarasTokens.Gradient.needsYou, startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: .capsule)
+        }
+    }
+}

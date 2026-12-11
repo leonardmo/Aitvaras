@@ -1,0 +1,100 @@
+import AitvarasTokens
+import AppKit
+import Observation
+import SwiftUI
+
+/// How the app looks on this Mac: light or dark, and the backdrop behind
+/// the sidebar (Settings > Appearance).
+@MainActor
+@Observable
+final class Appearance {
+    enum Mode: String, CaseIterable {
+        case system, light, dark
+
+        var title: String {
+            switch self {
+            case .system: "Match system"
+            case .light: "Light"
+            case .dark: "Dark"
+            }
+        }
+    }
+
+    enum Backdrop: String, CaseIterable {
+        case dusk, ember, sea, moss, graphite, custom
+    }
+
+    static let shared = Appearance()
+
+    var mode: Mode { didSet { defaults.set(mode.rawValue, forKey: "appearance.mode"); apply() } }
+    var backdrop: Backdrop { didSet { defaults.set(backdrop.rawValue, forKey: "appearance.backdrop") } }
+    /// The two colors of the custom backdrop, as RRGGBB.
+    var customColors: [String] { didSet { defaults.set(customColors, forKey: "appearance.backdropColors") } }
+    var sidebarShown = true
+    var sidebarWidth = AitvarasTokens.Layout.sidebarWidth
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let setAppearance: (NSAppearance?) -> Void
+
+    init(
+        defaults: UserDefaults = .standard,
+        setAppearance: @escaping (NSAppearance?) -> Void = { NSApp?.appearance = $0 }
+    ) {
+        self.defaults = defaults
+        self.setAppearance = setAppearance
+        mode = defaults.string(forKey: "appearance.mode").flatMap(Mode.init) ?? .system
+        backdrop = defaults.string(forKey: "appearance.backdrop").flatMap(Backdrop.init) ?? .dusk
+        let saved = defaults.stringArray(forKey: "appearance.backdropColors") ?? []
+        customColors = saved.count == 2 && saved.allSatisfy { Color(hex: $0) != nil } ? saved : ["8296FF", "C49EFF"]
+    }
+
+    func apply() {
+        let appearance: NSAppearance? = switch mode {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+        setAppearance(appearance)
+    }
+
+    /// The sun/moon button and ⇧⌘L: the other one of light and dark.
+    func switchMode(from dark: Bool) {
+        mode = dark ? .light : .dark
+    }
+
+    var gradient: Gradient { gradient(backdrop) }
+
+    func gradient(_ backdrop: Backdrop) -> Gradient {
+        switch backdrop {
+        case .dusk: AitvarasTokens.Backdrop.dusk
+        case .ember: AitvarasTokens.Backdrop.ember
+        case .sea: AitvarasTokens.Backdrop.sea
+        case .moss: AitvarasTokens.Backdrop.moss
+        case .graphite: AitvarasTokens.Backdrop.graphite
+        case .custom: Gradient(colors: customColors.compactMap(Color.init(hex:)))
+        }
+    }
+
+    func setSidebarWidth(_ width: CGFloat) {
+        sidebarWidth = min(
+            max(width, AitvarasTokens.Layout.sidebarWidthMin), AitvarasTokens.Layout.sidebarWidth * 1.5)
+    }
+}
+
+extension Color {
+    init?(hex: String) {
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        self.init(
+            .sRGB, red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255)
+    }
+
+    /// RRGGBB in sRGB.
+    var hex: String? {
+        guard let color = NSColor(self).usingColorSpace(.sRGB) else { return nil }
+        func byte(_ part: CGFloat) -> Int { Int((min(max(part, 0), 1) * 255).rounded()) }
+        return String(
+            format: "%02X%02X%02X", byte(color.redComponent), byte(color.greenComponent),
+            byte(color.blueComponent))
+    }
+}

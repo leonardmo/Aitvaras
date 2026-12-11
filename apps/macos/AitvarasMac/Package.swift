@@ -43,6 +43,9 @@ let package = Package(
         .target(
             name: "AitvarasMacUI",
             dependencies: ["AitvarasCore", "AitvarasTokens", .product(name: "SwiftMath", package: "SwiftMath")]),
-        .testTarget(name: "AitvarasMacUITests", dependencies: ["AitvarasMacUI", "AitvarasCore"]),
+        .testTarget(
+            name: "AitvarasMacUITests", dependencies: ["AitvarasMacUI", "AitvarasCore", "AitvarasTokens"],
+            // Reference screenshots, read from the source folder.
+            exclude: ["Snapshots"]),
     ]
 )

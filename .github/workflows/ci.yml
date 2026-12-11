@@ -332,7 +332,19 @@ jobs:
         run: make bindings-check
       - name: Package tests
         if: env.MAC == 'true'
+        env:
+          # Where the snapshot tests leave what they drew.
+          AITVARAS_SNAPSHOT_DIR: ${{ github.workspace }}/apps/macos/.snapshots
         run: make test-mac
+      # `make mac-snapshots-accept RUN=<run id>` makes these the references.
+      - name: Upload screenshots
+        if: failure() && env.MAC == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-screenshots
+          path: apps/macos/.snapshots
+          include-hidden-files: true
+          if-no-files-found: ignore
       - name: App build
         if: env.MAC == 'true'
         run: make app-mac

@@ -94,7 +94,8 @@ final class CodeBlockView: NSView {
         note = cut ? TranscriptRowView.label(MarkdownPart.cutNote) : nil
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = AitvarasTokens.Radius.sm
+        layer?.cornerRadius = AitvarasTokens.Radius.lg
+        layer?.borderWidth = 1
         copyButton.target = self
         copyButton.action = #selector(copy(_:))
         [header, copyButton, body].forEach(addSubview)
@@ -136,6 +137,7 @@ final class CodeBlockView: NSView {
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor(AitvarasTokens.Color.Surface.code).cgColor
+            layer?.borderColor = NSColor(AitvarasTokens.Color.Line.separator).cgColor
         }
     }
 }
@@ -230,25 +232,12 @@ final class TableBlockView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let layout = table.layout(width: bounds.width)
         let tableWidth = min(bounds.width, layout.width)
-        if let header = layout.rows.first {
-            NSColor(AitvarasTokens.Color.Fill.secondary).setFill()
-            NSRect(x: 0, y: 0, width: tableWidth, height: header + 1).fill()
-        }
         NSColor(AitvarasTokens.Color.Line.separator).setFill()
         var y: CGFloat = 0
-        for height in layout.rows.dropLast() {
+        for height in layout.rows {
             y += height + 1
             NSRect(x: 0, y: y, width: tableWidth, height: 1).fill()
         }
-        var x: CGFloat = 0
-        for width in layout.columns.dropLast() {
-            x += width + 1
-            NSRect(x: x, y: 0, width: 1, height: layout.height).fill()
-        }
-        NSColor(AitvarasTokens.Color.Line.border).setStroke()
-        let border = NSBezierPath(rect: NSRect(x: 0.5, y: 0.5, width: tableWidth - 1, height: layout.height - 1))
-        border.lineWidth = 1
-        border.stroke()
     }
 
     override func viewDidChangeEffectiveAppearance() {

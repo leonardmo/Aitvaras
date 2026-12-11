@@ -21,7 +21,10 @@ struct ActivityPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            if !session.allApprovals.isEmpty {
+                ApprovalCardsView(session: session)
+                Divider()
+            }
             ZStack(alignment: .bottomTrailing) {
                 ActivityListView(controller: session.activity)
                 if !follow.isFollowing {
@@ -64,23 +67,18 @@ struct ActivityPane: View {
     }
 
     private var header: some View {
-        HStack(spacing: AitvarasTokens.Space.md) {
-            Text("Activity")
-                .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
-                .foregroundStyle(AitvarasTokens.Color.Text.primary)
-            Text(follow.total == 1 ? "1 entry" : "\(follow.total.formatted()) entries")
-                .font(.system(size: AitvarasTokens.Text.footnote))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                .monospacedDigit()
+        PaneHeader {
+            PaneTitle(
+                title: "Activity",
+                detail: follow.total == 1 ? "1 entry" : "\(follow.total.formatted()) entries")
             Spacer()
+            DemoMenu(session: session)
             TextField("Search activity", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 260)
                 .focused($searchFocused)
                 .onExitCommand { query = "" }
         }
-        .padding(.horizontal, AitvarasTokens.Space.lg)
-        .padding(.vertical, AitvarasTokens.Space.md)
     }
 }
 

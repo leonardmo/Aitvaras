@@ -3,145 +3,47 @@ import AitvarasTokens
 import AppKit
 import SwiftUI
 
-/// Projects and their chats in one list (chat.md, "Sidebar"): each project
+/// The sidebar with this Mac's chats (chat.md, "Sidebar"): each project
 /// shows its five most recent chats plus every running or waiting one, and
 /// the selected chat always stays visible.
 struct SidebarView: View {
     let session: AppSession
-    @State private var naming = false
-    @State private var newName = ""
-    @State private var renaming = false
-    @State private var renameTarget: PlacedChat?
-    @State private var chatName = ""
-    @State private var expandedArchives: Set<String> = []
-    /// Projects showing all their chats.
-    @State private var expanded: Set<String> = []
+    let appearance: Appearance
+    let openSettings: () -> Void
 
     static let recentChats = 5
 
-    private var selection: Binding<SidebarSelection?> {
-        Binding(
-            get: { session.selection },
-            set: { if let new = $0 { session.select(new) } })
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            List(selection: selection) {
-                Label("Activity", systemImage: "list.bullet.rectangle")
-                    .badge(session.allApprovals.count)
-                    .tag(SidebarSelection.activity)
-                Label("Devices", systemImage: "laptopcomputer.and.iphone")
-                    .badge(session.devices.filter { $0.row.link == .updateNeeded }.count)
-                    .tag(SidebarSelection.devices)
-                ForEach(session.projects.rows, id: \.id) { project in
-                    Section {
-                        projectChats(project)
-                    } header: {
-                        ProjectHeader(project: project, session: session)
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-
-            HStack(spacing: AitvarasTokens.Space.md) {
-                Spacer()
-                Button {
-                    newName = ""
-                    naming = true
-                } label: {
-                    Image(systemName: "folder.badge.plus")
-                }
-                .buttonStyle(.plain)
-                .help("New project")
-            }
-            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            .padding(AitvarasTokens.Space.md)
-        }
-        .alert("New project", isPresented: $naming) {
-            TextField("Name", text: $newName)
-            Button("Create") { session.createProject(named: newName) }
-                .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Rename chat", isPresented: $renaming, presenting: renameTarget) { placed in
-            TextField("Title", text: $chatName)
-            Button("Rename") {
-                session.rename(placed.chat.id, on: placed.place, title: chatName)
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) {}
+        SidebarContent(
+            model: SidebarModel(
+                projects: session.projects.rows.map {
+                    SidebarModel.Project(row: $0, chats: session.chats(in: $0.id))
+                },
+                selection: session.selection,
+                waiting: session.allApprovals.count,
+                outdatedDevices: session.devices.filter { $0.row.link == .updateNeeded }.count,
+                marks: marks),
+            actions: SidebarActions(
+                select: { session.select($0) },
+                createProject: { session.createProject(named: $0) },
+                rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
+                archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
+                delete: { chat in Task { await session.delete(chat) } },
+                continueHere: { mirror in Task { await session.continueHere(mirror) } },
+                openSettings: openSettings),
+            appearance: appearance
+        ) { project in
+            ProjectMenu(project: project, session: session)
         }
     }
 
-    @ViewBuilder
-    private func projectChats(_ project: ProjectRow) -> some View {
-        let all = session.chats(in: project.id)
-        let active = all.filter { !$0.chat.archived }
-        let archived = all.filter { $0.chat.archived }
-        let shown = Self.visible(
-            active, showAll: expanded.contains(project.id), selected: session.selection)
-        ForEach(shown, content: chatRow)
-        if active.count > Self.recentChats {
-            let showingAll = expanded.contains(project.id)
-            Button(showingAll ? "Show less" : "Show more (\(active.count - shown.count))") {
-                if showingAll { expanded.remove(project.id) } else { expanded.insert(project.id) }
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: AitvarasTokens.Text.footnote))
-            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-        }
-        if !archived.isEmpty {
-            let open = expandedArchives.contains(project.id)
-            Button {
-                if open {
-                    expandedArchives.remove(project.id)
-                } else {
-                    expandedArchives.insert(project.id)
-                }
-            } label: {
-                Label("Archived (\(archived.count))", systemImage: open ? "chevron.down" : "chevron.right")
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(open ? "Expanded" : "Collapsed")
-            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-
-            let visible = open ? archived : archived.filter { $0.selection == session.selection }
-            ForEach(visible, content: chatRow)
-        }
-    }
-
-    private func chatRow(_ placed: PlacedChat) -> some View {
-        ChatRow(
-            chat: placed.chat,
-            device: placed.place.deviceId.flatMap { session.device($0) },
-            mirror: placed.mirror.map {
-                MirrorLabel(owner: session.ownerName(of: $0), online: session.isOnline(owner: $0.owner))
-            }
-        )
-        .tag(placed.selection)
-        .contextMenu { chatMenu(placed) }
-    }
-
-    @ViewBuilder
-    private func chatMenu(_ placed: PlacedChat) -> some View {
-        let chat = placed.chat
+    private func marks(_ placed: PlacedChat) -> RowMarks {
         if let mirror = placed.mirror {
-            Button("Continue Here") { Task { await session.continueHere(mirror) } }
-        } else {
-            Button("Rename…") {
-                renameTarget = placed
-                chatName = chat.title
-                renaming = true
-            }
-            .disabled(chat.state == .moving)
-            Button(chat.archived ? "Unarchive" : "Archive") {
-                session.setArchived(!chat.archived, for: chat.id, on: placed.place)
-            }
-            .disabled([.running, .needsYou, .moving].contains(chat.state))
-            Button("Delete Chat…", role: .destructive) { Task { await session.delete(placed) } }
-                .disabled([.running, .needsYou, .moving].contains(chat.state))
+            return RowMarks(
+                device: session.ownerName(of: mirror), copy: true, offline: !session.isOnline(owner: mirror.owner))
         }
+        guard let device = placed.place.deviceId.flatMap({ session.device($0) }) else { return RowMarks() }
+        return RowMarks(device: device.name, offline: !device.isOnline)
     }
 
     /// The five most recent, plus running or waiting ones and the selected
@@ -155,77 +57,319 @@ struct SidebarView: View {
     }
 }
 
-private struct ProjectHeader: View {
-    let project: ProjectRow
-    let session: AppSession
-    /// The device whose folder picker is open.
-    @State private var picking: PairedDevice?
+/// What the sidebar shows, apart from where it comes from, so the gallery
+/// shows the same sidebar from sample data.
+struct SidebarModel {
+    struct Project: Identifiable {
+        let row: ProjectRow
+        let chats: [PlacedChat]
+        var id: String { row.id }
 
-    /// Folders on paired devices, for the tooltip.
-    private var otherFolders: [(String, String)] {
-        session.devices.compactMap { device in device.folder(for: project.id).map { (device.name, $0) } }
+        /// The state a collapsed folder shows: the loudest one inside.
+        var loudest: DotState {
+            let states = chats.filter { !$0.chat.archived }.map { DotState($0.chat.state) }
+            return [DotState.needsYou, .failed, .running, .finished].first(where: states.contains) ?? .seen
+        }
     }
 
+    var projects: [Project]
+    var selection: SidebarSelection
+    var waiting = 0
+    var outdatedDevices = 0
+    var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
+    var now = Date()
+}
+
+struct SidebarActions {
+    var select: (SidebarSelection) -> Void = { _ in }
+    var createProject: (String) -> Void = { _ in }
+    var rename: (PlacedChat, String) -> Void = { _, _ in }
+    var archive: (PlacedChat, Bool) -> Void = { _, _ in }
+    var delete: (PlacedChat) -> Void = { _ in }
+    var continueHere: (MirroredChat) -> Void = { _ in }
+    var openSettings: () -> Void = {}
+}
+
+struct SidebarContent<ProjectMenuItems: View>: View {
+    let model: SidebarModel
+    let actions: SidebarActions
+    let appearance: Appearance
+    @ViewBuilder let projectMenu: (ProjectRow) -> ProjectMenuItems
+
+    @State var collapsed: Set<String> = []
+    /// Projects showing all their chats.
+    @State private var expanded: Set<String> = []
+    @State private var expandedArchives: Set<String> = []
+    @State private var naming = false
+    /// The chat whose row is a text field.
+    @State private var renaming: String?
+    @State private var hovered: String?
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        HStack(spacing: AitvarasTokens.Space.xs) {
-            Text(project.name)
-            if project.folder != nil {
-                Image(systemName: "folder")
-                    .help(project.folder ?? "")
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                SidebarButton(appearance: appearance)
             }
-            if !otherFolders.isEmpty {
-                Image(systemName: "server.rack")
-                    .help(otherFolders.map { "\($0.0): \($0.1)" }.joined(separator: "\n"))
-            }
-            Spacer()
-            Menu {
-                Section("This Mac") {
-                    Button("Choose Folder…") { chooseFolder() }
-                    if let folder = project.folder {
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
-                        }
-                        Button("Remove Folder") { session.setFolder(nil, for: project.id) }
-                    }
+            .frame(height: PaneHeader<EmptyView>.height)
+            .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
+
+            Button { actions.select(.newChat(project: nil)) } label: {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: AitvarasTokens.Icon.glyph))
+                        .frame(width: AitvarasTokens.Icon.frameMd)
+                    Text("New chat").fontWeight(AitvarasTokens.FontWeight.medium)
                 }
-                ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
-                    Section(device.name) {
-                        Button("Choose Folder…") { picking = device }
-                        if device.folder(for: project.id) == nil {
-                            Button("Use the Default Folder") {
-                                session.createDefaultFolder(for: project.id, on: device)
-                            }
-                        } else {
-                            Button("Remove Folder") {
-                                session.setFolder(nil, for: project.id, on: .device(device.id))
-                            }
+            }
+            .buttonStyle(SidebarRowStyle(selected: model.selection == .newChat(project: nil)))
+            .padding(.bottom, AitvarasTokens.Space.sm)
+
+            ScrollView {
+                LazyVStack(spacing: AitvarasTokens.Space.xxs) {
+                    ForEach(model.projects, content: folder)
+                    if naming {
+                        InlineName("Project name") {
+                            naming = false
+                            actions.createProject($0)
+                        } cancel: {
+                            naming = false
                         }
                     }
                 }
-                if !project.isGeneral {
-                    Divider()
-                    storageMenu
-                    runsOnMenu
-                }
-                mirrorsMenu
-            } label: {
-                Image(systemName: "ellipsis")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(project.folder.map { "Agents work in \($0)" }
-                ?? (project.isGeneral ? "Agents work in Aitvaras's own folder" : "No folder chosen yet"))
-            Button {
-                session.select(.newChat(project: project.id))
-            } label: {
-                Image(systemName: "plus")
-            }
-            .buttonStyle(.plain)
-            .help("New chat in \(project.name)")
+            .scrollIndicators(.never)
+
+            bottomRow
         }
-        .sheet(item: $picking) { device in
-            FolderPicker(session: session, project: project, device: device) { picking = nil }
+        .padding(.horizontal, AitvarasTokens.Space.sm)
+        .padding(.bottom, AitvarasTokens.Space.sm)
+        .font(.system(size: AitvarasTokens.Text.body))
+        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+    }
+
+    // MARK: Folders
+
+    @ViewBuilder
+    private func folder(_ project: SidebarModel.Project) -> some View {
+        let open = !collapsed.contains(project.id)
+        folderHead(project, open: open)
+        if open {
+            let active = project.chats.filter { !$0.chat.archived }
+            let all = expanded.contains(project.id)
+            let shown = SidebarView.visible(active, showAll: all, selected: model.selection)
+            ForEach(shown, content: chatRow)
+            if active.count > SidebarView.recentChats {
+                quietRow(all ? "Show less" : "Show more") { toggle(project.id, in: &expanded) }
+            }
+            let archived = project.chats.filter(\.chat.archived)
+            if !archived.isEmpty {
+                let archiveOpen = expandedArchives.contains(project.id)
+                quietRow("Archived (\(archived.count))", open: archiveOpen) {
+                    toggle(project.id, in: &expandedArchives)
+                }
+                ForEach(archiveOpen ? archived : archived.filter { $0.selection == model.selection }, content: chatRow)
+            }
+        }
+    }
+
+    private func folderHead(_ project: SidebarModel.Project, open: Bool) -> some View {
+        let row = project.row
+        let hovering = hovered == project.id
+        return Button { toggle(project.id, in: &collapsed) } label: {
+            HStack(spacing: AitvarasTokens.Space.s) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: AitvarasTokens.FontWeight.semibold))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 14)
+                Image(systemName: "folder")
+                    .font(.system(size: AitvarasTokens.Icon.glyph))
+                    .frame(width: AitvarasTokens.Icon.frameSm)
+                Text(row.name).fontWeight(AitvarasTokens.FontWeight.semibold)
+                Spacer(minLength: 0)
+                if !open && !hovering {
+                    StateDot(state: project.loudest)
+                        .frame(width: AitvarasTokens.Icon.frameSm)
+                }
+            }
+        }
+        .buttonStyle(SidebarRowStyle(
+            selected: model.selection == .newChat(project: row.id),
+            trailing: hovering ? 52 : AitvarasTokens.Space.sm))
+        .overlay(alignment: .trailing) {
+            // Always there for the keyboard and VoiceOver, seen on hover.
+            HStack(spacing: 0) {
+                Menu { projectMenu(row) } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .help("Project options")
+                    .accessibilityLabel("Options for \(row.name)")
+                Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "plus") }
+                    .help("New chat in \(row.name)")
+                    .accessibilityLabel("New chat in \(row.name)")
+            }
+            .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+            .padding(.trailing, AitvarasTokens.Space.xs)
+            .opacity(hovering ? 1 : 0)
+        }
+        .onHover { inside in
+            if inside { hovered = project.id } else if hovered == project.id { hovered = nil }
+        }
+        .contextMenu { projectMenu(row) }
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+    }
+
+    private func quietRow(_ title: String, open: Bool? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: AitvarasTokens.Space.xs) {
+                Text(title)
+                if let open {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: AitvarasTokens.FontWeight.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+            }
+            .font(.system(size: AitvarasTokens.Text.footnote))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        }
+        .buttonStyle(SidebarRowStyle(leading: 22))
+        .accessibilityValue(open.map { $0 ? "Expanded" : "Collapsed" } ?? "")
+    }
+
+    private func toggle(_ id: String, in set: inout Set<String>) {
+        if set.remove(id) == nil { set.insert(id) }
+    }
+
+    // MARK: Chats
+
+    @ViewBuilder
+    private func chatRow(_ placed: PlacedChat) -> some View {
+        if renaming == placed.id {
+            InlineName("Title", text: placed.chat.title) {
+                renaming = nil
+                actions.rename(placed, $0)
+            } cancel: {
+                renaming = nil
+            }
+            .padding(.leading, 22)
+        } else {
+            let selected = placed.selection == model.selection
+            let marks = model.marks(placed)
+            Button { actions.select(placed.selection) } label: {
+                ChatRowLabel(placed: placed, marks: marks, now: model.now)
+            }
+            .buttonStyle(SidebarRowStyle(
+                selected: selected, needsYou: placed.chat.state == .needsYou, leading: 22))
+            .help(help(placed, marks))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .contextMenu { chatMenu(placed) }
+        }
+    }
+
+    private func help(_ placed: PlacedChat, _ marks: RowMarks) -> String {
+        var parts = [placed.chat.title, placed.chat.agentTitle]
+        if let device = marks.device {
+            parts.append((marks.copy ? "a copy from \(device)" : "on \(device)") + (marks.offline ? " (offline)" : ""))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func chatMenu(_ placed: PlacedChat) -> some View {
+        let chat = placed.chat
+        if let mirror = placed.mirror {
+            Button("Continue Here") { actions.continueHere(mirror) }
+        } else {
+            let busy = [.running, .needsYou, .moving].contains(chat.state)
+            Button("Rename") { renaming = placed.id }
+                .disabled(chat.state == .moving)
+            Button(chat.archived ? "Unarchive" : "Archive") { actions.archive(placed, !chat.archived) }
+                .disabled(busy)
+            Divider()
+            Button("Delete…", role: .destructive) { actions.delete(placed) }
+                .disabled(busy)
+        }
+    }
+
+    // MARK: Bottom row
+
+    private var bottomRow: some View {
+        VStack(spacing: AitvarasTokens.Space.s) {
+            AitvarasTokens.Color.Line.separator.frame(height: 1)
+            HStack(spacing: AitvarasTokens.Space.xxs) {
+                icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting for you" : "Activity",
+                     count: model.waiting, on: model.selection == .activity) { actions.select(.activity) }
+                icon("laptopcomputer.and.iphone", "Devices", count: model.outdatedDevices,
+                     on: model.selection == .devices) { actions.select(.devices) }
+                Spacer()
+                icon(scheme == .dark ? "sun.max" : "moon", "Switch appearance (⇧⌘L)") {
+                    appearance.switchMode(from: scheme == .dark)
+                }
+                icon("folder.badge.plus", "New project") { naming = true }
+                icon("slider.horizontal.3", "Settings (⌘,)", action: actions.openSettings)
+            }
+        }
+        .padding(.top, AitvarasTokens.Space.xs)
+    }
+
+    private func icon(
+        _ symbol: String, _ help: String, count: Int = 0, on: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: AitvarasTokens.Icon.glyph))
+        }
+        .buttonStyle(.aitvaras(.plain, shape: .icon))
+        .background(
+            on ? AitvarasTokens.Color.Fill.hover : .clear, in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+        .overlay(alignment: .topTrailing) {
+            CountBadge(count: count).offset(x: 3, y: -2).allowsHitTesting(false)
+        }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// What a project's "…" and its context menu offer.
+private struct ProjectMenu: View {
+    let project: ProjectRow
+    let session: AppSession
+
+    var body: some View {
+        Group {
+            Button("New Chat") { session.select(.newChat(project: project.id)) }
+            Divider()
+            Section("This Mac") {
+                Button("Choose Folder…") { chooseFolder() }
+                if let folder = project.folder {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
+                    }
+                    Button("Remove Folder") { session.setFolder(nil, for: project.id) }
+                }
+            }
+            ForEach(session.devices.filter(\.isOnline), id: \.id) { device in
+                Section(device.name) {
+                    Button("Choose Folder…") { session.pickingFolder = FolderRequest(project: project, device: device) }
+                    if device.folder(for: project.id) == nil {
+                        Button("Use the Default Folder") {
+                            session.createDefaultFolder(for: project.id, on: device)
+                        }
+                    } else {
+                        Button("Remove Folder") {
+                            session.setFolder(nil, for: project.id, on: .device(device.id))
+                        }
+                    }
+                }
+            }
+            if !project.isGeneral {
+                Divider()
+                storageMenu
+                runsOnMenu
+            }
+            mirrorsMenu
         }
     }
 
@@ -339,69 +483,6 @@ private struct ProjectHeader: View {
     }
 }
 
-/// How a mirrored chat's row names its owner.
-struct MirrorLabel: Hashable {
-    let owner: String
-    let online: Bool
-}
-
-private struct ChatRow: View {
-    let chat: ChatSummary
-    /// The paired device that runs it; `nil` for this Mac.
-    let device: PairedDevice?
-    /// Set for a read-only copy of another device's chat.
-    var mirror: MirrorLabel?
-
-    /// Bold when something happened; grey when there's nothing new.
-    private var emphasis: (weight: Font.Weight, color: Color) {
-        switch chat.state {
-        case .needsYou, .finished, .failed: (.semibold, AitvarasTokens.Color.Text.primary)
-        case .running, .moving: (.regular, AitvarasTokens.Color.Text.primary)
-        case .stopped, .seen: (.regular, AitvarasTokens.Color.Text.secondary)
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: AitvarasTokens.Space.sm) {
-            ChatGlyph(chat: chat)
-            Text(chat.title)
-                .font(.system(size: AitvarasTokens.Text.body, weight: emphasis.weight))
-                .foregroundStyle(emphasis.color)
-                .lineLimit(1)
-                .contentTransition(.opacity)
-                .animation(.easeIn(duration: 0.18), value: chat.title)
-            Spacer(minLength: 0)
-            if mirror != nil {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            } else if device != nil {
-                Image(systemName: "server.rack")
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            }
-            if chat.keepAwake {
-                Image(systemName: "cup.and.saucer.fill")
-                    .font(.system(size: AitvarasTokens.Text.footnote))
-                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                    .help("Keeping this Mac awake until the chat continues")
-                    .accessibilityLabel("Keeping this Mac awake")
-            }
-        }
-        .frame(height: AitvarasTokens.Layout.rowHeight)
-        .opacity(mirror.map { $0.online ? 1 : 0.5 } ?? device.map { $0.isOnline ? 1 : 0.5 } ?? 1)
-        .help(help)
-    }
-
-    private var help: String {
-        if let mirror {
-            return "\(chat.title) · \(chat.agentTitle) · a copy from \(mirror.owner)\(mirror.online ? "" : " (offline)")"
-        }
-        return device.map {
-            "\(chat.title) · \(chat.agentTitle) · on \($0.name)\($0.isOnline ? "" : " (offline)")"
-        } ?? "\(chat.title) · \(chat.agentTitle)"
-    }
-}
 
 enum ProjectHeaderMirrors {
     /// The setting after checking or unchecking `id` under "Only On":
@@ -418,20 +499,9 @@ enum ProjectHeaderMirrors {
     }
 }
 
-struct ChatGlyph: View {
-    let chat: ChatSummary
-
-    var body: some View {
-        let glyph = AitvarasGlyph(rawValue: chat.glyph) ?? .fallback
-        Image(systemName: glyph.sfSymbol)
-            .font(.system(size: 15))
-            .foregroundStyle(AitvarasTokens.Color.Text.primary)
-            .frame(width: AitvarasTokens.Icon.frameMd, height: AitvarasTokens.Icon.frameMd)
-            .overlay(alignment: .bottomTrailing) {
-                ChatStateIcon(state: chat.state)
-                    .font(.system(size: AitvarasTokens.Icon.badgeSm))
-            }
-            .contentTransition(.opacity)
-            .animation(.easeIn(duration: 0.18), value: chat.glyph)
-    }
+/// A folder to pick on a paired device.
+struct FolderRequest: Identifiable {
+    let project: ProjectRow
+    let device: PairedDevice
+    var id: String { "\(device.id)/\(project.id)" }
 }

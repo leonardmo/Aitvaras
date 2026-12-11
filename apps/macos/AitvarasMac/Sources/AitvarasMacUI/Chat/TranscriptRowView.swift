@@ -24,7 +24,7 @@ final class TranscriptRowView: NSTableCellView {
         super.init(frame: .zero)
         identifier = Self.identifier
         block.wantsLayer = true
-        block.layer?.cornerRadius = AitvarasTokens.Radius.sm
+        block.layer?.cornerRadius = AitvarasTokens.Radius.lg
         addSubview(block)
     }
 
@@ -67,20 +67,16 @@ final class TranscriptRowView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let column = RowLayout.column(in: bounds.width)
         let width = rowLayout.contentWidth(in: bounds.width)
-        var x = column.x + rowLayout.indent
-        var y = RowLayout.rowPadding
-        if case .block = rowLayout.style {
-            block.isHidden = false
-            block.frame = NSRect(
-                x: x, y: y, width: column.width - rowLayout.indent,
-                height: bounds.height - 2 * RowLayout.rowPadding)
-            x += RowLayout.blockPadding
-            y += RowLayout.blockPadding
-        } else {
-            block.isHidden = true
-        }
+        let frame = rowLayout.blockFrame(in: bounds.size)
+        block.isHidden = rowLayout.background == nil
+        block.frame = frame
+        // One line fills its box only with a corner that fits.
+        block.layer?.cornerRadius = min(AitvarasTokens.Radius.lg, frame.height / 2)
+        let x = frame.minX + rowLayout.padding.width
+        var y = frame.minY + rowLayout.padding.height
+        // The line height's extra space is all above the line.
+        if case .bubble = rowLayout.style { y -= RowStyle.extraLeading / 2 }
         for (index, (part, view)) in zip(rowLayout.parts, partViews).enumerated() {
             let height = partHeights.map { $0[index] } ?? rowLayout.height(of: part, width: width)
             view.frame = NSRect(x: x, y: y, width: width, height: height)
@@ -95,7 +91,7 @@ final class TranscriptRowView: NSTableCellView {
 
     private func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if case .block(let background) = rowLayout.style {
+            if let background = rowLayout.background {
                 block.layer?.backgroundColor = NSColor(background).cgColor
             }
         }
@@ -114,7 +110,7 @@ final class TranscriptRowView: NSTableCellView {
 }
 
 /// Buttons in one row, leading-aligned.
-private final class ButtonBar: NSView {
+final class ButtonBar: NSView {
     private let buttons: [(NSButton, RowButton)]
 
     init(_ specs: [RowButton]) {
@@ -144,6 +140,12 @@ private final class ButtonBar: NSView {
         // One answer per card: the row changes once the core has it.
         buttons.forEach { $0.0.isEnabled = false }
         buttons[sender.tag].1.action()
+    }
+
+    /// The width the buttons take.
+    static func width(of specs: [RowButton]) -> CGFloat {
+        let widths = ButtonBar(specs).buttons.map { $0.0.fittingSize.width }
+        return ceil(widths.reduce(0, +) + CGFloat(max(0, specs.count - 1)) * AitvarasTokens.Space.sm)
     }
 
     override func layout() {

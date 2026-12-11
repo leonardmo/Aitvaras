@@ -13,10 +13,10 @@ struct DevicesPane: View {
     @State private var unpairing: PairedDevice?
 
     var body: some View {
+        VStack(spacing: 0) {
+        PaneHeader("Devices")
         ScrollView {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
-                Text("Devices")
-                    .font(.system(size: AitvarasTokens.Text.title3, weight: .semibold))
                 if let problem = session.devicesProblem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(AitvarasTokens.Color.State.failed)
@@ -29,6 +29,7 @@ struct DevicesPane: View {
             .frame(maxWidth: AitvarasTokens.Chat.size * AitvarasTokens.ChatRatio.columnWidth, alignment: .leading)
             .padding(AitvarasTokens.Space.lg)
             .frame(maxWidth: .infinity)
+        }
         }
         .background(AitvarasTokens.Color.Surface.content)
         .confirmationDialog(

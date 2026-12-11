@@ -2,49 +2,47 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-/// The window: projects in the sidebar; waiting cards and the activity log
-/// in the content area.
+/// The window: the sidebar, and beside it a chat, the activity log or the
+/// devices.
 public struct RootView: View {
-    let session: AppSession
+    @Bindable var session: AppSession
+    let appearance: Appearance
+    let openSettings: () -> Void
 
-    public init(session: AppSession) {
+    init(session: AppSession, appearance: Appearance = .shared, openSettings: @escaping () -> Void = {}) {
         self.session = session
+        self.appearance = appearance
+        self.openSettings = openSettings
     }
 
     public var body: some View {
-        NavigationSplitView {
-            SidebarView(session: session)
-                .navigationSplitViewColumnWidth(
-                    min: AitvarasTokens.Layout.sidebarWidthMin,
-                    ideal: AitvarasTokens.Layout.sidebarWidth,
-                    max: AitvarasTokens.Layout.sidebarWidth * 1.5)
-        } detail: {
-            if session.selection == .devices {
+        WindowShell(appearance: appearance) {
+            SidebarView(session: session, appearance: appearance, openSettings: openSettings)
+        } content: {
+            switch session.selection {
+            case .devices:
                 DevicesPane(session: session)
-            } else if session.selection == .activity {
-                VStack(spacing: 0) {
-                    if !session.allApprovals.isEmpty {
-                        ApprovalCardsView(session: session)
-                        Divider()
-                    }
-                    ActivityPane(session: session)
-                }
-                .background(AitvarasTokens.Color.Surface.content)
-                .toolbar { DemoToolbar(session: session) }
-            } else {
+            case .activity:
+                ActivityPane(session: session)
+            case .chat, .mirror, .newChat:
                 ChatPane(session: session)
             }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
+        .sheet(item: $session.pickingFolder) { request in
+            FolderPicker(session: session, project: request.project, device: request.device) {
+                session.pickingFolder = nil
+            }
+        }
     }
 }
 
 /// Buttons that drive the fake tools until real agents exist.
-struct DemoToolbar: ToolbarContent {
+struct DemoMenu: View {
     let session: AppSession
 
-    var body: some ToolbarContent {
-        ToolbarItemGroup {
+    var body: some View {
+        Group {
             Menu {
                 Button("Ask to write a note") { session.runDemo(.writeNote) }
                 ForEach(session.projects.rows, id: \.id) { project in
@@ -59,8 +57,12 @@ struct DemoToolbar: ToolbarContent {
                 Button("Add 1,000 entries") { session.seedDemo(entries: 1_000) }
                 Button("Add 100,000 entries") { session.seedDemo(entries: 100_000) }
             } label: {
-                Label("Demo", systemImage: "wand.and.stars")
+                Chip(text: "Demo", symbol: "wand.and.stars", opensMenu: true)
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .help("Try the policy with fake tools")
         }
     }
