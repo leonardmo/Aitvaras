@@ -151,9 +151,9 @@ pub fn codex_home_env(parent: &[(String, String)]) -> Option<(String, String)> {
     ))
 }
 
-/// How many date folders [`adopt_codex_session`] looks through in one
-/// Codex home: about ten years of daily folders.
-const MAX_SESSION_FOLDERS: usize = 4000;
+/// How many folder entries [`adopt_codex_session`] reads in one Codex
+/// home: years of daily use, each day with dozens of sessions.
+const MAX_SESSION_ENTRIES: usize = 200_000;
 
 /// Copies a Codex session (a thread's rollout,
 /// `sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`) started before
@@ -170,15 +170,22 @@ pub fn adopt_codex_session(home: &Path, thread: &str) -> std::io::Result<bool> {
         return Ok(false);
     }
     let suffix = format!("-{thread}.jsonl");
-    // Only date folders (`2026`, `12`, `01`), and at most a few years'
-    // worth: launches can write Aitvaras's Codex home, and a planted tree
-    // must not stall a launch.
+    // Only date folders (`2026`, `12`, `01`), and at most a bounded number
+    // of entries read in all: launches can write Aitvaras's Codex home, and
+    // a planted tree must not stall a launch.
     let visited = std::cell::Cell::new(0usize);
-    let folders = |dir: &Path, digits: usize| -> Vec<PathBuf> {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+    let entries = |dir: &Path| {
+        std::fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
+            .take_while(|_| {
+                visited.set(visited.get() + 1);
+                visited.get() <= MAX_SESSION_ENTRIES
+            })
+    };
+    let folders = |dir: &Path, digits: usize| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = entries(dir)
             .filter(|entry| {
                 entry.file_name().to_str().is_some_and(|name| {
                     name.len() == digits && name.bytes().all(|b| b.is_ascii_digit())
@@ -186,12 +193,7 @@ pub fn adopt_codex_session(home: &Path, thread: &str) -> std::io::Result<bool> {
             })
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| entry.path())
-            .take(MAX_SESSION_FOLDERS)
             .collect();
-        visited.set(visited.get() + found.len());
-        if visited.get() > MAX_SESSION_FOLDERS {
-            found.clear();
-        }
         found.sort();
         found
     };
@@ -201,10 +203,7 @@ pub fn adopt_codex_session(home: &Path, thread: &str) -> std::io::Result<bool> {
         for year in folders(&codex.join("sessions"), 4) {
             for month in folders(&year, 2) {
                 for day in folders(&month, 2) {
-                    let file = std::fs::read_dir(&day)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
+                    let file = entries(&day)
                         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
                         .filter_map(|entry| entry.file_name().into_string().ok())
                         .find(|name| name.starts_with("rollout-") && name.ends_with(&suffix));
@@ -278,8 +277,8 @@ mod at {
     }
 
     /// Copies `from` into a new file `name` in `dir`. False when `name`
-    /// already exists (left alone); a link there fails too, and so does a
-    /// `from` that is a link or has more than one name.
+    /// already exists (left alone) or `from` has more than one name;
+    /// a link at either end fails.
     pub(super) fn copy_new(from: &Path, dir: impl AsFd, name: &str) -> io::Result<bool> {
         let mut source = std::fs::File::from(rustix::fs::openat(
             rustix::fs::CWD,
@@ -294,7 +293,9 @@ mod at {
             || rustix::fs::FileType::from_raw_mode(stat.st_mode)
                 != rustix::fs::FileType::RegularFile
         {
-            return Err(io::Error::other("not a plain file with one name"));
+            // Skipped, not an error: the user's own dedupe tools make such
+            // links too, and the session then starts fresh.
+            return Ok(false);
         }
         let created = rustix::fs::openat(
             &dir,

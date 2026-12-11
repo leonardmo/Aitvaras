@@ -741,7 +741,7 @@ fn an_older_codex_session_is_never_copied_from_a_hard_link_or_a_huge_tree() {
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(home.join("secret"), "secret").unwrap();
     std::fs::hard_link(home.join("secret"), old.join(&file)).unwrap();
-    assert!(adopt_codex_session(home, thread).is_err());
+    assert!(!adopt_codex_session(home, thread).unwrap());
     assert!(
         !codex_home(home)
             .join("sessions/2026/12/01")
@@ -756,6 +756,15 @@ fn an_older_codex_session_is_never_copied_from_a_hard_link_or_a_huge_tree() {
         for month in 0..20 {
             std::fs::create_dir_all(planted.join(format!("{year:04}/{month:02}"))).unwrap();
         }
+    }
+    // Entries that aren't dates, and a day folder full of other files.
+    for i in 0..2000 {
+        std::fs::write(planted.join(format!("junk-{i}")), "").unwrap();
+    }
+    let day = planted.join("0000/00/01");
+    std::fs::create_dir_all(&day).unwrap();
+    for i in 0..2000 {
+        std::fs::write(day.join(format!("rollout-{i}.jsonl")), "").unwrap();
     }
     let started = std::time::Instant::now();
     assert!(adopt_codex_session(home, thread).unwrap());
