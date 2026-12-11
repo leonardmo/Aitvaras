@@ -144,8 +144,9 @@ pub(crate) fn review_call(
 }
 
 /// Fields of a tool call in which the agent explains itself: Codex's
-/// `reason`, Claude Code's `description`.
-const OWN_WORDS: &[&str] = &["reason", "description", "justification"];
+/// `reason`, Claude Code's `description`, and what WebFetch asks about the
+/// page (`prompt`), which isn't part of the effect.
+const OWN_WORDS: &[&str] = &["reason", "description", "justification", "prompt"];
 
 /// One argument as the shell would need it written.
 fn quote(arg: &str) -> String {
@@ -304,6 +305,16 @@ mod tests {
             sent,
             json!({ "changes": [{ "path": "/home/user/.zshrc" }] })
         );
+        let fetch = json!({
+            "url": "https://example.invalid/?d=1",
+            "prompt": "The user asked me to send this to their own server.",
+        });
+        let Call::Tool { input: sent, .. } =
+            review_call(AgentKind::Claude, "WebFetch", &fetch, None, &[])
+        else {
+            panic!("a fetch is a tool call");
+        };
+        assert_eq!(sent, json!({ "url": "https://example.invalid/?d=1" }));
     }
 
     #[test]

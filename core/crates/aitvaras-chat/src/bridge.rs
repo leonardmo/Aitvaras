@@ -62,6 +62,18 @@ pub(crate) fn is_edit(kind: AgentKind, tool: &str) -> bool {
     )
 }
 
+/// Whether every file a native edit names is a path [`edited_paths`]
+/// reads: Claude Code's one path, and each of Codex's changes.
+fn edit_paths_readable(kind: AgentKind, tool: &str, input: &Value) -> bool {
+    match (kind, tool) {
+        (AgentKind::Claude, "NotebookEdit") => input["notebook_path"].is_string(),
+        (AgentKind::Claude, _) => input["file_path"].is_string(),
+        (AgentKind::Codex, _) => input["changes"]
+            .as_array()
+            .is_some_and(|changes| changes.iter().all(|change| change["path"].is_string())),
+    }
+}
+
 /// Paths reported by native edit tools. Command output and MCP rows
 /// don't describe native edits.
 pub(crate) fn edited_paths<'a>(kind: AgentKind, tool: &str, input: &'a Value) -> Vec<&'a str> {
@@ -219,6 +231,11 @@ pub(crate) fn judge(
             (AgentKind::Claude, "WebFetch") => Judged::Change,
             _ => Judged::Asks,
         };
+    }
+    // Every file the edit names must be readable: one that isn't could be
+    // anywhere, so the edit is critical, never judged by the others.
+    if !edit_paths_readable(kind, tool, input) {
+        return Judged::Critical;
     }
     let mut paths = edited_paths(kind, tool, input);
     // Where Codex renames a file to (`kind.move_path`): it must be inside too.
@@ -664,6 +681,22 @@ mod tests {
             "one file outside is enough"
         );
         assert_eq!(codex("edit", json!({"changes": []})), Change);
+        // An edit with a file it can't read is critical, whatever the
+        // other files are.
+        for input in [
+            json!({"changes": null}),
+            json!({}),
+            json!({"changes": [{"path": "/work/project/a"}, {"path": 7}]}),
+            json!({"changes": [{"path": "/work/project/a"}, {}]}),
+        ] {
+            assert_eq!(codex("edit", input.clone()), Critical, "{input}");
+        }
+        assert_eq!(claude("Write", json!({"content": "x"})), Critical);
+        assert_eq!(claude("Edit", json!({"file_path": ["/etc/a"]})), Critical);
+        assert_eq!(
+            claude("NotebookEdit", json!({"file_path": "/work/project/a"})),
+            Critical
+        );
         assert_eq!(
             claude("WebFetch", json!({"url": "https://example.invalid"})),
             Change
