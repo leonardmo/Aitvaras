@@ -42,10 +42,36 @@ impl OneShot {
 #[async_trait]
 impl Model for OneShot {
     async fn ask(&self, prompt: String) -> Result<String, AskError> {
-        let agent = (self.launch)().await?;
-        let answer = answer(agent.as_ref(), prompt).await;
-        agent.shutdown().await;
+        let agent = ShutDown(Some((self.launch)().await?));
+        let run = agent.0.as_ref().map(Arc::clone);
+        let answer = match run {
+            Some(run) => answer(run.as_ref(), prompt).await,
+            None => Err(AskError("no agent".into())),
+        };
+        agent.now().await;
         answer
+    }
+}
+
+/// Shuts the run's agent down however `ask` ends: also when the review's
+/// timeout drops it mid-turn, so no CLI process is left behind.
+struct ShutDown(Option<Arc<dyn Agent>>);
+
+impl ShutDown {
+    async fn now(mut self) {
+        if let Some(agent) = self.0.take() {
+            agent.shutdown().await;
+        }
+    }
+}
+
+impl Drop for ShutDown {
+    fn drop(&mut self) {
+        if let Some(agent) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move { agent.shutdown().await });
+        }
     }
 }
 

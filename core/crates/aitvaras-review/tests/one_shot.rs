@@ -115,6 +115,30 @@ async fn each_stage_is_a_fresh_run_that_is_shut_down() {
     assert!(agents[0].sent()[0].contains("rm -rf ~"));
 }
 
+/// A review that times out mid-turn still shuts its run down.
+#[tokio::test]
+async fn a_run_cut_off_by_the_timeout_is_shut_down() {
+    let agent = FakeAgent::new();
+    let launched = agent.clone();
+    // The run never answers.
+    let model = OneShot::new(Box::new(move || {
+        let agent = launched.clone();
+        Box::pin(async move { Ok(agent as Arc<dyn Agent>) })
+    }));
+    let review = Reviewer::new(model)
+        .with_timeout(std::time::Duration::from_millis(50))
+        .review(&ReviewInput::default(), &|_| {})
+        .await;
+    assert!(!review.verdict.is_allow());
+    for _ in 0..100 {
+        if agent.shut_down.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the cut-off run was never shut down");
+}
+
 #[tokio::test]
 async fn a_launch_that_fails_blocks() {
     let model = OneShot::new(Box::new(|| {
