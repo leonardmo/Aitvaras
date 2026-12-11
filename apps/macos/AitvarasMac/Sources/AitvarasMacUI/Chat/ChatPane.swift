@@ -209,6 +209,7 @@ private struct TranscriptArea: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             TranscriptListView(controller: chat.transcript)
+                .padding(.top, AitvarasTokens.Space.sm)
             if !follow.isFollowing {
                 JumpToLatest(newer: follow.newer) { chat.transcript.jumpToLatest() }
                     .padding(AitvarasTokens.Space.lg)

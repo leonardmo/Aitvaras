@@ -38,7 +38,7 @@ struct MarkdownPart {
 
     static let listIndent = AitvarasTokens.Space.xl + AitvarasTokens.Space.xs
     static let quoteIndent = AitvarasTokens.Space.md
-    static let codePadding = AitvarasTokens.Space.sm
+    static let codePadding = AitvarasTokens.Space.md
     static let codeHeader = AitvarasTokens.Control.heightSm
     static let maxImageHeight: CGFloat = 480
     static let ruleHeight = 2 * AitvarasTokens.Space.s + 1
@@ -157,11 +157,12 @@ enum MarkdownLayouts {
             case .some(false): "☐"
             case .none: marker.label
             }
-            let style = NSMutableParagraphStyle()
+            // The same line height as the text beside it.
+            let style = RowStyle.paragraph().mutableCopy() as! NSMutableParagraphStyle
             style.alignment = .right
             return NSAttributedString(string: label, attributes: [
                 .font: RowStyle.bodyFont,
-                .foregroundColor: NSColor(AitvarasTokens.Color.Text.secondary),
+                .foregroundColor: NSColor(AitvarasTokens.Color.Text.primary),
                 .paragraphStyle: style,
             ])
         }
@@ -223,7 +224,7 @@ enum Inline {
             case .code:
                 attributes[.font] = NSFont.monospacedSystemFont(
                     ofSize: font.pointSize * CGFloat(AitvarasTokens.ChatRatio.codeSize), weight: .regular)
-                attributes[.backgroundColor] = NSColor(AitvarasTokens.Color.Fill.secondary)
+                attributes[.backgroundColor] = NSColor(AitvarasTokens.Color.Surface.cardWell)
                 text.append(NSAttributedString(string: span.text, attributes: attributes))
             case .math:
                 if let math = MathImage.render(span.text, size: font.pointSize, display: false, color: color) {
