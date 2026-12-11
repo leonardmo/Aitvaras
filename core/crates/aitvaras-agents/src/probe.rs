@@ -45,7 +45,7 @@ pub enum SetupState {
 /// The oldest versions the adapters are known to work with.
 pub fn minimum_version(kind: AgentKind) -> (u32, u32, u32) {
     match kind {
-        AgentKind::Claude => (2, 1, 300),
+        AgentKind::Claude => (2, 1, 341),
         AgentKind::Codex => (0, 166, 0),
     }
 }

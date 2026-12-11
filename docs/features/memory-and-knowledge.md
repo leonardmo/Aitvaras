@@ -14,9 +14,9 @@ Decisions: D4, D8, D19, D20, D21.
 and is never copied into memory. An agent that learns such a thing updates
 the file or suggests it, following that project's instructions.
 
-**It works without the user.** No memory feature waits for the user or
-piles up tasks for them. Every change is visible and can be undone, and
-ignoring a card is always safe.
+**It works without the user.** Memory never piles up tasks for the user.
+Every change is visible and can be undone. It waits for the user only where
+they chose that: in Ask and in Plan, changing a memory asks first.
 
 ## The first build (M1)
 
@@ -37,6 +37,8 @@ ignoring a card is always safe.
 
 - **The chat's own agent** saves, finds, updates and trashes memories with
   gateway tools. No extra model reads the chat for this.
+- **When it asks:** finding never does. In Ask and in Plan, saving, changing
+  and trashing show an approval card; in Auto and Full access they run.
 - **No duplicates.** Saving returns similar memories, so the agent updates
   one instead of adding another.
 - **What to save:** only what helps in another chat and can't be found in the
@@ -58,11 +60,11 @@ searching.
 - **Limit:** about a page in a chat (about 2,000 characters general and 2,000
   for the project). When it's full, the agent merges or removes something in
   the same call.
-- **Only the user's own words** get there without asking. The agent quotes
-  the message it comes from, and the core checks that the quote is in a
-  message the user wrote in that chat. Otherwise it's saved as a normal
-  memory. The user can set it on the Memory page.
-- A running chat keeps the list it started with.
+- **Agents and the user** can both set it. The card of a save or change says
+  when it did, and Undo takes it back.
+- A running agent keeps the list it started with. Whenever the chat's agent
+  starts again (after a mode change, or when the app reopens), it gets the
+  current one.
 
 ### Sensitive
 
@@ -70,8 +72,9 @@ searching.
   sensitive flag. Any agent may save one, and its tool says when to set the
   flag.
 - **The user sees them;** agents on cloud models never do, in search, as a
-  similar memory or in an error. With no local models in the first build,
-  that is every agent.
+  similar memory or in an error. They can't change or trash one either, not
+  even in the chat that saved it: the tool says only that there is no such
+  memory. Agents on local models can do all of it; the first build has none.
 - **Only the user** can take the flag off, at any time.
 
 ### Staying small
@@ -84,8 +87,17 @@ searching.
 - **Trash.** The user and agents move memories there, and so does a passed
   end date. After 30 days they're erased on every device, text in the
   operation log included; an offline device erases them when it reconnects.
+  One restored in time stays, also when another device didn't know.
   "Delete permanently" does it at once, for the user only.
-- **An agent asks** before trashing more than 10 memories in one chat.
+- **What erasing covers:** every copy Aitvaras keeps. Cards in chats and
+  entries in the activity log only point to the memory, and say "Erased"
+  afterwards. What was said in the conversation, the CLIs' own session files
+  and older database backups keep what they have.
+- **An agent asks** before trashing more than 10 memories in one chat, in
+  every mode. Each approval covers 10 more. Changing a memory's end date
+  counts too, since that trashes it later.
+- **Deleting a project** moves its memories to the trash. The confirmation
+  says how many ("12 memories will be deleted with this project").
 
 ### What the user sees
 

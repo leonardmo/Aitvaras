@@ -220,6 +220,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "rmcp",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

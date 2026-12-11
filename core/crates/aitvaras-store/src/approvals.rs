@@ -4,6 +4,7 @@
 
 use aitvaras_model::{
     ApprovalCard, CardId, CardState, ChatId, CommandWarning, DefinitionHash, InvocationId,
+    is_memory_call,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -84,7 +85,18 @@ fn decide_where(
             key.as_slice()
         ],
     )?;
-    let card = get_where(ctx.conn(), column, key)?;
+    let mut card = get_where(ctx.conn(), column, key)?;
+    if updated == 1
+        && let Some(card) = &mut card
+        && is_memory_call(&card.tool, &serde_json::Value::Null)
+    {
+        // The card showed a memory's text; it isn't kept (D20).
+        card.detail.clear();
+        ctx.conn().execute(
+            "UPDATE approvals SET detail = '' WHERE id = ?1",
+            [card.id.as_bytes().as_slice()],
+        )?;
+    }
     match (updated, card) {
         (1, Some(card)) => {
             ctx.changed(Change::Approvals);

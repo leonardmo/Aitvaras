@@ -260,6 +260,7 @@ fn child_environment_drops_keys_and_overrides() {
         [
             "AITVARAS_MCP_PROXY",
             "AITVARAS_MCP_TOKEN",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
             "CLAUDE_CONFIG_DIR",
             "ENABLE_CLAUDEAI_MCP_SERVERS",
             "HOME",
@@ -596,4 +597,11 @@ fn two_launches_adopting_one_session_both_get_all_of_it() {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
+}
+
+/// One memory, Aitvaras's (D20).
+#[test]
+fn codexs_own_memory_is_off() {
+    let args = codex::arguments(&spec(PermissionPolicy::Auto));
+    assert!(args.iter().any(|arg| arg == "features.memories=false"));
 }

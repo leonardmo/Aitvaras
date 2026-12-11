@@ -20,7 +20,7 @@
 //!   the settings change. For agents that don't refetch (Codex), two
 //!   gateway tools, `find_tools` and `call_tool`, reach any current tool.
 //! - [`own`]: Aitvaras's own tools, added with [`Gateway::add_tool`];
-//!   [`devices`] is one.
+//!   [`devices`] and [`memory`] are.
 //! - [`outside`]: `run_outside_sandbox`, one command outside Aitvaras's
 //!   sandbox, which always asks (D31).
 
@@ -28,6 +28,7 @@ pub mod devices;
 mod gateway;
 pub mod helper;
 pub mod launch;
+pub mod memory;
 pub mod outside;
 pub mod own;
 pub mod secrets;

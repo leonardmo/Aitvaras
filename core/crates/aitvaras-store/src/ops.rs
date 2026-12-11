@@ -41,6 +41,8 @@ pub enum EntityKind {
     /// a version that doesn't know a kind refuses the whole batch it is
     /// in, so a new kind would stop sync with every older device.
     ToolMark,
+    /// A memory ([`crate::memory`]).
+    Memory,
 }
 
 impl EntityKind {
@@ -51,13 +53,15 @@ impl EntityKind {
             EntityKind::McpServer => "mcpServer",
             EntityKind::McpServerProject => "mcpServerProject",
             EntityKind::ToolMark => "toolMark",
+            EntityKind::Memory => "memory",
         }
     }
 
     /// Whether every op stays in the log (history, D8), or only the newest
-    /// per field. Projects keep their history; settings don't need it.
+    /// per field. Projects and memories keep their history; settings don't
+    /// need it.
     pub fn keeps_history(self) -> bool {
-        matches!(self, EntityKind::Project)
+        matches!(self, EntityKind::Project | EntityKind::Memory)
     }
 
     pub fn parse(text: &str) -> Result<Self, StoreError> {
@@ -67,6 +71,7 @@ impl EntityKind {
             "mcpServer" => Ok(EntityKind::McpServer),
             "mcpServerProject" => Ok(EntityKind::McpServerProject),
             "toolMark" => Ok(EntityKind::ToolMark),
+            "memory" => Ok(EntityKind::Memory),
             other => Err(StoreError::Corrupt(format!(
                 "unknown entity kind {other:?}"
             ))),
@@ -80,6 +85,7 @@ impl EntityKind {
             EntityKind::McpServer | EntityKind::McpServerProject | EntityKind::ToolMark => {
                 Change::McpServers
             }
+            EntityKind::Memory => Change::Memories,
         }
     }
 }
@@ -137,8 +143,14 @@ pub(crate) mod field {
 
 /// Stores `op` and updates its register if it's the newest write to that
 /// field. Idempotent: applying an op twice changes nothing the second time.
-/// Returns whether the register changed.
+/// Returns whether the register changed, or a memory was erased.
+///
+/// An erased memory takes no op that would bring its text back
+/// ([`crate::memory`]).
 pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
+    if crate::memory::refuses(conn, op)? {
+        return Ok(false);
+    }
     let value = serde_json::to_string(&op.value)?;
     let device = device_bytes(op.ts.device);
     let inserted = conn.execute(
@@ -178,7 +190,7 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
             device.as_slice(),
         ],
     )?;
-    if !op.kind.keeps_history() {
+    if !op.kind.keeps_history() || crate::memory::only_newest(op) {
         // Only the newest op per field stays: the one the register holds.
         if updated > 0 {
             conn.execute(
@@ -196,6 +208,12 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
                 [op.id.as_bytes().as_slice()],
             )?;
         }
+    }
+    if crate::memory::erases(op) {
+        crate::memory::remove_text(conn, op)?;
+        // Also one that isn't the newest, so the writer empties the
+        // write-ahead log.
+        return Ok(true);
     }
     Ok(updated > 0)
 }
@@ -272,6 +290,9 @@ impl WriteCtx<'_> {
         match self.observe_timestamp(op.ts) {
             Ok(()) => self.apply_received(op),
             Err(StoreError::Clock(ClockError::RemoteTooFarAhead { .. })) => {
+                if crate::memory::refuses(self.conn(), op)? {
+                    return Ok(false);
+                }
                 let inserted = self.conn().execute(
                     "INSERT INTO quarantined_ops (id, wall, counter, device, kind, entity, field, value)
                      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
@@ -331,7 +352,7 @@ impl WriteCtx<'_> {
             return Err(StoreError::Refused("General can't be deleted"));
         }
         self.local_op(EntityKind::Project, id.0, field::DELETED, Value::Bool(true))?;
-        Ok(())
+        crate::memory::trash_project(self, id)
     }
 
     /// Sets the project's storage mode (D22). Refused for General, whose
@@ -743,7 +764,7 @@ pub(crate) fn field_value<'a>(fields: &'a Fields, name: &str) -> Option<&'a Valu
         .map(|(_, value)| value)
 }
 
-fn wall(ts: Timestamp) -> Result<i64, StoreError> {
+pub(crate) fn wall(ts: Timestamp) -> Result<i64, StoreError> {
     i64::try_from(ts.wall_ms).map_err(|_| StoreError::Corrupt("wall time out of range".into()))
 }
 

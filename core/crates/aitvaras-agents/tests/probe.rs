@@ -57,34 +57,34 @@ async fn codex(name: &str, version: &str, status: &str, exit: u8) -> SetupState 
 async fn claude_states() {
     let ready = r#"{"loggedIn":true,"authMethod":"claude.ai","email":"person@example.org"}"#;
     assert_eq!(
-        claude("c-ready", "2.1.332", ready).await,
+        claude("c-ready", "2.1.350", ready).await,
         SetupState::Ready {
-            version: "2.1.332".into()
+            version: "2.1.350".into()
         }
     );
     let out = r#"{"loggedIn":false,"authMethod":"none"}"#;
     assert_eq!(
-        claude("c-out", "2.1.332", out).await,
+        claude("c-out", "2.1.350", out).await,
         SetupState::SignedOut {
-            version: "2.1.332".into()
+            version: "2.1.350".into()
         }
     );
     let key = r#"{"loggedIn":true,"authMethod":"api_key"}"#;
     assert_eq!(
-        claude("c-key", "2.1.332", key).await,
+        claude("c-key", "2.1.350", key).await,
         SetupState::ApiKey {
-            version: "2.1.332".into()
+            version: "2.1.350".into()
         }
     );
     assert_eq!(
         claude("c-old", "2.0.9", ready).await,
         SetupState::Incompatible {
             version: "2.0.9".into(),
-            minimum: "2.1.300".into()
+            minimum: "2.1.341".into()
         }
     );
     assert!(matches!(
-        claude("c-garbage", "2.1.332", "not json").await,
+        claude("c-garbage", "2.1.350", "not json").await,
         SetupState::Unusable { .. }
     ));
     assert!(matches!(
@@ -172,7 +172,7 @@ async fn hanging_cli_times_out() {
 
 #[test]
 fn versions() {
-    assert_eq!(parse_version("2.1.332 (Claude Code)"), Some((2, 1, 332)));
+    assert_eq!(parse_version("2.1.350 (Claude Code)"), Some((2, 1, 350)));
     assert_eq!(parse_version("codex-cli 0.172.0"), Some((0, 172, 0)));
     assert_eq!(
         parse_version("codex-cli 0.166.0-alpha.6"),

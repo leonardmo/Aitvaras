@@ -248,7 +248,8 @@ issues from that app that are still wanted.
 - **Memory and knowledge cards:** "Recalled 3 memories", "Saved: …",
   "Changed: …", "Moved to trash: …", "Searched knowledge (5 passages)". They
   expand to show details. Every memory operation has one, and changes offer
-  an undo.
+  an undo. The row stores only which memories it was about, so an erased
+  memory's text is gone from the chat too.
 - **Readable answers:**
   - Markdown, tables, code, and LaTeX math (inline and display).
   - A comfortable reading width for prose.

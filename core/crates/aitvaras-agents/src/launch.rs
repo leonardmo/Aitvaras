@@ -470,6 +470,8 @@ pub fn child_env(
         env.extend(claude_config_env(parent));
     }
     if kind == AgentKind::Claude {
+        // One memory, Aitvaras's (D20). `CLAUDE.md` still loads.
+        env.push(("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_owned(), "1".to_owned()));
         if !spec.mcp_reach().account_connectors {
             env.push(("ENABLE_CLAUDEAI_MCP_SERVERS".to_owned(), "false".to_owned()));
         }
