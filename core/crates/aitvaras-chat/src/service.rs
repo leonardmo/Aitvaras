@@ -2008,16 +2008,18 @@ impl ChatService {
                         },
                         mode,
                     };
-                    let approval = Arc::new(AgentApproval::new(
-                        session.kind,
-                        tool,
-                        input,
-                        session.risk(tool, input),
-                        warnings,
-                        agent.clone(),
-                        request.clone(),
-                        Arc::clone(&pending.gate),
-                    ));
+                    let approval = Arc::new(
+                        AgentApproval::new(
+                            session.kind,
+                            tool,
+                            input,
+                            warnings,
+                            agent.clone(),
+                            request.clone(),
+                            Arc::clone(&pending.gate),
+                        )
+                        .with_risk(session.risk(tool, input)),
+                    );
                     self.runtime.spawn(async move {
                         service
                             .approval(session, agent, request, pending, approval, call)

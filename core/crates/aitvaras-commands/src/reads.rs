@@ -12,8 +12,6 @@
 //! else, broken input included, is not a read: it costs a card or a
 //! review, never a missed one.
 
-use std::path::PathBuf;
-
 use tree_sitter::{Node, Parser};
 
 use crate::place::{Place, normal};
@@ -275,7 +273,7 @@ impl Reads<'_> {
     fn git(&self, args: &[&str]) -> bool {
         // Only in the project's own repository (see the module).
         let home = self.place.folder.as_deref().map(normal);
-        if self.moved || home.is_none() || self.place.start() != home.map(PathBuf::from) {
+        if self.moved || home.is_none() || self.place.start() != home {
             return false;
         }
         let mut rest = args;

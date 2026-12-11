@@ -279,17 +279,13 @@ impl AgentApproval {
         kind: AgentKind,
         tool: &str,
         input: &Value,
-        risk: Risk,
         warnings: Vec<CommandWarning>,
         agent: Arc<dyn Agent>,
         request: RequestId,
         gate: Arc<ApprovalGate>,
     ) -> Self {
         AgentApproval {
-            definition: ToolDefinition {
-                risk,
-                ..definition(kind, tool)
-            },
+            definition: definition(kind, tool),
             kind,
             agent,
             request,
@@ -297,6 +293,14 @@ impl AgentApproval {
             warnings,
             gate,
         }
+    }
+}
+
+impl AgentApproval {
+    /// The one call's risk level ([`risk`]); `confirmable` until set.
+    pub(crate) fn with_risk(mut self, risk: Risk) -> Self {
+        self.definition.risk = risk;
+        self
     }
 }
 
@@ -518,7 +522,6 @@ mod tests {
             AgentKind::Codex,
             "edit",
             &Value::Null,
-            Risk::Confirmable,
             Vec::new(),
             agent.clone(),
             RequestId("edit".into()),
