@@ -80,7 +80,7 @@ final class MarkdownLayoutTests: XCTestCase {
         for width in [320.0, 600, 1_200] as [CGFloat] {
             let view = TranscriptRowView()
             view.frame = NSRect(x: 0, y: 0, width: width, height: row.height(width: width))
-            view.show(row, inputs: QuestionInputs())
+            view.show(row)
             view.layoutSubtreeIfNeeded()
             let content = row.contentWidth(in: width)
             let partViews = view.subviews.compactMap { $0 as? MarkdownPartView }

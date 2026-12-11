@@ -6,17 +6,22 @@ import SwiftUI
 /// starts to wait, then a slow drift and breathing without a seam. Core
 /// Animation runs it, so it costs the app nothing per frame.
 struct NeedsYouBackground: View {
+    /// Cards are quieter: their own lighter tint and no flashes.
+    enum Tint { case row, card, riskCard }
+
+    var tint: Tint = .row
     @Environment(\.drawnOffscreen) private var offscreen
 
     var body: some View {
-        NeedsYouLayers(moves: !offscreen && Motion.allowsMovement)
+        NeedsYouLayers(tint: tint, moves: !offscreen && Motion.allowsMovement)
     }
 }
 
 private struct NeedsYouLayers: NSViewRepresentable {
+    let tint: NeedsYouBackground.Tint
     let moves: Bool
 
-    func makeNSView(context: Context) -> NeedsYouView { NeedsYouView() }
+    func makeNSView(context: Context) -> NeedsYouView { NeedsYouView(tint: tint) }
     func updateNSView(_ view: NeedsYouView, context: Context) { view.moves = moves }
 }
 
@@ -30,7 +35,10 @@ final class NeedsYouView: NSView {
 
     var moves = false { didSet { if moves != oldValue { restart() } } }
 
-    init() {
+    private let tint: NeedsYouBackground.Tint
+
+    init(tint: NeedsYouBackground.Tint = .row) {
+        self.tint = tint
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -82,8 +90,12 @@ final class NeedsYouView: NSView {
     private func paint() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             func cg(_ color: Color) -> CGColor { NSColor(color).cgColor }
-            let row = cg(AitvarasTokens.Color.State.needsYouRow)
-            let end = cg(AitvarasTokens.Color.State.needsYouRowEnd)
+            let state = AitvarasTokens.Color.State.self
+            let (row, end) = switch tint {
+            case .row: (cg(state.needsYouRow), cg(state.needsYouRowEnd))
+            case .card: (cg(state.needsYouCard), cg(state.needsYouCardEnd))
+            case .riskCard: (cg(state.riskCard), cg(state.riskCardEnd))
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             base.colors = [row, end, row, end, row]
@@ -107,12 +119,14 @@ final class NeedsYouView: NSView {
         drift.repeatCount = .infinity
         base.add(drift, forKey: "drift")
 
-        if !flashed {
+        if tint == .row, !flashed {
             flashed = true
             flash.add(wave(to: 0.7, over: AitvarasTokens.Duration.needsYouPulse, easing, count: pulses), forKey: "flash")
         }
         let breathing = wave(to: 0.9, over: AitvarasTokens.Duration.needsYouBreath, easing, count: .infinity)
-        breathing.beginTime = CACurrentMediaTime() + AitvarasTokens.Duration.needsYouPulse * Double(pulses)
+        if tint == .row {
+            breathing.beginTime = CACurrentMediaTime() + AitvarasTokens.Duration.needsYouPulse * Double(pulses)
+        }
         breath.add(breathing, forKey: "breath")
     }
 

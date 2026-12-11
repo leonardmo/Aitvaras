@@ -1,0 +1,117 @@
+import AitvarasCore
+import AitvarasTokens
+import SwiftUI
+
+/// Transcript rows drawn by the transcript's own row views.
+struct TranscriptSample: View {
+    let items: [TranscriptItem]
+    let width: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { index in
+                let layout = TranscriptLayouts.layout(items[index], actions: TranscriptActions())
+                Row(layout: layout).frame(width: width, height: layout.height(width: width))
+            }
+        }
+    }
+
+    private struct Row: NSViewRepresentable {
+        let layout: RowLayout
+
+        func makeNSView(context: Context) -> TranscriptRowView { TranscriptRowView() }
+        func updateNSView(_ view: TranscriptRowView, context: Context) { view.show(layout) }
+    }
+}
+
+struct CardsSection: View {
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(GallerySample.cards.indices, id: \.self) { index in
+                let (content, inputs) = GallerySample.cards[index]
+                AskCard(content: content, inputs: inputs)
+            }
+        }
+    }
+}
+
+struct RowsSection: View {
+    var body: some View {
+        TranscriptSample(items: GallerySample.quietRows, width: 712)
+    }
+}
+
+extension GallerySample {
+    private static func allow(always: Bool = true) -> [RowButton] {
+        (always ? [RowButton(title: "Always allow in this project", kind: .plain) {}] : []) + [
+            RowButton(title: "Deny", kind: .normal) {}, RowButton(title: "Allow once", kind: .primary) {},
+        ]
+    }
+
+    @MainActor static var cards: [(CardContent, CardInputs)] {
+        func request(
+            _ tool: String, _ detail: String, _ warnings: [String] = [], always: Bool = true
+        ) -> (CardContent, CardInputs) {
+            (CardContent(
+                request: RequestContent(tool: tool, summary: "", detail: detail, warnings: warnings),
+                buttons: allow(always: always)), CardInputs())
+        }
+        let question = QuestionView(
+            id: "q", prompt: "Which timeout should the test use?",
+            options: [
+                .init(label: "5 seconds", description: "Fails fast on CI"),
+                .init(label: "30 seconds", description: "Tolerates slow runners"),
+            ], multiple: false, freeText: true)
+        let picked = CardInputs()
+        picked.pick("5 seconds", in: question)
+        let plan = parseMarkdown(text: """
+            1. Replace the fixed wait with the `merged` event
+            2. Add a 5 s timeout with a clear message
+            3. Run the test 20 times on CI
+            """)
+        return [
+            request("Bash", #"{"command":"npm run build && npm test","description":"Build the site and run its tests"}"#),
+            request(
+                "Bash", #"{"command":"rm -rf target && git push --force","description":"Clean up and publish the branch"}"#,
+                ["Deletes files", "Rewrites git history"]),
+            request("run_outside_sandbox", #"{"command":"npm install","reason":"The tests need the network"}"#, always: false),
+            request("mcp__calendar__add_event", #"{"title":"Water the tomatoes","when":"Saturday 9:00"}"#),
+            (CardContent(
+                symbol: "questionmark.circle", title: question.prompt, tone: .needsYou, body: .questions([question]),
+                buttons: [RowButton(title: "Answer", kind: .primary) {}]), picked),
+            (CardContent(
+                symbol: "list.bullet", title: "Plan", tone: .needsYou, body: .plan(plan),
+                buttons: [
+                    RowButton(title: "Keep planning", kind: .normal) {},
+                    RowButton(title: "Approve plan", kind: .primary) {},
+                ]), CardInputs()),
+        ]
+    }
+
+    static var quietRows: [TranscriptItem] {
+        func tool(
+            _ name: String, _ target: String, _ state: ToolRowState, reason: String? = nil, output: String = "",
+            warnings: [String] = []
+        ) -> TranscriptItem {
+            .tool(
+                name: name, summary: target, state: state, reason: reason, output: output, outputCut: false,
+                warnings: warnings)
+        }
+        func decided(_ answered: Bool) -> TranscriptItem {
+            .approval(
+                request: "r", cardId: nil, tool: "Bash", summary: "npm run build && npm test", detail: "{}",
+                warnings: [], canAllowForProject: false, answered: answered, actionable: false)
+        }
+        return [
+            tool("Read", "sync_test.rs", .succeeded),
+            tool("Bash", "cargo test sync", .running),
+            tool("Bash", "rm -rf target", .waitingForApproval, warnings: ["Deletes files"]),
+            tool("Bash", "cargo test merge", .failed, output: "running 4 tests\ntest merges_both_logs ... FAILED"),
+            tool("WebFetch", "example.com", .denied, reason: "Not now"),
+            decided(true), decided(false),
+            .marker(text: "Context compacted", tone: .info),
+            .marker(text: "Stopped", tone: .warning),
+            .marker(text: "Failed: no connection", tone: .error),
+        ]
+    }
+}

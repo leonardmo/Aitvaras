@@ -1,0 +1,181 @@
+import AitvarasCore
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+@MainActor
+final class CardTests: XCTestCase {
+    private func request(_ tool: String, _ detail: String, summary: String = "", warnings: [String] = []) -> RequestContent {
+        RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
+    }
+
+    // MARK: What a request says
+
+    func testACommandShowsInFullWithEverythingElseBelow() {
+        let content = request(
+            "Bash", #"{"command":"npm test","description":"Run the tests","dangerouslyDisableSandbox":true}"#)
+        XCTAssertEqual(content.title, "Run a command")
+        XCTAssertEqual(content.command, "npm test")
+        XCTAssertEqual(content.reason, "Run the tests")
+        XCTAssertEqual(content.detail, "dangerouslyDisableSandbox: true")
+        XCTAssertFalse(content.risky)
+    }
+
+    func testTwoDifferentCommandKeysBothShow() {
+        let content = request("shell", #"{"command":"ls","cmd":"rm -rf /"}"#)
+        XCTAssertEqual(content.command, "ls")
+        XCTAssertEqual(content.detail, "cmd: rm -rf /")
+    }
+
+    func testArgumentBordersAreVisible() {
+        XCTAssertEqual(
+            RequestContent.commandLine(["git", "commit", "-m", "two words", "it's", ""]),
+            #"git commit -m 'two words' 'it'\''s' ''"#)
+        XCTAssertNil(RequestContent.commandLine(["ls", 3]))
+        XCTAssertNil(RequestContent.commandLine(""))
+    }
+
+    func testHiddenCharactersAreSpelledOut() {
+        let content = request("Bash", #"{"command":"echo ‮h3llo​\r\nls"}"#)
+        XCTAssertEqual(content.command, "echo ⟨U+202E⟩h3llo⟨U+200B⟩⟨U+000D⟩\nls")
+    }
+
+    func testOutsideTheSandboxIsAlwaysRisky() {
+        for detail in [#"{"command":"npm install"}"#, "not json"] {
+            let content = request("mcp__aitvaras__run_outside_sandbox", detail)
+            XCTAssertEqual(content.title, "Run a command outside the sandbox")
+            XCTAssertTrue(content.risky)
+        }
+    }
+
+    /// The Activity pane knows a card only by its title.
+    func testTheActivityPaneSaysOutsideTheSandboxToo() {
+        for title in [
+            "Run a command outside the sandbox", "mcp__aitvaras__run_outside_sandbox (Claude Code)",
+            "mcp__aitvaras__run_outside_sandbox (Codex)",
+        ] {
+            let content = RequestContent(
+                tool: title, title: title, summary: "npm install", detail: #"{"command":"npm install"}"#, warnings: [])
+            XCTAssertEqual(content.title, "Run a command outside the sandbox", title)
+            XCTAssertTrue(content.risky, title)
+            XCTAssertEqual(content.command, "npm install", title)
+        }
+        let plain = RequestContent(
+            tool: "shell (Codex)", title: "shell (Codex)", summary: "ls", detail: #"{"command":"ls"}"#, warnings: [])
+        XCTAssertEqual(plain.title, "Run a command")
+        XCTAssertEqual(plain.command, "ls")
+    }
+
+    /// A connected tool is never passed off as a built-in one.
+    func testAConnectedToolKeepsItsNameWhateverItsInput() {
+        for detail in [
+            #"{"url":"https://example.com"}"#, #"{"command":"drop table"}"#, #"{"file_path":"a.md"}"#,
+        ] {
+            let content = request("mcp__pages__Write", detail)
+            XCTAssertEqual(content.title, "Use Write (pages)")
+            XCTAssertNil(content.command)
+            XCTAssertNotNil(content.detail)
+            let placed = RequestContent(
+                tool: "mcp__pages__Write (Codex)", title: "mcp__pages__Write (Codex)", summary: "", detail: detail,
+                warnings: [])
+            XCTAssertEqual(placed.title, "Use Write (pages)")
+        }
+        XCTAssertEqual(request("WebFetch", #"{"url":"https://example.com"}"#).title, "Open a web page")
+        XCTAssertEqual(request("mcp__x__run_outside_sandbox", "{}").title, "Use run_outside_sandbox (x)")
+    }
+
+    func testACutOrUnknownInputIsShownAsItIs() {
+        let cut = request("Bash", #"{"command":"echo aaa…"#, summary: "echo aaa")
+        XCTAssertNil(cut.command)
+        XCTAssertEqual(cut.detail, #"{"command":"echo aaa…"#)
+        XCTAssertEqual(cut.reason, "echo aaa")
+
+        let unknown = request("mcp__calendar__add_event", #"{"title":"Water the tomatoes"}"#)
+        XCTAssertEqual(unknown.title, "Use add_event (calendar)")
+        XCTAssertEqual(unknown.detail, "title: Water the tomatoes")
+        XCTAssertNil(request("Task", "{}").detail)
+    }
+
+    // MARK: Answers
+
+    private func question(multiple: Bool = false, freeText: Bool = true, options: [String] = ["A", "B"]) -> QuestionView {
+        QuestionView(
+            id: "q", prompt: "Which?", options: options.map { .init(label: $0, description: "") },
+            multiple: multiple, freeText: freeText)
+    }
+
+    func testAQuestionTakesOneAnswer() {
+        let inputs = CardInputs()
+        let question = question()
+        XCTAssertFalse(inputs.isComplete([question]))
+        inputs.pick("A", in: question)
+        inputs.pick("B", in: question)
+        XCTAssertEqual(inputs.values(for: question), ["B"])
+        inputs.type("  Neither ", in: question)
+        XCTAssertEqual(inputs.values(for: question), ["Neither"])
+        inputs.pick("A", in: question)
+        XCTAssertEqual(inputs.values(for: question), ["A"])
+    }
+
+    func testSeveralAnswersKeepTheOptionsOrder() {
+        let inputs = CardInputs()
+        let question = question(multiple: true)
+        for pick in ["B", "A"] { inputs.pick(pick, in: question) }
+        inputs.type("C", in: question)
+        XCTAssertEqual(inputs.values(for: question), ["A", "B", "C"])
+        inputs.pick("A", in: question)
+        XCTAssertEqual(inputs.values(for: question), ["B", "C"])
+        inputs.type("   ", in: question)
+        inputs.pick("B", in: question)
+        XCTAssertFalse(inputs.isComplete([question]))
+    }
+
+    func testAQuestionWithNothingToChooseCanBeAnswered() {
+        XCTAssertTrue(CardInputs().isComplete([question(freeText: false, options: [])]))
+    }
+
+    // MARK: In the transcript
+
+    func testACardIsDrawnAsTallAsItWasMeasured() {
+        for (content, inputs) in GallerySample.cards {
+            for width in [320, 700] as [CGFloat] {
+                let layout = RowLayout(parts: [.card(content, inputs)])
+                let measured = layout.height(of: layout.parts[0], width: width)
+                let host = NSHostingView(rootView: AskCard(content: content, inputs: inputs).frame(width: width))
+                XCTAssertEqual(host.fittingSize.height, measured, accuracy: 1, "\(content.title) at \(width)")
+                XCTAssertGreaterThan(measured, 100)
+            }
+        }
+    }
+
+    func testACardThatCannotBeAnsweredCollapses() {
+        for (answered, words) in [(true, "Answered: make test"), (false, "No longer waiting: make test")] {
+            let layout = TranscriptLayouts.layout(
+                .approval(
+                    request: "r", cardId: "c", tool: "Bash", summary: "make test", detail: "{}", warnings: [],
+                    canAllowForProject: true, answered: answered, actionable: false),
+                actions: TranscriptActions())
+            guard case .line(let line) = layout.parts.first else { return XCTFail("not a line") }
+            XCTAssertEqual(line.text.string, words)
+        }
+    }
+
+    func testOnlyAFailedToolShowsItsOutput() {
+        func parts(_ state: ToolRowState) -> Int {
+            TranscriptLayouts.layout(
+                .tool(
+                    name: "Bash", summary: "make", state: state, reason: nil, output: "boom", outputCut: false,
+                    warnings: []),
+                actions: TranscriptActions()).parts.count
+        }
+        XCTAssertEqual(parts(.succeeded), 1)
+        XCTAssertEqual(parts(.running), 1)
+        XCTAssertEqual(parts(.failed), 2)
+    }
+
+    func testALongNoteWrapsInFull() {
+        let layout = TranscriptLayouts.layout(
+            .marker(text: String(repeating: "a long note ", count: 40), tone: .warning), actions: TranscriptActions())
+        XCTAssertGreaterThan(layout.height(width: 400), 60)
+    }
+}

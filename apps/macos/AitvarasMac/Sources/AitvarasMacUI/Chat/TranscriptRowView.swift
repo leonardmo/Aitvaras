@@ -34,8 +34,7 @@ final class TranscriptRowView: NSTableCellView {
     /// Shows `layout`. With `keys`, a part whose key matches one shown
     /// before keeps its view; with `heights`, parts aren't measured again.
     func show(
-        _ layout: RowLayout, inputs: QuestionInputs,
-        keys: [String?]? = nil, heights: [CGFloat]? = nil
+        _ layout: RowLayout, keys: [String?]? = nil, heights: [CGFloat]? = nil
     ) {
         rowLayout = layout
         partHeights = heights
@@ -49,13 +48,13 @@ final class TranscriptRowView: NSTableCellView {
             }
         }
         partKeys = keys ?? Array(repeating: nil, count: layout.parts.count)
-        inputs.read = []
         partViews = zip(layout.parts, partKeys).map { part, key in
             if let key, let view = kept[key] { return view }
             let view: NSView = switch part {
             case .text(let text): Self.label(text)
             case .buttons(let buttons): ButtonBar(buttons)
-            case .question(let question): QuestionControl(question, inputs: inputs)
+            case .card(let content, let inputs): NSHostingView(rootView: AskCard(content: content, inputs: inputs))
+            case .line(let line): QuietLineView(line)
             case .markdown(let part): MarkdownPartView(part)
             }
             addSubview(view)
@@ -78,8 +77,9 @@ final class TranscriptRowView: NSTableCellView {
         // The line height's extra space is all above the line.
         if case .bubble = rowLayout.style { y -= RowStyle.extraLeading / 2 }
         for (index, (part, view)) in zip(rowLayout.parts, partViews).enumerated() {
-            let height = partHeights.map { $0[index] } ?? rowLayout.height(of: part, width: width)
-            view.frame = NSRect(x: x, y: y, width: width, height: height)
+            let height = partHeights.map { $0[index] } ?? rowLayout.height(of: part, width: width - rowLayout.inset(of: index))
+            let inset = rowLayout.inset(of: index)
+            view.frame = NSRect(x: x + inset, y: y, width: width - inset, height: height)
             y += height + RowLayout.partGap
         }
     }
@@ -156,46 +156,5 @@ final class ButtonBar: NSView {
             button.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
             x += width + AitvarasTokens.Space.sm
         }
-    }
-}
-
-/// A question: prompt, options in a pop-up, and a field for a typed answer.
-private final class QuestionControl: NSView {
-    private let prompt: NSTextField
-    private let popup = NSPopUpButton()
-    private let field = NSTextField()
-    private let question: QuestionView
-
-    init(_ question: QuestionView, inputs: QuestionInputs) {
-        self.question = question
-        prompt = NSTextField(wrappingLabelWithString: "")
-        prompt.attributedStringValue = RowStyle.body(question.prompt)
-        super.init(frame: .zero)
-        popup.addItems(withTitles: question.options.map(\.label))
-        if question.options.isEmpty { popup.isHidden = true }
-        field.placeholderString = "Or type an answer"
-        field.isHidden = !question.freeText
-        [prompt, popup, field].forEach(addSubview)
-        inputs.read.append { [weak self] in
-            guard let self else { return QuestionAnswer(question: question.id, values: []) }
-            let typed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let value = typed.isEmpty ? popup.titleOfSelectedItem ?? "" : typed
-            return QuestionAnswer(question: question.id, values: value.isEmpty ? [] : [value])
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        let promptHeight = TextMeasure.height(of: prompt.attributedStringValue, width: bounds.width)
-        prompt.frame = NSRect(x: 0, y: 0, width: bounds.width, height: promptHeight)
-        var y = promptHeight + RowLayout.partGap
-        popup.frame = NSRect(x: 0, y: y, width: min(bounds.width, 320), height: RowLayout.fieldHeight)
-        y += RowLayout.fieldHeight + RowLayout.partGap
-        field.frame = NSRect(x: 0, y: y, width: min(bounds.width, 320), height: RowLayout.fieldHeight)
     }
 }

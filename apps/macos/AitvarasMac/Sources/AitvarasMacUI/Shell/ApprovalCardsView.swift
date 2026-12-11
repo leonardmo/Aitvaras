@@ -24,95 +24,30 @@ struct ApprovalCardsView: View {
 }
 
 struct ApprovalCardBox: View {
-    let placed: PlacedCard
+    let card: PlacedCard
     let session: AppSession
-
-    init(card: PlacedCard, session: AppSession) {
-        placed = card
-        self.session = session
-    }
-
-    private var card: ApprovalCardView { placed.card }
+    @State private var inputs = CardInputs()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
-            HStack(spacing: AitvarasTokens.Space.s) {
-                Circle()
-                    .fill(AitvarasTokens.Color.State.needsYou)
-                    .frame(width: AitvarasTokens.Icon.badge, height: AitvarasTokens.Icon.badge)
-                Text("Needs you")
-                    .foregroundStyle(AitvarasTokens.Color.State.needsYou)
-                if let project = card.projectName {
-                    Text("· \(project)")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-                if let device = placed.deviceName {
-                    Text("· on \(device)")
-                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                }
-            }
-            .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
+        let view = card.card
+        AskCard(
+            content: CardContent(
+                request: RequestContent(
+                    tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
+                    warnings: view.warnings),
+                place: [view.projectName, card.deviceName.map { "on \($0)" }]
+                    .compactMap(\.self).joined(separator: " "),
+                buttons: buttons),
+            inputs: inputs)
+    }
 
-            Text(card.title)
-                .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
-                .foregroundStyle(AitvarasTokens.Color.Text.primary)
-            Text(card.summary)
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.primary)
-
-            if let warnings = CommandWarnings.line(card.warnings) {
-                Text(warnings)
-                    .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
-                    .foregroundStyle(CommandWarnings.color)
-            }
-
-            Text(card.detail)
-                .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
-                .foregroundStyle(AitvarasTokens.Color.Text.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AitvarasTokens.Space.md)
-                .background(
-                    AitvarasTokens.Color.Surface.code,
-                    in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
-
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                if card.canAllowForProject {
-                    Button("Always for this project") {
-                        session.approve(placed, forProject: true)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AitvarasTokens.Color.Text.link)
-                }
-                Spacer()
-                Button("Deny") { session.deny(placed) }
-                    .buttonStyle(.bordered)
-                Button("Approve") { session.approve(placed, forProject: false) }
-                    .buttonStyle(.borderedProminent)
-            }
-            .controlSize(.regular)
+    private var buttons: [RowButton] {
+        let always = RowButton(title: "Always allow in this project", kind: .plain) {
+            session.approve(card, forProject: true)
         }
-        .padding(AitvarasTokens.Space.lg)
-        .background {
-            RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
-                .fill(AitvarasTokens.Color.Surface.card)
-                .overlay {
-                    RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
-                        .fill(LinearGradient(
-                            colors: [
-                                AitvarasTokens.Color.State.needsYouCard,
-                                AitvarasTokens.Color.State.needsYouCardEnd,
-                            ],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                }
-                .shadow(
-                    color: AitvarasTokens.Shadow.card.color,
-                    radius: AitvarasTokens.Shadow.card.radius,
-                    x: AitvarasTokens.Shadow.card.x, y: AitvarasTokens.Shadow.card.y)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel([
-            "Needs you: \(card.title). \(card.summary)", CommandWarnings.line(card.warnings),
-        ].compactMap(\.self).joined(separator: " "))
+        return (card.card.canAllowForProject ? [always] : []) + [
+            RowButton(title: "Deny", kind: .normal) { session.deny(card) },
+            RowButton(title: "Allow once", kind: .primary) { session.approve(card, forProject: false) },
+        ]
     }
 }

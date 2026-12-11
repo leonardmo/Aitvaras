@@ -20,9 +20,10 @@ struct RowLayout {
         case text(NSAttributedString)
         /// Buttons in one row, right to left in importance order.
         case buttons([RowButton])
-        /// A question: its options as a pop-up, plus a field when typed
-        /// answers are allowed.
-        case question(QuestionView)
+        /// A card that asks for something.
+        case card(CardContent, CardInputs)
+        /// A glyph and a quiet line.
+        case line(QuietLine)
         /// A Markdown block: text, code, math, a table, a picture, a rule.
         case markdown(MarkdownPart)
     }
@@ -32,14 +33,16 @@ struct RowLayout {
     var indent: CGFloat = 0
     var parts: [Part]
 
-    static let rowPadding = AitvarasTokens.Space.s
+    /// Above and below the row's content.
+    var rowPadding = AitvarasTokens.Space.s
+    /// Quiet rows sit close together.
+    static let linePadding = AitvarasTokens.Space.xxs / 2
     static let blockPadding = AitvarasTokens.Space.md
     static let bubblePadding = CGSize(width: AitvarasTokens.Space.md, height: AitvarasTokens.Space.sm)
     /// The widest a bubble gets, as a share of the column.
     static let bubbleShare: CGFloat = 0.8
     static let partGap = AitvarasTokens.Space.s
     static let buttonHeight = AitvarasTokens.Control.heightMd
-    static let fieldHeight = AitvarasTokens.Control.heightSm + 2
     /// Widest the text column gets, so lines stay readable on wide windows.
     static let columnMax = CGFloat(AitvarasTokens.ChatRatio.columnWidth) * AitvarasTokens.Chat.size
     static let sideInset = AitvarasTokens.Space.xl
@@ -63,7 +66,7 @@ struct RowLayout {
                 switch part {
                 case .text(let text): TextMeasure.width(of: text)
                 case .buttons(let buttons): ButtonBar.width(of: buttons)
-                case .question, .markdown: content
+                case .card, .line, .markdown: content
                 }
             }.max() ?? 0
             content = min(content, text)
@@ -80,7 +83,7 @@ struct RowLayout {
             width = contentWidth(in: size.width) + 2 * Self.bubblePadding.width
             x = column.x + column.width - width
         }
-        return NSRect(x: x, y: Self.rowPadding, width: width, height: size.height - 2 * Self.rowPadding)
+        return NSRect(x: x, y: rowPadding, width: width, height: size.height - 2 * rowPadding)
     }
 
     var background: SwiftUI.Color? {
@@ -100,14 +103,18 @@ struct RowLayout {
         }
     }
 
+    /// What belongs to a quiet line starts under its text.
+    func inset(of index: Int) -> CGFloat {
+        guard index > 0, case .line = parts[0] else { return 0 }
+        return QuietLine.glyphWidth + QuietLine.gap
+    }
+
     func height(of part: Part, width: CGFloat) -> CGFloat {
         switch part {
         case .text(let text): TextMeasure.height(of: text, width: width)
         case .buttons: Self.buttonHeight
-        case .question(let question):
-            TextMeasure.height(of: RowStyle.body(question.prompt), width: width)
-                + Self.partGap + Self.fieldHeight
-                + (question.freeText ? Self.partGap + Self.fieldHeight : 0)
+        case .card(let content, let inputs): Self.cardHeight(content, inputs, width: width)
+        case .line(let line): line.height(width: width)
         case .markdown(let part): part.height(width: width)
         }
     }
@@ -115,15 +122,21 @@ struct RowLayout {
     /// The row's height in a table of `width`.
     func height(width: CGFloat) -> CGFloat {
         let content = contentWidth(in: width)
-        var total = parts.map { height(of: $0, width: content) }.reduce(0, +)
+        var total = parts.indices.map { height(of: parts[$0], width: content - inset(of: $0)) }.reduce(0, +)
         total += CGFloat(max(0, parts.count - 1)) * Self.partGap
         total += 2 * padding.height
-        return ceil(total + 2 * Self.rowPadding)
+        return ceil(total + 2 * rowPadding)
+    }
+
+    /// The card's own layout decides, at exactly this width.
+    private static func cardHeight(_ content: CardContent, _ inputs: CardInputs, width: CGFloat) -> CGFloat {
+        let host = NSHostingController(rootView: AskCard(content: content, inputs: inputs).frame(width: width))
+        return ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
     }
 }
 
 struct RowButton {
-    enum Kind { case primary, normal, destructive }
+    enum Kind { case primary, normal, plain, destructive }
     let title: String
     let kind: Kind
     let action: @MainActor () -> Void
@@ -235,19 +248,13 @@ struct TranscriptActions {
     var answerQuestions: (_ request: String, _ answers: [QuestionAnswer]) -> Void = { _, _ in }
 }
 
-/// Answers typed or chosen in a questions card, read when it's submitted.
-@MainActor
-final class QuestionInputs {
-    var read: [() -> QuestionAnswer] = []
-}
-
 @MainActor
 enum TranscriptLayouts {
     /// Output lines shown under a tool; the rest stays with the agent.
     static let outputLines = 12
 
     static func layout(
-        _ item: TranscriptItem, actions: TranscriptActions, inputs: QuestionInputs = QuestionInputs(), seq: UInt64 = 0
+        _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs = CardInputs(), seq: UInt64 = 0
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
@@ -269,78 +276,120 @@ enum TranscriptLayouts {
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
         case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings):
-            var parts: [RowLayout.Part] = [
-                .text(RowStyle.titled("\(glyph(state)) \(name)", summary, color: color(state)))
-            ]
-            parts += warningParts(warnings)
-            if let reason, !reason.isEmpty {
-                parts.append(.text(RowStyle.caption("Denied: \(reason)", color: AitvarasTokens.Color.State.failed)))
-            }
-            let shown = lastLines(output, cut: outputCut)
-            if !shown.isEmpty {
-                parts.append(.text(RowStyle.mono(shown, color: text.secondary)))
-            }
-            return RowLayout(parts: parts)
+            return tool(name, summary, state, reason, output, outputCut, warnings)
         case .command(let command, let output):
             var parts: [RowLayout.Part] = [.text(RowStyle.mono("$ " + command, color: text.terminal))]
             let shown = lastLines(output, cut: false)
             if !shown.isEmpty { parts.append(.text(RowStyle.mono(shown, color: text.terminal))) }
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
-        case .approval(_, let cardId, let tool, let summary, _, let warnings, let canAllowForProject, let answered, let actionable):
-            var parts: [RowLayout.Part] = [
-                .text(RowStyle.titled("Run \(tool)?", summary, color: text.primary))
+        case .approval(_, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered, let actionable):
+            let request = RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
+            guard actionable, let cardId else {
+                return resolved(answered, RequestContent.visible(summary.isEmpty ? tool : summary))
+            }
+            var buttons = [
+                RowButton(title: "Deny", kind: .normal) { actions.deny(cardId) },
+                RowButton(title: "Allow once", kind: .primary) { actions.approve(cardId, false) },
             ]
-            parts += warningParts(warnings)
-            if actionable, let cardId {
-                var buttons = [
-                    RowButton(title: "Allow once", kind: .primary) { actions.approve(cardId, false) }
-                ]
-                if canAllowForProject {
-                    buttons.append(RowButton(title: "Always allow in this project", kind: .normal) {
-                        actions.approve(cardId, true)
-                    })
-                }
-                buttons.append(RowButton(title: "Deny", kind: .destructive) { actions.deny(cardId) })
-                parts.append(.buttons(buttons))
-            } else {
-                parts.append(.text(RowStyle.caption(answered ? "Answered" : "No longer waiting", color: text.tertiary)))
+            if canAllowForProject {
+                buttons.insert(RowButton(title: "Always allow in this project", kind: .plain) {
+                    actions.approve(cardId, true)
+                }, at: 0)
             }
-            return card(parts, waiting: actionable)
+            return card(.init(request: request, buttons: buttons), inputs)
         case .plan(let request, let plan, let answered, let actionable):
-            var parts: [RowLayout.Part] = [
-                .text(RowStyle.body("Plan", font: .boldSystemFont(ofSize: AitvarasTokens.Chat.size))),
-            ] + MarkdownLayouts.parts(plan, color: text.primary)
-            if actionable {
-                parts.append(.buttons([
-                    RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },
+            return card(CardContent(
+                symbol: "list.bullet", title: "Plan",
+                subtitle: actionable ? nil : answered ? "Answered" : "No longer waiting",
+                tone: actionable ? .needsYou : .quiet, body: .plan(plan),
+                buttons: actionable ? [
                     RowButton(title: "Keep planning", kind: .normal) { actions.answerPlan(request, false) },
-                ]))
-            } else {
-                parts.append(.text(RowStyle.caption(answered ? "Answered" : "No longer waiting", color: text.tertiary)))
-            }
-            return card(parts, waiting: actionable)
+                    RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },
+                ] : []), inputs)
         case .questions(let request, let questions, let answered, let actionable):
-            var parts: [RowLayout.Part] = []
-            if actionable {
-                parts += questions.map { .question($0) }
-                parts.append(.buttons([
+            guard actionable else {
+                return resolved(answered, questions.map(\.prompt).joined(separator: " · "))
+            }
+            return card(CardContent(
+                symbol: "questionmark.circle",
+                title: questions.count == 1 ? questions[0].prompt : "\(questions.count) questions",
+                tone: .needsYou, body: .questions(questions),
+                buttons: [
                     RowButton(title: "Answer", kind: .primary) {
-                        actions.answerQuestions(request, inputs.read.map { $0() })
+                        actions.answerQuestions(request, questions.map {
+                            QuestionAnswer(question: $0.id, values: inputs.values(for: $0))
+                        })
                     }
-                ]))
-            } else {
-                parts += questions.map { .text(RowStyle.body($0.prompt, color: text.secondary)) }
-                parts.append(.text(RowStyle.caption(answered ? "Answered" : "No longer waiting", color: text.tertiary)))
-            }
-            return card(parts, waiting: actionable)
+                ]), inputs)
         case .marker(let message, let tone):
-            let color: SwiftUI.Color = switch tone {
-            case .info: text.tertiary
-            case .warning: AitvarasTokens.Color.State.needsYou
-            case .error: AitvarasTokens.Color.State.failed
+            let (symbol, color): (String, SwiftUI.Color) = switch tone {
+            case .info: ("text.alignleft", text.secondary)
+            case .warning: ("pause.circle.fill", AitvarasTokens.Color.State.stopped)
+            case .error: ("exclamationmark.circle.fill", AitvarasTokens.Color.State.failed)
             }
-            return RowLayout(parts: [.text(RowStyle.caption(message, color: color, centered: true))])
+            return line(QuietLine(
+                mark: .symbol(symbol, color), text: RowStyle.caption(message, color: text.secondary), wraps: true))
         }
+    }
+
+    /// A tool call: one line, with the output only when it failed.
+    private static func tool(
+        _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
+        _ outputCut: Bool, _ warnings: [String]
+    ) -> RowLayout {
+        let text = AitvarasTokens.Color.Text.self
+        func note(_ words: String, _ color: SwiftUI.Color = AitvarasTokens.Color.Text.secondary) -> NSAttributedString {
+            RowStyle.caption(words, color: color)
+        }
+        let trailing: NSAttributedString? = switch state {
+        case .running, .succeeded: nil
+        case .waitingForApproval: note("Waiting for you")
+        case .failed: note("Failed", AitvarasTokens.Color.Accent.destructive)
+        case .denied: note("Denied")
+        }
+        var layout = line(QuietLine(
+            mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
+            text: QuietLine.tool(RequestContent.plainName(name), summary),
+            trailing: trailing))
+        layout.parts += warningParts(warnings)
+        if let reason, !reason.isEmpty {
+            layout.parts.append(.text(note(reason)))
+        }
+        if state == .failed {
+            let shown = lastLines(output, cut: outputCut)
+            if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
+        }
+        return layout
+    }
+
+    /// The symbol of a tool's row and of its bubble.
+    static func symbol(tool name: String) -> String {
+        switch name.lowercased() {
+        case "bash", "shell", "bashoutput", "killshell": "terminal"
+        case "read", "notebookread": "doc.text"
+        case "edit", "multiedit", "write", "notebookedit": "pencil"
+        case "grep", "glob", "ls", "toolsearch": "magnifyingglass"
+        case "webfetch", "websearch": "globe"
+        case "task", "agent": "person.2"
+        case "todowrite": "checklist"
+        default: "wrench.adjustable"
+        }
+    }
+
+    private static func line(_ line: QuietLine) -> RowLayout {
+        RowLayout(parts: [.line(line)], rowPadding: RowLayout.linePadding)
+    }
+
+    private static func resolved(_ answered: Bool, _ what: String) -> RowLayout {
+        line(QuietLine(
+            mark: .symbol(answered ? "checkmark" : "clock", AitvarasTokens.Color.Text.secondary),
+            text: RowStyle.caption(
+                (answered ? "Answered: " : "No longer waiting: ") + what, color: AitvarasTokens.Color.Text.secondary),
+            wraps: true))
+    }
+
+    private static func card(_ content: CardContent, _ inputs: CardInputs) -> RowLayout {
+        RowLayout(parts: [.card(content, inputs)], rowPadding: AitvarasTokens.Space.sm)
     }
 
     /// Text streaming in after the last row.
@@ -353,13 +402,6 @@ enum TranscriptLayouts {
         return [.text(RowStyle.caption(line, color: CommandWarnings.color))]
     }
 
-    private static func card(_ parts: [RowLayout.Part], waiting: Bool) -> RowLayout {
-        RowLayout(
-            style: .block(background: waiting
-                ? AitvarasTokens.Color.State.needsYouCard : AitvarasTokens.Color.Surface.card),
-            parts: parts)
-    }
-
     static func lastLines(_ output: String, cut: Bool) -> String {
         let trimmed = output.hasSuffix("\n") ? String(output.dropLast()) : output
         guard !trimmed.isEmpty else { return "" }
@@ -367,24 +409,5 @@ enum TranscriptLayouts {
         guard lines.count > outputLines || cut else { return trimmed }
         let kept = lines.suffix(outputLines).joined(separator: "\n")
         return "…\n" + kept
-    }
-
-    private static func glyph(_ state: ToolRowState) -> String {
-        switch state {
-        case .running: "◌"
-        case .waitingForApproval: "?"
-        case .succeeded: "✓"
-        case .failed: "✗"
-        case .denied: "⊘"
-        }
-    }
-
-    private static func color(_ state: ToolRowState) -> SwiftUI.Color {
-        switch state {
-        case .running: AitvarasTokens.Color.State.running
-        case .waitingForApproval: AitvarasTokens.Color.State.needsYou
-        case .succeeded: AitvarasTokens.Color.Text.primary
-        case .failed, .denied: AitvarasTokens.Color.State.failed
-        }
     }
 }

@@ -14,7 +14,7 @@ func tool(_ seq: UInt64, outputLines: Int) -> TranscriptRow {
     return TranscriptRow(
         seq: seq,
         item: .tool(
-            name: "Bash", summary: "make test", state: .running, reason: nil,
+            name: "Bash", summary: "make test", state: .failed, reason: nil,
             output: output, outputCut: false, warnings: []))
 }
 
@@ -229,20 +229,18 @@ final class TranscriptScrollTests: XCTestCase {
                 request: "r1", cardId: "card-1", tool: "Bash", summary: "make test",
                 detail: "{}", warnings: [], canAllowForProject: true, answered: false, actionable: true))
         h.apply([.reset(rows: [card], total: 1, newer: 0, live: idle, streaming: nil)])
-        let view = h.table.view(atColumn: 0, row: 0, makeIfNecessary: true)!
-        let buttons = Self.buttons(in: view)
-        XCTAssertEqual(buttons.map(\.title), ["Allow once", "Always allow in this project", "Deny"])
-        buttons[1].performClick(nil)
+        guard case .card(let content, let inputs) = h.controller.layout(ofRow: 0).parts.first else {
+            return XCTFail("not a card")
+        }
+        XCTAssertEqual(content.buttons.map(\.title), ["Always allow in this project", "Deny", "Allow once"])
+        inputs.send(content.buttons[0].action)
+        // One answer per card, also after its row is drawn again.
+        guard case .card(let again, let same) = h.controller.layout(ofRow: 0).parts.first else {
+            return XCTFail("not a card")
+        }
+        XCTAssertTrue(same.sent)
+        same.send(again.buttons[2].action)
         XCTAssertEqual(approved.map(\.0), ["card-1"])
         XCTAssertEqual(approved.map(\.1), [true])
-        // One answer per card.
-        XCTAssertTrue(buttons.allSatisfy { !$0.isEnabled })
-    }
-
-    private static func buttons(in view: NSView) -> [NSButton] {
-        view.subviews.flatMap { sub -> [NSButton] in
-            if let button = sub as? NSButton { return [button] }
-            return buttons(in: sub)
-        }
     }
 }

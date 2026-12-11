@@ -40,36 +40,11 @@ final class TranscriptSnapshotTests: XCTestCase {
         for width in [760, 420] as [CGFloat] {
             for dark in [false, true] {
                 try Snapshots.check(
-                    Rows(items: items, width: width), name: "messages-\(Int(width))", width: width, dark: dark)
+                    TranscriptSample(items: items, width: width)
+                        .padding(.vertical, AitvarasTokens.Space.sm)
+                        .background(AitvarasTokens.Color.Surface.content),
+                    name: "messages-\(Int(width))", width: width, dark: dark)
             }
         }
-    }
-
-    private struct Rows: View {
-        let items: [TranscriptItem]
-        let width: CGFloat
-
-        var body: some View {
-            VStack(spacing: 0) {
-                ForEach(items.indices, id: \.self) { index in
-                    let layout = TranscriptLayouts.layout(items[index], actions: TranscriptActions())
-                    Row(layout: layout).frame(height: layout.height(width: width))
-                }
-            }
-            .padding(.vertical, AitvarasTokens.Space.sm)
-            .background(AitvarasTokens.Color.Surface.content)
-        }
-    }
-
-    private struct Row: NSViewRepresentable {
-        let layout: RowLayout
-
-        func makeNSView(context: Context) -> TranscriptRowView {
-            let view = TranscriptRowView()
-            view.show(layout, inputs: QuestionInputs())
-            return view
-        }
-
-        func updateNSView(_ view: TranscriptRowView, context: Context) {}
     }
 }

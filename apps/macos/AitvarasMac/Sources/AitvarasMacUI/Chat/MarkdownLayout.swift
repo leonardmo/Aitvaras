@@ -224,7 +224,7 @@ enum Inline {
             case .code:
                 attributes[.font] = NSFont.monospacedSystemFont(
                     ofSize: font.pointSize * CGFloat(AitvarasTokens.ChatRatio.codeSize), weight: .regular)
-                attributes[.backgroundColor] = NSColor(AitvarasTokens.Color.Surface.cardWell)
+                attributes[.backgroundColor] = NSColor(AitvarasTokens.Color.Fill.secondary)
                 text.append(NSAttributedString(string: span.text, attributes: attributes))
             case .math:
                 if let math = MathImage.render(span.text, size: font.pointSize, display: false, color: color) {

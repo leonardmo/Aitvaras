@@ -118,12 +118,13 @@ struct StopRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             HStack(spacing: AitvarasTokens.Space.sm) {
-                Button("Continue") { act(.continue(afterSeq: stop.afterSeq)) }
-                    .help("Send “Continue where you stopped.” to the same session")
-                if stop.canRetry {
-                    Button("Retry") { act(.retry(afterSeq: stop.afterSeq)) }
-                        .help("Send your last message again")
-                }
+                Image(systemName: "pause.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AitvarasTokens.Color.State.stopped)
+                    .accessibilityHidden(true)
+                Text(stop.usageLimit == nil ? "Stopped" : "Usage limit reached")
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                Spacer(minLength: 0)
                 if let limit = stop.usageLimit {
                     if !limit.continueWith.isEmpty {
                         Menu("Continue with…") {
@@ -141,7 +142,12 @@ struct StopRow: View {
                             .help("Continue on the server instead")
                     }
                 }
-                Spacer(minLength: 0)
+                if stop.canRetry {
+                    Button("Retry") { act(.retry(afterSeq: stop.afterSeq)) }
+                        .help("Send your last message again")
+                }
+                Button("Continue") { act(.continue(afterSeq: stop.afterSeq)) }
+                    .help("Send “Continue where you stopped.” to the same session")
             }
             if let limit = stop.usageLimit {
                 Toggle(isOn: Binding(get: { limit.autoContinue }, set: { act(.autoContinue(on: $0)) })) {
@@ -159,9 +165,13 @@ struct StopRow: View {
             }
         }
         .toggleStyle(.checkbox)
+        .buttonStyle(.aitvaras(.plain, size: .sm))
         .controlSize(.small)
         .font(.system(size: AitvarasTokens.Text.footnote))
         .disabled(busy)
+        .padding(.vertical, AitvarasTokens.Space.s)
+        .overlay(alignment: .top) { DashedLine() }
+        .overlay(alignment: .bottom) { DashedLine() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Stopped turn")
     }
@@ -180,6 +190,19 @@ struct StopRow: View {
             await session.turn(action)
             busy = false
         }
+    }
+}
+
+private struct DashedLine: View {
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 0.5))
+            path.addLine(to: CGPoint(x: 10_000, y: 0.5))
+        }
+        .stroke(AitvarasTokens.Color.Line.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        .frame(height: 1)
+        .clipped()
+        .accessibilityHidden(true)
     }
 }
 

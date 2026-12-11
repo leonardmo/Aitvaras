@@ -146,7 +146,7 @@ final class StreamRevealTests: XCTestCase {
         let finished = h.table.rect(ofRow: 20).height
         let measured = TranscriptLayouts.layout(
             .assistant(answer: parseMarkdown(text: mixedAnswer), commentary: false),
-            actions: TranscriptActions(), inputs: QuestionInputs()
+            actions: TranscriptActions(), inputs: CardInputs()
         ).height(width: h.table.bounds.width)
         XCTAssertEqual(finished, measured, "the stored row has the finished stream's height")
         XCTAssertFalse(h.controller.needsFrames)

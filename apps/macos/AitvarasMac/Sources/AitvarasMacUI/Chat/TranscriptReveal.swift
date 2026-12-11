@@ -136,7 +136,7 @@ extension TranscriptListController {
     func show(_ answer: StreamingAnswer, in view: TranscriptRowView) {
         let (layout, keys, shown) = answer.layout()
         view.show(
-            layout, inputs: QuestionInputs(), keys: keys,
+            layout, keys: keys,
             heights: answer.heights(of: shown, width: max(1, scrollView.contentView.bounds.width)))
     }
 
