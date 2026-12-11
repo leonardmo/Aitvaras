@@ -37,7 +37,7 @@ scope:
 - **Memory** (#224): the memory database and its sync, agent tools, chat cards and
   the Memory page ([features/memory-and-knowledge.md](features/memory-and-knowledge.md),
   "The first build").
-- **Settings** (#232, #233): one registry and the Settings window, before more features
+- **Settings** (#232, #233): one registry and the Settings page, before more features
   add settings their own way, and agents proposing changes to settings,
   projects and MCP servers
   ([features/settings-and-proposals.md](features/settings-and-proposals.md)).

@@ -2,28 +2,28 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-/// The window: the sidebar, and beside it a chat, the activity log or the
-/// devices.
+/// The window: the sidebar, and beside it a chat, the activity log, the
+/// devices or the settings.
 public struct RootView: View {
     @Bindable var session: AppSession
     let appearance: Appearance
-    let openSettings: () -> Void
 
-    init(session: AppSession, appearance: Appearance = .shared, openSettings: @escaping () -> Void = {}) {
+    init(session: AppSession, appearance: Appearance = .shared) {
         self.session = session
         self.appearance = appearance
-        self.openSettings = openSettings
     }
 
     public var body: some View {
         WindowShell(appearance: appearance) {
-            SidebarView(session: session, appearance: appearance, openSettings: openSettings)
+            SidebarView(session: session, appearance: appearance)
         } content: {
             switch session.selection {
             case .devices:
                 DevicesPane(session: session)
             case .activity:
                 ActivityPane(session: session)
+            case .settings:
+                SettingsPane(session: session)
             case .chat, .mirror, .newChat:
                 ChatPane(session: session)
             }

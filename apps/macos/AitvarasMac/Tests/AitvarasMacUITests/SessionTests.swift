@@ -230,6 +230,15 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.lastError, "This was already answered.")
     }
 
+    func testSettingsOpenInTheMainWindowAndKeepTheDraft() {
+        session.draft = "Half a message"
+        session.select(.settings)
+        XCTAssertEqual(session.selection, .settings)
+        XCTAssertNil(session.openChat)
+        session.select(.newChat(project: nil))
+        XCTAssertEqual(session.draft, "Half a message")
+    }
+
     func testActivityClearWaitsForSettingsApprovalAcrossTheBridge() async throws {
         var requestedCard: String?
         let listener = ClearActivityProbe { cardId, summary in

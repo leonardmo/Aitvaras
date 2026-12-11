@@ -53,7 +53,7 @@ struct ChatPane: View {
         let id: String? = switch session.selection {
         case .newChat(let project): project ?? session.generalProjectId
         case .chat, .mirror: summary?.projectId
-        case .activity, .devices: nil
+        case .activity, .devices, .settings: nil
         }
         return session.projects.rows.first { $0.id == id }?.name ?? "General"
     }

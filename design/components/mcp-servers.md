@@ -1,6 +1,6 @@
 # MCP servers
 
-Catalog: section "Settings window", pages MCP servers and Add server. In
+Catalog: section "Settings", pages MCP servers and Add server. In
 Settings under "All devices", since a server is set up once for all of them.
 
 - **List:** icon tile, name, where it runs and for which projects in secondary

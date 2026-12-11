@@ -2,7 +2,8 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-struct ActivitySettingsView: View {
+/// The settings, in the main window (settings-and-empty-states.md).
+struct SettingsPane: View {
     let session: AppSession
 
     @State private var days: UInt32 = 30
@@ -18,6 +19,16 @@ struct ActivitySettingsView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            PaneHeader("Settings")
+            form
+                .frame(maxWidth: AitvarasTokens.Layout.settingsWidth)
+                .frame(maxWidth: .infinity)
+        }
+        .background(AitvarasTokens.Color.Surface.content)
+    }
+
+    private var form: some View {
         Form {
             AppearanceSettings(appearance: .shared)
             Section("Motion") {
@@ -56,7 +67,7 @@ struct ActivitySettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 440, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
+        .scrollContentBackground(.hidden)
     }
 
     private func requestClear(days: UInt32) {

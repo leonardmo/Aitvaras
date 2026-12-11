@@ -26,9 +26,10 @@ never store settings their own way.
   ignored; the default applies.
 - **Choices that belong to a single chat** stay in the chat.
 
-## The Settings window
+## The Settings page
 
-The sidebar shows where a setting applies:
+Settings open in the main window (⌘,), not in a window of their own. Their
+sidebar shows where a setting applies:
 
 | Group | Page | Contains |
 |---|---|---|
