@@ -39,9 +39,10 @@ struct TurnPanel: View {
             .frame(width: open ? room.size.width : pillWidth, height: model.height, alignment: .topLeading)
             .clipShape(shape)
             .background {
-                if open {
-                    shape.fill(Tokens.Color.Surface.card).tokenShadow(Tokens.Shadow.floating)
-                }
+                // Always there, so it grows and shrinks with the shape.
+                shape.fill(Tokens.Color.Surface.card)
+                    .tokenShadow(Tokens.Shadow.card)
+                    .opacity(open ? 1 : 0)
             }
             .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
             .animation(Motion.allowsMovement ? Moves.Compact.shapeSize.animation : nil, value: open)

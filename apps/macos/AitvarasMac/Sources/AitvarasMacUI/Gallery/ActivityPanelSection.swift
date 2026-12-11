@@ -3,17 +3,67 @@ import AitvarasTokens
 import SwiftUI
 
 struct ActivityPanelSection: View {
+    /// A run played back, to see the panel move.
+    @State private var run: TurnPanelModel?
+
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+            Button("Play a run") { run = TurnPanelModel(GallerySample.run[0].activity) }
+                .buttonStyle(.aitvaras(.secondary, size: .sm))
+            if let run {
+                TurnPanel(model: run)
+                    .frame(height: run.height)
+                    .id(ObjectIdentifier(run))
+                    .task(id: ObjectIdentifier(run)) { await play(run) }
+            }
             ForEach(GallerySample.panels.indices, id: \.self) { index in
                 let panel = GallerySample.panels[index]
                 TurnPanel(model: panel).frame(height: panel.height)
             }
         }
     }
+
+    private func play(_ run: TurnPanelModel) async {
+        let began = UInt64(Date().timeIntervalSince1970 * 1000)
+        for moment in GallerySample.run {
+            try? await Task.sleep(for: .seconds(moment.after))
+            if Task.isCancelled { return }
+            var activity = moment.activity
+            activity.startedMs = began
+            if activity.stoppedMs != nil { activity.stoppedMs = UInt64(Date().timeIntervalSince1970 * 1000) }
+            run.update(activity)
+        }
+    }
 }
 
 extension GallerySample {
+    /// A turn's news, one after the other.
+    static var run: [(after: Double, activity: TurnActivity)] {
+        let test = "cargo test sync"
+        let first = [call(1, .terminal, "Bash", test, .failed, detail: "1 failed")]
+        let reads = (2...5).map { call($0, .read, "Read", "sync_\($0).rs") }
+        let edit = call(6, .edit, "Edit", "sync_test.rs", detail: "sync.until(.merged)")
+        let all = first + reads + [edit]
+        let running = call(7, .terminal, "Bash", test, .running)
+        let half = call(7, .terminal, "Bash", test, .running, detail: "running 20 tests\n10 passed")
+        let passed = call(7, .terminal, "Bash", test, detail: "running 20 tests\n20 passed")
+        func news(_ steps: Int, _ entries: [ActivityEntry], _ narration: String, _ thinking: String? = nil) -> TurnActivity {
+            activity(.working, steps: steps, entries: entries, narration: narration, thinking: thinking)
+        }
+        return [
+            (0, news(0, [], "Reading the failing sync test.")),
+            (1, news(0, [call(1, .terminal, "Bash", test, .running)], "Running the test to see it fail.")),
+            (2, news(0, first, "Running the test to see it fail.")),
+            (2, news(0, first, "Running the test to see it fail.", "It fails after 200 ms, so a fixed wait is likely.")),
+            (2, news(1, first + reads, "Reading where the merge is announced.")),
+            (3, news(1, all, "Replacing the fixed wait with the merged event.")),
+            (3, news(2, all + [running], "Running the sync test 20 times.")),
+            (1.5, news(2, all + [half], "Running the sync test 20 times.")),
+            (1.5, news(3, all + [passed], "Running the sync test 20 times.")),
+            (3, activity(.finished, steps: 4, entries: all + [passed], narration: "Finished: the test passes every time.")),
+        ]
+    }
+
     /// When the sample turns started, and the time their clocks show.
     private static let start: UInt64 = 1_700_000_000_000
     private static let clock: () -> Date = { Date(timeIntervalSince1970: 1_700_000_104) }
