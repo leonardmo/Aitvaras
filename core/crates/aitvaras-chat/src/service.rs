@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use aitvaras_agents::transcript::{Marker, Row, Transcript};
+use aitvaras_agents::transcript::{Marker, Row, RowTimes, Transcript};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, AttachmentRef, FailureKind, InputId, RequestId,
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
@@ -99,6 +99,8 @@ pub struct Live {
     /// only while the stored transcript has exactly this many rows, so it
     /// never shows the text twice (as streaming text and as the stored row).
     pub streaming_after: u64,
+    /// The end of the reasoning summary streaming in between actions.
+    pub thinking: String,
     /// Requests (approvals, plans, questions) the agent waits on.
     pub open_requests: Vec<OpenRequest>,
     /// Last completed turn's usable CLI report (tokens used, context window).
@@ -231,6 +233,8 @@ struct SessionState {
     base: u64,
     /// Rows whose last write failed; written again with the next change.
     unsaved: BTreeSet<usize>,
+    /// When each row of the transcript was first stored.
+    started: HashMap<usize, u64>,
     /// First row, input and permission mode for the active turn.
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
@@ -1845,6 +1849,18 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        // The next action, or the turn's end, replaces the thinking.
+        if matches!(
+            event,
+            AgentEvent::TurnStarted { .. }
+                | AgentEvent::Message { .. }
+                | AgentEvent::ToolStarted { .. }
+                | AgentEvent::Request { .. }
+                | AgentEvent::TurnEnded { .. }
+                | AgentEvent::Exited { .. }
+        ) {
+            lock(&session.live).thinking.clear();
+        }
         match &event {
             AgentEvent::SessionStarted { session: native } => {
                 let native = native.clone();
@@ -1905,9 +1921,12 @@ impl ChatService {
                 session.state.lock().await.transcript.apply(&event);
                 return false;
             }
-            AgentEvent::ToolOutput { .. }
-            | AgentEvent::ThinkingDelta { .. }
-            | AgentEvent::PlanUpdated { .. } => {
+            AgentEvent::ThinkingDelta { text, .. } => {
+                think(&mut lock(&session.live).thinking, text);
+                self.store.announce(Change::Chat(chat));
+                return false;
+            }
+            AgentEvent::ToolOutput { .. } => {
                 session.state.lock().await.transcript.apply(&event);
                 return false;
             }
@@ -2321,9 +2340,14 @@ impl ChatService {
             return Ok(());
         }
         let mut rows = Vec::with_capacity(changed.len());
+        let now = self.store.now_ms();
         for index in &changed {
             let row = &state.transcript.rows()[*index];
-            let json = serde_json::to_string(row).map_err(StoreError::from)?;
+            let times = RowTimes {
+                started_ms: *state.started.entry(*index).or_insert(now),
+                changed_ms: now,
+            };
+            let json = times.write(row).map_err(StoreError::from)?;
             rows.push((state.base + 1 + *index as u64, json));
         }
         let chat = session.chat;
@@ -2374,6 +2398,9 @@ impl ChatService {
         let changed = {
             let mut live = lock(&session.live);
             let changed = live.streaming != streaming || live.streaming_after != after;
+            if !streaming.is_empty() {
+                live.thinking.clear();
+            }
             live.streaming = streaming;
             live.streaming_after = after;
             changed
@@ -2408,6 +2435,7 @@ impl ChatService {
                         transcript: Transcript::default(),
                         base: record.rows,
                         unsaved: BTreeSet::new(),
+                        started: HashMap::new(),
                         edit_turn: None,
                         unsaved_activity: None,
                         pending_context: None,
@@ -2507,6 +2535,19 @@ fn denial(result: Result<CallResult, PolicyError>) -> Option<String> {
             Some(reason.unwrap_or_else(|| "The user denied this.".to_owned()))
         }
         Err(_) => Some("Aitvaras couldn't check this request, so it didn't run.".to_owned()),
+    }
+}
+
+/// Adds to the reasoning summary, keeping its end.
+fn think(thinking: &mut String, text: &str) {
+    const MAX: usize = 1_200;
+    thinking.push_str(text);
+    if thinking.len() > MAX {
+        let mut start = thinking.len() - MAX;
+        while !thinking.is_char_boundary(start) {
+            start += 1;
+        }
+        thinking.drain(..start);
     }
 }
 

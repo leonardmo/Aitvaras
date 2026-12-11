@@ -1,0 +1,1052 @@
+//! What the agent did in one turn, for the activity panel
+//! (design/components/activity-panel.md).
+//!
+//! A turn is the rows from a user message (or the marker of a turn the
+//! agent started itself) up to the next one. Its tool calls and progress
+//! notes are grouped: the app shows them in the turn's panel, not as rows of
+//! their own. Built only from stored rows and live state, so every device
+//! with the rows shows the same panel, and a part the CLI didn't report is
+//! missing rather than guessed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use aitvaras_agents::transcript::{Marker, PLAN_TOOL, Row, RowTimes, ToolState};
+use aitvaras_agents::{PlanStep, StepStatus, TurnOutcome};
+use aitvaras_model::is_memory_call;
+use aitvaras_store::StoreError;
+use aitvaras_store::chats::StoredRow;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::transcript::{ToolRowState, one_line};
+use crate::window::Range;
+
+/// Entries sent per panel, the newest.
+const MAX_ENTRIES: usize = 200;
+/// Calls that carry their output: those the panel can still be showing.
+const DETAILED: usize = 4;
+const MAX_LINES: usize = 8;
+const MAX_LINE: usize = 160;
+/// How far back a window looks for the start of its first turn.
+const LOOK_BACK: u64 = 1_000;
+const CHUNK: u64 = 100;
+/// Text streaming in between tool calls that is this short may be a
+/// narration sentence: it shows in the panel until it turns out longer.
+const MAX_SENTENCE: usize = 240;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum TurnPhase {
+    Working,
+    /// Waits for the user; the timer pauses.
+    Waiting,
+    Finished,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityStepState {
+    Pending,
+    Active,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityStep {
+    pub text: String,
+    pub state: ActivityStepState,
+}
+
+/// What an entry is, for its icon and live view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ActivityKind {
+    Narration,
+    Terminal,
+    Read,
+    Search,
+    Edit,
+    Web,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityEntry {
+    /// The transcript row it is.
+    pub seq: u64,
+    /// Seconds since the turn started.
+    pub at: Option<u32>,
+    pub kind: ActivityKind,
+    /// The tool's name; empty for narration.
+    pub name: String,
+    /// The command, file or query; or the sentence.
+    pub text: String,
+    /// A call's state.
+    pub state: Option<ToolRowState>,
+    /// A few lines of what a recent or failed call returned, or of a small
+    /// edit.
+    pub detail: String,
+}
+
+/// One turn's panel, on the row that starts the turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct TurnActivity {
+    pub phase: TurnPhase,
+    /// False for a task too small for a panel: only the pill shows.
+    pub panel: bool,
+    /// The agent's plan, if it reported one.
+    pub steps: Vec<ActivityStep>,
+    /// Oldest first, at most the newest 200.
+    pub entries: Vec<ActivityEntry>,
+    /// Calls in the whole turn.
+    pub calls: u32,
+    /// Different files edited.
+    pub files: u32,
+    pub narration: Option<String>,
+    /// The end of the model's reasoning summary, while it streams.
+    pub thinking: Option<String>,
+    /// Unix ms. Missing for turns from before rows kept their time.
+    pub started_ms: Option<u64>,
+    /// When the timer stopped: the turn ended or waits for the user.
+    pub stopped_ms: Option<u64>,
+    /// Time spent waiting for the user's answers.
+    pub waited_ms: u64,
+}
+
+/// What grouping makes of one row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Placement {
+    /// Shown in its turn's panel, not as a row.
+    pub(crate) grouped: bool,
+    /// Its "Finished: …" line shows in the panel.
+    pub(crate) lead_in_panel: bool,
+    pub(crate) activity: Option<TurnActivity>,
+}
+
+#[derive(Clone, Debug)]
+struct Call {
+    kind: ActivityKind,
+    name: String,
+    text: String,
+    state: ToolRowState,
+    detail: String,
+    /// The files an edit changes.
+    files: Vec<String>,
+    /// Stays a row of its own: a warning (D30) or a memory operation.
+    visible: bool,
+}
+
+#[derive(Clone, Debug)]
+enum Brief {
+    Start,
+    Narration(String),
+    Answer {
+        /// Its "Finished: …" line, when more follows it.
+        lead: Option<String>,
+        /// All of it, when it is one sentence.
+        sentence: Option<String>,
+    },
+    Call(Call),
+    Plan(Vec<ActivityStep>),
+    Card {
+        answered: bool,
+    },
+    Stopped {
+        failed: bool,
+    },
+    Other,
+}
+
+#[derive(Clone, Debug)]
+struct Digest {
+    brief: Brief,
+    times: Option<RowTimes>,
+}
+
+/// What changes a panel besides rows.
+pub(crate) struct Now<'a> {
+    /// The chat's turn runs or waits.
+    pub(crate) active: bool,
+    pub(crate) waiting: bool,
+    pub(crate) streaming: &'a str,
+    pub(crate) thinking: &'a str,
+    pub(crate) total: u64,
+}
+
+/// The digested rows around a window, kept between updates so that each one
+/// reads only the rows that changed.
+#[derive(Default)]
+pub(crate) struct Turns {
+    rows: BTreeMap<u64, Digest>,
+    held: Option<Range>,
+    rev: u64,
+}
+
+impl Turns {
+    /// Holds the rows of every turn the window touches.
+    pub(crate) fn load(
+        &mut self,
+        window: Option<Range>,
+        rev: u64,
+        total: u64,
+        read: impl Fn(u64, u64) -> Result<Vec<StoredRow>, StoreError>,
+        changed: impl Fn(u64, u64, u64) -> Result<Vec<StoredRow>, StoreError>,
+    ) -> Result<(), StoreError> {
+        let Some((first, last)) = window else {
+            *self = Turns::default();
+            return Ok(());
+        };
+        let fits = self.held.is_some_and(|(low, high)| {
+            low <= first
+                && first - low <= LOOK_BACK
+                // New rows at the end of what is held are read as changes.
+                && (last <= high || high <= total && first <= high)
+        });
+        if !fits {
+            self.rows.clear();
+            let mut low = first;
+            self.add(read(first, last)?);
+            while low > 1 && first - low < LOOK_BACK && !self.starts(low) {
+                let from = low.saturating_sub(CHUNK).max(1);
+                self.add(read(from, low - 1)?);
+                low = from;
+                // Only the nearest start matters.
+                if let Some((start, _)) = self
+                    .rows
+                    .range(..first)
+                    .rev()
+                    .find(|(_, row)| matches!(row.brief, Brief::Start))
+                {
+                    low = *start;
+                }
+            }
+            self.rows = self.rows.split_off(&low);
+            self.held = Some((low, last));
+            self.rev = rev;
+        } else if let Some((low, high)) = self.held {
+            if rev != self.rev {
+                self.add(changed(self.rev, low, high.max(last))?);
+                self.rev = rev;
+            }
+            if last > high {
+                self.add(read(high + 1, last)?);
+            }
+            self.rows.split_off(&(total + 1));
+            self.held = Some((low, high.max(last)));
+        }
+        // The last turn's end, when the window stops inside it.
+        if let Some((low, mut high)) = self.held {
+            while high < total
+                && high - last < LOOK_BACK
+                && !self
+                    .rows
+                    .range(last + 1..)
+                    .any(|(_, row)| matches!(row.brief, Brief::Start))
+            {
+                let to = (high + CHUNK).min(total);
+                self.add(read(high + 1, to)?);
+                high = to;
+            }
+            self.held = Some((low, high));
+        }
+        Ok(())
+    }
+
+    fn starts(&self, seq: u64) -> bool {
+        matches!(
+            self.rows.get(&seq),
+            Some(Digest {
+                brief: Brief::Start,
+                ..
+            })
+        )
+    }
+
+    fn add(&mut self, rows: Vec<StoredRow>) {
+        for row in rows {
+            self.rows.insert(row.seq, digest(&row.json));
+        }
+    }
+
+    /// The turn at the chat's end, if it is held.
+    fn newest(&self, total: u64) -> Option<Turn<'_>> {
+        self.turns()
+            .pop()
+            .filter(|turn| turn.rows.last().is_some_and(|(seq, _)| *seq == total))
+    }
+
+    /// Whether streaming text may still be a narration sentence. It then
+    /// shows in the panel: as a row it would appear and go again.
+    pub(crate) fn holds_back(&self, now: &Now<'_>) -> bool {
+        now.active
+            && is_sentence(now.streaming)
+            && self
+                .newest(now.total)
+                .is_some_and(|turn| turn.calls().next().is_some())
+    }
+
+    fn turns(&self) -> Vec<Turn<'_>> {
+        let mut turns: Vec<Turn<'_>> = Vec::new();
+        for (seq, row) in &self.rows {
+            if turns.is_empty() || matches!(row.brief, Brief::Start) {
+                turns.push(Turn::default());
+            }
+            if let Some(turn) = turns.last_mut() {
+                turn.rows.push((*seq, row));
+            }
+        }
+        turns
+    }
+
+    /// Where the window's rows go. Rows without an entry are ordinary.
+    pub(crate) fn place(&self, window: Option<Range>, now: &Now<'_>) -> BTreeMap<u64, Placement> {
+        let mut placed = BTreeMap::<u64, Placement>::new();
+        let Some((first, last)) = window else {
+            return placed;
+        };
+        let turns = self.turns();
+        let count = turns.len();
+        for (index, turn) in turns.into_iter().enumerate() {
+            let (Some((low, start)), Some((high, _))) = (turn.rows.first(), turn.rows.last())
+            else {
+                continue;
+            };
+            if *high < first || *low > last {
+                continue;
+            }
+            let running = now.active && index + 1 == count && *high == now.total;
+            let Some((activity, grouped)) = turn.activity(running.then_some(now)) else {
+                continue;
+            };
+            for seq in grouped.iter().filter(|seq| (first..=last).contains(seq)) {
+                placed.entry(*seq).or_default().grouped = true;
+            }
+            if activity.panel {
+                for (seq, row) in &turn.rows {
+                    if (first..=last).contains(seq)
+                        && matches!(row.brief, Brief::Answer { lead: Some(_), .. })
+                    {
+                        placed.entry(*seq).or_default().lead_in_panel = true;
+                    }
+                }
+            }
+            // On the message that started it, or on the turn's first row
+            // in the window when that one is far above.
+            let anchor = if *low >= first && matches!(start.brief, Brief::Start) {
+                *low
+            } else {
+                grouped
+                    .iter()
+                    .copied()
+                    .find(|seq| (first..=last).contains(seq))
+                    .unwrap_or((*low).max(first))
+            };
+            placed.entry(anchor).or_default().activity = Some(activity);
+        }
+        placed
+    }
+}
+
+#[derive(Default)]
+struct Turn<'a> {
+    rows: Vec<(u64, &'a Digest)>,
+}
+
+impl Turn<'_> {
+    fn calls(&self) -> impl Iterator<Item = (u64, &Call)> {
+        self.rows.iter().filter_map(|(seq, row)| match &row.brief {
+            Brief::Call(call) => Some((*seq, call)),
+            _ => None,
+        })
+    }
+
+    /// The panel and the rows it replaces; `None` without anything to show.
+    /// `now` only while the turn runs.
+    fn activity(&self, now: Option<&Now<'_>>) -> Option<(TurnActivity, BTreeSet<u64>)> {
+        let steps = self
+            .rows
+            .iter()
+            .rev()
+            .find_map(|(_, row)| match &row.brief {
+                Brief::Plan(steps) => Some(steps.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let calls = self.calls().count();
+        if calls == 0 && steps.is_empty() && now.is_none() {
+            return None;
+        }
+        // Text before a later call is a progress note even if the CLI
+        // doesn't say so (Claude's). While the turn runs, its newest text
+        // may still become one.
+        let last_call = self.calls().last().map(|(seq, _)| seq);
+        let last_row = self.rows.last().map(|(seq, _)| *seq);
+        let open = last_call.is_some() && now.is_some_and(|now| !now.waiting);
+        let note = |seq: u64| last_call.is_some_and(|call| seq < call);
+        let held = |seq: u64| open && last_row == Some(seq);
+        let notes = self
+            .rows
+            .iter()
+            .filter(|(seq, row)| match &row.brief {
+                Brief::Narration(_) => true,
+                Brief::Answer { sentence, .. } => sentence.is_some() && note(*seq),
+                _ => false,
+            })
+            .count();
+        // The pill alone shows one note; more need the panel's history.
+        let panel = calls >= 2 || calls == 1 && notes >= 2 || !steps.is_empty();
+
+        let started = self
+            .rows
+            .first()
+            .filter(|(_, row)| matches!(row.brief, Brief::Start))
+            .and_then(|(_, row)| row.times)
+            .map(|times| times.started_ms);
+        let since = |times: Option<RowTimes>| {
+            let ms = times?.started_ms.saturating_sub(started?);
+            Some(u32::try_from(ms / 1000).unwrap_or(u32::MAX))
+        };
+        let detailed: BTreeSet<u64> = {
+            let all: Vec<u64> = self.calls().map(|(seq, _)| seq).collect();
+            all.iter().rev().take(DETAILED).copied().collect()
+        };
+
+        let mut grouped = BTreeSet::new();
+        let mut entries = Vec::new();
+        let mut files = BTreeSet::new();
+        let mut narration = None;
+        let mut waited = 0;
+        let mut waiting_since = None;
+        let mut ended = None;
+        let mut failed = None;
+        for (seq, row) in &self.rows {
+            ended = ended.max(row.times.map(|times| times.changed_ms));
+            match &row.brief {
+                Brief::Narration(text)
+                | Brief::Answer {
+                    sentence: Some(text),
+                    ..
+                } if matches!(row.brief, Brief::Narration(_)) || note(*seq) => {
+                    grouped.insert(*seq);
+                    narration = Some(text.clone());
+                    entries.push(ActivityEntry {
+                        seq: *seq,
+                        at: since(row.times),
+                        kind: ActivityKind::Narration,
+                        name: String::new(),
+                        text: text.clone(),
+                        state: None,
+                        detail: String::new(),
+                    });
+                }
+                Brief::Call(call) => {
+                    let bad = matches!(call.state, ToolRowState::Failed | ToolRowState::Denied);
+                    // A lone call that went wrong stays a row: the pill
+                    // has no history to find it in.
+                    if !call.visible && (panel || !bad) {
+                        grouped.insert(*seq);
+                    }
+                    if call.kind == ActivityKind::Edit && call.state == ToolRowState::Succeeded {
+                        files.extend(call.files.iter().map(String::as_str));
+                    }
+                    entries.push(ActivityEntry {
+                        seq: *seq,
+                        at: since(row.times),
+                        kind: call.kind,
+                        name: call.name.clone(),
+                        text: call.text.clone(),
+                        state: Some(call.state),
+                        detail: if bad || detailed.contains(seq) {
+                            call.detail.clone()
+                        } else {
+                            String::new()
+                        },
+                    });
+                }
+                Brief::Plan(_) => {
+                    grouped.insert(*seq);
+                }
+                Brief::Answer {
+                    sentence: Some(text),
+                    ..
+                } if held(*seq) => {
+                    grouped.insert(*seq);
+                    narration = Some(text.clone());
+                }
+                Brief::Answer {
+                    lead: Some(lead), ..
+                } => narration = Some(lead.clone()),
+                Brief::Card { answered } => {
+                    if let Some(times) = row.times {
+                        if *answered {
+                            waited += times.changed_ms.saturating_sub(times.started_ms);
+                        } else {
+                            waiting_since = Some(times.started_ms);
+                        }
+                    }
+                }
+                Brief::Stopped { failed: bad } => failed = Some(*bad),
+                Brief::Start | Brief::Narration(_) | Brief::Answer { .. } | Brief::Other => {}
+            }
+        }
+        let files = u32::try_from(files.len()).unwrap_or(u32::MAX);
+        if entries.len() > MAX_ENTRIES {
+            entries.drain(..entries.len() - MAX_ENTRIES);
+        }
+        let phase = match (now, failed) {
+            (Some(now), _) if now.waiting => TurnPhase::Waiting,
+            (Some(_), _) => TurnPhase::Working,
+            (None, None) => TurnPhase::Finished,
+            (None, Some(false)) => TurnPhase::Stopped,
+            (None, Some(true)) => TurnPhase::Failed,
+        };
+        let mut thinking = None;
+        if let Some(now) = now {
+            if calls > 0 && is_sentence(now.streaming) {
+                narration = Some(now.streaming.trim().to_owned());
+            }
+            let text = now.thinking.trim();
+            thinking = (!text.is_empty()).then(|| text.to_owned());
+        }
+        Some((
+            TurnActivity {
+                phase,
+                panel,
+                steps,
+                entries,
+                calls: u32::try_from(calls).unwrap_or(u32::MAX),
+                files,
+                narration,
+                thinking,
+                started_ms: started,
+                stopped_ms: match phase {
+                    TurnPhase::Working => None,
+                    TurnPhase::Waiting => waiting_since,
+                    _ => ended,
+                },
+                waited_ms: waited,
+            },
+            grouped,
+        ))
+    }
+}
+
+fn is_sentence(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.len() <= MAX_SENTENCE && !text.contains('\n')
+}
+
+/// "Finished: …", the last narration entry, and the answer after it.
+pub(crate) fn split_lead(text: &str) -> Option<(&str, &str)> {
+    let (lead, rest) = text.trim_start().split_once("\n\n")?;
+    let rest = rest.trim();
+    (lead.starts_with("Finished:") && is_sentence(lead) && !rest.is_empty())
+        .then_some((lead.trim(), rest))
+}
+
+fn digest(json: &str) -> Digest {
+    Digest {
+        brief: serde_json::from_str::<Row>(json).map_or(Brief::Other, brief),
+        times: RowTimes::read(json),
+    }
+}
+
+fn brief(row: Row) -> Brief {
+    match row {
+        Row::User { .. } | Row::Command { .. } | Row::Marker(Marker::Autonomous(_)) => Brief::Start,
+        // An interrupted answer (no item) and longer text stay rows.
+        Row::Assistant {
+            item,
+            text,
+            commentary: true,
+        } if !item.is_empty() && is_sentence(&text) => Brief::Narration(text.trim().to_owned()),
+        Row::Assistant { item, text, .. } => Brief::Answer {
+            lead: split_lead(&text).map(|(lead, _)| lead.to_owned()),
+            sentence: (!item.is_empty() && is_sentence(&text)).then(|| text.trim().to_owned()),
+        },
+        Row::Tool { name, input, .. } if name == PLAN_TOOL && input["steps"].is_array() => {
+            let steps: Vec<PlanStep> =
+                serde_json::from_value(input["steps"].clone()).unwrap_or_default();
+            Brief::Plan(
+                steps
+                    .into_iter()
+                    .map(|step| ActivityStep {
+                        text: step.text,
+                        state: match step.status {
+                            StepStatus::Pending => ActivityStepState::Pending,
+                            StepStatus::InProgress => ActivityStepState::Active,
+                            StepStatus::Completed => ActivityStepState::Done,
+                        },
+                    })
+                    .collect(),
+            )
+        }
+        Row::Tool {
+            name,
+            input,
+            state,
+            output,
+            warnings,
+            ..
+        } => {
+            let kind = kind(&name);
+            let state = match state {
+                ToolState::Running => ToolRowState::Running,
+                ToolState::WaitingForApproval => ToolRowState::WaitingForApproval,
+                ToolState::Succeeded => ToolRowState::Succeeded,
+                ToolState::Failed => ToolRowState::Failed,
+                ToolState::Denied { .. } => ToolRowState::Denied,
+            };
+            let detail = match kind {
+                ActivityKind::Edit if state != ToolRowState::Failed => small_edit(&input),
+                ActivityKind::Read | ActivityKind::Search | ActivityKind::Web => {
+                    lines(output.lines().take(MAX_LINES))
+                }
+                // The end of a command's output says how it went.
+                _ => {
+                    let all: Vec<&str> = output.trim_end().lines().collect();
+                    lines(all[all.len().saturating_sub(MAX_LINES)..].iter().copied())
+                }
+            };
+            let text = one_line(&name, &input);
+            let paths = changed_paths(&input);
+            let (text, files) = match kind {
+                ActivityKind::Edit if !paths.is_empty() => (paths.join(", "), paths),
+                ActivityKind::Edit => (text.clone(), vec![text]),
+                _ => (text, Vec::new()),
+            };
+            Brief::Call(Call {
+                kind,
+                text,
+                files,
+                state,
+                detail,
+                visible: !warnings.is_empty() || is_memory_call(&name, &input),
+                name,
+            })
+        }
+        Row::Card { answered, .. } => Brief::Card { answered },
+        Row::Marker(Marker::Stopped(outcome)) => Brief::Stopped {
+            failed: matches!(outcome, TurnOutcome::Failed(_)),
+        },
+        Row::Marker(_) => Brief::Other,
+    }
+}
+
+fn kind(tool: &str) -> ActivityKind {
+    match tool.to_ascii_lowercase().as_str() {
+        "bash" | "shell" | "bashoutput" | "killshell" => ActivityKind::Terminal,
+        "read" | "notebookread" => ActivityKind::Read,
+        "grep" | "glob" | "ls" | "toolsearch" => ActivityKind::Search,
+        "edit" | "multiedit" | "write" | "notebookedit" => ActivityKind::Edit,
+        "webfetch" | "websearch" | "web_search" => ActivityKind::Web,
+        _ => ActivityKind::Other,
+    }
+}
+
+/// The files in a Codex edit.
+fn changed_paths(input: &Value) -> Vec<String> {
+    input["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|change| change["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The changed lines of an edit of at most six lines.
+fn small_edit(input: &Value) -> String {
+    let side = |key: &str, mark: char| -> Vec<String> {
+        input[key]
+            .as_str()
+            .into_iter()
+            .flat_map(str::lines)
+            .map(|line| format!("{mark} {line}"))
+            .collect()
+    };
+    let mut all = side("old_string", '-');
+    all.extend(side("new_string", '+'));
+    if all.len() > 6 {
+        return String::new();
+    }
+    lines(all.iter().map(String::as_str))
+}
+
+fn lines<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+    let cut: Vec<String> = lines
+        .map(|line| line.chars().take(MAX_LINE).collect())
+        .collect();
+    cut.join("\n")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn user() -> Value {
+        json!({"row": "user", "input": uuid::Uuid::nil(), "text": "Go", "accepted": true})
+    }
+
+    fn tool(name: &str, state: &str, command: &str) -> Value {
+        json!({"row": "tool", "call": command, "name": name, "input": {"command": command},
+            "state": state, "output": "one\ntwo"})
+    }
+
+    fn said(text: &str, commentary: bool) -> Value {
+        json!({"row": "assistant", "item": "m", "text": text, "commentary": commentary})
+    }
+
+    fn at(mut row: Value, started: u64, changed: u64) -> Value {
+        row["at"] = json!([started, changed]);
+        row
+    }
+
+    fn stored(rows: &[Value]) -> Vec<StoredRow> {
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| StoredRow {
+                seq: index as u64 + 1,
+                rev: 1,
+                json: row.to_string(),
+            })
+            .collect()
+    }
+
+    fn pick(rows: &[StoredRow], first: u64, last: u64) -> Vec<StoredRow> {
+        rows.iter()
+            .filter(|row| (first..=last).contains(&row.seq))
+            .cloned()
+            .collect()
+    }
+
+    fn load(turns: &mut Turns, rows: &[StoredRow], window: Range, rev: u64) {
+        turns
+            .load(
+                Some(window),
+                rev,
+                rows.len() as u64,
+                |first, last| Ok(pick(rows, first, last)),
+                |since, first, last| {
+                    Ok(pick(rows, first, last)
+                        .into_iter()
+                        .filter(|row| row.rev > since)
+                        .collect())
+                },
+            )
+            .unwrap();
+    }
+
+    fn now(active: bool, total: u64) -> Now<'static> {
+        Now {
+            active,
+            waiting: false,
+            streaming: "",
+            thinking: "",
+            total,
+        }
+    }
+
+    fn place(rows: &[Value], active: bool) -> BTreeMap<u64, Placement> {
+        let rows = stored(rows);
+        let total = rows.len() as u64;
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, total), 1);
+        turns.place(Some((1, total)), &now(active, total))
+    }
+
+    fn grouped(placed: &BTreeMap<u64, Placement>) -> Vec<u64> {
+        placed
+            .iter()
+            .filter(|(_, place)| place.grouped)
+            .map(|(seq, _)| *seq)
+            .collect()
+    }
+
+    #[test]
+    fn calls_and_narration_go_into_the_panel_on_the_message() {
+        let placed = place(
+            &[
+                user(),
+                said("Reading the test.", true),
+                tool("Read", "succeeded", "a.rs"),
+                tool("Bash", "failed", "make test"),
+                said("Finished: fixed the test.\n\nIt waits now.", false),
+            ],
+            false,
+        );
+        assert_eq!(grouped(&placed), [2, 3, 4]);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.phase, TurnPhase::Finished);
+        assert!(panel.panel);
+        assert_eq!((panel.calls, panel.entries.len()), (2, 3));
+        assert_eq!(
+            panel.narration.as_deref(),
+            Some("Finished: fixed the test.")
+        );
+        assert!(placed[&5].lead_in_panel);
+        assert_eq!(panel.entries[2].detail, "one\ntwo");
+    }
+
+    /// Claude doesn't mark its progress sentences.
+    #[test]
+    fn a_sentence_before_a_later_call_is_narration() {
+        let rows = [
+            user(),
+            said("Reading the test.", false),
+            tool("Read", "succeeded", "a.rs"),
+            said("It waits too briefly.", false),
+            tool("Edit", "succeeded", "a.rs"),
+            said("It's fixed.", false),
+        ];
+        let placed = place(&rows, false);
+        assert_eq!(grouped(&placed), [2, 3, 4, 5]);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.narration.as_deref(), Some("It waits too briefly."));
+        assert_eq!(panel.entries.len(), 4);
+        // Until the turn ends, the last one may be narration too.
+        let placed = place(&rows, true);
+        assert_eq!(grouped(&placed), [2, 3, 4, 5, 6]);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(panel.narration.as_deref(), Some("It's fixed."));
+        // Not while the agent waits for the user to read it.
+        let stored = stored(&rows);
+        let mut turns = Turns::default();
+        load(&mut turns, &stored, (1, 6), 1);
+        let mut state = now(true, 6);
+        state.waiting = true;
+        assert_eq!(grouped(&turns.place(Some((1, 6)), &state)), [2, 3, 4, 5]);
+        // Longer text, and an interrupted answer, stay rows.
+        let cut = json!({"row": "assistant", "item": "", "text": "Half", "commentary": false});
+        let rows = [
+            user(),
+            said("One.\n\nTwo.", false),
+            cut,
+            tool("Read", "succeeded", "a.rs"),
+        ];
+        assert_eq!(grouped(&place(&rows, false)), [4]);
+    }
+
+    #[test]
+    fn notes_around_one_call_have_a_panel_to_be_found_in() {
+        let rows = [
+            user(),
+            said("Looking.", true),
+            tool("Bash", "succeeded", "ls"),
+            said("Found it.", true),
+        ];
+        assert!(place(&rows, false)[&1].activity.as_ref().unwrap().panel);
+        assert!(
+            !place(&rows[..3], false)[&1]
+                .activity
+                .as_ref()
+                .unwrap()
+                .panel
+        );
+    }
+
+    #[test]
+    fn codex_edits_name_and_count_their_files() {
+        let edit = |paths: &[&str]| {
+            let changes: Vec<Value> = paths
+                .iter()
+                .map(|path| json!({"path": path, "diff": "+x"}))
+                .collect();
+            json!({"row": "tool", "call": "c", "name": "edit", "input": {"changes": changes},
+                "state": "succeeded", "output": ""})
+        };
+        let rows = [user(), edit(&["a.rs", "b.rs"]), edit(&["a.rs"])];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        assert_eq!(panel.files, 2);
+        assert_eq!(panel.entries[0].text, "a.rs, b.rs");
+    }
+
+    #[test]
+    fn a_small_turn_has_no_panel() {
+        // Only an answer: nothing.
+        assert!(place(&[user(), said("Hi", false)], false).is_empty());
+        // Running without a call yet: the pill.
+        let placed = place(&[user()], true);
+        assert!(!placed[&1].activity.as_ref().unwrap().panel);
+        // One call: the pill, and a failed one stays visible.
+        assert_eq!(
+            grouped(&place(&[user(), tool("Bash", "succeeded", "ls")], false)),
+            [2]
+        );
+        assert!(grouped(&place(&[user(), tool("Bash", "failed", "ls")], false)).is_empty());
+    }
+
+    #[test]
+    fn warned_and_memory_calls_and_interrupted_answers_stay_rows() {
+        let mut risky = tool("Bash", "succeeded", "rm -rf target");
+        risky["warnings"] = json!(["deletes_files"]);
+        let memory = tool("mcp__aitvaras__aitvaras_memory_save", "succeeded", "");
+        let rows = [
+            user(),
+            tool("Bash", "succeeded", "ls"),
+            risky,
+            memory,
+            json!({"row": "assistant", "item": "", "text": "Half an ans", "commentary": true}),
+            said("A longer look:\n\n- one\n- two", true),
+            json!({"row": "nonsense"}),
+        ];
+        let read: Row = serde_json::from_value(rows[2].clone()).unwrap();
+        assert!(
+            matches!(read, Row::Tool { warnings, .. } if !warnings.is_empty()),
+            "the sample has a known warning"
+        );
+        assert_eq!(grouped(&place(&rows, false)), [2]);
+    }
+
+    #[test]
+    fn the_timer_leaves_out_waiting() {
+        let card = |answered| {
+            json!({"row": "card", "request": "r", "call": null, "answered": answered,
+                "kind": {"approval": {"tool": "Bash", "input": {}}}})
+        };
+        let mut rows = vec![
+            at(user(), 1_000, 1_000),
+            at(tool("Bash", "succeeded", "ls"), 3_000, 4_000),
+            at(card(true), 5_000, 9_000),
+            at(tool("Bash", "succeeded", "ls"), 9_000, 10_000),
+        ];
+        let panel = place(&rows, false)[&1].activity.clone().unwrap();
+        assert_eq!(panel.started_ms, Some(1_000));
+        assert_eq!(panel.stopped_ms, Some(10_000));
+        assert_eq!(panel.waited_ms, 4_000);
+        assert_eq!(panel.entries[0].at, Some(2));
+
+        rows.push(at(card(false), 12_000, 12_000));
+        let rows = stored(&rows);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 5), 1);
+        let mut state = now(true, 5);
+        state.waiting = true;
+        let panel = turns.place(Some((1, 5)), &state)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert_eq!(panel.phase, TurnPhase::Waiting);
+        assert_eq!(panel.stopped_ms, Some(12_000));
+
+        // Rows from before times were kept: no timer, never a wrong one.
+        let panel = place(&[user(), tool("Bash", "succeeded", "ls")], false)[&1]
+            .activity
+            .clone()
+            .unwrap();
+        assert_eq!((panel.started_ms, panel.entries[0].at), (None, None));
+    }
+
+    #[test]
+    fn the_newest_plan_is_the_step_list() {
+        let plan = |status: &str| {
+            json!({"row": "tool", "call": "plan", "name": PLAN_TOOL, "state": "succeeded", "output": "",
+                "input": {"steps": [{"text": "Read", "status": status}]}})
+        };
+        let placed = place(&[user(), plan("in_progress"), plan("completed")], true);
+        let panel = placed[&1].activity.as_ref().unwrap();
+        assert!(panel.panel);
+        assert_eq!(panel.calls, 0);
+        assert_eq!(panel.steps[0].state, ActivityStepState::Done);
+        // A plan that can't be read is no plan.
+        let bad = json!({"row": "tool", "call": "plan", "name": PLAN_TOOL, "state": "succeeded",
+            "output": "", "input": {"steps": ["?"]}});
+        assert!(!place(&[user(), bad], false).contains_key(&1));
+    }
+
+    #[test]
+    fn a_window_inside_a_long_turn_still_has_its_panel() {
+        let mut rows = vec![user()];
+        rows.extend((0..400).map(|n| tool("Bash", "succeeded", &format!("step {n}"))));
+        let rows = stored(&rows);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (300, 401), 1);
+        let placed = turns.place(Some((300, 401)), &now(true, 401));
+        let panel = placed[&300].activity.as_ref().unwrap();
+        assert_eq!(panel.calls, 400);
+        assert_eq!(panel.entries.len(), MAX_ENTRIES);
+        assert!(placed[&300].grouped);
+        assert_eq!(placed.values().filter(|p| p.activity.is_some()).count(), 1);
+
+        // A window that ends inside the turn knows the rest of it.
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 50), 1);
+        let placed = turns.place(Some((1, 50)), &now(true, 401));
+        assert_eq!(placed[&1].activity.as_ref().unwrap().calls, 400);
+    }
+
+    #[test]
+    fn changed_and_new_rows_update_what_is_held() {
+        let mut rows = stored(&[
+            user(),
+            tool("Bash", "running", "ls"),
+            tool("Bash", "running", "pwd"),
+        ]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 3), 1);
+        rows[1].json = tool("Bash", "failed", "ls").to_string();
+        rows[1].rev = 2;
+        rows.push(StoredRow {
+            seq: 4,
+            rev: 2,
+            json: user().to_string(),
+        });
+        load(&mut turns, &rows, (1, 4), 2);
+        let placed = turns.place(Some((1, 4)), &now(true, 4));
+        let first = placed[&1].activity.as_ref().unwrap();
+        assert_eq!(first.entries[0].state, Some(ToolRowState::Failed));
+        // The earlier turn is over; the new message's runs.
+        assert_eq!(first.phase, TurnPhase::Finished);
+        assert_eq!(
+            placed[&4].activity.as_ref().unwrap().phase,
+            TurnPhase::Working
+        );
+        // A chat that got shorter (a mirror replaced) forgets the rest.
+        rows.truncate(2);
+        load(&mut turns, &rows, (1, 2), 3);
+        assert_eq!(turns.rows.len(), 2);
+    }
+
+    #[test]
+    fn a_short_sentence_between_calls_streams_into_the_panel() {
+        let rows = stored(&[user(), tool("Bash", "succeeded", "ls")]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 2), 1);
+        let mut state = now(true, 2);
+        state.streaming = "Reading the test";
+        assert!(turns.holds_back(&state));
+        let placed = turns.place(Some((1, 2)), &state);
+        assert_eq!(
+            placed[&1].activity.as_ref().unwrap().narration.as_deref(),
+            Some("Reading the test")
+        );
+        state.streaming = "First paragraph.\n\nSecond";
+        assert!(!turns.holds_back(&state));
+        // Without a call yet it is the answer.
+        let rows = stored(&[user()]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 1), 1);
+        state.streaming = "Hi";
+        state.total = 1;
+        assert!(!turns.holds_back(&state));
+    }
+
+    #[test]
+    fn only_a_finished_line_with_an_answer_after_it_moves() {
+        assert_eq!(split_lead("Finished: a.\n\nb"), Some(("Finished: a.", "b")));
+        assert_eq!(split_lead("Finished: a."), None);
+        assert_eq!(split_lead("Done.\n\nb"), None);
+    }
+}

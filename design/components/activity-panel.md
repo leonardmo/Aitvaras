@@ -19,9 +19,24 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
   run on the compositor at the display's full refresh rate (120 Hz on ProMotion)
   even while text streams in. See "Frame rate" in `../motion/README.md`.
 
+## What goes into the panel
+
+The core groups a turn's work (`aitvaras-viewmodels`, `turn_activity.rs`):
+
+- Into the panel: tool calls, the plan, narration of one sentence, and the
+  "Finished:" paragraph that starts the answer.
+- Claude doesn't mark its narration: a sentence that a later call follows is
+  narration. While the turn runs, the newest sentence waits in the panel; if
+  the turn ends with it, it is the answer and moves to the chat.
+- In the chat as before: cards, calls with a warning (D30), calls that use
+  the memory, longer messages between calls, and the answer.
+- A turn with a plan, at least two calls, or one call and two sentences of
+  narration has a panel. With one call, or none yet, it has only the pill. A finished turn without calls has neither.
+
 ## Open and compact
 
-- Whenever a run has a panel, it **opens by default**.
+- Whenever a run has a panel, it **opens by default**. A run that was already
+  over when its chat opened starts as the pill.
 - **The whole header is the toggle** (a collapse glyph at its right marks it):
   pressing it turns the panel into the **working pill** (the compact form): running dot, **Working** (later **Finished**), the
   current narration sentence, the time, and an expand icon. The pill keeps
@@ -155,17 +170,18 @@ The core adds this to the agent's instructions for every run with an activity
 panel (local and cloud agents alike):
 
 ```text
-While you work, report progress in short narration entries. Write one when you
-start a meaningful piece of work, not for every tool call.
+While you work with tools, report progress in short narration entries. Write one
+when you start a meaningful piece of work, not for every tool call. A reply that
+needs no tools has none.
 
 Each entry is exactly one sentence, at most 20 words, in this shape:
 <what you are doing now, starting with a present participle and naming the
 concrete file, command, test or page>, <then why, or what you just found>.
 Example: "Running the sync test 20 times to check the fix holds on slow runners."
-When you are done, write one last entry starting with "Finished:" that says
-what changed.
+When you are done, start your reply with one last entry, in a paragraph of its
+own, starting with "Finished:" that says what changed.
 
-Plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
+Entries are plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
 "I'll now". Use the user's language. Keep names exact. Narration is a progress
 report, not the answer: the answer still goes into your normal reply.
 ```

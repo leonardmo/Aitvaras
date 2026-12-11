@@ -12,6 +12,38 @@ expression: fresh.patches()
           "type": "user",
           "text": "Fix the build",
           "accepted": true
+        },
+        "activity": {
+          "phase": "waiting",
+          "panel": true,
+          "steps": [],
+          "entries": [
+            {
+              "seq": 3,
+              "at": 0,
+              "kind": "read",
+              "name": "Read",
+              "text": "/tmp/project/build.log",
+              "state": "succeeded",
+              "detail": "error: missing semicolon"
+            },
+            {
+              "seq": 4,
+              "at": 0,
+              "kind": "terminal",
+              "name": "Bash",
+              "text": "make test",
+              "state": "denied",
+              "detail": ""
+            }
+          ],
+          "calls": 2,
+          "files": 0,
+          "narration": null,
+          "thinking": null,
+          "startedMs": 1796083200000,
+          "stoppedMs": 1796083200000,
+          "waitedMs": 0
         }
       },
       {
@@ -144,7 +176,8 @@ expression: fresh.patches()
           "reason": null,
           "output": "error: missing semicolon",
           "outputCut": false
-        }
+        },
+        "grouped": true
       },
       {
         "seq": 4,
@@ -156,7 +189,8 @@ expression: fresh.patches()
           "reason": "Not that",
           "output": "",
           "outputCut": false
-        }
+        },
+        "grouped": true
       },
       {
         "seq": 5,

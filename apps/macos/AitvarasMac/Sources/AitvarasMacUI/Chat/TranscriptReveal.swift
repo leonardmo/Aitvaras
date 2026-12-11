@@ -88,7 +88,7 @@ extension TranscriptListController {
     private func handOver(_ streamed: StreamingAnswer, appended: Int) {
         guard motion == .animated, !streamed.reveal.isDone else { return }
         for row in window.rows.suffix(appended) {
-            guard case .assistant(let answer, let commentary) = row.item else { continue }
+            guard !row.grouped, case .assistant(let answer, let commentary) = row.item else { continue }
             let text = AitvarasTokens.Color.Text.self
             let finishing = StreamingAnswer(color: commentary ? text.secondary : text.primary)
             finishing.reveal = streamed.reveal

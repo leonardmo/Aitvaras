@@ -1,0 +1,280 @@
+import AitvarasCore
+import AitvarasTokens
+import Foundation
+import Observation
+
+/// One turn's activity panel: what the core says about the turn, and which
+/// of its calls shows on the stage now. The panel runs behind the agent
+/// calmly: calls that come faster than views open are shown as one batch
+/// (activity-panel.md, "Faster than the animation").
+@MainActor
+@Observable
+final class TurnPanelModel {
+    /// A tool's bubble in the tool bar.
+    struct Bubble: Identifiable, Equatable {
+        let id: UInt64
+        let symbol: String
+        let label: String
+        var count = 1
+        var failed = false
+    }
+
+    /// What the stage shows: one call, or several as a batch.
+    struct Live: Equatable {
+        var calls: [ActivityEntry]
+        let opened: TimeInterval
+        var id: UInt64 { calls.first?.seq ?? 0 }
+    }
+
+    /// A live view on its way into its bubble.
+    struct Landing: Identifiable, Equatable {
+        let id: UInt64
+        let dark: Bool
+    }
+
+    private(set) var activity: TurnActivity
+    private(set) var isOpen: Bool
+    var showsHistory = false
+    private(set) var bubbles: [Bubble] = []
+    private(set) var live: Live?
+    private(set) var landing: Landing?
+    /// Since when no call runs.
+    private(set) var idleSince: Date
+
+    /// The panel's height changed.
+    @ObservationIgnored var resized: () -> Void = {}
+    /// Fixed in tests and pictures.
+    @ObservationIgnored let clock: () -> Date
+    @ObservationIgnored private let automatic: Bool
+    @ObservationIgnored private var seen: Set<UInt64> = []
+    /// Calls not shown yet, with when they arrived.
+    @ObservationIgnored private var waiting: [(entry: ActivityEntry, arrived: TimeInterval)] = []
+    @ObservationIgnored private var runner: Task<Void, Never>?
+
+    /// `automatic` off: tests call `step` themselves.
+    init(_ activity: TurnActivity, clock: @escaping () -> Date = Date.init, automatic: Bool = true) {
+        self.activity = activity
+        self.clock = clock
+        self.automatic = automatic
+        // The record of an earlier run starts as its pill.
+        isOpen = activity.panel && activity.phase.isActive
+        idleSince = clock()
+        let calls = activity.entries.filter { $0.kind != .narration }
+        seen = Set(calls.map(\.seq))
+        for call in calls {
+            if activity.phase.isActive, call.state == .running {
+                live = Live(calls: (live?.calls ?? []) + [call], opened: now)
+            } else {
+                add([call])
+            }
+        }
+        run()
+    }
+
+    private var now: TimeInterval { clock().timeIntervalSinceReferenceDate }
+
+    // MARK: From the core
+
+    func update(_ next: TurnActivity) {
+        let before = height
+        let wasPanel = activity.panel
+        activity = next
+        if next.panel, !wasPanel, next.phase.isActive { isOpen = true }
+        let byRow = Dictionary(next.entries.map { ($0.seq, $0) }, uniquingKeysWith: { $1 })
+        for entry in next.entries where entry.kind != .narration && !seen.contains(entry.seq) {
+            seen.insert(entry.seq)
+            waiting.append((entry, now))
+        }
+        waiting = waiting.map { (byRow[$0.entry.seq] ?? $0.entry, $0.arrived) }
+        if var shown = live {
+            shown.calls = shown.calls.map { byRow[$0.seq] ?? $0 }
+            live = shown
+        }
+        for index in bubbles.indices where byRow[bubbles[index].id]?.state?.isBad == true {
+            bubbles[index].failed = true
+        }
+        if !next.phase.isActive { finish() }
+        run()
+        if height != before { resized() }
+    }
+
+    func toggle() {
+        guard activity.panel else { return }
+        isOpen.toggle()
+        resized()
+    }
+
+    // MARK: The stage
+
+    private func run() {
+        guard automatic, runner == nil, live != nil || !waiting.isEmpty else { return }
+        runner = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, self.step() else { break }
+            }
+            self?.runner = nil
+        }
+    }
+
+    /// Moves the stage on. Returns whether there is more to come.
+    @discardableResult
+    func step() -> Bool {
+        let time = now
+        if let live {
+            let done = !live.calls.contains { $0.state == .running }
+            if done, time - live.opened >= AitvarasTokens.Duration.liveMinDwell { land(live) }
+        } else if let first = waiting.first {
+            let age = time - first.arrived
+            if waiting.count > 1 {
+                open(waiting.map(\.entry), at: time)
+            } else if age >= AitvarasTokens.Duration.iconOnlyBelow {
+                if first.entry.state != .running, first.entry.detail.isEmpty {
+                    // Over already, and nothing to see.
+                    add([first.entry])
+                    waiting = []
+                } else {
+                    open([first.entry], at: time)
+                }
+            }
+        }
+        return live != nil || !waiting.isEmpty
+    }
+
+    private func open(_ calls: [ActivityEntry], at time: TimeInterval) {
+        live = Live(calls: calls, opened: time)
+        waiting = []
+    }
+
+    private func land(_ shown: Live) {
+        live = nil
+        add(shown.calls)
+        idleSince = clock()
+        guard isOpen, !showsHistory, automatic, Motion.allowsMovement else { return }
+        let flight = Landing(id: shown.id, dark: shown.calls.count == 1 && shown.calls[0].kind == .terminal)
+        landing = flight
+        Task { [weak self] in
+            let last = AitvarasMotion.Activity.LiveToToolbar.liveOpacity
+            try? await Task.sleep(for: .seconds(last.delay + AitvarasTokens.Duration.fast))
+            if self?.landing == flight { self?.landing = nil }
+        }
+    }
+
+    /// The turn is over: whatever was still to come only lands.
+    private func finish() {
+        add((live?.calls ?? []) + waiting.map(\.entry))
+        live = nil
+        waiting = []
+    }
+
+    /// One bubble per tool of a batch, with its count.
+    private func add(_ calls: [ActivityEntry]) {
+        var added: [Bubble] = []
+        for call in calls {
+            let symbol = call.symbol
+            if let index = added.firstIndex(where: { $0.symbol == symbol }) {
+                added[index].count += 1
+                added[index].failed = added[index].failed || call.state?.isBad == true
+            } else {
+                added.append(Bubble(
+                    id: call.seq, symbol: symbol, label: call.label, failed: call.state?.isBad == true))
+            }
+        }
+        bubbles += added
+    }
+
+    // MARK: What it says
+
+    var title: String {
+        switch activity.phase {
+        case .working, .waiting: "Working"
+        case .finished: "Finished"
+        case .stopped: "Stopped"
+        case .failed: "Failed"
+        }
+    }
+
+    /// The newest sentence. The heading says "Finished" already.
+    var narration: String? {
+        guard let text = activity.narration else { return nil }
+        guard activity.phase == .finished, text.hasPrefix("Finished:") else { return text }
+        let rest = text.dropFirst("Finished:".count).trimmingCharacters(in: .whitespaces)
+        return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    var doneSteps: Int { activity.steps.filter { $0.state == .done }.count }
+
+    /// "2 of 5 · 1:04"
+    func meta(at date: Date) -> String {
+        var parts: [String] = []
+        if !activity.steps.isEmpty { parts.append("\(doneSteps) of \(activity.steps.count)") }
+        if let elapsed = elapsed(at: date) { parts.append(elapsed) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The time the agent worked; `nil` when it isn't known.
+    func elapsed(at date: Date) -> String? {
+        guard let started = activity.startedMs else { return nil }
+        let end = activity.stoppedMs.map { Double($0) } ?? date.timeIntervalSince1970 * 1000
+        return Self.minutes((end - Double(started) - Double(activity.waitedMs)) / 1000)
+    }
+
+    static func minutes(_ seconds: Double) -> String {
+        let whole = Int(max(0, seconds))
+        return "\(whole / 60):\(String(format: "%02d", whole % 60))"
+    }
+
+    // MARK: Size
+
+    static let pillHeight = AitvarasTokens.Control.heightLg
+    static let headHeight: CGFloat = 40
+    static let progressHeight: CGFloat = 9
+    static let stepHeight: CGFloat = 24
+    static let maxSteps = 6
+    static let toolBarHeight: CGFloat = 52
+    static let stageHeight: CGFloat = 148
+    static let narrationHeight: CGFloat = 54
+
+    var stepsHeight: CGFloat {
+        let count = activity.steps.count
+        return count == 0 ? 0 : CGFloat(min(count, Self.maxSteps)) * Self.stepHeight + 6
+    }
+
+    /// One size for the whole run: only the plan's arrival changes it.
+    var panelHeight: CGFloat {
+        Self.headHeight + (activity.steps.isEmpty ? 0 : Self.progressHeight + stepsHeight)
+            + Self.toolBarHeight + Self.stageHeight + Self.narrationHeight
+    }
+
+    var height: CGFloat { isOpen ? panelHeight : Self.pillHeight }
+    /// Where the tool bar starts.
+    var toolBarTop: CGFloat {
+        Self.headHeight + (activity.steps.isEmpty ? 0 : Self.progressHeight + stepsHeight)
+    }
+}
+
+extension TurnPhase {
+    var isActive: Bool { self == .working || self == .waiting }
+}
+
+extension ToolRowState {
+    var isBad: Bool { self == .failed || self == .denied }
+}
+
+@MainActor
+extension ActivityEntry {
+    var symbol: String {
+        switch kind {
+        case .narration: "text.alignleft"
+        case .terminal: "terminal"
+        case .read: "doc.text"
+        case .search: "magnifyingglass"
+        case .edit: "pencil"
+        case .web: "globe"
+        case .other: TranscriptLayouts.symbol(tool: name)
+        }
+    }
+
+    var plainName: String { kind == .terminal ? "Terminal" : RequestContent.plainName(name) }
+    var label: String { text.isEmpty || text == name ? plainName : "\(plainName): \(text)" }
+}

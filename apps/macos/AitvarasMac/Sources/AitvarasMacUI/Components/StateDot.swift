@@ -110,7 +110,7 @@ struct RunningDot: View {
     }
 }
 
-private struct FlowingGradient: NSViewRepresentable {
+struct FlowingGradient: NSViewRepresentable {
     let moves: Bool
 
     func makeNSView(context: Context) -> FlowingGradientView { FlowingGradientView() }

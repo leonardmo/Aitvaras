@@ -381,6 +381,23 @@ code; it shows those as text. To show a picture, chart or diagram, save it as a 
 PNG or JPEG file inside the project folder and reference it with \
 ![description](relative/path.png); images from the web are not loaded.";
 
+/// How the agent reports progress, for the activity panel
+/// (design/components/activity-panel.md, "System prompt for narration").
+pub const NARRATION: &str = "\
+While you work with tools, report progress in short narration entries. Write one when you \
+start a meaningful piece of work, not for every tool call. A reply that needs no tools has none.
+
+Each entry is exactly one sentence, at most 20 words, in this shape: \
+<what you are doing now, starting with a present participle and naming the \
+concrete file, command, test or page>, <then why, or what you just found>. \
+Example: \"Running the sync test 20 times to check the fix holds on slow runners.\" \
+When you are done, start your reply with one last entry, in a paragraph of its own, \
+starting with \"Finished:\" that says what changed.
+
+Entries are plain text only: no Markdown, no emoji, no lists, no filler such as \"Let me\" or \
+\"I'll now\". Use the user's language. Keep names exact. Narration is a progress \
+report, not the answer: the answer still goes into your normal reply.";
+
 /// The note about the always-known memories. Without it when they can't be
 /// read: the chat still starts.
 async fn known_memories(store: Store, project: ProjectId) -> Option<String> {
@@ -398,7 +415,7 @@ fn chat_spec(cwd: &Path, mode: LaunchMode, profile: Profile) -> LaunchSpec {
     let mut spec = LaunchSpec::new(cwd, profile);
     spec.policy = mode.policy();
     spec.unsandboxed = !mode.sandboxed();
-    spec.instructions = Some(CHAT_DISPLAY.to_owned());
+    spec.instructions = Some(format!("{CHAT_DISPLAY}\n\n{NARRATION}"));
     spec
 }
 
@@ -451,6 +468,8 @@ mod mode_tests {
             "tables",
             "relative/path.png",
             "not loaded",
+            "one sentence, at most 20 words",
+            "\"Finished:\"",
         ] {
             assert!(instructions.contains(needle), "{needle}");
         }

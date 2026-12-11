@@ -35,6 +35,11 @@ struct RowLayout {
 
     /// Above and below the row's content.
     var rowPadding = AitvarasTokens.Space.s
+    /// The turn's activity panel, across the column below the parts.
+    var panel: TurnPanelModel?
+    /// Shown in a panel instead: the row takes no room. (A table row
+    /// can't be zero points high.)
+    static let hidden: CGFloat = 0.0001
     /// Quiet rows sit close together.
     static let linePadding = AitvarasTokens.Space.xxs / 2
     static let blockPadding = AitvarasTokens.Space.md
@@ -83,7 +88,7 @@ struct RowLayout {
             width = contentWidth(in: size.width) + 2 * Self.bubblePadding.width
             x = column.x + column.width - width
         }
-        return NSRect(x: x, y: rowPadding, width: width, height: size.height - 2 * rowPadding)
+        return NSRect(x: x, y: rowPadding, width: width, height: size.height - 2 * rowPadding - panelSpace)
     }
 
     var background: SwiftUI.Color? {
@@ -121,11 +126,17 @@ struct RowLayout {
 
     /// The row's height in a table of `width`.
     func height(width: CGFloat) -> CGFloat {
+        if parts.isEmpty { return panel == nil ? Self.hidden : ceil(panelSpace + 2 * rowPadding) }
         let content = contentWidth(in: width)
         var total = parts.indices.map { height(of: parts[$0], width: content - inset(of: $0)) }.reduce(0, +)
         total += CGFloat(max(0, parts.count - 1)) * Self.partGap
         total += 2 * padding.height
-        return ceil(total + 2 * rowPadding)
+        return ceil(total + panelSpace + 2 * rowPadding)
+    }
+
+    /// The panel's height and the gap above it.
+    var panelSpace: CGFloat {
+        panel.map { $0.height + (parts.isEmpty ? 0 : AitvarasTokens.Space.md) } ?? 0
     }
 
     /// The card's own layout decides, at exactly this width.

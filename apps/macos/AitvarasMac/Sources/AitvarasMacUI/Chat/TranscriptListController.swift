@@ -71,6 +71,8 @@ public final class TranscriptListController: NSObject {
     private(set) var measurements = 0
     /// Answers being typed in question cards, by row.
     private var inputs: [UInt64: CardInputs] = [:]
+    /// Activity panels, by the row they belong to.
+    private(set) var panels: [UInt64: TurnPanelModel] = [:]
 
     public init(request: @escaping (WindowRequest) -> Void, motion: TranscriptMotion = .instant) {
         self.request = request
@@ -127,6 +129,7 @@ public final class TranscriptListController: NSObject {
     public func apply(_ patches: [TranscriptPatch]) {
         let anchor = state.isFollowing ? nil : captureAnchor()
         let before = window.rows.count
+        let rowsBefore = window.rows
         let hadStreaming = window.streaming != nil
         let change = window.apply(patches)
         let streamRowChanged = updateAnswer(change)
@@ -138,6 +141,15 @@ public final class TranscriptListController: NSObject {
         if change.reset {
             heights.removeAll()
             inputs.removeAll()
+            panels.removeAll()
+        }
+        // A panel's news redraws the panel, not its row.
+        let redraw = change.updated.filter { seq in
+            guard let old = rowsBefore.first(where: { $0.seq == seq }),
+                  let index = window.index(of: seq) else { return true }
+            let new = window.rows[index]
+            return old.item != new.item || old.grouped != new.grouped
+                || (old.activity == nil) != (new.activity == nil)
         }
         // Rows coming back into the window may have changed while they were
         // out of it (the core sends them as new rows, not as updates).
@@ -148,8 +160,8 @@ public final class TranscriptListController: NSObject {
         }
         for seq in change.updated {
             heights[seq] = nil
-            inputs[seq] = nil
         }
+        for seq in redraw { inputs[seq] = nil }
         if heights.count > 3 * max(window.rows.count, 50) {
             let first = window.rows.first?.seq ?? 0
             let last = window.rows.last?.seq ?? 0
@@ -157,6 +169,7 @@ public final class TranscriptListController: NSObject {
         }
 
         adjust {
+            updatePanels()
             if change.reset {
                 tableView.reloadData()
             } else {
@@ -192,7 +205,8 @@ public final class TranscriptListController: NSObject {
                 let changed = IndexSet(change.updated.compactMap { window.index(of: $0) })
                 if !changed.isEmpty {
                     tableView.noteHeightOfRows(withIndexesChanged: changed)
-                    tableView.reloadData(forRowIndexes: changed, columnIndexes: [0])
+                    tableView.reloadData(
+                        forRowIndexes: IndexSet(redraw.compactMap { window.index(of: $0) }), columnIndexes: [0])
                 }
             }
             tableView.tile()
@@ -202,9 +216,71 @@ public final class TranscriptListController: NSObject {
                 setTop(tableView.rect(ofRow: index).minY + anchor.offset)
             }
         }
-        if !state.isFollowing {
+        if state.isFollowing {
+            fillViewport()
+        } else {
             loadMoreIfNearEdge()
         }
+    }
+
+    // MARK: Activity panels
+
+    private func updatePanels() {
+        // A turn that starts above the window has its panel on the first row
+        // in it, which changes as the turn goes on.
+        let anchors = Dictionary(window.rows.compactMap { row in row.activity.map { (row.seq, $0) } }) { $1 }
+        for (seq, activity) in anchors where panels[seq] == nil {
+            guard let started = activity.startedMs,
+                  let old = panels.first(where: { anchors[$0.key] == nil && $0.value.activity.startedMs == started })
+            else { continue }
+            panels[old.key] = nil
+            heights[old.key] = nil
+            old.value.resized = { [weak self] in self?.panelResized(seq) }
+            panels[seq] = old.value
+        }
+        for row in window.rows {
+            guard let activity = row.activity else {
+                panels[row.seq] = nil
+                continue
+            }
+            if let panel = panels[row.seq] {
+                if panel.activity != activity { panel.update(activity) }
+            } else {
+                let panel = TurnPanelModel(activity)
+                panel.resized = { [weak self] in self?.panelResized(row.seq) }
+                panels[row.seq] = panel
+            }
+        }
+    }
+
+    /// The user opened or closed a panel, or its plan arrived.
+    private func panelResized(_ seq: UInt64) {
+        heights[seq] = nil
+        // Inside a batch, `apply` does the rest.
+        guard adjusting == 0, let index = window.index(of: seq) else { return }
+        let anchor = state.isFollowing ? nil : captureAnchorForReveal()
+        adjust {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Motion.allowsMovement ? AitvarasTokens.Duration.standard : 0
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                tableView.noteHeightOfRows(withIndexesChanged: [index])
+            }
+            (tableView.view(atColumn: 0, row: index, makeIfNecessary: false))?.needsLayout = true
+            restoreAfterReveal(anchor)
+        }
+    }
+
+    /// Most rows a tail grows to, to fill the window.
+    static let mostTailRows: UInt32 = 1_200
+
+    /// Rows inside panels take no room, so a long turn's last rows may not
+    /// fill the window, and then nobody could scroll to the ones before.
+    private func fillViewport() {
+        guard case .tail(let rows) = lastRequest, rows < Self.mostTailRows,
+              let first = window.rows.first, first.seq > 1, window.rows.count >= rows,
+              tableView.frame.height < scrollView.contentView.bounds.height + 200
+        else { return }
+        send(.tail(rows: min(rows * 2, Self.mostTailRows)))
     }
 
     // MARK: Heights
@@ -217,7 +293,11 @@ public final class TranscriptListController: NSObject {
         }
         if row < window.rows.count {
             let entry = window.rows[row]
-            return TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq)
+            var layout = entry.grouped
+                ? RowLayout(parts: [])
+                : TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq)
+            layout.panel = panels[entry.seq]
+            return layout
         }
         return RowLayout(parts: [])
     }
@@ -301,7 +381,7 @@ public final class TranscriptListController: NSObject {
             if follow {
                 send(.tail(rows: Self.tailRows))
             } else if let seq = firstVisibleSeq {
-                send(.around(seq: seq, before: Self.span, after: Self.span))
+                requestAround(seq)
             }
         }
         if !follow {
@@ -323,7 +403,19 @@ public final class TranscriptListController: NSObject {
            seq.distance(to: center).magnitude < UInt64(Self.edgeRows) {
             return
         }
-        send(.around(seq: center, before: Self.span, after: Self.span))
+        requestAround(center)
+    }
+
+    /// The rows around `seq`, always with all that are visible: hidden rows
+    /// take no room, so hundreds can lie between the first and the last.
+    private func requestAround(_ seq: UInt64) {
+        let visible = tableView.rows(in: scrollView.contentView.bounds)
+        let rows = window.rows.indices.clamped(to: visible.location..<(visible.location + visible.length))
+        let first = rows.isEmpty ? seq : min(seq, window.rows[rows.lowerBound].seq)
+        let last = rows.isEmpty ? seq : max(seq, window.rows[rows.upperBound - 1].seq)
+        send(.around(
+            seq: seq, before: Self.span + UInt32(clamping: seq - first),
+            after: Self.span + UInt32(clamping: last - seq)))
     }
 
     private func send(_ window: WindowRequest) {
