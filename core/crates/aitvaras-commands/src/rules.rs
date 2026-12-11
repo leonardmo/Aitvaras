@@ -213,7 +213,16 @@ impl Scan<'_> {
                 self.warn(RunsDownload);
             }
             "cd" | "pushd" => {
-                let target = args.iter().find(|arg| !arg.text.starts_with('-'));
+                let mut operands = args.iter().filter(|arg| !arg.text.starts_with('-'));
+                let target = operands.next();
+                // zsh's `cd OLD NEW` swaps part of the current folder's
+                // path: where it ends up isn't the first operand.
+                let target = if operands.next().is_some() {
+                    self.cwd = None;
+                    return;
+                } else {
+                    target
+                };
                 self.cwd = match target {
                     Some(target) => crate::Place::enter(target, self.cwd.as_deref()),
                     // Plain `cd` goes home.

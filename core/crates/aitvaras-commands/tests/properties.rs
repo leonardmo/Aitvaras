@@ -32,7 +32,8 @@ proptest! {
         "ls", "cat", "grep", "find", "git", "status", "log", "push", "-delete", "-exec", "rm",
         "sudo", "curl", "sh", "-c", "sort", "-o", "rg", "--pre", "x", "/etc/hosts", "|", "&&",
         ";", ">", "/dev/null", "2>&1", "'", "\"", "$(", ")", "`", "<", "cd", "..", "*", " ", " ",
-        "echo", "tee", "xargs", "--output=f", "-C", "branch", "new",
+        "echo", "tee", "xargs", "--output=f", "-C", "branch", "new", "--out=f", "-lO", "-rm",
+        "--compress=sh", "--pr=x", "/bin/zsh", "-lc",
     ]), 0..30)) {
         let command = parts.concat();
         let place = Place::new(Path::new("/home/user/project"));

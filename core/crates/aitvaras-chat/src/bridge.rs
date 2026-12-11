@@ -152,17 +152,42 @@ pub(crate) fn risk(
         };
         return if read { Risk::Read } else { Risk::Confirmable };
     }
-    let paths = edited_paths(kind, tool, input);
-    let base = input["cwd"].as_str().map(Path::new).or(folder);
+    let mut paths = edited_paths(kind, tool, input);
+    // Where Codex renames a file to (`kind.move_path`): it must be inside too.
+    if (kind, tool) == (AgentKind::Codex, "edit") {
+        for change in input["changes"].as_array().into_iter().flatten() {
+            for target in [
+                &change["move_path"],
+                &change["movePath"],
+                &change["kind"]["move_path"],
+                &change["kind"]["movePath"],
+            ] {
+                if let Some(target) = target.as_str() {
+                    paths.push(target);
+                } else if !target.is_null() {
+                    return Risk::Confirmable;
+                }
+            }
+        }
+    }
+    // Claude Code resolves a relative path against its shell's folder,
+    // which isn't known once the shell moved.
+    let base = match input["cwd"].as_str() {
+        Some(cwd) => Some(Path::new(cwd)),
+        None if moved => None,
+        None => folder,
+    };
     let inside = |path: &&str| {
         let path = Path::new(path);
-        let (Some(folder), Some(base)) = (folder, base) else {
+        let Some(folder) = folder else {
             return false;
         };
         let full = if path.is_absolute() {
             path.to_path_buf()
-        } else {
+        } else if let Some(base) = base {
             base.join(path)
+        } else {
+            return false;
         };
         // No `..` anywhere: what it leads to isn't judged by text.
         !full
@@ -298,8 +323,19 @@ impl AgentApproval {
 
 impl AgentApproval {
     /// The one call's risk level ([`risk`]); `confirmable` until set.
+    /// A lower level gets a definition of its own, so "Always allow in
+    /// this project" given to an edit in the folder never covers one
+    /// outside it (grants are per definition hash, which has no risk).
     pub(crate) fn with_risk(mut self, risk: Risk) -> Self {
-        self.definition.risk = risk;
+        if risk != self.definition.risk {
+            let scope = match risk {
+                Risk::Read => "reads only",
+                Risk::ReversibleWrite => "in the chat's folder",
+                Risk::Confirmable => "",
+            };
+            self.definition.description = format!("{} ({scope})", self.definition.description);
+            self.definition.risk = risk;
+        }
         self
     }
 }
@@ -465,6 +501,32 @@ mod tests {
             claude("Write", json!({"file_path": "/work/project/src/a.rs"})),
             Risk::ReversibleWrite
         );
+        assert_eq!(
+            risk(
+                AgentKind::Claude,
+                "Edit",
+                &json!({"file_path": "relative.rs"}),
+                folder,
+                true
+            ),
+            Risk::Confirmable,
+            "the shell moved: a relative path could be anywhere"
+        );
+        assert_eq!(
+            codex(
+                "edit",
+                json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/etc/a"}}]})
+            ),
+            Risk::Confirmable,
+            "renamed out of the folder"
+        );
+        assert_eq!(
+            codex(
+                "edit",
+                json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/work/project/b"}}]})
+            ),
+            Risk::ReversibleWrite
+        );
         for outside in [
             "/work/other/a.rs",
             "/work/project/../other/a.rs",
@@ -511,6 +573,32 @@ mod tests {
             ),
             Risk::Confirmable,
             "no folder, nothing is inside"
+        );
+    }
+
+    #[test]
+    fn a_grant_for_an_edit_in_the_folder_doesnt_cover_one_outside() {
+        let agent = aitvaras_testkit::FakeAgent::new();
+        let make = |risk| {
+            AgentApproval::new(
+                AgentKind::Claude,
+                "Edit",
+                &Value::Null,
+                Vec::new(),
+                agent.clone(),
+                RequestId("e".into()),
+                Arc::new(ApprovalGate::default()),
+            )
+            .with_risk(risk)
+        };
+        let inside = make(Risk::ReversibleWrite);
+        let outside = make(Risk::Confirmable);
+        assert_eq!(inside.definition().name, outside.definition().name);
+        assert_ne!(inside.definition().hash(), outside.definition().hash());
+        assert_eq!(
+            outside.definition().hash(),
+            definition(AgentKind::Claude, "Edit").hash(),
+            "grants given before keep covering what they covered"
         );
     }
 

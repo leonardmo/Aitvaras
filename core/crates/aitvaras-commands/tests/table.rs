@@ -482,6 +482,9 @@ fn where_the_shell_ends() {
         (true, "ls", false),
         (true, "cd ..", false),
         (true, "cd /home/user/project/", true),
+        // zsh: `cd OLD NEW` replaces OLD in the current path with NEW.
+        (true, "cd /home/user/project /tmp/repo", false),
+        (false, "cd project other", false),
     ] {
         let place = Place {
             moved,
