@@ -57,6 +57,8 @@ final class TranscriptRowView: NSTableCellView {
             case .card(let content, let inputs): NSHostingView(rootView: AskCard(content: content, inputs: inputs))
             case .line(let line): QuietLineView(line)
             case .markdown(let part): MarkdownPartView(part)
+            case .attachments(let tiles, let open):
+                NSHostingView(rootView: AttachmentTiles(tiles: tiles, open: { open($0.id) }))
             }
             addSubview(view)
             return view

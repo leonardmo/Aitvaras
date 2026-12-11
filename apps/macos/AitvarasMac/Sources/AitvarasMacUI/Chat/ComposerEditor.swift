@@ -1,0 +1,123 @@
+import AitvarasTokens
+import AppKit
+import SwiftUI
+
+/// The composer's text field. An `NSTextView` rather than `TextEditor`,
+/// which drops pasted pictures and files: those become attachments.
+struct ComposerEditor: NSViewRepresentable {
+    @Binding var text: String
+    /// Raised to put the caret in the field.
+    var focusRequest: Int
+    var submit: () -> Void
+    /// Pasted files; false when they can't be attached here.
+    var pasteFiles: ([URL]) -> Bool
+    /// A pasted picture, as PNG.
+    var pastePicture: (Data) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.borderType = .noBorder
+        let view = PastingTextView()
+        view.coordinator = context.coordinator
+        view.delegate = context.coordinator
+        view.isRichText = false
+        view.importsGraphics = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.font = .systemFont(ofSize: AitvarasTokens.Chat.size)
+        view.textColor = .labelColor
+        view.textContainerInset = .zero
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.setAccessibilityLabel("Message")
+        // Files dropped on it are attachments, which the chat takes.
+        view.unregisterDraggedTypes()
+        view.registerForDraggedTypes([.string])
+        view.string = text
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let view = scroll.documentView as? NSTextView else { return }
+        if view.string != text {
+            view.string = text
+            view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        }
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerEditor
+        var focusRequest = -1
+
+        init(_ parent: ComposerEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            parent.text = view.string
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            // Shift-Return is a new line; Return sends.
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+            } else {
+                parent.submit()
+            }
+            return true
+        }
+
+        /// Pictures and files on the pasteboard, if it holds them; text
+        /// pastes as text.
+        func paste(from board: NSPasteboard) -> Bool {
+            let urls = board.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            if !urls.isEmpty { return parent.pasteFiles(urls) }
+            guard board.string(forType: .string) == nil else { return false }
+            if let png = board.data(forType: .png) { return parent.pastePicture(png) }
+            if let tiff = board.data(forType: .tiff),
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                return parent.pastePicture(png)
+            }
+            return false
+        }
+    }
+}
+
+private final class PastingTextView: NSTextView {
+    weak var coordinator: ComposerEditor.Coordinator?
+
+    override func paste(_ sender: Any?) {
+        if coordinator?.paste(from: .general) == true { return }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        if coordinator?.paste(from: .general) == true { return }
+        super.pasteAsPlainText(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) {
+            let board = NSPasteboard.general
+            if board.canReadObject(forClasses: [NSURL.self, NSImage.self], options: nil) { return true }
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+}

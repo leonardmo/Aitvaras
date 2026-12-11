@@ -26,6 +26,8 @@ struct RowLayout {
         case line(QuietLine)
         /// A Markdown block: text, code, math, a table, a picture, a rule.
         case markdown(MarkdownPart)
+        /// A message's files, opened on click.
+        case attachments([AttachmentTileModel], open: (String) -> Void)
     }
 
     var style: Style = .plain
@@ -71,6 +73,7 @@ struct RowLayout {
                 switch part {
                 case .text(let text): TextMeasure.width(of: text)
                 case .buttons(let buttons): ButtonBar.width(of: buttons)
+                case .attachments(let tiles, _): Self.attachmentsSize(tiles, width: content).width
                 case .card, .line, .markdown: content
                 }
             }.max() ?? 0
@@ -121,7 +124,15 @@ struct RowLayout {
         case .card(let content, let inputs): Self.cardHeight(content, inputs, width: width)
         case .line(let line): line.height(width: width)
         case .markdown(let part): part.height(width: width)
+        case .attachments(let tiles, _): Self.attachmentsSize(tiles, width: width).height
         }
+    }
+
+    /// The tiles' own layout decides, at most `width` wide.
+    static func attachmentsSize(_ tiles: [AttachmentTileModel], width: CGFloat) -> CGSize {
+        let host = NSHostingController(rootView: AttachmentTiles(tiles: tiles))
+        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
     /// The row's height in a table of `width`.
@@ -256,6 +267,8 @@ struct TranscriptActions {
     var deny: (_ cardId: String) -> Void = { _ in }
     var answerPlan: (_ request: String, _ approve: Bool) -> Void = { _, _ in }
     var openAttachment: (_ seq: UInt64, _ id: String) -> Void = { _, _ in }
+    /// In a copy of a chat: the device its files stay on.
+    var attachmentsOwner: String?
     var answerQuestions: (_ request: String, _ answers: [QuestionAnswer]) -> Void = { _, _ in }
 }
 
@@ -271,15 +284,12 @@ enum TranscriptLayouts {
         switch item {
         case .user(let message, let accepted, let attachments):
             var parts: [RowLayout.Part] = []
+            if !attachments.isEmpty {
+                let tiles = attachments.map { AttachmentTileModel($0, owner: actions.attachmentsOwner) }
+                parts.append(.attachments(tiles, open: { actions.openAttachment(seq, $0) }))
+            }
             if !message.isEmpty || attachments.isEmpty {
                 parts.append(.text(RowStyle.body(message, color: accepted ? text.primary : text.secondary)))
-            }
-            for attachment in attachments {
-                parts.append(.buttons([
-                    RowButton(title: attachment.name, kind: .normal) {
-                        actions.openAttachment(seq, attachment.id)
-                    }
-                ]))
             }
             return RowLayout(
                 style: .bubble,

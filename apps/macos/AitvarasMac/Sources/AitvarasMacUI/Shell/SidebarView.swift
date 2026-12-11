@@ -33,6 +33,10 @@ struct SidebarView: View {
         ) { project in
             ProjectMenu(project: project, session: session)
         }
+        // For the projects' Worktrees menus.
+        .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
+            session.refreshUnownedWorktrees()
+        }
     }
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
@@ -367,12 +371,43 @@ private struct ProjectMenu: View {
                 Divider()
                 storageMenu
                 runsOnMenu
+                if storage == .git { worktreesMenu }
             }
             mirrorsMenu
         }
     }
 
     private var storage: ProjectStorage { project.storage ?? .linkedFolder }
+
+    /// Where chats' own worktrees go, and the ones no chat uses
+    /// (chat.md, "Git, worktrees, forge"). Those are listed, never removed.
+    private var worktreesMenu: some View {
+        Menu("Worktrees") {
+            Button("Choose Folder for Worktrees…") { chooseWorktreeFolder() }
+            Button("Use the Default Folder") { session.setWorktreeFolder(nil, for: project.id) }
+            let unowned = session.unownedWorktrees[project.id] ?? []
+            Section(unowned.isEmpty ? "Every worktree belongs to a chat" : "No chat uses these") {
+                ForEach(unowned, id: \.self) { path in
+                    Button((path as NSString).lastPathComponent) {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    }
+                    .help("Show \(path) in Finder")
+                }
+            }
+        }
+    }
+
+    private func chooseWorktreeFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "New worktrees of \(project.name)'s chats go into this folder."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        session.setWorktreeFolder(url.path, for: project.id)
+    }
     private var runsOn: NewChatsRunOn { project.runsOn ?? .thisDevice }
 
     /// How the project's files reach other devices (projects.md,

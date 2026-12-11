@@ -1,0 +1,153 @@
+import AitvarasCore
+import Foundation
+import Observation
+
+/// What the Changes view of one chat on this Mac shows and does
+/// (design/components/changes-and-worktrees.md). Git state lives in the
+/// core; this keeps the picked file, the draft message and the step.
+@MainActor
+@Observable
+final class ChangesModel {
+    /// What the bottom bar shows besides the commit row.
+    enum Step: Equatable {
+        case idle
+        case confirmingDiscard
+        case pullRequest(PullRequestDraft)
+        /// An action waits for its card in the chat.
+        case waitingForCard(String)
+        case working
+    }
+
+    let chat: String
+    private let core: AitvarasCore
+
+    private(set) var changes: ChangesView?
+    private(set) var selected: String?
+    private(set) var diff: [DiffRow] = []
+    var message = ""
+    var step: Step = .idle
+    /// What the last action did, or why it failed.
+    private(set) var notice: String?
+    private(set) var failed = false
+    /// The pull request the last action opened.
+    private(set) var opened: URL?
+
+    init(chat: String, core: AitvarasCore) {
+        self.chat = chat
+        self.core = core
+    }
+
+    var files: [ChangedFileRow] { changes?.files ?? [] }
+    var hasConflicts: Bool { files.contains { $0.change == .conflicted } }
+    /// Committed work that isn't on the remote yet.
+    var hasUnpushed: Bool {
+        guard let changes, changes.branch != nil else { return false }
+        return changes.ahead > 0 || changes.upstream == nil
+    }
+
+    /// A chat's own branch on GitHub or GitLab can become a pull request.
+    var offersPullRequest: Bool {
+        guard let changes else { return false }
+        return changes.forge != nil && changes.inWorktree && changes.branch != nil
+    }
+
+    func refresh() async {
+        do {
+            let changes = try await core.chatChanges(chatId: chat)
+            self.changes = changes
+            if let selected, !changes.files.contains(where: { $0.path == selected }) { self.selected = nil }
+            if self.selected == nil, let first = changes.files.first { await select(first.path) } else if let selected {
+                await select(selected)
+            }
+            if changes.files.isEmpty { diff = [] }
+        } catch {
+            report(error)
+        }
+    }
+
+    func select(_ path: String) async {
+        selected = path
+        do {
+            let text = try await core.chatDiff(chatId: chat, path: path)
+            if selected == path { diff = DiffRow.parse(text) }
+        } catch {
+            if selected == path { diff = [] }
+            report(error)
+        }
+    }
+
+    func commit() async {
+        let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        await act(.working) {
+            let commit = try await self.core.commitChanges(chatId: self.chat, message: message, paths: [])
+            self.message = ""
+            return "Committed \(commit.prefix(7))."
+        }
+    }
+
+    func discard() async {
+        let paths = files.map(\.path)
+        await act(.waitingForCard("Discard waits for your answer…")) {
+            try await self.core.discardChanges(chatId: self.chat, paths: paths)
+            return "Discarded \(paths.count == 1 ? "1 file" : "\(paths.count) files")."
+        }
+    }
+
+    func push() async {
+        await act(.waitingForCard("Push waits for your answer…")) {
+            let pushed = try await self.core.pushChatBranch(chatId: self.chat)
+            return pushed.isEmpty ? "Pushed." : "Pushed \(pushed)."
+        }
+    }
+
+    /// Fills the form from the core's suggestion.
+    func preparePullRequest() async {
+        do {
+            step = .pullRequest(try await core.pullRequestPreview(chatId: chat))
+        } catch {
+            report(error)
+        }
+    }
+
+    func openPullRequest(_ draft: PullRequestDraft) async {
+        await act(.waitingForCard("The pull request waits for your answer…")) {
+            let url = try await self.core.openPullRequest(chatId: self.chat, request: draft)
+            self.opened = URL(string: url)
+            return "Opened the pull request."
+        }
+    }
+
+    func acceptGitState() async {
+        await act(.working) {
+            try await self.core.acceptGitState(chatId: self.chat)
+            return nil
+        }
+    }
+
+    func recreateWorktree() async {
+        await act(.working) {
+            try await self.core.recreateWorktree(chatId: self.chat)
+            return "Recreated the worktree from its branch."
+        }
+    }
+
+    private func act(_ during: Step, _ work: @escaping () async throws -> String?) async {
+        step = during
+        notice = nil
+        opened = nil
+        do {
+            notice = try await work()
+            failed = false
+        } catch {
+            report(error)
+        }
+        step = .idle
+        await refresh()
+    }
+
+    private func report(_ error: Error) {
+        notice = AppSession.describe(error)
+        failed = true
+    }
+}

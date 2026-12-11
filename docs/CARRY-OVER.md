@@ -95,7 +95,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   #176.
 - → #245 **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
-  Changes.
+  Changes. Attachments open in Quick Look (click or Space); file references
+  and touched files are still open.
 - ✅ #106 (spec `design/components/composer.md`) **Composer controls friendlier** (#35): fewer, clearer controls in the
   control row. Follows the design system.
 - [ ] **Looping chats** (#26; after M1): a goal with a verifiable check judged by a

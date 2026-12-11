@@ -3,6 +3,7 @@ import AitvarasTokens
 import AppKit
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A chat: header, transcript, and the composer. For a new chat the
 /// transcript is empty and the composer offers the agent; the first Send
@@ -12,11 +13,50 @@ struct ChatPane: View {
     /// The room below the header, and what the composer takes of it.
     @State private var paneHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 0
+    @State private var dropping = false
+    /// The Changes view instead of the chat, and its state.
+    @State private var showingChanges = false
+    @State private var changes: ChangesModel?
+
+    /// Files can be dropped while the composer is there.
+    private var takesFiles: Bool { openMirror == nil && summary?.archived != true }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            ZStack(alignment: .bottom) {
+            if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil,
+               let chat = session.openChat {
+                GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
+                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id) }
+                        .buttonStyle(.aitvaras(.primary))
+                }
+            }
+            if showingChanges, let changes {
+                ChangesPane(model: changes, session: session)
+                    .task(id: summary?.state) { await changes.refresh() }
+            } else {
+                chatArea
+            }
+        }
+        .background(AitvarasTokens.Color.Surface.content)
+        .quickLookPreview(Binding(
+            get: { session.attachmentPreview },
+            set: { session.attachmentPreview = $0 }
+        ))
+        .onChange(of: session.selection) {
+            showingChanges = false
+            changes = nil
+        }
+    }
+
+    /// Git projects' chats on this Mac have a Changes view.
+    private var hasChanges: Bool {
+        guard openMirror == nil, let chat = session.openChat, chat.place == .mac, let summary else { return false }
+        return session.projects.rows.first { $0.id == summary.projectId }?.storage == .git
+    }
+
+    private var chatArea: some View {
+        ZStack(alignment: .bottom) {
                 if let chat = session.openChat {
                     // Keyed by the object, not the chat's ID: a chat and its
                     // copy share the ID but not the transcript view.
@@ -40,12 +80,33 @@ struct ChatPane: View {
             }
             .frame(maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+            .overlay { if dropping { DropToAttach() } }
+            .onDrop(of: [.fileURL, .image], isTargeted: Binding(
+                get: { dropping }, set: { dropping = $0 && takesFiles })
+            ) { providers in
+                guard takesFiles else { return false }
+                Self.attach(providers, to: session)
+                return true
+            }
+    }
+
+    /// Files, or pictures without a file (dragged from some apps).
+    private static func attach(_ providers: [NSItemProvider], to session: AppSession) {
+        for provider in providers {
+            if provider.canLoadObject(ofClass: URL.self) {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    Task { @MainActor in session.attach(files: [url]) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data,
+                          let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+                    else { return }
+                    Task { @MainActor in session.attach(picture: png) }
+                }
+            }
         }
-        .background(AitvarasTokens.Color.Surface.content)
-        .quickLookPreview(Binding(
-            get: { session.attachmentPreview },
-            set: { session.attachmentPreview = $0 }
-        ))
     }
 
     /// The composer, or what stands in for it.
@@ -53,7 +114,11 @@ struct ChatPane: View {
         if let mirror = openMirror {
             MirrorBar(session: session, mirror: mirror)
         } else if summary?.archived == true, let chat = session.openChat {
-            ArchivedBar { session.setArchived(false, for: chat.id, on: chat.place) }
+            ArchivedBar(keptWorktree: session.keptWorktrees[chat.id]) {
+                session.setArchived(false, for: chat.id, on: chat.place)
+            } removeWorktree: {
+                session.removeWorktree(of: chat.id)
+            }
         } else {
             Composer(session: session, paneHeight: paneHeight, barHeight: barHeight)
         }
@@ -101,6 +166,25 @@ struct ChatPane: View {
                 PaneTitle(title: summary.title, detail: "\(summary.agentTitle) · \(projectName)\(whereSuffix)")
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if hasChanges {
+                    Picker("View", selection: Binding(
+                        get: { showingChanges },
+                        set: { show in
+                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
+                                changes = ChangesModel(chat: chat.id, core: session.core)
+                            }
+                            showingChanges = show
+                        })
+                    ) {
+                        Text("Chat").tag(false)
+                        Text("Changes").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("The chat, or the files it changed (⌘⇧C)")
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                }
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch")
                         .help("This chat works in its own worktree: \(worktree.path)")
@@ -217,16 +301,32 @@ private struct MirrorBar: View {
 
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
+    /// Why its worktree stayed, when archiving couldn't remove it.
+    let keptWorktree: String?
     let unarchive: () -> Void
+    let removeWorktree: () -> Void
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "archivebox")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Text("This chat is archived.")
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(keptWorktree == nil ? "This chat is archived." : "This chat is archived. Its worktree stays for now.")
+                if let keptWorktree {
+                    // The core's question, which the button answers.
+                    Text(keptWorktree)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.system(size: AitvarasTokens.Text.body))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             Spacer()
+            if keptWorktree != nil {
+                Button("Remove Worktree", action: removeWorktree)
+                    .buttonStyle(.aitvaras(.destructive))
+                    .help("Removes the folder; its branch stays. Files only it has are lost.")
+            }
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
         }
@@ -301,12 +401,15 @@ struct Composer: View {
     @State private var draftMode: ChatMode?
     @State private var settingMode = false
     @State private var showingUsage = false
+    /// "Work in a worktree" for a new chat; `nil` until the core suggested.
+    @State private var worktree: Bool?
     /// The text's own height, and the one the user dragged the editor to.
     @State private var textHeight: CGFloat = 0
     @State private var manualHeight: CGFloat?
     /// The composer without its editor.
     @State private var chromeHeight: CGFloat = 0
-    @FocusState private var focused: Bool
+    /// Raised to put the caret in the message field.
+    @State private var focusRequest = 0
 
     private var openSummary: ChatSummary? {
         guard let chat = session.openChat else { return nil }
@@ -373,7 +476,23 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        !sending && !settingMode && !isMoving && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let staged = session.staged
+        let ready = staged.contains { $0.core != nil }
+        let adding = staged.contains { $0.state == .staging }
+        let text = !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !sending && !settingMode && !isMoving && !adding && (text || ready)
+    }
+
+    /// The system's file picker; what's chosen is attached.
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Attach"
+        panel.begin { response in
+            guard response == .OK else { return }
+            session.attach(files: panel.urls)
+        }
     }
 
     /// The open chat's queue and stopped row.
@@ -387,19 +506,26 @@ struct Composer: View {
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
             }
-            TextEditor(text: Bindable(session).draft)
-                .font(.system(size: AitvarasTokens.Chat.size))
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.never)
+            if !session.staged.isEmpty {
+                AttachmentTiles(
+                    tiles: session.staged.map(AttachmentTileModel.init),
+                    open: { tile in UUID(uuidString: tile.id).map(session.preview(staged:)) },
+                    remove: { tile in UUID(uuidString: tile.id).map(session.removeStaged) })
+                    .padding(.top, AitvarasTokens.Space.xs)
+                    .padding(.trailing, AitvarasTokens.Space.sm)
+            }
+            ComposerEditor(
+                text: Bindable(session).draft, focusRequest: focusRequest, submit: send,
+                pasteFiles: { urls in
+                    session.attach(files: urls)
+                    return true
+                },
+                pastePicture: { png in
+                    session.attach(picture: png)
+                    return true
+                })
                 .frame(height: editorHeight)
                 .background(alignment: .top) { textMeasure }
-                .focused($focused)
-                .onKeyPress(.return, phases: .down) { press in
-                    // Shift-Return is a new line; Return sends.
-                    if press.modifiers.contains(.shift) { return .ignored }
-                    send()
-                    return .handled
-                }
                 .overlay(alignment: .topLeading) {
                     if session.draft.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
@@ -411,6 +537,12 @@ struct Composer: View {
                 }
             HStack(spacing: AitvarasTokens.Space.s) {
                 ComposerControls {
+                    Button(action: pickFiles) {
+                        Image(systemName: "paperclip").font(.system(size: AitvarasTokens.Text.body))
+                    }
+                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                    .help("Attach files (or paste, or drop them on the chat)")
+                    .accessibilityLabel("Attach files")
                     if let chat = session.openChat {
                         deviceChip(chat)
                     } else {
@@ -457,13 +589,18 @@ struct Composer: View {
         .glassPanel()
         .composerPlace()
         .onChange(of: barHeight, initial: true) { chromeHeight = max(0, barHeight - editorHeight) }
-        .onAppear { focused = true }
+        .onAppear { focusRequest += 1 }
         .onChange(of: session.selection) {
             draftMode = nil
-            focused = true
+            focusRequest += 1
         }
         .onChange(of: runOn) { draftMode = nil }
         .onChange(of: newChatProject) { place = nil; agentPicked = false }
+        .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
+            worktree = nil
+            guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
+            worktree = await session.suggestsWorktree(in: id)
+        }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
@@ -601,6 +738,22 @@ struct Composer: View {
             else { return }
             agent = chosen
         }
+        if offersWorktree {
+            Button { worktree = !(worktree ?? false) } label: {
+                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: worktree == true ? .on : .neutral)
+            }
+            .buttonStyle(.plain)
+            .help(worktree == true
+                ? "Works in its own worktree and branch, beside the checkout. Click to work in the checkout."
+                : "Works in the project's checkout. Click to give it its own worktree and branch.")
+            .accessibilityAddTraits(worktree == true ? .isSelected : [])
+        }
+    }
+
+    /// Git projects' new chats on this Mac may work in their own worktree.
+    private var offersWorktree: Bool {
+        guard session.openChat == nil, runOn == .mac, let id = newChatProject ?? session.generalProjectId else { return false }
+        return session.projects.rows.first { $0.id == id }?.storage == .git
     }
 
     private func deviceSymbol(_ place: Place) -> String {
@@ -654,16 +807,29 @@ struct Composer: View {
         guard canSend else { return }
         let mode = selectedMode
         let message = session.draft
+        let attachments = session.staged.compactMap(\.core?.id)
         sending = true
         Task {
             let sent: Bool
             if session.openChat == nil {
-                sent = await session.startChat(in: newChatProject, on: runOn, agent: agent, text: message, mode: mode)
+                sent = await session.startChat(
+                    in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
+                    worktree: offersWorktree && worktree == true, attachments: attachments)
             } else {
-                sent = await session.send(message)
+                sent = await session.send(message, attachments: attachments)
             }
-            // A refused message stays in the field.
-            if sent, session.draft == message { session.draft = "" }
+            // A refused message stays in the field, with its files.
+            if sent {
+                if session.draft == message { session.draft = "" }
+                // The sent ones and the refused ones; any still being added stay.
+                session.staged.removeAll { item in
+                    switch item.state {
+                    case .staging: false
+                    case .refused: true
+                    case .ready(let view): attachments.contains(view.id)
+                    }
+                }
+            }
             sending = false
         }
     }

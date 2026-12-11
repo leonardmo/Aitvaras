@@ -27,6 +27,8 @@ public final class AppSession {
     /// The unsent message. It lives here, not in the composer, which makes
     /// way for a bar while the open chat is a copy.
     var draft = ""
+    /// Files on their way into the next message.
+    var staged: [StagedAttachment] = []
     /// The folder being picked on a paired device.
     var pickingFolder: FolderRequest?
     /// The last action that failed, in words for the user.
@@ -382,7 +384,7 @@ public final class AppSession {
                 let owner = mirror(id)?.owner
                 openChat = try OpenChat(
                     id: id, place: owner.map { .device($0) } ?? .mac, target: .mac(core),
-                    actions: mirrorTranscriptActions(), mirror: true)
+                    actions: mirrorTranscriptActions(owner: owner.map { name(of: .device($0)) }), mirror: true)
             } catch {
                 lastError = Self.describe(error)
             }
@@ -416,11 +418,13 @@ public final class AppSession {
 
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
-        in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil
+        in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
+        worktree: Bool = false, attachments: [String] = []
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
-            let id = try await target.startChat(project: project, agent: agent, text: text, mode: mode)
+            let id = try await target.startChat(
+                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
             select(.chat(id, on: place))
             return true
         } catch {
@@ -474,7 +478,139 @@ public final class AppSession {
 
     func setArchived(_ archived: Bool, for chat: String, on place: Place) {
         guard let target = target(place) else { return }
-        run(target) { try await $0.setArchived(chat: chat, archived: archived) }
+        let hadWorktree = place == .mac && summary(of: chat, on: place)?.worktree != nil
+        if !archived { keptWorktrees[chat] = nil }
+        Task {
+            do {
+                try await target.setArchived(chat: chat, archived: archived)
+            } catch {
+                lastError = Self.describe(error)
+                return
+            }
+            // Archiving removes a worktree only when nothing would be lost;
+            // say why it stayed.
+            guard archived, hadWorktree else { return }
+            if case .needsConfirmation(let reason) = try? await core.removeChatWorktree(chatId: chat, confirmed: false) {
+                keptWorktrees[chat] = reason
+            }
+            refreshUnownedWorktrees()
+        }
+    }
+
+    // MARK: Git (chats on this Mac)
+
+    /// Why an archived chat's worktree stayed, by chat.
+    var keptWorktrees: [String: String] = [:]
+
+    /// Removes an archived chat's worktree although it has work only it
+    /// holds; its branch stays.
+    func removeWorktree(of chat: String) {
+        Task {
+            do {
+                _ = try await core.removeChatWorktree(chatId: chat, confirmed: true)
+                keptWorktrees[chat] = nil
+                refreshUnownedWorktrees()
+            } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
+    func recreateWorktree(of chat: String) {
+        perform { try await $0.recreateWorktree(chatId: chat) }
+    }
+
+    /// The composer's default for "Work in a worktree".
+    func suggestsWorktree(in project: String) async -> Bool {
+        (try? await core.suggestsWorktree(projectId: project)) ?? false
+    }
+
+    /// Where the project's worktrees go; `nil` sets the default back.
+    func setWorktreeFolder(_ folder: String?, for project: String) {
+        perform { try await $0.setProjectWorktreeRoot(projectId: project, folder: folder) }
+    }
+
+    /// Aitvaras worktrees no chat uses, by git project, for its menu.
+    var unownedWorktrees: [String: [String]] = [:]
+
+    func refreshUnownedWorktrees() {
+        let projects = projects.rows.filter { $0.storage == .git }.map(\.id)
+        let core = core
+        Task {
+            var found: [String: [String]] = [:]
+            for project in projects {
+                found[project] = (try? await core.unownedWorktrees(projectId: project)) ?? []
+            }
+            unownedWorktrees = found
+        }
+    }
+
+    // MARK: Attachments
+
+    /// Stages files for the next message (copied now, so they may change
+    /// afterwards).
+    func attach(files: [URL]) {
+        let core = core
+        for url in files {
+            stage(name: url.lastPathComponent) { try await Self.stage(file: url, core: core) }
+        }
+    }
+
+    /// Stages a pasted picture.
+    func attach(picture png: Data) {
+        let core = core
+        let name = "Pasted image.png"
+        stage(name: name) { try await core.stageAttachmentData(name: name, data: png) }
+    }
+
+    func removeStaged(_ id: UUID) {
+        guard let index = staged.firstIndex(where: { $0.id == id }) else { return }
+        let removed = staged.remove(at: index)
+        if let view = removed.core {
+            let core = core
+            Task { try? await core.discardAttachment(id: view.id) }
+        }
+    }
+
+    /// Opens a staged file in Quick Look.
+    func preview(staged id: UUID) {
+        guard let path = staged.first(where: { $0.id == id })?.core?.path else { return }
+        attachmentPreview = URL(filePath: path)
+    }
+
+    private func stage(name: String, _ work: @escaping @Sendable () async throws -> AttachmentView) {
+        let item = StagedAttachment(name: name, state: .staging)
+        staged.append(item)
+        Task {
+            let state: StagedAttachment.State
+            do {
+                state = .ready(try await work())
+            } catch {
+                state = .refused(Self.describe(error))
+            }
+            if let index = staged.firstIndex(where: { $0.id == item.id }) {
+                staged[index].state = state
+            } else if case .ready(let view) = state {
+                // Removed while it was being added.
+                try? await core.discardAttachment(id: view.id)
+            }
+        }
+    }
+
+    /// HEIC and HEIF photos are converted first; the core reads the rest.
+    nonisolated static func stage(file url: URL, core: AitvarasCore) async throws -> AttachmentView {
+        let head = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            return try handle.read(upToCount: 16) ?? Data()
+        }.value
+        guard AttachmentConversion.isHEIC(head) else { return try await core.stageAttachment(path: url.path) }
+        let name = url.lastPathComponent
+        let converted = try await Task.detached(priority: .userInitiated) { () throws -> (data: Data, name: String)? in
+            AttachmentConversion.forCore(data: try Data(contentsOf: url), name: name)
+        }.value
+        guard let converted else { throw AttachmentRefused("\(name) is a HEIC picture that can't be read.") }
+        return try await core.stageAttachmentData(name: converted.name, data: converted.data)
     }
 
     /// Sends a message to the open chat. False when it was refused (the
@@ -626,8 +762,9 @@ public final class AppSession {
         }
     }
 
-    private func mirrorTranscriptActions() -> TranscriptActions {
+    private func mirrorTranscriptActions(owner: String?) -> TranscriptActions {
         var actions = TranscriptActions()
+        actions.attachmentsOwner = owner ?? "another device"
         actions.openAttachment = { [weak self] seq, id in self?.previewAttachment(seq: seq, id: id) }
         return actions
     }
@@ -903,6 +1040,8 @@ public final class AppSession {
 
     static func describe(_ error: Error) -> String {
         switch error {
+        case let refused as AttachmentRefused:
+            refused.message
         case CoreError.NotFound(let message), CoreError.AlreadyDecided(let message),
              CoreError.Invalid(let message), CoreError.Storage(let message),
              CoreError.Unreachable(let message), CoreError.GitStateChanged(let message):
@@ -947,4 +1086,10 @@ public struct PlacedChat: Identifiable, Hashable {
     public var selection: SidebarSelection {
         mirror == nil ? .chat(chat.id, on: place) : .mirror(chat.id)
     }
+}
+
+/// A file that can't be attached, said for the composer.
+struct AttachmentRefused: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
 }

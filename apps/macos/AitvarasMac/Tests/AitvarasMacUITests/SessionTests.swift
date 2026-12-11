@@ -129,12 +129,12 @@ final class SessionTests: XCTestCase {
         let chat = try XCTUnwrap(session.openChat)
         try await until("the attachment row") { !chat.transcript.window.rows.isEmpty }
         let layout = chat.transcript.layout(ofRow: 0)
-        guard case .buttons(let buttons) = layout.parts.first else {
-            return XCTFail("the attachment should be a preview button")
+        guard case .attachments(let tiles, let open) = layout.parts.first else {
+            return XCTFail("the attachment should be a tile")
         }
-        let button = try XCTUnwrap(buttons.first)
-        XCTAssertEqual(button.title, file.name)
-        button.action()
+        let tile = try XCTUnwrap(tiles.first)
+        XCTAssertEqual(tile.name, file.name)
+        open(tile.id)
         try await until("the preview URL") { session.attachmentPreview != nil }
         let url = try XCTUnwrap(session.attachmentPreview)
         XCTAssertEqual(try Data(contentsOf: url), bytes)
