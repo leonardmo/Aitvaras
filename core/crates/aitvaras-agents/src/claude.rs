@@ -96,17 +96,29 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     // No sandbox in a sandbox (D31): Aitvaras's sandbox is the boundary,
     // and Claude Code's own (nested Seatbelt) would fail inside it. With
     // Full access in a user's chat there is no sandbox at all.
-    let mut settings = json!({ "sandbox": { "enabled": false } });
+    // Claude Code's own classifier never judges a call during Plan:
+    // Aitvaras's policy does (D14, #251).
+    let mut settings = json!({
+        "sandbox": { "enabled": false },
+        "useAutoModeDuringPlan": false,
+    });
     if spec.policy == PermissionPolicy::Lockdown {
         // Deny wins over any allow rule in the user's or project's
         // settings, so the adapter's own check (`lockdown_allows`) isn't
         // the only one that keeps it out of the Aitvaras chat (D31).
-        settings["permissions"] = json!({
-            "deny": [format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]
-        });
+        settings["permissions"]["deny"] =
+            json!([format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]);
+    }
+    if matches!(spec.policy, PermissionPolicy::Ask | PermissionPolicy::Plan) {
+        // Ask rules come before the mode and any allow rule, and a hook's
+        // allow doesn't skip them: the user's saved rules, a skill's
+        // `allowed-tools` and Claude Code's own read-only commands all
+        // reach Aitvaras, which answers reads itself (D14, #251). Auto
+        // follows once the reviewer (D33) decides there.
+        settings["permissions"]["ask"] = json!(ASK_TOOLS);
     }
     if spec.gateway_decides() {
-        settings["permissions"] = json!({ "allow": [format!("mcp__{GATEWAY_SERVER}")] });
+        settings["permissions"]["allow"] = json!([format!("mcp__{GATEWAY_SERVER}")]);
     }
     args.extend(["--settings".into(), settings.to_string()]);
     if let Some(model) = &spec.model {
@@ -159,6 +171,16 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     }
     args
 }
+
+/// The tools that always ask Aitvaras in Ask and Plan (D14).
+pub const ASK_TOOLS: &[&str] = &[
+    "Bash",
+    "Monitor",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+];
 
 fn permission_mode(policy: PermissionPolicy) -> &'static str {
     match policy {

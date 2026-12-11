@@ -31,11 +31,12 @@ Decisions: D4, D12, D13, D14, D15, D17.
   - One profile per CLI uses the default home, Aitvaras's own
     `~/.aitvaras/claude` and `~/.aitvaras/codex`, never the user's
     `~/.claude` or `~/.codex` (D13), so each CLI is signed in once more for
-    Aitvaras. Codex moves there with #251's follow-up; until then it uses
-    `~/.codex`. No launch reads or writes the user's own `~/.claude` or
-    `~/.claude.json`, so a Claude Code installed in `~/.claude/local` (the
+    Aitvaras. No launch reads or writes the user's own `~/.claude`,
+    `~/.claude.json` or `~/.codex` (Codex's saved command rules there would
+    run commands without asking Aitvaras, #251), so a Claude Code installed in `~/.claude/local` (the
     old installer) is refused with a reason. A chat started earlier keeps
-    its session: resuming or forking it copies that one session over.
+    its session: resuming or forking it copies that one session over
+    (for Codex, that thread's rollout file).
   - Removing a profile keeps its chats readable.
   - Switching between two profiles of the same agent is a handover like any
     other switch.

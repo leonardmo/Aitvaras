@@ -30,7 +30,7 @@ impl Home {
             ".ssh",
             ".aitvaras/claude/skills/synced",
             ".claude",
-            ".codex/skills/.system",
+            ".aitvaras/codex/skills/.system",
             ".config/gh",
         ] {
             std::fs::create_dir_all(path.join(dir)).expect("home");
@@ -40,7 +40,7 @@ impl Home {
         std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
         std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
-        std::fs::write(path.join(".codex/auth.json"), "c").expect("codex");
+        std::fs::write(path.join(".aitvaras/codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
         std::fs::write(path.join(".claude/.credentials.json"), "c").expect("own claude");
         std::fs::write(path.join(".claude.json"), "{}").expect("own claude state");
@@ -58,8 +58,8 @@ impl Home {
     /// The CLI home of `kind`, and of the other agent.
     fn cli(&self, kind: AgentKind) -> (PathBuf, PathBuf) {
         let (own, other) = match kind {
-            AgentKind::Claude => (".aitvaras/claude", ".codex"),
-            AgentKind::Codex => (".codex", ".aitvaras/claude"),
+            AgentKind::Claude => (".aitvaras/claude", ".aitvaras/codex"),
+            AgentKind::Codex => (".aitvaras/codex", ".aitvaras/claude"),
         };
         (self.path.join(own), self.path.join(other))
     }

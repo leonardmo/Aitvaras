@@ -289,9 +289,13 @@ fn child_environment_drops_keys_and_overrides() {
     };
     let env = child_env(AgentKind::Codex, &parent, &launch);
     assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://gw.invalid".into())));
+    assert!(!env.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
+    // Without a home of its own, Codex gets Aitvaras's folder, never the
+    // user's `~/.codex` (D13).
     assert!(
-        !env.iter()
-            .any(|(k, _)| k == "CODEX_HOME" || k == "CLAUDE_CONFIG_DIR")
+        env.iter()
+            .filter(|(k, _)| k == "CODEX_HOME")
+            .all(|(_, v)| v.ends_with(".aitvaras/codex"))
     );
     // A profile variable can't replace the launch's token.
     let tokens: Vec<&str> = env
@@ -366,6 +370,42 @@ fn claude_lockdown_denies_leaving_the_sandbox_in_its_settings() {
     ] {
         assert!(
             settings(policy)["permissions"]["deny"].is_null(),
+            "{policy:?}"
+        );
+    }
+}
+
+/// Ask and Plan make Claude Code ask Aitvaras about every command and
+/// edit, whatever allow rules the user or the project saved, and its own
+/// classifier never judges a call during Plan (D14, #251). Auto keeps
+/// its edits until the reviewer (D33) decides there.
+#[test]
+fn claude_asks_aitvaras_in_ask_and_plan() {
+    let settings = |policy| {
+        let args = claude::arguments(&spec(policy), &SessionStart::New);
+        serde_json::from_str::<Value>(&value_after(&args, "--settings").unwrap()).unwrap()
+    };
+    for policy in [PermissionPolicy::Ask, PermissionPolicy::Plan] {
+        let s = settings(policy);
+        assert_eq!(
+            s["permissions"]["ask"],
+            json!(claude::ASK_TOOLS),
+            "{policy:?}"
+        );
+        assert_eq!(s["useAutoModeDuringPlan"], json!(false));
+    }
+    // The gateway's own allow rule sits next to the ask rules.
+    assert_eq!(
+        settings(PermissionPolicy::Ask)["permissions"]["allow"],
+        json!(["mcp__aitvaras"])
+    );
+    for policy in [
+        PermissionPolicy::Auto,
+        PermissionPolicy::FullAccess,
+        PermissionPolicy::Lockdown,
+    ] {
+        assert!(
+            settings(policy)["permissions"]["ask"].is_null(),
             "{policy:?}"
         );
     }
@@ -604,4 +644,155 @@ fn two_launches_adopting_one_session_both_get_all_of_it() {
 fn codexs_own_memory_is_off() {
     let args = codex::arguments(&spec(PermissionPolicy::Auto));
     assert!(args.iter().any(|arg| arg == "features.memories=false"));
+}
+
+/// Codex runs and signs in with Aitvaras's own folder, never the user's
+/// `~/.codex`, whose saved command rules would skip Aitvaras (D13, #251);
+/// a profile with its own home keeps it.
+#[test]
+fn codex_gets_aitvaras_own_home() {
+    let parent = vec![
+        ("HOME".to_owned(), "/home/user".to_owned()),
+        ("CODEX_HOME".to_owned(), "/home/user/.codex".to_owned()),
+    ];
+    let home = |env: &[(String, String)]| {
+        env.iter()
+            .filter(|(key, _)| key == "CODEX_HOME")
+            .map(|(_, value)| value.clone())
+            .collect::<Vec<_>>()
+    };
+    let spec = spec(PermissionPolicy::Auto);
+    assert_eq!(
+        home(&child_env(AgentKind::Codex, &parent, &spec)),
+        ["/home/user/.aitvaras/codex"]
+    );
+    assert!(home(&child_env(AgentKind::Claude, &parent, &spec)).is_empty());
+    let mut own = spec.clone();
+    own.profile.home = Some(PathBuf::from("/data/work-codex"));
+    assert_eq!(
+        home(&child_env(AgentKind::Codex, &parent, &own)),
+        ["/data/work-codex"]
+    );
+    assert_eq!(
+        home(&aitvaras_agents::login::login_env(&parent)),
+        ["/home/user/.aitvaras/codex"]
+    );
+}
+
+/// A Codex chat from before resumes from its rollout in the user's
+/// `~/.codex`: that one file is copied to the same place, once, never
+/// moved and never through a link.
+#[test]
+fn an_older_codex_session_is_adopted_once() {
+    use aitvaras_agents::launch::{adopt_codex_session, codex_home};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let thread = "0199a1b2-0000-7000-8000-000000000001";
+    let day = "sessions/2026/12/01";
+    let file = format!("rollout-2026-12-01T10-00-00-{thread}.jsonl");
+    let old = home.join(".codex").join(day);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join(&file), "turns").unwrap();
+    std::fs::write(old.join("rollout-2026-12-01T09-00-00-other.jsonl"), "x").unwrap();
+
+    assert!(adopt_codex_session(home, thread).unwrap());
+    let new = codex_home(home).join(day);
+    assert_eq!(std::fs::read_to_string(new.join(&file)).unwrap(), "turns");
+    assert!(old.join(&file).exists(), "the user's copy stays");
+    let names: Vec<_> = std::fs::read_dir(&new).unwrap().flatten().collect();
+    assert_eq!(names.len(), 1, "only that session, no staged leftovers");
+    // Once only: a later turn in the new folder isn't overwritten.
+    std::fs::write(new.join(&file), "more turns").unwrap();
+    assert!(!adopt_codex_session(home, thread).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(new.join(&file)).unwrap(),
+        "more turns"
+    );
+    // Unknown or bogus ids copy nothing.
+    assert!(!adopt_codex_session(home, "0199a1b2-0000-7000-8000-00000000ffff").unwrap());
+    for bogus in ["", "../x", "a/b", "x y"] {
+        assert!(!adopt_codex_session(home, bogus).unwrap(), "{bogus}");
+    }
+}
+
+/// Signing in to Codex, or asking its status, works before any Codex chat
+/// has run: the login creates Aitvaras's Codex home, since Codex refuses
+/// a `CODEX_HOME` that doesn't exist.
+#[test]
+fn a_codex_login_creates_its_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_string_lossy().into_owned();
+    let env = aitvaras_agents::login::login_env(&[("HOME".to_owned(), home)]);
+    let codex = env.iter().find(|(k, _)| k == "CODEX_HOME").unwrap();
+    assert!(std::path::Path::new(&codex.1).is_dir());
+}
+
+/// A rollout with a second name (a planted hard link to a file the agent
+/// can't read) is never copied, and a planted tree of folders doesn't
+/// stall the search.
+#[test]
+fn an_older_codex_session_is_never_copied_from_a_hard_link_or_a_huge_tree() {
+    use aitvaras_agents::launch::{adopt_codex_session, codex_home};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let thread = "0199a1b2-0000-7000-8000-000000000003";
+    let file = format!("rollout-2026-12-01T10-00-00-{thread}.jsonl");
+    let old = home.join(".codex/sessions/2026/12/01");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(home.join("secret"), "secret").unwrap();
+    std::fs::hard_link(home.join("secret"), old.join(&file)).unwrap();
+    assert!(!adopt_codex_session(home, thread).unwrap());
+    assert!(
+        !codex_home(home)
+            .join("sessions/2026/12/01")
+            .join(&file)
+            .exists()
+    );
+
+    std::fs::remove_file(old.join(&file)).unwrap();
+    std::fs::write(old.join(&file), "turns").unwrap();
+    let planted = codex_home(home).join("sessions");
+    for year in 0..20 {
+        for month in 0..20 {
+            std::fs::create_dir_all(planted.join(format!("{year:04}/{month:02}"))).unwrap();
+        }
+    }
+    // Entries that aren't dates, and a day folder full of other files.
+    for i in 0..2000 {
+        std::fs::write(planted.join(format!("junk-{i}")), "").unwrap();
+    }
+    let day = planted.join("0000/00/01");
+    std::fs::create_dir_all(&day).unwrap();
+    for i in 0..2000 {
+        std::fs::write(day.join(format!("rollout-{i}.jsonl")), "").unwrap();
+    }
+    let started = std::time::Instant::now();
+    assert!(adopt_codex_session(home, thread).unwrap());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+/// A planted link on either side fails the copy instead of following it.
+#[test]
+fn an_older_codex_session_is_never_copied_through_a_link() {
+    use aitvaras_agents::launch::{adopt_codex_session, codex_home};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let thread = "0199a1b2-0000-7000-8000-000000000002";
+    let file = format!("rollout-2026-12-01T10-00-00-{thread}.jsonl");
+    // The user's rollout is a link to a secret: not followed.
+    let old = home.join(".codex/sessions/2026/12/01");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(home.join("secret"), "secret").unwrap();
+    symlink(home.join("secret"), old.join(&file)).unwrap();
+    assert!(!adopt_codex_session(home, thread).unwrap());
+    // A day folder in Aitvaras's home that is a link: the copy fails.
+    std::fs::remove_file(old.join(&file)).unwrap();
+    std::fs::write(old.join(&file), "turns").unwrap();
+    let elsewhere = home.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::create_dir_all(codex_home(home).join("sessions/2026/12")).unwrap();
+    symlink(&elsewhere, codex_home(home).join("sessions/2026/12/01")).unwrap();
+    assert!(adopt_codex_session(home, thread).is_err());
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
 }
