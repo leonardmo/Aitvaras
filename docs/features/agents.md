@@ -28,10 +28,11 @@ Decisions: D4, D12, D13, D14, D15, D17.
   Claude accounts and one Codex account.
   - Each profile has its own CLI home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …)
     and signs in with the CLI's own browser flow.
-  - One profile per CLI uses the default home: `~/.codex` for Codex, and
-    for Claude Code Aitvaras's own `~/.aitvaras/claude`, never the user's
-    `~/.claude` (D13), so Claude Code is signed in once more for Aitvaras.
-    No launch reads or writes the user's own `~/.claude` or
+  - One profile per CLI uses the default home, Aitvaras's own
+    `~/.aitvaras/claude` and `~/.aitvaras/codex`, never the user's
+    `~/.claude` or `~/.codex` (D13), so each CLI is signed in once more for
+    Aitvaras. Codex moves there with #251's follow-up; until then it uses
+    `~/.codex`. No launch reads or writes the user's own `~/.claude` or
     `~/.claude.json`, so a Claude Code installed in `~/.claude/local` (the
     old installer) is refused with a reason. A chat started earlier keeps
     its session: resuming or forking it copies that one session over.

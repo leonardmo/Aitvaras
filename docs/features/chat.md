@@ -132,12 +132,14 @@ issues from that app that are still wanted.
   covers the agent's own tools and MCP tools alike. Ask and Auto switch from
   the next call; a change into or out of Full access applies at the next
   turn, and the composer shows it as pending until then (D14).
-  - Every mode uses Claude Code's default permission mode and Codex's
-    untrusted approval policy, so the CLIs ask Aitvaras and the mode is
-    decided in the core (D14; #251 confirms what reaches it). Edit
+  - Ask, Auto and Plan use Claude Code's default permission mode with ask
+    rules for commands and edits, and Codex's untrusted approval policy in
+    its own home, so the CLIs ask Aitvaras and the mode is decided in the
+    core (D14, #251). Not built yet: today Auto uses `acceptEdits` and
+    `on-request`. Edit
     requests in Ask go through the ordinary approval card with Allow once,
-    Always allow in this project, and Deny. Whether the CLIs' own allow
-    rules still apply in Auto is settled by #251.
+    Always allow in this project, and Deny. The CLIs' own allow rules don't
+    skip Aitvaras (D14).
   - Auto runs reads and edits in the project at once. Other changes pass
     the reviewer (D33); what it blocks becomes a card with its reason. Not
     built yet.
