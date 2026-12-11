@@ -173,7 +173,14 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
 }
 
 /// The tools that always ask Aitvaras in Ask and Plan (D14).
-pub const ASK_TOOLS: &[&str] = &["Bash", "Edit", "Write", "NotebookEdit", "WebFetch"];
+pub const ASK_TOOLS: &[&str] = &[
+    "Bash",
+    "Monitor",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+];
 
 fn permission_mode(policy: PermissionPolicy) -> &'static str {
     match policy {

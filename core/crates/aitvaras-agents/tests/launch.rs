@@ -715,6 +715,53 @@ fn an_older_codex_session_is_adopted_once() {
     }
 }
 
+/// Signing in to Codex, or asking its status, works before any Codex chat
+/// has run: the login creates Aitvaras's Codex home, since Codex refuses
+/// a `CODEX_HOME` that doesn't exist.
+#[test]
+fn a_codex_login_creates_its_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_string_lossy().into_owned();
+    let env = aitvaras_agents::login::login_env(&[("HOME".to_owned(), home)]);
+    let codex = env.iter().find(|(k, _)| k == "CODEX_HOME").unwrap();
+    assert!(std::path::Path::new(&codex.1).is_dir());
+}
+
+/// A rollout with a second name (a planted hard link to a file the agent
+/// can't read) is never copied, and a planted tree of folders doesn't
+/// stall the search.
+#[test]
+fn an_older_codex_session_is_never_copied_from_a_hard_link_or_a_huge_tree() {
+    use aitvaras_agents::launch::{adopt_codex_session, codex_home};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let thread = "0199a1b2-0000-7000-8000-000000000003";
+    let file = format!("rollout-2026-12-01T10-00-00-{thread}.jsonl");
+    let old = home.join(".codex/sessions/2026/12/01");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(home.join("secret"), "secret").unwrap();
+    std::fs::hard_link(home.join("secret"), old.join(&file)).unwrap();
+    assert!(adopt_codex_session(home, thread).is_err());
+    assert!(
+        !codex_home(home)
+            .join("sessions/2026/12/01")
+            .join(&file)
+            .exists()
+    );
+
+    std::fs::remove_file(old.join(&file)).unwrap();
+    std::fs::write(old.join(&file), "turns").unwrap();
+    let planted = codex_home(home).join("sessions");
+    for year in 0..20 {
+        for month in 0..20 {
+            std::fs::create_dir_all(planted.join(format!("{year:04}/{month:02}"))).unwrap();
+        }
+    }
+    let started = std::time::Instant::now();
+    assert!(adopt_codex_session(home, thread).unwrap());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 /// A planted link on either side fails the copy instead of following it.
 #[test]
 fn an_older_codex_session_is_never_copied_through_a_link() {

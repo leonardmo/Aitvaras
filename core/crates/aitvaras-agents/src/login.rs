@@ -195,8 +195,14 @@ pub struct LoginCommand {
 }
 
 /// The child environment for a login: what agent CLIs inherit
-/// ([`launch::child_env`]), with `PATH` from the parent.
+/// ([`launch::child_env`]), with `PATH` from the parent. Creates
+/// Aitvaras's Codex home first: Codex refuses to start, even to sign in
+/// or report its status, when `CODEX_HOME` names a missing folder.
 pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
+    if let Some((_, home)) = parent.iter().find(|(key, _)| key == "HOME") {
+        // A failure shows as Codex's own error when it starts.
+        let _ = launch::ensure_codex_home(Path::new(home));
+    }
     let spec = launch::LaunchSpec::new("/", launch::Profile::default_home("default"));
     // The Claude variables child_env adds are harmless for a login, but
     // only the inherited basics are needed.
