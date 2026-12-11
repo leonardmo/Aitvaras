@@ -115,6 +115,93 @@ pub(crate) fn command_warnings(
     }
 }
 
+/// How much one request of the agent risks (D14). The definition's risk
+/// is `confirmable` for every agent tool; this is the one call's:
+/// - a command that only reads ([`aitvaras_commands::is_read`]) is a read,
+///   which runs in every mode without a card;
+/// - a native edit whose files all lie in the chat's folder is a
+///   reversible write, as an edit by Aitvaras's own tools is;
+/// - anything else, and anything not understood, stays `confirmable`.
+///
+/// Judged here, before the policy, because the policy decides by risk
+/// level alone, never by input text (#104).
+pub(crate) fn risk(
+    kind: AgentKind,
+    tool: &str,
+    input: &Value,
+    folder: Option<&Path>,
+    moved: bool,
+) -> Risk {
+    if runs_outside(tool) {
+        return Risk::Confirmable;
+    }
+    if is_command(kind, tool) {
+        let cwd = input["cwd"].as_str().map(PathBuf::from);
+        let place = Place {
+            moved: moved && cwd.is_none(),
+            cwd,
+            ..folder.map(Place::new).unwrap_or_default()
+        };
+        let read = match &input["command"] {
+            Value::String(command) => aitvaras_commands::is_read(command, &place),
+            Value::Array(args) => {
+                let args: Option<Vec<&str>> = args.iter().map(Value::as_str).collect();
+                args.is_some_and(|args| aitvaras_commands::is_read_args(&args, &place))
+            }
+            _ => false,
+        };
+        return if read { Risk::Read } else { Risk::Confirmable };
+    }
+    let mut paths = edited_paths(kind, tool, input);
+    // Where Codex renames a file to (`kind.move_path`): it must be inside too.
+    if (kind, tool) == (AgentKind::Codex, "edit") {
+        for change in input["changes"].as_array().into_iter().flatten() {
+            for target in [
+                &change["move_path"],
+                &change["movePath"],
+                &change["kind"]["move_path"],
+                &change["kind"]["movePath"],
+            ] {
+                if let Some(target) = target.as_str() {
+                    paths.push(target);
+                } else if !target.is_null() {
+                    return Risk::Confirmable;
+                }
+            }
+        }
+    }
+    // Claude Code resolves a relative path against its shell's folder,
+    // which isn't known once the shell moved.
+    let base = match input["cwd"].as_str() {
+        Some(cwd) => Some(Path::new(cwd)),
+        None if moved => None,
+        None => folder,
+    };
+    let inside = |path: &&str| {
+        let path = Path::new(path);
+        let Some(folder) = folder else {
+            return false;
+        };
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else if let Some(base) = base {
+            base.join(path)
+        } else {
+            return false;
+        };
+        // No `..` anywhere: what it leads to isn't judged by text.
+        !full
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+            && full.starts_with(folder)
+    };
+    if !paths.is_empty() && paths.iter().all(inside) {
+        Risk::ReversibleWrite
+    } else {
+        Risk::Confirmable
+    }
+}
+
 /// Whether the agent's shell is elsewhere than `folder` after this call;
 /// `None` if the call doesn't move it. Claude Code's Bash keeps its folder
 /// from call to call; Codex says where each command runs.
@@ -234,6 +321,25 @@ impl AgentApproval {
     }
 }
 
+impl AgentApproval {
+    /// The one call's risk level ([`risk`]); `confirmable` until set.
+    /// A lower level gets a definition of its own, so "Always allow in
+    /// this project" given to an edit in the folder never covers one
+    /// outside it (grants are per definition hash, which has no risk).
+    pub(crate) fn with_risk(mut self, risk: Risk) -> Self {
+        if risk != self.definition.risk {
+            let scope = match risk {
+                Risk::Read => "reads only",
+                Risk::ReversibleWrite => "in the chat's folder",
+                Risk::Confirmable => "",
+            };
+            self.definition.description = format!("{} ({scope})", self.definition.description);
+            self.definition.risk = risk;
+        }
+        self
+    }
+}
+
 impl fmt::Debug for AgentApproval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AgentApproval")
@@ -350,6 +456,149 @@ mod tests {
         assert_ne!(
             definition(AgentKind::Claude, "Bash").hash(),
             definition(AgentKind::Codex, "Bash").hash()
+        );
+    }
+
+    #[test]
+    fn known_reads_and_edits_in_the_folder_ask_less() {
+        let folder = Some(Path::new("/work/project"));
+        let claude =
+            |tool: &str, input: Value| risk(AgentKind::Claude, tool, &input, folder, false);
+        let codex = |tool: &str, input: Value| risk(AgentKind::Codex, tool, &input, folder, false);
+        assert_eq!(claude("Bash", json!({"command": "git status"})), Risk::Read);
+        assert_eq!(
+            claude("Bash", json!({"command": "rm -rf src"})),
+            Risk::Confirmable
+        );
+        assert_eq!(claude("Bash", json!({"command": 3})), Risk::Confirmable);
+        assert_eq!(
+            codex(
+                "shell",
+                json!({"command": ["bash", "-lc", "ls -la"], "cwd": "/work/project"})
+            ),
+            Risk::Read
+        );
+        // Git only where its config is protected.
+        assert_eq!(
+            codex(
+                "shell",
+                json!({"command": "git status", "cwd": "/work/project/libs/inner"})
+            ),
+            Risk::Confirmable
+        );
+        assert_eq!(
+            risk(
+                AgentKind::Claude,
+                "Bash",
+                &json!({"command": "git status"}),
+                folder,
+                true
+            ),
+            Risk::Confirmable,
+            "the shell moved: where git runs isn't known"
+        );
+        assert_eq!(
+            claude("Write", json!({"file_path": "/work/project/src/a.rs"})),
+            Risk::ReversibleWrite
+        );
+        assert_eq!(
+            risk(
+                AgentKind::Claude,
+                "Edit",
+                &json!({"file_path": "relative.rs"}),
+                folder,
+                true
+            ),
+            Risk::Confirmable,
+            "the shell moved: a relative path could be anywhere"
+        );
+        assert_eq!(
+            codex(
+                "edit",
+                json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/etc/a"}}]})
+            ),
+            Risk::Confirmable,
+            "renamed out of the folder"
+        );
+        assert_eq!(
+            codex(
+                "edit",
+                json!({"changes": [{"path": "/work/project/a", "kind": {"type": "update", "move_path": "/work/project/b"}}]})
+            ),
+            Risk::ReversibleWrite
+        );
+        for outside in [
+            "/work/other/a.rs",
+            "/work/project/../other/a.rs",
+            "relative.rs",
+        ] {
+            let expected = if outside == "relative.rs" {
+                Risk::ReversibleWrite
+            } else {
+                Risk::Confirmable
+            };
+            assert_eq!(
+                claude("Edit", json!({"file_path": outside})),
+                expected,
+                "{outside}"
+            );
+        }
+        assert_eq!(
+            codex(
+                "edit",
+                json!({"changes": [{"path": "/work/project/a"}, {"path": "/etc/hosts"}]})
+            ),
+            Risk::Confirmable,
+            "one file outside is enough"
+        );
+        assert_eq!(codex("edit", json!({"changes": []})), Risk::Confirmable);
+        assert_eq!(
+            claude("WebFetch", json!({"url": "https://example.invalid"})),
+            Risk::Confirmable
+        );
+        assert_eq!(
+            claude(
+                "mcp__aitvaras__run_outside_sandbox",
+                json!({"command": "ls"})
+            ),
+            Risk::Confirmable
+        );
+        assert_eq!(
+            risk(
+                AgentKind::Claude,
+                "Write",
+                &json!({"file_path": "/work/project/a"}),
+                None,
+                false
+            ),
+            Risk::Confirmable,
+            "no folder, nothing is inside"
+        );
+    }
+
+    #[test]
+    fn a_grant_for_an_edit_in_the_folder_doesnt_cover_one_outside() {
+        let agent = aitvaras_testkit::FakeAgent::new();
+        let make = |risk| {
+            AgentApproval::new(
+                AgentKind::Claude,
+                "Edit",
+                &Value::Null,
+                Vec::new(),
+                agent.clone(),
+                RequestId("e".into()),
+                Arc::new(ApprovalGate::default()),
+            )
+            .with_risk(risk)
+        };
+        let inside = make(Risk::ReversibleWrite);
+        let outside = make(Risk::Confirmable);
+        assert_eq!(inside.definition().name, outside.definition().name);
+        assert_ne!(inside.definition().hash(), outside.definition().hash());
+        assert_eq!(
+            outside.definition().hash(),
+            definition(AgentKind::Claude, "Edit").hash(),
+            "grants given before keep covering what they covered"
         );
     }
 

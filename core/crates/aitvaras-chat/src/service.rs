@@ -272,6 +272,13 @@ impl Session {
         command_warnings(self.kind, tool, input, cwd.as_deref(), moved)
     }
 
+    /// How much one request of this chat's agent risks (D14).
+    fn risk(&self, tool: &str, input: &serde_json::Value) -> aitvaras_model::Risk {
+        let cwd = lock(&self.cwd).clone();
+        let moved = lock(&self.shell).moved;
+        crate::bridge::risk(self.kind, tool, input, cwd.as_deref(), moved)
+    }
+
     fn shell_started(&self, call: &str, tool: &str, input: &serde_json::Value) {
         let cwd = lock(&self.cwd).clone();
         let mut shell = lock(&self.shell);
@@ -2051,15 +2058,18 @@ impl ChatService {
                         },
                         mode,
                     };
-                    let approval = Arc::new(AgentApproval::new(
-                        session.kind,
-                        tool,
-                        input,
-                        warnings,
-                        agent.clone(),
-                        request.clone(),
-                        Arc::clone(&pending.gate),
-                    ));
+                    let approval = Arc::new(
+                        AgentApproval::new(
+                            session.kind,
+                            tool,
+                            input,
+                            warnings,
+                            agent.clone(),
+                            request.clone(),
+                            Arc::clone(&pending.gate),
+                        )
+                        .with_risk(session.risk(tool, input)),
+                    );
                     self.runtime.spawn(async move {
                         service
                             .approval(session, agent, request, pending, approval, call)

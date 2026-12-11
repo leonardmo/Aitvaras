@@ -143,6 +143,13 @@ issues from that app that are still wanted.
   - Auto runs reads and edits in the project at once. Other changes pass
     the reviewer (D33); what it blocks becomes a card with its reason. Not
     built yet.
+  - Each request gets its own risk level (`bridge::risk`). A command that
+    only reads (`aitvaras_commands::is_read`: known readers without their
+    writing options, no substitutions or redirects except to `/dev/null`,
+    git only in the project's own repository) is a read: it runs without a
+    card in every mode and isn't logged as an effect. A native edit whose
+    files all lie in the chat's folder is a reversible write. Everything
+    else stays confirmable.
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,
