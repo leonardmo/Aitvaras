@@ -9,7 +9,6 @@ import SwiftUI
 public final class AppController: NSObject, NSApplicationDelegate {
     private var session: AppSession?
     private var window: NSWindow?
-    private var settingsWindow: NSWindow?
     #if DEBUG
     private let gallery = GalleryWindow()
     #endif
@@ -94,21 +93,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) {
-        guard let session else { return }
-        if let settingsWindow {
-            settingsWindow.makeKeyAndOrderFront(nil)
-            return
-        }
-        let host = NSHostingController(rootView: ActivitySettingsView(session: session))
-        host.sizingOptions = [.minSize]
-        let settingsWindow = NSWindow(contentViewController: host)
-        settingsWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        settingsWindow.setContentSize(NSSize(width: 520, height: 480))
-        settingsWindow.title = "Settings"
-        settingsWindow.isReleasedWhenClosed = false
-        settingsWindow.center()
-        self.settingsWindow = settingsWindow
-        settingsWindow.makeKeyAndOrderFront(nil)
+        session?.select(.settings)
+        window?.makeKeyAndOrderFront(nil)
     }
 
     #if DEBUG
@@ -125,9 +111,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func showWindow(_ session: AppSession) {
-        let window = NSWindow.shell(title: "Aitvaras", content: RootView(session: session) { [weak self] in
-            self?.showSettings(nil)
-        })
+        let window = NSWindow.shell(title: "Aitvaras", content: RootView(session: session))
         window.setFrameAutosaveName("AitvarasMain")
         self.window = window
         window.makeKeyAndOrderFront(nil)

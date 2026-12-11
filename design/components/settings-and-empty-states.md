@@ -1,10 +1,11 @@
 # Settings, device and service rows, empty states
 
-Catalog: sections "Settings window" and "Empty states".
+Catalog: sections "Settings" and "Empty states".
 
-## Settings window
+## Settings
 
-- Its own window (⌘,), `layout.settingsWidth` for the page body.
+- In the main window (⌘,), never a window of its own; `layout.settingsWidth`
+  for the page body.
 - **Sidebar** with the same translucent material over the same app backdrop
   as the main window; rows at `layout.rowHeight` with a glyph and label;
   selected: `surface.selection`.

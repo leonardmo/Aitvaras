@@ -359,7 +359,7 @@ public final class AppSession {
         return others
     }
 
-    /// Shows a chat, a new-chat composer, the activity log or the devices.
+    /// Shows a chat, a new-chat composer, the activity log, the devices or the settings.
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         self.selection = selection
@@ -893,6 +893,7 @@ public enum SidebarSelection: Hashable, Sendable {
     case activity
     /// Paired devices, pairing, and each device's page and sign-ins.
     case devices
+    case settings
 }
 
 /// A chat row and the device that runs it.

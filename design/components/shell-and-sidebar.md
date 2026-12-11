@@ -8,7 +8,7 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
 - Minimum `layout.windowMinWidth` × `layout.windowMinHeight` (800 × 500 pt).
 - One **backdrop gradient** for the whole app, chosen in Settings > Appearance
   (presets `backdrop.*` or custom colors), shown at `color.backdropOpacity`
-  behind the translucent sidebar. The settings window uses the same backdrop.
+  behind the translucent sidebar.
 - **Sidebar** (`layout.sidebarWidth`, min `layout.sidebarWidthMin`): the
   platform sidebar material over the backdrop (`surface.sidebarTint` where
   there is no material). **Content** is opaque (`surface.content`).

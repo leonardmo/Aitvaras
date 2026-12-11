@@ -233,7 +233,7 @@ const inventory = [
     ['Project page', N, 'project', '#232, #235'],
   ]],
   ['Settings', [
-    ['Settings window: chats, permissions, appearance, search', N, 'settings', '#232'],
+    ['Settings: chats, permissions, appearance, search', N, 'settings', '#232'],
     ['Devices: this Mac, a server, an offline phone, pairing, unpair', N, 'settings', 'in the app, moves here'],
     ['MCP servers: list, one server, add', N, 'settings', 'core only'],
     ['Signing in an agent on another device', N, 'signin', 'in the app'],
@@ -371,7 +371,7 @@ export function addSurfaces(helpers) {
     ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}
   </div></div>`, { height: 820, page: 'project' })));
 
-  section('settings', 'Settings window', 'Its own window (⌘,). The sidebar says where a setting applies: to all devices, or to one. Press the pages. This Mac’s Appearance has its own line, since it would make the page too long.', () => h`
+  section('settings', 'Settings', 'In the main window (⌘,). The sidebar says where a setting applies: to all devices, or to one. Press the pages. This Mac’s Appearance has its own line, since it would make the page too long.', () => h`
     ${panes(() => settingsWindow())}
     ${lbl('Searching')}${panes(() => h`<div class="settings" style="min-height:0;--backdrop: var(--backdrop-${d.state.backdrop})"><nav>${traffic}<span class="s-field s-search focus">${ic('search', 13)}mode</span></nav><div class="page-body">${group('', row('Mode for new chats', 'Chats', ic('chevronRight', 14, 'dim')), row('Local models only', 'Memory page', ic('chevronRight', 14, 'dim')), row('Match system, Light, Dark', 'This Mac, Appearance', ic('chevronRight', 14, 'dim')))}</div></div>`)}`);
 

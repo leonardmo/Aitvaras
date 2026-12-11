@@ -9,7 +9,6 @@ import SwiftUI
 struct SidebarView: View {
     let session: AppSession
     let appearance: Appearance
-    let openSettings: () -> Void
 
     static let recentChats = 5
 
@@ -29,8 +28,7 @@ struct SidebarView: View {
                 rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
                 archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
                 delete: { chat in Task { await session.delete(chat) } },
-                continueHere: { mirror in Task { await session.continueHere(mirror) } },
-                openSettings: openSettings),
+                continueHere: { mirror in Task { await session.continueHere(mirror) } }),
             appearance: appearance
         ) { project in
             ProjectMenu(project: project, session: session)
@@ -87,7 +85,6 @@ struct SidebarActions {
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
     var delete: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
-    var openSettings: () -> Void = {}
 }
 
 struct SidebarContent<ProjectMenuItems: View>: View {
@@ -308,7 +305,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     appearance.switchMode(from: scheme == .dark)
                 }
                 icon("folder.badge.plus", "New project") { naming = true }
-                icon("slider.horizontal.3", "Settings (⌘,)", action: actions.openSettings)
+                icon("slider.horizontal.3", "Settings (⌘,)", on: model.selection == .settings) {
+                    actions.select(.settings)
+                }
             }
         }
         .padding(.top, AitvarasTokens.Space.xs)

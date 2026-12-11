@@ -1,6 +1,6 @@
 # Devices, pairing and signing in
 
-Catalog: sections "Settings window" (the device pages) and "Signing in on
+Catalog: sections "Settings" (the device pages) and "Signing in on
 another device". Behavior: `docs/features/devices-and-sync.md`.
 
 Devices live in Settings, one page each; the old Devices page in the main
