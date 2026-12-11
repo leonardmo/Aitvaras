@@ -26,10 +26,32 @@ final class Appearance {
 
     static let shared = Appearance()
 
-    var mode: Mode { didSet { defaults.set(mode.rawValue, forKey: "appearance.mode"); apply() } }
-    var backdrop: Backdrop { didSet { defaults.set(backdrop.rawValue, forKey: "appearance.backdrop") } }
+    // The core keeps these (settings registry, #232); `UserDefaults` is
+    // only a copy, so the window opens in the right look before the core
+    // has answered.
+    var mode: Mode {
+        didSet {
+            defaults.set(mode.rawValue, forKey: "appearance.mode")
+            apply()
+            report(SettingIds.appearanceMode, SettingJSON.quoted(mode.rawValue), changed: mode != oldValue)
+        }
+    }
+    var backdrop: Backdrop {
+        didSet {
+            defaults.set(backdrop.rawValue, forKey: "appearance.backdrop")
+            report(SettingIds.backdrop, SettingJSON.quoted(backdrop.rawValue), changed: backdrop != oldValue)
+        }
+    }
     /// The two colors of the custom backdrop, as RRGGBB.
-    var customColors: [String] { didSet { defaults.set(customColors, forKey: "appearance.backdropColors") } }
+    var customColors: [String] {
+        didSet {
+            defaults.set(customColors, forKey: "appearance.backdropColors")
+            report(SettingIds.backdropColors, SettingJSON.array(customColors), changed: customColors != oldValue)
+        }
+    }
+    /// Sends the user's change to the core (`SettingsModel`).
+    @ObservationIgnored var onChange: ((String, String) -> Void)?
+    @ObservationIgnored private var fromCore = false
     var sidebarShown = true
     var sidebarWidth = AitvarasTokens.Layout.sidebarWidth
 
@@ -46,6 +68,18 @@ final class Appearance {
         backdrop = defaults.string(forKey: "appearance.backdrop").flatMap(Backdrop.init) ?? .dusk
         let saved = defaults.stringArray(forKey: "appearance.backdropColors") ?? []
         customColors = saved.count == 2 && saved.allSatisfy { Color(hex: $0) != nil } ? saved : ["8296FF", "C49EFF"]
+    }
+
+    /// Applies values that came from the core without sending them back.
+    func applyingFromCore(_ body: () -> Void) {
+        fromCore = true
+        defer { fromCore = false }
+        body()
+    }
+
+    private func report(_ id: String, _ json: String, changed: Bool) {
+        guard changed, !fromCore else { return }
+        onChange?(id, json)
     }
 
     func apply() {

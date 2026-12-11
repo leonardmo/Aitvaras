@@ -2,180 +2,405 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
-/// The settings, in the main window (settings-and-empty-states.md).
+/// Settings, in the main window (⌘,), settings-and-empty-states.md: a
+/// sidebar that says where a setting applies, a search field on top, and
+/// one scrolling page. Every setting comes from the core's registry (#232).
 struct SettingsPane: View {
-    let session: AppSession
+    @Bindable var session: AppSession
+    @State private var query = ""
 
-    @State private var days: UInt32 = 30
-    @State private var confirmation: Confirmation?
-    @State private var answering = false
-    @State private var clearing = false
-    @State private var feedback: String?
-    @State private var alwaysAnimate = Motion.alwaysAnimate
-
-    private struct Confirmation {
-        let cardId: String
-        let summary: String
-    }
+    private var model: SettingsModel { session.settings }
 
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader("Settings")
-            form
-                .frame(maxWidth: AitvarasTokens.Layout.settingsWidth)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 0) {
+                SettingsSidebar(session: session, query: $query)
+                    .frame(width: 220)
+                AitvarasTokens.Color.Line.separator.frame(width: 1)
+                ScrollView {
+                    page
+                        .frame(maxWidth: AitvarasTokens.Layout.settingsWidth, alignment: .leading)
+                        .padding(AitvarasTokens.Space.xl)
+                        .frame(maxWidth: .infinity)
+                }
+            }
         }
         .background(AitvarasTokens.Color.Surface.content)
+        .onAppear(perform: followSelection)
+        .onChange(of: session.selection) { _, _ in followSelection() }
     }
 
-    private var form: some View {
-        Form {
-            AppearanceSettings(appearance: .shared)
-            Section("Motion") {
-                Toggle("Play animations even with Reduce Motion", isOn: $alwaysAnimate)
-                    .onChange(of: alwaysAnimate) { _, on in Motion.alwaysAnimate = on }
-                Text("With Reduce Motion on in System Settings, the chat still fades text in but doesn't glide. This brings the gliding back on this Mac.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Activity") {
-                Picker("Clear entries older than", selection: $days) {
-                    ForEach([7, 30, 90, 365] as [UInt32], id: \.self) { age in
-                        Text("\(age) days").tag(age)
-                    }
-                }
-                .disabled(clearing)
-                Button("Clear Older Entries…", role: .destructive) {
-                    requestClear(days: days)
-                }
-                .disabled(clearing)
-                if let card = confirmation {
-                    Text(card.summary)
-                    HStack {
-                        Button("Cancel") {
-                            answer(card, approved: false)
-                        }
-                        Button("Clear Entries", role: .destructive) {
-                            answer(card, approved: true)
-                        }
-                    }
-                    .disabled(answering)
-                }
-                if let feedback {
-                    Text(feedback)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-    }
-
-    private func requestClear(days: UInt32) {
-        clearing = true
-        feedback = nil
-        let listener = ActivityClearDialog { cardId, summary in
-            confirmation = Confirmation(cardId: cardId, summary: summary)
-        }
-        Task {
-            defer {
-                clearing = false
-                confirmation = nil
-            }
-            do {
-                guard let removed = try await session.clearActivity(days: days, listener: listener)
-                else { return }
-                switch removed {
-                case 0: feedback = "No entries were old enough to clear."
-                case 1: feedback = "Cleared 1 entry."
-                default: feedback = "Cleared \(removed.formatted()) entries."
-                }
-            } catch {
-                feedback = AppSession.describe(error)
-            }
+    /// The sidebar's Devices entry opens a device's page here.
+    private func followSelection() {
+        guard session.selection == .devices else { return }
+        switch model.location {
+        case .device, .addDevice: break
+        default: model.location = session.devices.first.map { .device($0.id) } ?? .addDevice
         }
     }
 
-    private func answer(_ card: Confirmation, approved: Bool) {
-        answering = true
-        feedback = nil
-        Task {
-            defer { answering = false }
-            do {
-                if approved {
-                    try await session.core.approve(cardId: card.cardId, forProject: false)
-                } else {
-                    try await session.core.deny(cardId: card.cardId, reason: nil)
-                }
-                confirmation = nil
-            } catch {
-                feedback = AppSession.describe(error)
+    @ViewBuilder private var page: some View {
+        switch model.location {
+        case .chats:
+            SettingsPageView(title: "Chats", model: model, rows: model.rows(on: .chats))
+        case .mcpServers:
+            McpServersPage(model: model)
+        case .permissions:
+            PermissionsPage(model: model)
+        case .thisMac:
+            ThisMacPage(session: session)
+        case .appearance:
+            AppearancePage(model: model)
+        case .device(let id):
+            if let device = session.devices.first(where: { $0.id == id }) {
+                DevicePage(session: session, device: device)
+            } else {
+                EmptyPage(title: "Device", text: "This device is no longer paired.")
+            }
+        case .addDevice:
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+                PageTitle("Add device")
+                PairBox(session: session)
             }
         }
     }
 }
 
-private final class ActivityClearDialog: ActivityClearListener {
-    let present: @MainActor @Sendable (String, String) -> Void
-
-    init(present: @escaping @MainActor @Sendable (String, String) -> Void) {
-        self.present = present
-    }
-
-    func confirm(cardId: String, summary: String) {
-        Task { @MainActor in present(cardId, summary) }
-    }
-}
-
-/// Light or dark, and the backdrop behind the sidebar.
-private struct AppearanceSettings: View {
-    @Bindable var appearance: Appearance
+/// The sidebar: All devices, Devices, and search on top. While searching,
+/// the results take its place; a result jumps to its setting.
+private struct SettingsSidebar: View {
+    @Bindable var session: AppSession
+    @Binding var query: String
 
     var body: some View {
-        Section("Appearance") {
-            LabeledContent("Mode") {
-                SegmentedControl(
-                    label: "Mode", options: Appearance.Mode.allCases.map { ($0, $0.title) },
-                    selection: $appearance.mode)
-            }
-            LabeledContent("Backdrop") {
-                HStack(spacing: AitvarasTokens.Space.sm) {
-                    ForEach(Appearance.Backdrop.allCases, id: \.self, content: swatch)
-                }
-            }
-            if appearance.backdrop == .custom {
-                LabeledContent("Colors") {
-                    HStack(spacing: AitvarasTokens.Space.sm) {
-                        ColorPicker("From", selection: color(0), supportsOpacity: false)
-                        ColorPicker("To", selection: color(1), supportsOpacity: false)
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            TextField("Search", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .padding([.horizontal, .top], AitvarasTokens.Space.md)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        pages
+                    } else {
+                        results
                     }
-                    .labelsHidden()
                 }
+                .padding(.horizontal, AitvarasTokens.Space.sm)
             }
         }
     }
 
-    private func swatch(_ backdrop: Appearance.Backdrop) -> some View {
-        Button { appearance.backdrop = backdrop } label: {
-            Circle()
-                .fill(LinearGradient(
-                    gradient: appearance.gradient(backdrop), startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 22, height: 22)
-                .padding(2)
-                .overlay {
-                    if appearance.backdrop == backdrop {
-                        Circle().strokeBorder(AitvarasTokens.Color.Line.focus, lineWidth: 2)
-                    }
+    @ViewBuilder private var pages: some View {
+        GroupTitle("All devices")
+        entry(.chats, "Chats", "bubble.left.and.bubble.right")
+        entry(.mcpServers, "MCP servers", "puzzlepiece.extension")
+        entry(.permissions, "Permissions", "checkmark.shield")
+        GroupTitle("Devices")
+        entry(.thisMac, "This Mac", "laptopcomputer")
+        entry(.appearance, "Appearance", "paintpalette", indent: true)
+        ForEach(session.devices) { device in
+            entry(.device(device.id), device.name, "server.rack", dimmed: !device.isOnline)
+        }
+        entry(.addDevice, "Add device", "plus")
+    }
+
+    @ViewBuilder private var results: some View {
+        let hits = session.settings.search(query)
+        if hits.isEmpty {
+            Text("No settings match.")
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .padding(AitvarasTokens.Space.sm)
+        }
+        ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
+            Button {
+                if session.settings.open(hit) == nil {
+                    session.lastError = "\(hit.title) is on \(hit.place). Open it there."
                 }
+                query = ""
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(hit.title)
+                        .font(.system(size: AitvarasTokens.Text.body))
+                        .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                    Text(hit.place)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, AitvarasTokens.Space.sm)
+                .padding(.vertical, 4)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func entry(
+        _ location: SettingsLocation, _ title: String, _ symbol: String,
+        indent: Bool = false, dimmed: Bool = false
+    ) -> some View {
+        let selected = session.settings.location == location
+        return Button { session.settings.location = location } label: {
+            // Icons share one column, so every title starts at the same x.
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: symbol).frame(width: 20)
+            }
+                .font(.system(size: AitvarasTokens.Text.body))
+                .foregroundStyle(dimmed ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
+                .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
+                .padding(.leading, indent ? AitvarasTokens.Space.xl : AitvarasTokens.Space.sm)
+                .background(
+                    selected ? AitvarasTokens.Color.Surface.selection : .clear,
+                    in: .rect(cornerRadius: AitvarasTokens.Radius.sm))
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(backdrop.rawValue.capitalized)
-        .accessibilityLabel("\(backdrop.rawValue.capitalized) backdrop")
-        .accessibilityAddTraits(appearance.backdrop == backdrop ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct GroupTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: AitvarasTokens.Text.footnote, weight: .semibold))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            .padding(.top, AitvarasTokens.Space.md)
+            .padding(.leading, AitvarasTokens.Space.sm)
+    }
+}
+
+struct PageTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: AitvarasTokens.Text.title2, weight: .semibold))
+            .foregroundStyle(AitvarasTokens.Color.Text.primary)
+    }
+}
+
+struct EmptyPage: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
+            PageTitle(title)
+            Text(text)
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+        }
+    }
+}
+
+/// A group: its title in secondary footnote text, then a glass card with
+/// rows divided by separators.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            Text(title)
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .padding(.leading, AitvarasTokens.Space.sm)
+            VStack(spacing: 0) {
+                Group(subviews: content) { rows in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        if index > 0 {
+                            AitvarasTokens.Color.Line.separator.frame(height: 1)
+                                .padding(.leading, AitvarasTokens.Space.lg)
+                        }
+                        row
+                    }
+                }
+            }
+            .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
+            .overlay {
+                RoundedRectangle(cornerRadius: AitvarasTokens.Radius.lg)
+                    .strokeBorder(AitvarasTokens.Color.Line.separator, lineWidth: 1)
+            }
+        }
+    }
+}
+
+/// A row: the label in primary text, an optional hint below it, the
+/// control on the right; at least 44 pt high.
+struct SettingsRow<Control: View>: View {
+    let label: String
+    var hint = ""
+    var highlighted = false
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.md) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: AitvarasTokens.Text.body))
+                    .foregroundStyle(AitvarasTokens.Color.Text.primary)
+                if !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: AitvarasTokens.Space.md)
+            control
+        }
+        .padding(.horizontal, AitvarasTokens.Space.lg)
+        .padding(.vertical, AitvarasTokens.Space.sm)
+        .frame(minHeight: 44)
+        .background(highlighted ? AitvarasTokens.Color.Surface.selection : .clear)
+    }
+}
+
+/// A page of registry settings, grouped by their group titles in order.
+struct SettingsPageView: View {
+    let title: String
+    let model: SettingsModel
+    let rows: [SettingRow]
+    /// Greyed out with this reason (another device offline).
+    var disabledReason: String?
+    /// Where a change goes; this Mac's core when `nil`.
+    var change: ((String, String?) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
+            PageTitle(title)
+            if let disabledReason {
+                Label(disabledReason, systemImage: "wifi.slash")
+                    .font(.system(size: AitvarasTokens.Text.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            }
+            RegistryGroups(model: model, rows: rows, disabled: disabledReason != nil, change: change)
+        }
+    }
+}
+
+struct RegistryGroups: View {
+    let model: SettingsModel
+    let rows: [SettingRow]
+    var disabled = false
+    var change: ((String, String?) -> Void)?
+
+    var body: some View {
+        ForEach(groups, id: \.self) { group in
+            SettingsGroup(title: group) {
+                ForEach(rows.filter { $0.group == group && $0.control != .action }, id: \.id) { row in
+                    SettingControlRow(
+                        row: row, highlighted: model.highlighted == row.id,
+                        change: change ?? { id, json in model.set(id, json) })
+                }
+            }
+            .disabled(disabled)
+        }
     }
 
-    private func color(_ index: Int) -> Binding<Color> {
-        Binding(
-            get: { Color(hex: appearance.customColors[index]) ?? .accentColor },
-            set: { if let hex = $0.hex { appearance.customColors[index] = hex } })
+    private var groups: [String] {
+        var seen: [String] = []
+        for row in rows where row.control != .action && !seen.contains(row.group) {
+            seen.append(row.group)
+        }
+        return seen
+    }
+}
+
+/// One registry setting with the control its type asks for.
+struct SettingControlRow: View {
+    let row: SettingRow
+    var highlighted = false
+    let change: (String, String?) -> Void
+
+    var body: some View {
+        SettingsRow(label: row.name, hint: row.hint, highlighted: highlighted) {
+            switch row.control {
+            case .toggle:
+                Toggle(row.name, isOn: Binding(
+                    get: { SettingJSON.bool(row.valueJson) ?? false },
+                    set: { change(row.id, SettingJSON.bool($0)) }))
+                    .toggleStyle(.aitvaras)
+                    .labelsHidden()
+            case .choice(let choices):
+                choice(choices)
+            case .text(let maxLength):
+                SettingTextField(row: row, maxLength: Int(maxLength), change: change)
+            case .colorPair:
+                Text((SettingJSON.strings(row.valueJson) ?? []).map { "#\($0)" }.joined(separator: " → "))
+                    .font(.system(size: AitvarasTokens.Text.footnote).monospaced())
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            case .action:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private func choice(_ choices: [String]) -> some View {
+        let selection = Binding(
+            get: { SettingJSON.string(row.valueJson) ?? "" },
+            set: { change(row.id, SettingJSON.quoted($0)) })
+        if choices.count <= 3 {
+            SegmentedControl(
+                label: row.name, options: choices.map { ($0, SettingChoices.title($0)) }, selection: selection)
+        } else {
+            Picker(row.name, selection: selection) {
+                ForEach(choices, id: \.self) { Text(SettingChoices.title($0)).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+}
+
+/// A text setting: changes when the field is submitted or left.
+private struct SettingTextField: View {
+    let row: SettingRow
+    let maxLength: Int
+    let change: (String, String?) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Agent's default", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 200)
+            .focused($focused)
+            .onAppear { text = SettingJSON.string(row.valueJson) ?? "" }
+            .onChange(of: row.valueJson) { _, json in
+                if !focused { text = SettingJSON.string(json) ?? "" }
+            }
+            .onChange(of: focused) { _, now in if !now { commit() } }
+            .onSubmit(commit)
+    }
+
+    private func commit() {
+        let value = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxLength))
+        guard value != SettingJSON.string(row.valueJson) else { return }
+        change(row.id, SettingJSON.quoted(value))
+    }
+}
+
+/// How a choice reads.
+enum SettingChoices {
+    static func title(_ value: String) -> String {
+        switch value {
+        case "claude": "Claude Code"
+        case "codex": "Codex"
+        case "ask": "Ask"
+        case "auto": "Auto"
+        case "fullAccess": "Full access"
+        case "system": "Match system"
+        case "light": "Light"
+        case "dark": "Dark"
+        default: value.prefix(1).uppercased() + value.dropFirst()
+        }
     }
 }

@@ -2301,6 +2301,206 @@ public func FfiConverterTypeMirrorsListener_lift(_ handle: UInt64) throws -> Mir
 
 
 
+public protocol PermissionsListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [PermissionsPatch]) 
+    
+}
+open class PermissionsListenerImpl: PermissionsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_permissionslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_permissionslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [PermissionsPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_permissionslistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypePermissionsPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfacePermissionsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfacePermissionsListener = UniffiVTableCallbackInterfacePermissionsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypePermissionsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface PermissionsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypePermissionsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface PermissionsListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypePermissionsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypePermissionsPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfacePermissionsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfacePermissionsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitPermissionsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_permissionslistener(UniffiCallbackInterfacePermissionsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePermissionsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<PermissionsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = PermissionsListener
+
+    public static func lift(_ handle: UInt64) throws -> PermissionsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PermissionsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: PermissionsListener) -> UInt64 {
+         if let rustImpl = value as? PermissionsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PermissionsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PermissionsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionsListener_lift(_ handle: UInt64) throws -> PermissionsListener {
+    return try FfiConverterTypePermissionsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePermissionsListener_lower(_ value: PermissionsListener) -> UInt64 {
+    return FfiConverterTypePermissionsListener.lower(value)
+}
+
+
+
+
+
+
 public protocol ProjectsListener: AnyObject, Sendable {
     
     func onPatches(patches: [ProjectsPatch]) 
@@ -2494,6 +2694,206 @@ public func FfiConverterTypeProjectsListener_lift(_ handle: UInt64) throws -> Pr
 #endif
 @Sendable public func FfiConverterTypeProjectsListener_lower(_ value: ProjectsListener) -> UInt64 {
     return FfiConverterTypeProjectsListener.lower(value)
+}
+
+
+
+
+
+
+public protocol SettingsListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [SettingsPatch]) 
+    
+}
+open class SettingsListenerImpl: SettingsListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_settingslistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_settingslistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [SettingsPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_settingslistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeSettingsPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSettingsListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSettingsListener = UniffiVTableCallbackInterfaceSettingsListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeSettingsListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SettingsListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeSettingsListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SettingsListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeSettingsListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeSettingsPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSettingsListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSettingsListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSettingsListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_settingslistener(UniffiCallbackInterfaceSettingsListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<SettingsListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = SettingsListener
+
+    public static func lift(_ handle: UInt64) throws -> SettingsListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return SettingsListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: SettingsListener) -> UInt64 {
+         if let rustImpl = value as? SettingsListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SettingsListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsListener_lift(_ handle: UInt64) throws -> SettingsListener {
+    return try FfiConverterTypeSettingsListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsListener_lower(_ value: SettingsListener) -> UInt64 {
+    return FfiConverterTypeSettingsListener.lower(value)
 }
 
 
@@ -4633,6 +5033,83 @@ public func FfiConverterTypeFolderListing_lift(_ buf: RustBuffer) throws -> Fold
 }
 
 
+/**
+ * One "Always allow" grant.
+ */
+public struct GrantRow: Equatable, Hashable {
+    /**
+     * Pass it to Remove.
+     */
+    public var id: String
+    public var projectId: String
+    public var projectName: String
+    /**
+     * The tool as agents call it (`claude.Bash`, `notes.create`).
+     */
+    public var tool: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Pass it to Remove.
+         */id: String, projectId: String, projectName: String, 
+        /**
+         * The tool as agents call it (`claude.Bash`, `notes.create`).
+         */tool: String) {
+        self.id = id
+        self.projectId = projectId
+        self.projectName = projectName
+        self.tool = tool
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GrantRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGrantRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GrantRow {
+        return
+            try GrantRow(
+                id: FfiConverterString.read(from: &buf), 
+                projectId: FfiConverterString.read(from: &buf), 
+                projectName: FfiConverterString.read(from: &buf), 
+                tool: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GrantRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.projectId, into: &buf)
+        FfiConverterString.write(value.projectName, into: &buf)
+        FfiConverterString.write(value.tool, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGrantRow_lift(_ buf: RustBuffer) throws -> GrantRow {
+    return try FfiConverterTypeGrantRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeGrantRow_lower(_ value: GrantRow) -> RustBuffer {
+    return FfiConverterTypeGrantRow.lower(value)
+}
+
+
 public struct ListMarker: Equatable, Hashable {
     /**
      * "•" or the item's number with its delimiter ("3.").
@@ -5826,6 +6303,83 @@ public func FfiConverterTypeMovePreview_lift(_ buf: RustBuffer) throws -> MovePr
 }
 
 
+/**
+ * What a new chat in a project starts with.
+ */
+public struct NewChatDefaultsView: Equatable, Hashable {
+    public var agent: String
+    /**
+     * Empty: the agent's own default.
+     */
+    public var model: String
+    /**
+     * Empty: the agent's own default.
+     */
+    public var effort: String
+    public var mode: ChatMode
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(agent: String, 
+        /**
+         * Empty: the agent's own default.
+         */model: String, 
+        /**
+         * Empty: the agent's own default.
+         */effort: String, mode: ChatMode) {
+        self.agent = agent
+        self.model = model
+        self.effort = effort
+        self.mode = mode
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewChatDefaultsView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewChatDefaultsView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewChatDefaultsView {
+        return
+            try NewChatDefaultsView(
+                agent: FfiConverterString.read(from: &buf), 
+                model: FfiConverterString.read(from: &buf), 
+                effort: FfiConverterString.read(from: &buf), 
+                mode: FfiConverterTypeChatMode.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewChatDefaultsView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.agent, into: &buf)
+        FfiConverterString.write(value.model, into: &buf)
+        FfiConverterString.write(value.effort, into: &buf)
+        FfiConverterTypeChatMode.write(value.mode, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewChatDefaultsView_lift(_ buf: RustBuffer) throws -> NewChatDefaultsView {
+    return try FfiConverterTypeNewChatDefaultsView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewChatDefaultsView_lower(_ value: NewChatDefaultsView) -> RustBuffer {
+    return FfiConverterTypeNewChatDefaultsView.lower(value)
+}
+
+
 public struct ProjectRow: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -6275,6 +6829,194 @@ public func FfiConverterTypeQueuedMessage_lift(_ buf: RustBuffer) throws -> Queu
 #endif
 @Sendable public func FfiConverterTypeQueuedMessage_lower(_ value: QueuedMessage) -> RustBuffer {
     return FfiConverterTypeQueuedMessage.lower(value)
+}
+
+
+/**
+ * One setting on a page.
+ */
+public struct SettingRow: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var hint: String
+    public var page: SettingsPage
+    /**
+     * The heading of its group on the page.
+     */
+    public var group: String
+    public var scope: SettingScope
+    public var sensitivity: SettingSensitivity
+    public var control: SettingControl
+    /**
+     * The value that applies, as JSON; empty for an action.
+     */
+    public var valueJson: String
+    /**
+     * Nothing of the user's applies (a project setting shows "Default").
+     */
+    public var isDefault: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, hint: String, page: SettingsPage, 
+        /**
+         * The heading of its group on the page.
+         */group: String, scope: SettingScope, sensitivity: SettingSensitivity, control: SettingControl, 
+        /**
+         * The value that applies, as JSON; empty for an action.
+         */valueJson: String, 
+        /**
+         * Nothing of the user's applies (a project setting shows "Default").
+         */isDefault: Bool) {
+        self.id = id
+        self.name = name
+        self.hint = hint
+        self.page = page
+        self.group = group
+        self.scope = scope
+        self.sensitivity = sensitivity
+        self.control = control
+        self.valueJson = valueJson
+        self.isDefault = isDefault
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SettingRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingRow {
+        return
+            try SettingRow(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                hint: FfiConverterString.read(from: &buf), 
+                page: FfiConverterTypeSettingsPage.read(from: &buf), 
+                group: FfiConverterString.read(from: &buf), 
+                scope: FfiConverterTypeSettingScope.read(from: &buf), 
+                sensitivity: FfiConverterTypeSettingSensitivity.read(from: &buf), 
+                control: FfiConverterTypeSettingControl.read(from: &buf), 
+                valueJson: FfiConverterString.read(from: &buf), 
+                isDefault: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SettingRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.hint, into: &buf)
+        FfiConverterTypeSettingsPage.write(value.page, into: &buf)
+        FfiConverterString.write(value.group, into: &buf)
+        FfiConverterTypeSettingScope.write(value.scope, into: &buf)
+        FfiConverterTypeSettingSensitivity.write(value.sensitivity, into: &buf)
+        FfiConverterTypeSettingControl.write(value.control, into: &buf)
+        FfiConverterString.write(value.valueJson, into: &buf)
+        FfiConverterBool.write(value.isDefault, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingRow_lift(_ buf: RustBuffer) throws -> SettingRow {
+    return try FfiConverterTypeSettingRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingRow_lower(_ value: SettingRow) -> RustBuffer {
+    return FfiConverterTypeSettingRow.lower(value)
+}
+
+
+/**
+ * One search result: a setting, or a page that lists things.
+ */
+public struct SettingsSearchHit: Equatable, Hashable {
+    /**
+     * The setting to jump to; `None` for a page.
+     */
+    public var settingId: String?
+    public var title: String
+    public var page: SettingsPage
+    public var group: SettingsGroup
+    /**
+     * "Chats › New chats", for the result's second line.
+     */
+    public var place: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The setting to jump to; `None` for a page.
+         */settingId: String?, title: String, page: SettingsPage, group: SettingsGroup, 
+        /**
+         * "Chats › New chats", for the result's second line.
+         */place: String) {
+        self.settingId = settingId
+        self.title = title
+        self.page = page
+        self.group = group
+        self.place = place
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SettingsSearchHit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsSearchHit {
+        return
+            try SettingsSearchHit(
+                settingId: FfiConverterOptionString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                page: FfiConverterTypeSettingsPage.read(from: &buf), 
+                group: FfiConverterTypeSettingsGroup.read(from: &buf), 
+                place: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SettingsSearchHit, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.settingId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterTypeSettingsPage.write(value.page, into: &buf)
+        FfiConverterTypeSettingsGroup.write(value.group, into: &buf)
+        FfiConverterString.write(value.place, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsSearchHit_lift(_ buf: RustBuffer) throws -> SettingsSearchHit {
+    return try FfiConverterTypeSettingsSearchHit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsSearchHit_lower(_ value: SettingsSearchHit) -> RustBuffer {
+    return FfiConverterTypeSettingsSearchHit.lower(value)
 }
 
 
@@ -9856,6 +10598,100 @@ public func FfiConverterTypeOpenError_lift(_ buf: RustBuffer) throws -> OpenErro
 }
 
 
+
+public enum PermissionsPatch: Equatable, Hashable {
+    
+    case reset(rows: [GrantRow]
+    )
+    case insert(index: UInt32, row: GrantRow
+    )
+    case remove(index: UInt32
+    )
+    case update(index: UInt32, row: GrantRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PermissionsPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePermissionsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = PermissionsPatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PermissionsPatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(rows: try FfiConverterSequenceTypeGrantRow.read(from: &buf)
+        )
+        
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeGrantRow.read(from: &buf)
+        )
+        
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeGrantRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PermissionsPatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(rows):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeGrantRow.write(rows, into: &buf)
+            
+        
+        case let .insert(index,row):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeGrantRow.write(row, into: &buf)
+            
+        
+        case let .remove(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .update(index,row):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeGrantRow.write(row, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionsPatch_lift(_ buf: RustBuffer) throws -> PermissionsPatch {
+    return try FfiConverterTypePermissionsPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePermissionsPatch_lower(_ value: PermissionsPatch) -> RustBuffer {
+    return FfiConverterTypePermissionsPatch.lower(value)
+}
+
+
+
 /**
  * Which devices keep read-only mirrors of a project's chats (D11).
  */
@@ -10115,6 +10951,532 @@ public func FfiConverterTypeProjectsPatch_lift(_ buf: RustBuffer) throws -> Proj
 #endif
 @Sendable public func FfiConverterTypeProjectsPatch_lower(_ value: ProjectsPatch) -> RustBuffer {
     return FfiConverterTypeProjectsPatch.lower(value)
+}
+
+
+
+/**
+ * The control a row shows, with what it offers.
+ */
+
+public enum SettingControl: Equatable, Hashable {
+    
+    case toggle
+    case choice(choices: [String]
+    )
+    case text(maxLength: UInt32
+    )
+    case colorPair
+    case action
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingControl: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingControl: FfiConverterRustBuffer {
+    typealias SwiftType = SettingControl
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingControl {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .toggle
+        
+        case 2: return .choice(choices: try FfiConverterSequenceString.read(from: &buf)
+        )
+        
+        case 3: return .text(maxLength: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .colorPair
+        
+        case 5: return .action
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingControl, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .toggle:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .choice(choices):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceString.write(choices, into: &buf)
+            
+        
+        case let .text(maxLength):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(maxLength, into: &buf)
+            
+        
+        case .colorPair:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .action:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingControl_lift(_ buf: RustBuffer) throws -> SettingControl {
+    return try FfiConverterTypeSettingControl.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingControl_lower(_ value: SettingControl) -> RustBuffer {
+    return FfiConverterTypeSettingControl.lower(value)
+}
+
+
+
+
+public enum SettingScope: Equatable, Hashable {
+    
+    case allDevices
+    case thisDevice
+    case project
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingScope: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingScope: FfiConverterRustBuffer {
+    typealias SwiftType = SettingScope
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingScope {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .allDevices
+        
+        case 2: return .thisDevice
+        
+        case 3: return .project
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingScope, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .allDevices:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .thisDevice:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .project:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingScope_lift(_ buf: RustBuffer) throws -> SettingScope {
+    return try FfiConverterTypeSettingScope.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingScope_lower(_ value: SettingScope) -> RustBuffer {
+    return FfiConverterTypeSettingScope.lower(value)
+}
+
+
+
+
+public enum SettingSensitivity: Equatable, Hashable {
+    
+    case normal
+    case sensitive
+    case userOnly
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingSensitivity: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingSensitivity: FfiConverterRustBuffer {
+    typealias SwiftType = SettingSensitivity
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingSensitivity {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .normal
+        
+        case 2: return .sensitive
+        
+        case 3: return .userOnly
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingSensitivity, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .normal:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .sensitive:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .userOnly:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingSensitivity_lift(_ buf: RustBuffer) throws -> SettingSensitivity {
+    return try FfiConverterTypeSettingSensitivity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingSensitivity_lower(_ value: SettingSensitivity) -> RustBuffer {
+    return FfiConverterTypeSettingSensitivity.lower(value)
+}
+
+
+
+/**
+ * The sidebar group a page is in.
+ */
+
+public enum SettingsGroup: Equatable, Hashable {
+    
+    case allDevices
+    case devices
+    /**
+     * Outside Settings: the project page, the Memory page.
+     */
+    case elsewhere
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingsGroup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsGroup: FfiConverterRustBuffer {
+    typealias SwiftType = SettingsGroup
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsGroup {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .allDevices
+        
+        case 2: return .devices
+        
+        case 3: return .elsewhere
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingsGroup, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .allDevices:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .devices:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .elsewhere:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsGroup_lift(_ buf: RustBuffer) throws -> SettingsGroup {
+    return try FfiConverterTypeSettingsGroup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsGroup_lower(_ value: SettingsGroup) -> RustBuffer {
+    return FfiConverterTypeSettingsGroup.lower(value)
+}
+
+
+
+/**
+ * Where a setting lives, as the Settings sidebar names it.
+ */
+
+public enum SettingsPage: Equatable, Hashable {
+    
+    case chats
+    case mcpServers
+    case permissions
+    case device
+    case appearance
+    case addDevice
+    case project
+    case memory
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingsPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsPage: FfiConverterRustBuffer {
+    typealias SwiftType = SettingsPage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsPage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .chats
+        
+        case 2: return .mcpServers
+        
+        case 3: return .permissions
+        
+        case 4: return .device
+        
+        case 5: return .appearance
+        
+        case 6: return .addDevice
+        
+        case 7: return .project
+        
+        case 8: return .memory
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingsPage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .chats:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .mcpServers:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .permissions:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .device:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .appearance:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .addDevice:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .project:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .memory:
+            writeInt(&buf, Int32(8))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsPage_lift(_ buf: RustBuffer) throws -> SettingsPage {
+    return try FfiConverterTypeSettingsPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsPage_lower(_ value: SettingsPage) -> RustBuffer {
+    return FfiConverterTypeSettingsPage.lower(value)
+}
+
+
+
+
+public enum SettingsPatch: Equatable, Hashable {
+    
+    case reset(rows: [SettingRow]
+    )
+    case insert(index: UInt32, row: SettingRow
+    )
+    case remove(index: UInt32
+    )
+    case update(index: UInt32, row: SettingRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettingsPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettingsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = SettingsPatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettingsPatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(rows: try FfiConverterSequenceTypeSettingRow.read(from: &buf)
+        )
+        
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeSettingRow.read(from: &buf)
+        )
+        
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeSettingRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettingsPatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(rows):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeSettingRow.write(rows, into: &buf)
+            
+        
+        case let .insert(index,row):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeSettingRow.write(row, into: &buf)
+            
+        
+        case let .remove(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .update(index,row):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeSettingRow.write(row, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettingsPatch_lift(_ buf: RustBuffer) throws -> SettingsPatch {
+    return try FfiConverterTypeSettingsPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettingsPatch_lower(_ value: SettingsPatch) -> RustBuffer {
+    return FfiConverterTypeSettingsPatch.lower(value)
 }
 
 
@@ -12416,6 +13778,31 @@ fileprivate struct FfiConverterSequenceTypeFolderEntry: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeGrantRow: FfiConverterRustBuffer {
+    typealias SwiftType = [GrantRow]
+
+    public static func write(_ value: [GrantRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGrantRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GrantRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GrantRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGrantRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeLoginRow: FfiConverterRustBuffer {
     typealias SwiftType = [LoginRow]
 
@@ -12683,6 +14070,31 @@ fileprivate struct FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeQueuedMessage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSettingRow: FfiConverterRustBuffer {
+    typealias SwiftType = [SettingRow]
+
+    public static func write(_ value: [SettingRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSettingRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SettingRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SettingRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSettingRow.read(from: &buf))
         }
         return seq
     }
@@ -12991,6 +14403,31 @@ fileprivate struct FfiConverterSequenceTypeMirrorsPatch: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePermissionsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [PermissionsPatch]
+
+    public static func write(_ value: [PermissionsPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePermissionsPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PermissionsPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PermissionsPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePermissionsPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProjectsPatch: FfiConverterRustBuffer {
     typealias SwiftType = [ProjectsPatch]
 
@@ -13008,6 +14445,31 @@ fileprivate struct FfiConverterSequenceTypeProjectsPatch: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeProjectsPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSettingsPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [SettingsPatch]
+
+    public static func write(_ value: [SettingsPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSettingsPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SettingsPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SettingsPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSettingsPatch.read(from: &buf))
         }
         return seq
     }
@@ -13143,6 +14605,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_permissionslistener_on_patches() != 42578) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_projectslistener_on_patches() != 43108) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -13156,6 +14621,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_devicekeystore_store() != 38592) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_method_settingslistener_on_patches() != 27811) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches() != 44610) {
@@ -13173,7 +14641,9 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitDevicesListener()
     uniffiCallbackInitMcpServersListener()
     uniffiCallbackInitMirrorsListener()
+    uniffiCallbackInitPermissionsListener()
     uniffiCallbackInitProjectsListener()
+    uniffiCallbackInitSettingsListener()
     uniffiCallbackInitTranscriptListener()
     uniffiCallbackInitUsageListener()
     return InitializationResult.ok

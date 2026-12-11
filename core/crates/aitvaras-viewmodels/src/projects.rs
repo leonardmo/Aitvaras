@@ -185,7 +185,11 @@ impl Screen for ProjectsScreen {
     type Patch = ProjectsPatch;
 
     fn cares(&self, change: Change) -> bool {
-        matches!(change, Change::Projects | Change::Devices)
+        // Settings: a project's mode for new chats follows them (#232).
+        matches!(
+            change,
+            Change::Projects | Change::Devices | Change::Settings
+        )
     }
 
     fn update(

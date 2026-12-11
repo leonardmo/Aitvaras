@@ -79,10 +79,11 @@ struct AitvarasSwitchStyle: ToggleStyle {
     private struct Face: View {
         let configuration: Configuration
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.labelsVisibility) private var labels
 
         var body: some View {
             HStack(spacing: AitvarasTokens.Space.sm) {
-                configuration.label
+                if labels != .hidden { configuration.label }
                 Button { configuration.isOn.toggle() } label: {
                     Capsule()
                         .fill(track)

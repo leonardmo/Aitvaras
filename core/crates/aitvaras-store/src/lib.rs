@@ -13,6 +13,8 @@
 //! - [`mcp`]: MCP servers, their per-project switches and tool marks
 //!   (replicated), and per-turn read roll-ups (owned).
 //! - [`memory`]: memories (replicated).
+//! - [`settings`]: values of the settings registry (replicated, or this
+//!   device's own).
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
@@ -36,6 +38,7 @@ pub mod mirrors;
 pub mod moves;
 pub mod ops;
 pub mod replication;
+pub mod settings;
 mod store;
 pub mod turns;
 pub mod usage;

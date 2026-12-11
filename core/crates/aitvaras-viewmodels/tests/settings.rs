@@ -1,0 +1,274 @@
+//! Settings (#232): patches keep an app's copy equal to a fresh load, every
+//! change passes the policy and is in the activity log, and search finds
+//! every setting.
+
+mod common;
+
+use aitvaras_model::settings::{REGISTRY, id};
+use aitvaras_viewmodels::CoreError;
+use aitvaras_viewmodels::chats::ChatMode;
+use aitvaras_viewmodels::settings::{SettingRow, SettingsPage};
+use common::{Harness, SettingsMirror, open};
+use proptest::prelude::*;
+
+async fn fresh(h: &Harness, project: Option<&str>) -> Vec<SettingRow> {
+    let mirror = SettingsMirror::new();
+    let _sub = h
+        .core
+        .subscribe_settings(project, mirror.clone())
+        .expect("subscribe");
+    mirror
+        .deliveries
+        .until(|| mirror.deliveries.count() >= 1)
+        .await;
+    mirror.rows()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_as_json() {
+    let h = open().await;
+    let project = h.core.create_project("Thesis").await.unwrap();
+    h.core
+        .set_setting(id::CHATS_MODE, None, Some("\"ask\""), None)
+        .await
+        .unwrap();
+    h.core
+        .set_setting(
+            id::PROJECT_AGENT,
+            Some(&project.id),
+            Some("\"codex\""),
+            None,
+        )
+        .await
+        .unwrap();
+    let rows = fresh(&h, Some(&project.id)).await;
+    assert_eq!(rows.len(), REGISTRY.len());
+    insta::assert_json_snapshot!("settings", rows);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_are_logged_and_reach_the_screen() {
+    let h = open().await;
+    let mirror = SettingsMirror::new();
+    let _sub = h.core.subscribe_settings(None, mirror.clone()).unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.value(id::CHATS_MODEL).is_some())
+        .await;
+    assert_eq!(mirror.value(id::CHATS_MODEL).unwrap(), "\"\"");
+    // No project: no project rows.
+    assert!(mirror.value(id::PROJECT_MODE).is_none());
+
+    h.core
+        .set_setting(id::CHATS_MODEL, None, Some("\"opus\""), None)
+        .await
+        .unwrap();
+    h.core
+        .set_setting(id::APPEARANCE_ALWAYS_ANIMATE, None, Some("true"), None)
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror.value(id::CHATS_MODEL).as_deref() == Some("\"opus\"")
+                && mirror.value(id::APPEARANCE_ALWAYS_ANIMATE).as_deref() == Some("true")
+        })
+        .await;
+    h.core
+        .set_setting(id::CHATS_MODEL, None, None, None)
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.value(id::CHATS_MODEL).as_deref() == Some("\"\""))
+        .await;
+    assert_eq!(mirror.rows(), fresh(&h, None).await);
+
+    let log = h.core.search_activity("Model".into(), 10).await.unwrap();
+    let summaries: Vec<_> = log.hits.iter().map(|hit| hit.summary.as_str()).collect();
+    assert!(summaries.contains(&"Set Model to opus"), "{summaries:?}");
+    assert!(
+        summaries.contains(&"Reset Model to its default"),
+        "{summaries:?}"
+    );
+    let log = h.core.search_activity("animate".into(), 10).await.unwrap();
+    assert_eq!(log.hits[0].summary, "Set Always animate to on");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_requests_are_refused_and_logged_as_refused() {
+    let h = open().await;
+    let invalid = |result: Result<(), CoreError>| {
+        assert!(
+            matches!(result, Err(CoreError::Invalid { .. })),
+            "{result:?}"
+        );
+    };
+    invalid(h.core.set_setting("no.such", None, Some("1"), None).await);
+    invalid(
+        h.core
+            .set_setting(id::CHATS_MODE, None, Some("\"turbo\""), None)
+            .await,
+    );
+    invalid(
+        h.core
+            .set_setting(id::CHATS_MODE, None, Some("not json"), None)
+            .await,
+    );
+    invalid(
+        h.core
+            .set_setting(id::ACTIVITY_CLEAR, None, Some("7"), None)
+            .await,
+    );
+    invalid(
+        h.core
+            .set_setting(id::PROJECT_MODE, None, Some("\"ask\""), None)
+            .await,
+    );
+    let gone = "0190a0b0-0000-7000-8000-000000000000";
+    invalid(
+        h.core
+            .set_setting(id::PROJECT_MODE, Some(gone), Some("\"ask\""), None)
+            .await,
+    );
+    assert!(matches!(
+        h.core
+            .set_setting(id::PROJECT_MODE, Some("bogus"), Some("\"ask\""), None)
+            .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    let rows = fresh(&h, None).await;
+    assert!(rows.iter().all(|row| row.is_default), "nothing changed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_chats_follow_the_settings() {
+    let h = open().await;
+    let project = h.core.create_project("Site").await.unwrap();
+    let defaults = h.core.new_chat_defaults(&project.id).await.unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.mode),
+        ("claude", ChatMode::Auto)
+    );
+
+    h.core
+        .set_setting(id::CHATS_MODE, None, Some("\"ask\""), None)
+        .await
+        .unwrap();
+    h.core
+        .remember_chat_choice(&project.id, id::CHATS_EFFORT, "high")
+        .await
+        .unwrap();
+    let defaults = h.core.new_chat_defaults(&project.id).await.unwrap();
+    assert_eq!(
+        (defaults.effort.as_str(), defaults.mode),
+        ("high", ChatMode::Ask)
+    );
+
+    h.core
+        .set_setting(id::PROJECT_EFFORT, Some(&project.id), Some("\"low\""), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.core.new_chat_defaults(&project.id).await.unwrap().effort,
+        "low"
+    );
+    assert!(matches!(
+        h.core
+            .remember_chat_choice(&project.id, id::CHATS_AGENT, "gpt")
+            .await,
+        Err(CoreError::Invalid { .. })
+    ));
+}
+
+#[test]
+fn search_finds_every_setting_and_says_where() {
+    let hits = aitvaras_viewmodels::settings::search("full access");
+    let mode = hits
+        .iter()
+        .find(|hit| hit.setting_id.as_deref() == Some(id::CHATS_MODE))
+        .unwrap();
+    assert_eq!(mode.place, "Chats › New chats");
+    assert_eq!(mode.page, SettingsPage::Chats);
+    let project = hits
+        .iter()
+        .find(|hit| hit.setting_id.as_deref() == Some(id::PROJECT_MODE))
+        .unwrap();
+    assert_eq!(
+        project.page,
+        SettingsPage::Project,
+        "found off the Settings page too"
+    );
+    for def in REGISTRY {
+        let hits = aitvaras_viewmodels::settings::search(def.name);
+        assert!(
+            hits.iter()
+                .any(|hit| hit.setting_id.as_deref() == Some(def.id)),
+            "{}",
+            def.id
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Set(usize, usize),
+    Reset(usize),
+    Project,
+}
+
+/// Settings with values a step may pick, as JSON.
+const CHOICES: &[(&str, &[&str])] = &[
+    (id::CHATS_MODE, &["\"ask\"", "\"auto\""]),
+    (id::CHATS_MODEL, &["\"\"", "\"opus\""]),
+    (id::APPEARANCE_MODE, &["\"dark\"", "\"light\""]),
+    (id::APPEARANCE_ALWAYS_ANIMATE, &["true", "false"]),
+    (id::PROJECT_MODE, &["\"ask\"", "\"auto\""]),
+    (id::PROJECT_AGENT, &["\"codex\""]),
+];
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        4 => (0..CHOICES.len(), 0usize..3).prop_map(|(s, v)| Step::Set(s, v)),
+        2 => (0..CHOICES.len()).prop_map(Step::Reset),
+        1 => Just(Step::Project),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+    #[test]
+    fn the_mirror_equals_a_fresh_load(steps in prop::collection::vec(step(), 1..12)) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let h = open().await;
+            let project = h.core.create_project("A").await.unwrap().id;
+            let mirror = SettingsMirror::new();
+            let _sub = h.core.subscribe_settings(Some(&project), mirror.clone()).unwrap();
+            mirror.deliveries.until(|| mirror.deliveries.count() >= 1).await;
+            for step in steps {
+                let in_project = |setting: &str| setting.starts_with("project.").then_some(project.as_str());
+                // Results don't matter: refused steps change nothing.
+                let _ = match step {
+                    Step::Set(s, v) => {
+                        let (setting, values) = CHOICES[s];
+                        let value = values[v % values.len()];
+                        h.core.set_setting(setting, in_project(setting), Some(value), None).await
+                    }
+                    Step::Reset(s) => {
+                        let setting = CHOICES[s].0;
+                        h.core.set_setting(setting, in_project(setting), None, None).await
+                    }
+                    Step::Project => h.core.create_project("B").await.map(drop),
+                };
+            }
+            let truth = fresh(&h, Some(&project)).await;
+            mirror.deliveries.until(|| mirror.rows() == truth).await;
+        });
+    }
+}

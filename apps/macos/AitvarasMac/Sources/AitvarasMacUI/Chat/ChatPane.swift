@@ -289,6 +289,8 @@ struct Composer: View {
     let paneHeight: CGFloat
     let barHeight: CGFloat
     @State private var agent: ChatAgent = .claudeCode
+    /// The user picked the agent; the project's default no longer applies.
+    @State private var agentPicked = false
     /// The device the user picked for a new chat; `nil` follows the
     /// project's "New chats run on".
     @State private var place: Place?
@@ -461,7 +463,7 @@ struct Composer: View {
             focused = true
         }
         .onChange(of: runOn) { draftMode = nil }
-        .onChange(of: newChatProject) { place = nil }
+        .onChange(of: newChatProject) { place = nil; agentPicked = false }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
@@ -586,10 +588,19 @@ struct Composer: View {
                 .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
         }
         ChipMenu(text: agent == .codex ? "Codex" : "Claude Code", symbol: "cloud") {
-            Button("Claude Code") { agent = .claudeCode }
-            Button("Codex") { agent = .codex }
+            Button("Claude Code") { agent = .claudeCode; agentPicked = true }
+            Button("Codex") { agent = .codex; agentPicked = true }
         }
         .help("Which agent runs this chat")
+        // The project's agent for new chats (settings, #232), from this
+        // Mac's settings for a chat that runs here, unless the user picked.
+        .task(id: AgentDefaultKey(project: newChatProject, place: runOn)) {
+            guard runOn == .mac, !agentPicked,
+                  let chosen = await session.newChatAgent(in: newChatProject),
+                  !agentPicked
+            else { return }
+            agent = chosen
+        }
     }
 
     private func deviceSymbol(_ place: Place) -> String {
@@ -692,4 +703,10 @@ extension ChatMode {
         case .fullAccess: "Skips routine approvals"
         }
     }
+}
+
+/// What the new chat's default agent depends on.
+private struct AgentDefaultKey: Equatable {
+    let project: String?
+    let place: Place
 }
