@@ -3864,6 +3864,10 @@ public struct ChatSummary: Equatable, Hashable {
      * The agent's name, such as "Claude Code".
      */
     public var agentTitle: String
+    /**
+     * `None` from an older peer, or for an agent this version doesn't know.
+     */
+    public var agent: ChatAgent?
     public var state: ChatState
     /**
      * Bold title: something happened since the user last looked.
@@ -3900,7 +3904,10 @@ public struct ChatSummary: Equatable, Hashable {
     public init(id: String, projectId: String, title: String, glyph: String, archived: Bool, 
         /**
          * The agent's name, such as "Claude Code".
-         */agentTitle: String, state: ChatState, 
+         */agentTitle: String, 
+        /**
+         * `None` from an older peer, or for an agent this version doesn't know.
+         */agent: ChatAgent? = nil, state: ChatState, 
         /**
          * Bold title: something happened since the user last looked.
          */unseen: Bool, updatedMs: UInt64, mode: ChatMode, 
@@ -3928,6 +3935,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.glyph = glyph
         self.archived = archived
         self.agentTitle = agentTitle
+        self.agent = agent
         self.state = state
         self.unseen = unseen
         self.updatedMs = updatedMs
@@ -3961,6 +3969,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 glyph: FfiConverterString.read(from: &buf), 
                 archived: FfiConverterBool.read(from: &buf), 
                 agentTitle: FfiConverterString.read(from: &buf), 
+                agent: FfiConverterOptionTypeChatAgent.read(from: &buf), 
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 unseen: FfiConverterBool.read(from: &buf), 
                 updatedMs: FfiConverterUInt64.read(from: &buf), 
@@ -3980,6 +3989,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterString.write(value.glyph, into: &buf)
         FfiConverterBool.write(value.archived, into: &buf)
         FfiConverterString.write(value.agentTitle, into: &buf)
+        FfiConverterOptionTypeChatAgent.write(value.agent, into: &buf)
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterBool.write(value.unseen, into: &buf)
         FfiConverterUInt64.write(value.updatedMs, into: &buf)
@@ -11880,6 +11890,30 @@ fileprivate struct FfiConverterOptionTypeUsageWindow: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeUsageWindow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeChatAgent: FfiConverterRustBuffer {
+    typealias SwiftType = ChatAgent?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeChatAgent.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeChatAgent.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

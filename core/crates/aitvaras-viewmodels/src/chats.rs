@@ -58,6 +58,13 @@ pub enum ChatAgent {
 }
 
 impl ChatAgent {
+    fn of(kind: aitvaras_agents::AgentKind) -> Self {
+        match kind {
+            aitvaras_agents::AgentKind::Claude => ChatAgent::ClaudeCode,
+            aitvaras_agents::AgentKind::Codex => ChatAgent::Codex,
+        }
+    }
+
     pub(crate) fn kind(self) -> aitvaras_agents::AgentKind {
         match self {
             ChatAgent::ClaudeCode => aitvaras_agents::AgentKind::Claude,
@@ -110,6 +117,10 @@ pub struct ChatSummary {
     pub archived: bool,
     /// The agent's name, such as "Claude Code".
     pub agent_title: String,
+    /// `None` from an older peer, or for an agent this version doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub agent: Option<ChatAgent>,
     pub state: ChatState,
     /// Bold title: something happened since the user last looked.
     pub unseen: bool,
@@ -203,6 +214,7 @@ impl From<&ChatRecord> for ChatSummary {
                 |_| record.agent.clone(),
                 |kind| agent_title(kind).to_owned(),
             ),
+            agent: parse_agent(&record.agent).ok().map(ChatAgent::of),
             state: ChatState::new(record.status, record.unseen),
             unseen: record.unseen,
             updated_ms: record.updated_ms,

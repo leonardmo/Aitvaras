@@ -47,6 +47,17 @@ public final class TranscriptListController: NSObject {
 
     private let request: (WindowRequest) -> Void
     private var lastRequest: WindowRequest
+    /// How much of the bottom the composer floats over.
+    public var bottomInset: CGFloat = 0 {
+        didSet {
+            guard bottomInset != oldValue else { return }
+            adjust {
+                scrollView.contentInsets.bottom = bottomInset
+                if state.isFollowing { scrollToBottom() }
+            }
+        }
+    }
+
     private var adjusting = 0
     private var lastViewportSize: NSSize = .zero
     /// Heights at `measuredWidth`, by row `seq`.
@@ -425,7 +436,7 @@ public final class TranscriptListController: NSObject {
     }
 
     var isAtBottom: Bool {
-        scrollView.contentView.bounds.maxY >= tableView.frame.height - 1
+        scrollView.contentView.bounds.maxY >= contentHeight - 1
     }
 
     private var firstVisibleSeq: UInt64? {
@@ -446,12 +457,19 @@ public final class TranscriptListController: NSObject {
         return Anchor(seq: window.rows[row].seq, offset: top - tableView.rect(ofRow: row).minY)
     }
 
+    /// The rows and the room below them. The table itself is at least as
+    /// high as the view, so a short chat's is higher than this.
+    private var contentHeight: CGFloat {
+        let rows = tableView.numberOfRows
+        return (rows > 0 ? tableView.rect(ofRow: rows - 1).maxY : 0) + bottomInset
+    }
+
     private func scrollToBottom() {
-        setTop(tableView.frame.height - scrollView.contentView.bounds.height)
+        setTop(contentHeight - scrollView.contentView.bounds.height)
     }
 
     private func setTop(_ y: CGFloat) {
-        let maxTop = max(0, tableView.frame.height - scrollView.contentView.bounds.height)
+        let maxTop = max(0, contentHeight - scrollView.contentView.bounds.height)
         let top = min(max(0, y), maxTop)
         let clip = scrollView.contentView
         guard clip.bounds.minY != top else { return }

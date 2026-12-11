@@ -15,6 +15,8 @@ public final class AppSession {
     /// Other devices' chats kept here as read-only copies (D11).
     public let mirrors = KeyedList<MirrorsPatch>()
     public let activity: ActivityListController
+    /// This Mac's agents' usage limits.
+    private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
@@ -98,6 +100,9 @@ public final class AppSession {
             guard let self else { return }
             mirrors.apply($0)
             followSelection()
+        }))
+        subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
+            for case .reset(let agents) in patches { self?.usage = agents }
         }))
         let subscription = core.subscribeActivity(
             window: .tail(rows: ActivityListController.tailRows),
@@ -417,6 +422,15 @@ public final class AppSession {
             lastError = Self.describe(error)
             return false
         }
+    }
+
+    /// The limits of the account `agent` uses on `place`, once it reported any.
+    func usage(of agent: ChatAgent, on place: Place) -> AgentUsage? {
+        let all = switch place {
+        case .mac: usage
+        case .device(let id): device(id)?.details?.usage ?? []
+        }
+        return all.first { $0.agent == agent }
     }
 
     func projectMode(in project: String?, on place: Place) -> ChatMode? {

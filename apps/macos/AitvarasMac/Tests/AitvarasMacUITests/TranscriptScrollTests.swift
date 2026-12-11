@@ -219,6 +219,41 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertEqual(h.requests.last, .tail(rows: TranscriptListController.tailRows))
     }
 
+    /// The composer floats over the end of the list: its last row stays
+    /// above it as it grows, and nothing moves while scrolled back.
+    func testTheListEndsAboveTheComposer() {
+        let h = TranscriptHarness()
+        h.apply([.reset(rows: messages(1...60), total: 60, newer: 0, live: idle, streaming: nil)])
+        func gap() -> CGFloat { h.viewport.maxY - h.table.rect(ofRow: 59).maxY }
+        for inset: CGFloat in [100, 180, 90] {
+            h.controller.bottomInset = inset
+            h.layout()
+            XCTAssertEqual(gap(), inset, accuracy: 0.5)
+            XCTAssertTrue(h.controller.state.isFollowing)
+        }
+        h.apply([.append(rows: [message(61)]), .counts(total: 61, newer: 0)])
+        XCTAssertEqual(h.viewport.maxY - h.table.rect(ofRow: 60).maxY, 90, accuracy: 0.5)
+
+        h.userScroll(toTop: h.bottom - 200)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        let top = h.viewport.minY
+        h.controller.bottomInset = 160
+        h.layout()
+        XCTAssertEqual(h.viewport.minY, top)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        // The end is past the last row by the composer's height.
+        h.userScroll(toTop: h.bottom + 160)
+        XCTAssertTrue(h.controller.state.isFollowing)
+    }
+
+    func testAShortChatStaysAtTheTop() {
+        let h = TranscriptHarness()
+        h.controller.bottomInset = 120
+        h.apply([.reset(rows: [message(1)], total: 1, newer: 0, live: idle, streaming: nil)])
+        XCTAssertEqual(h.viewport.minY, 0)
+        XCTAssertTrue(h.controller.state.isFollowing)
+    }
+
     func testCardButtonsCallTheActions() {
         let h = TranscriptHarness()
         var approved: [(String, Bool)] = []

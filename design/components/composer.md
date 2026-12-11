@@ -6,10 +6,13 @@ Carry-over: #35.
 
 ## Anatomy
 
+- **Floating:** the transcript runs under the panel, and its last row stops
+  above it. Below the panel the text fades out.
 - **Glass panel** (`radius.lg`): light tint over a strong blur, a rim light on
   the top edge, a shade on the bottom edge, a gloss that fades down, a soft
   shadow. No border line; focus shows only as the caret (no colored ring).
-- **Grip** (36 × 4 pt capsule) at the top center for manual resizing.
+- **Grip** (36 × 4 pt capsule) at the top center for manual resizing. A
+  double-click goes back to the height of the text.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
 - **Controls row**, directly on the glass (no inner bar), left to right:
   attach (plain icon button) · **Device** chip · **Model** chip (agent mark,
@@ -33,6 +36,8 @@ small and medium weight ("5h", "W"), the number is bold with tabular digits.
 Both stay tight (6 pt beside the divider, 10 pt at the round ends, 3 pt between
 name and number) and there is no chevron: the whole capsule opens the details.
 Low is below 50%, high from 85%.
+
+A limit the CLI doesn't report has no segment.
 
 It shows the limits of the account the Model chip would use, from the last
 numbers that CLI reported. A limit whose reset time has passed since shows "–"
