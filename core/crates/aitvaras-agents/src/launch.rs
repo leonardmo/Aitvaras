@@ -117,6 +117,116 @@ pub fn adopt_claude_session(home: &Path, session: &str) -> std::io::Result<bool>
     published
 }
 
+/// Codex's own folder for Aitvaras's launches, below the home folder
+/// (`CODEX_HOME`). Not the user's `~/.codex`: command rules saved there
+/// (`rules/*.rules`) would run commands without asking Aitvaras, and
+/// app-server can't ignore them (D13, #251). It has its own sign-in.
+pub const CODEX_HOME_DIR: &str = ".aitvaras/codex";
+
+/// [`CODEX_HOME_DIR`] below `home`.
+pub fn codex_home(home: &Path) -> PathBuf {
+    home.join(CODEX_HOME_DIR)
+}
+
+/// Creates [`codex_home`] (only for this user) if it's missing.
+pub fn ensure_codex_home(home: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = codex_home(home);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    Ok(dir)
+}
+
+/// `CODEX_HOME` for the default profile: [`codex_home`] below the `HOME`
+/// in `parent`.
+pub fn codex_home_env(parent: &[(String, String)]) -> Option<(String, String)> {
+    let home = parent.iter().find(|(key, _)| key == "HOME")?;
+    Some((
+        "CODEX_HOME".to_owned(),
+        codex_home(Path::new(&home.1))
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
+/// Copies a Codex session (a thread's rollout,
+/// `sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`) started before
+/// Aitvaras had its own folder from the user's `~/.codex` into
+/// [`codex_home`], at the same place, so its chat can still be resumed.
+/// The same care as [`adopt_claude_session`]: never through a link, never
+/// over a file, published in one step. True when it copied.
+pub fn adopt_codex_session(home: &Path, thread: &str) -> std::io::Result<bool> {
+    let plain = !thread.is_empty()
+        && thread
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return Ok(false);
+    }
+    let suffix = format!("-{thread}.jsonl");
+    let folders = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect();
+        found.sort();
+        found
+    };
+    // `sessions/<year>/<month>/<day>/<file>`, relative to a Codex home.
+    let find = |codex: &Path| -> Option<(Vec<String>, String)> {
+        for year in folders(&codex.join("sessions")) {
+            for month in folders(&year) {
+                for day in folders(&month) {
+                    let file = std::fs::read_dir(&day)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .find(|name| name.starts_with("rollout-") && name.ends_with(&suffix));
+                    if let Some(file) = file {
+                        let parts = [&year, &month, &day]
+                            .iter()
+                            .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
+                            .collect();
+                        return Some((parts, file));
+                    }
+                }
+            }
+        }
+        None
+    };
+    let codex = codex_home(home);
+    if find(&codex).is_some() {
+        return Ok(false);
+    }
+    let old = home.join(".codex");
+    let Some((parts, file)) = find(&old) else {
+        return Ok(false);
+    };
+    ensure_codex_home(home)?;
+    let mut dir = at::open_dir(rustix::fs::CWD, &codex, false)?;
+    let mut source = old.join("sessions");
+    for part in std::iter::once("sessions").chain(parts.iter().map(String::as_str)) {
+        dir = at::open_dir(&dir, part, true)?;
+        if part != "sessions" {
+            source.push(part);
+        }
+    }
+    let staged = format!(".{file}.adopting-{}", uuid::Uuid::new_v4());
+    if !at::copy_new(&source.join(&file), &dir, &staged)? {
+        return Ok(false);
+    }
+    let published = at::link(&dir, &staged, &file);
+    at::remove_file(&dir, &staged)?;
+    published
+}
+
 /// Folder-relative file operations that never follow a link.
 mod at {
     use std::io;
@@ -465,9 +575,13 @@ pub fn child_env(
             AgentKind::Codex => "CODEX_HOME",
         };
         env.push((key.to_owned(), home.to_string_lossy().into_owned()));
-    } else if kind == AgentKind::Claude {
-        // Never the user's own `~/.claude` ([`CLAUDE_HOME`]).
-        env.extend(claude_config_env(parent));
+    } else {
+        // Never the user's own `~/.claude` or `~/.codex` ([`CLAUDE_HOME`],
+        // [`CODEX_HOME_DIR`]).
+        match kind {
+            AgentKind::Claude => env.extend(claude_config_env(parent)),
+            AgentKind::Codex => env.extend(codex_home_env(parent)),
+        }
     }
     if kind == AgentKind::Claude {
         // One memory, Aitvaras's (D20). `CLAUDE.md` still loads.

@@ -201,8 +201,9 @@ pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
     // The Claude variables child_env adds are harmless for a login, but
     // only the inherited basics are needed.
     let mut env = launch::child_env(AgentKind::Codex, parent, &spec);
-    // Claude Code signs in to the folder Aitvaras launches it with, not
-    // the user's own (`launch::CLAUDE_HOME`); the other CLIs ignore it.
+    // Each CLI signs in to the folder Aitvaras launches it with, not the
+    // user's own (`launch::CLAUDE_HOME`, `launch::CODEX_HOME_DIR`, the
+    // latter from `child_env`); the other CLIs ignore it.
     env.extend(launch::claude_config_env(parent));
     env.push(("NO_COLOR".to_owned(), "1".to_owned()));
     env

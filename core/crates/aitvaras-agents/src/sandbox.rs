@@ -402,7 +402,7 @@ pub fn for_launch(kind: AgentKind, spec: &LaunchSpec, host: &Host) -> Option<San
         }
     }
     if let Some(home) = &host.home {
-        for denied in DENIED.iter().chain(USER_CLAUDE) {
+        for denied in DENIED.iter().chain(USER_CLI) {
             policy.deny_read(&home.join(denied));
         }
         for other in [AgentKind::Claude, AgentKind::Codex] {
@@ -475,7 +475,7 @@ pub fn open_for_attaching(
     let real = real_path(&file).map_err(|error| error.to_string())?;
     let mut denied = Policy::new();
     if let Some(home) = &host.home {
-        for path in DENIED.iter().chain(USER_CLAUDE) {
+        for path in DENIED.iter().chain(USER_CLI) {
             denied.deny_read(&home.join(path));
         }
         for kind in [AgentKind::Claude, AgentKind::Codex] {
@@ -558,7 +558,7 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
         // Aitvaras's own folder for Claude Code, its `.claude.json`
         // included (`launch::CLAUDE_HOME`).
         AgentKind::Claude => crate::launch::claude_home(home),
-        AgentKind::Codex => home.join(".codex"),
+        AgentKind::Codex => crate::launch::codex_home(home),
     }
 }
 
@@ -567,8 +567,9 @@ fn default_home(kind: AgentKind, home: &Path) -> PathBuf {
 /// (`launch::CLAUDE_HOME`). Its backups, file history, settings and IDE
 /// locks hold as much as its login, and what an agent planted there (an
 /// MCP server, a hook, a skill) would run in the user's own sessions,
-/// unsandboxed.
-const USER_CLAUDE: &[&str] = &[".claude", ".claude.json"];
+/// unsandboxed. The same for the user's own Codex folder
+/// (`launch::CODEX_HOME_DIR`, D13): its login, sessions and command rules.
+const USER_CLI: &[&str] = &[".claude", ".claude.json", ".codex"];
 
 /// Refuses a CLI the launch couldn't run: one installed in a folder no
 /// agent may read, such as Claude Code's old installer's `~/.claude/local`.
@@ -607,6 +608,7 @@ mod tests {
             ".aitvaras/claude",
             ".claude",
             ".codex",
+            ".aitvaras/codex",
             "code/project",
             "state",
             "Library/Caches/claude-cli-nodejs",
@@ -731,7 +733,11 @@ mod tests {
         assert!(p.is_read_denied(&f.home.join(".ssh/id_ed25519")));
         assert!(p.is_read_denied(&f.home.join("state/db.sqlite")));
         // The other agent's login is off limits.
+        assert!(p.is_read_denied(&f.home.join(".aitvaras/codex/auth.json")));
+        // The user's own Codex folder, with its login and command rules
+        // (D13, #251).
         assert!(p.is_read_denied(&f.home.join(".codex/auth.json")));
+        assert!(p.is_read_denied(&f.home.join(".codex/rules/default.rules")));
         assert!(!p.is_read_denied(&f.home.join(".aitvaras/claude/settings.json")));
         // The CLI's own settings stay read-only in container mode too; the
         // project's are protected only where the namespaces are.
@@ -751,11 +757,11 @@ mod tests {
                 ".aitvaras/claude/skills",
                 ".aitvaras/claude/plugins",
                 ".aitvaras/claude/CLAUDE.md",
-                ".codex/config.toml",
-                ".codex/AGENTS.md",
-                ".codex/prompts",
-                ".codex/rules",
-                ".codex/skills"
+                ".aitvaras/codex/config.toml",
+                ".aitvaras/codex/AGENTS.md",
+                ".aitvaras/codex/prompts",
+                ".aitvaras/codex/rules",
+                ".aitvaras/codex/skills"
             ]
             .map(|path| f.home.join(path))
         );
@@ -773,7 +779,12 @@ mod tests {
             &host(&f),
         )
         .unwrap();
-        assert!(sandbox.policy.write_dirs.contains(&f.home.join(".codex")));
+        assert!(
+            sandbox
+                .policy
+                .write_dirs
+                .contains(&f.home.join(".aitvaras/codex"))
+        );
         for claude in [
             ".aitvaras/claude/.credentials.json",
             ".claude/.credentials.json",
@@ -948,7 +959,7 @@ mod tests {
             sandbox
                 .policy
                 .protect
-                .contains(&f.home.join(".codex/config.toml"))
+                .contains(&f.home.join(".aitvaras/codex/config.toml"))
         );
         assert!(
             sandbox

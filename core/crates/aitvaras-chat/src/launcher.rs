@@ -285,6 +285,20 @@ impl CliLauncher {
                 })?;
             }
         }
+        // The same for Codex (`launch::CODEX_HOME_DIR`, D13).
+        if kind == AgentKind::Codex
+            && self.profile.home.is_none()
+            && let Some(home) = &self.home
+        {
+            launch::ensure_codex_home(home).map_err(|error| {
+                LaunchError::Failed(format!("can't create Codex's folder: {error}"))
+            })?;
+            if let SessionStart::Resume { session } | SessionStart::Fork { session, .. } = &start {
+                launch::adopt_codex_session(home, session).map_err(|error| {
+                    LaunchError::Failed(format!("can't bring over the earlier session: {error}"))
+                })?;
+            }
+        }
         let mut spec = self.spec(cwd, mode, chat).await;
         // The chat's attachment folder exists before the sandbox is built:
         // a rule is only made for a folder that is already there.
