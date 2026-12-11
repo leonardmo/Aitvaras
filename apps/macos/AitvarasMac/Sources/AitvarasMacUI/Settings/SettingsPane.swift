@@ -143,7 +143,12 @@ private struct SettingsSidebar: View {
     ) -> some View {
         let selected = session.settings.location == location
         return Button { session.settings.location = location } label: {
-            Label(title, systemImage: symbol)
+            // Icons share one column, so every title starts at the same x.
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: symbol).frame(width: 20)
+            }
                 .font(.system(size: AitvarasTokens.Text.body))
                 .foregroundStyle(dimmed ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
                 .frame(maxWidth: .infinity, minHeight: AitvarasTokens.Layout.rowHeight, alignment: .leading)
