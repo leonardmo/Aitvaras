@@ -100,11 +100,12 @@ enum ChatTarget: @unchecked Sendable {
     case device(RemoteCore)
 
     func startChat(
-        project: String, agent: ChatAgent, text: String, mode: ChatMode?, attachments: [String] = []
+        project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool = false,
+        attachments: [String] = []
     ) async throws -> String {
-        if case .mac(let c) = self, !attachments.isEmpty {
+        if case .mac(let c) = self, !attachments.isEmpty || worktree {
             return try await c.startChatWith(
-                projectId: project, agent: agent, text: text, mode: mode, worktree: false, attachments: attachments)
+                projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
         }
         guard attachments.isEmpty else {
             throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")

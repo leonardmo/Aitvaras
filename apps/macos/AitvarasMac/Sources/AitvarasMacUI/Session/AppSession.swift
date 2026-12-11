@@ -414,12 +414,12 @@ public final class AppSession {
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
-        attachments: [String] = []
+        worktree: Bool = false, attachments: [String] = []
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
             let id = try await target.startChat(
-                project: project, agent: agent, text: text, mode: mode, attachments: attachments)
+                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
             select(.chat(id, on: place))
             return true
         } catch {
@@ -460,7 +460,71 @@ public final class AppSession {
 
     func setArchived(_ archived: Bool, for chat: String, on place: Place) {
         guard let target = target(place) else { return }
-        run(target) { try await $0.setArchived(chat: chat, archived: archived) }
+        let hadWorktree = place == .mac && summary(of: chat, on: place)?.worktree != nil
+        if !archived { keptWorktrees[chat] = nil }
+        Task {
+            do {
+                try await target.setArchived(chat: chat, archived: archived)
+            } catch {
+                lastError = Self.describe(error)
+                return
+            }
+            // Archiving removes a worktree only when nothing would be lost;
+            // say why it stayed.
+            guard archived, hadWorktree else { return }
+            if case .needsConfirmation(let reason) = try? await core.removeChatWorktree(chatId: chat, confirmed: false) {
+                keptWorktrees[chat] = reason
+            }
+            refreshUnownedWorktrees()
+        }
+    }
+
+    // MARK: Git (chats on this Mac)
+
+    /// Why an archived chat's worktree stayed, by chat.
+    var keptWorktrees: [String: String] = [:]
+
+    /// Removes an archived chat's worktree although it has work only it
+    /// holds; its branch stays.
+    func removeWorktree(of chat: String) {
+        Task {
+            do {
+                _ = try await core.removeChatWorktree(chatId: chat, confirmed: true)
+                keptWorktrees[chat] = nil
+                refreshUnownedWorktrees()
+            } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
+    func recreateWorktree(of chat: String) {
+        perform { try await $0.recreateWorktree(chatId: chat) }
+    }
+
+    /// The composer's default for "Work in a worktree".
+    func suggestsWorktree(in project: String) async -> Bool {
+        (try? await core.suggestsWorktree(projectId: project)) ?? false
+    }
+
+    /// Where the project's worktrees go; `nil` sets the default back.
+    func setWorktreeFolder(_ folder: String?, for project: String) {
+        perform { try await $0.setProjectWorktreeRoot(projectId: project, folder: folder) }
+    }
+
+    /// Aitvaras worktrees no chat uses, by git project, for its menu.
+    var unownedWorktrees: [String: [String]] = [:]
+
+    func refreshUnownedWorktrees() {
+        let projects = projects.rows.filter { $0.storage == .git }.map(\.id)
+        let core = core
+        Task {
+            var found: [String: [String]] = [:]
+            for project in projects {
+                found[project] = (try? await core.unownedWorktrees(projectId: project)) ?? []
+            }
+            unownedWorktrees = found
+        }
     }
 
     // MARK: Attachments

@@ -20,11 +20,22 @@ takes the whole content area, so a diff has room.
   with one sentence and at most one button.
 
 Push and pull request each show an approval card before anything leaves the
-Mac. Create a pull request is a sheet: title, description, target branch, Draft.
+Mac. The card shows in the bar, where it was asked for, as well as in Activity. Nothing here is
+a sheet: Discard asks its question in the bar (Cancel, Discard), and Create
+Pull Request opens its form in the bar (title, description, Into, Draft, From)
+above the card.
+
+Only chats on this Mac have Changes: git runs where the folder is.
 
 ## Worktrees
 
 - A bar above the chat when git and the chat disagree: the worktree is gone
   (Recreate from Branch), or its folder is on another branch (Use that one).
 - Archiving a chat whose worktree has files that exist nowhere else keeps it and
-  says so. The project page lists worktrees no chat uses.
+  says so in the archived bar, with Remove Worktree beside Unarchive.
+- New chats in git projects on this Mac get an "Own worktree" toggle chip in
+  the composer, on by default when the core suggests it (another chat already
+  works in the checkout).
+- The project's menu has Worktrees: choose their folder, go back to the
+  default, and the worktrees no chat uses (Show in Finder; never removed
+  from there).

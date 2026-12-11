@@ -14,6 +14,9 @@ struct ChatPane: View {
     @State private var paneHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 0
     @State private var dropping = false
+    /// The Changes view instead of the chat, and its state.
+    @State private var showingChanges = false
+    @State private var changes: ChangesModel?
 
     /// Files can be dropped while the composer is there.
     private var takesFiles: Bool { openMirror == nil && summary?.archived != true }
@@ -21,7 +24,39 @@ struct ChatPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ZStack(alignment: .bottom) {
+            if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil,
+               let chat = session.openChat {
+                GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
+                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id) }
+                        .buttonStyle(.aitvaras(.primary))
+                }
+            }
+            if showingChanges, let changes {
+                ChangesPane(model: changes, session: session)
+                    .task(id: summary?.state) { await changes.refresh() }
+            } else {
+                chatArea
+            }
+        }
+        .background(AitvarasTokens.Color.Surface.content)
+        .quickLookPreview(Binding(
+            get: { session.attachmentPreview },
+            set: { session.attachmentPreview = $0 }
+        ))
+        .onChange(of: session.selection) {
+            showingChanges = false
+            changes = nil
+        }
+    }
+
+    /// Git projects' chats on this Mac have a Changes view.
+    private var hasChanges: Bool {
+        guard openMirror == nil, let chat = session.openChat, chat.place == .mac, let summary else { return false }
+        return session.projects.rows.first { $0.id == summary.projectId }?.storage == .git
+    }
+
+    private var chatArea: some View {
+        ZStack(alignment: .bottom) {
                 if let chat = session.openChat {
                     // Keyed by the object, not the chat's ID: a chat and its
                     // copy share the ID but not the transcript view.
@@ -53,12 +88,6 @@ struct ChatPane: View {
                 Self.attach(providers, to: session)
                 return true
             }
-        }
-        .background(AitvarasTokens.Color.Surface.content)
-        .quickLookPreview(Binding(
-            get: { session.attachmentPreview },
-            set: { session.attachmentPreview = $0 }
-        ))
     }
 
     /// Files, or pictures without a file (dragged from some apps).
@@ -85,7 +114,11 @@ struct ChatPane: View {
         if let mirror = openMirror {
             MirrorBar(session: session, mirror: mirror)
         } else if summary?.archived == true, let chat = session.openChat {
-            ArchivedBar { session.setArchived(false, for: chat.id, on: chat.place) }
+            ArchivedBar(keptWorktree: session.keptWorktrees[chat.id]) {
+                session.setArchived(false, for: chat.id, on: chat.place)
+            } removeWorktree: {
+                session.removeWorktree(of: chat.id)
+            }
         } else {
             Composer(session: session, paneHeight: paneHeight, barHeight: barHeight)
         }
@@ -133,6 +166,25 @@ struct ChatPane: View {
                 PaneTitle(title: summary.title, detail: "\(summary.agentTitle) · \(projectName)\(whereSuffix)")
                 ChatLinks(session: session, summary: summary, place: summaryPlace)
                 Spacer()
+                if hasChanges {
+                    Picker("View", selection: Binding(
+                        get: { showingChanges },
+                        set: { show in
+                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
+                                changes = ChangesModel(chat: chat.id, core: session.core)
+                            }
+                            showingChanges = show
+                        })
+                    ) {
+                        Text("Chat").tag(false)
+                        Text("Changes").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("The chat, or the files it changed (⌘⇧C)")
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                }
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch")
                         .help("This chat works in its own worktree: \(worktree.path)")
@@ -249,16 +301,32 @@ private struct MirrorBar: View {
 
 /// In place of the composer for an archived chat.
 private struct ArchivedBar: View {
+    /// Why its worktree stayed, when archiving couldn't remove it.
+    let keptWorktree: String?
     let unarchive: () -> Void
+    let removeWorktree: () -> Void
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
             Image(systemName: "archivebox")
                 .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
-            Text("This chat is archived.")
-                .font(.system(size: AitvarasTokens.Text.body))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(keptWorktree == nil ? "This chat is archived." : "This chat is archived. Its worktree stays for now.")
+                if let keptWorktree {
+                    // The core's question, which the button answers.
+                    Text(keptWorktree)
+                        .font(.system(size: AitvarasTokens.Text.footnote))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.system(size: AitvarasTokens.Text.body))
+            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             Spacer()
+            if keptWorktree != nil {
+                Button("Remove Worktree", action: removeWorktree)
+                    .buttonStyle(.aitvaras(.destructive))
+                    .help("Removes the folder; its branch stays. Files only it has are lost.")
+            }
             Button("Unarchive", action: unarchive)
                 .buttonStyle(.aitvaras(.secondary))
         }
@@ -331,6 +399,8 @@ struct Composer: View {
     @State private var draftMode: ChatMode?
     @State private var settingMode = false
     @State private var showingUsage = false
+    /// "Work in a worktree" for a new chat; `nil` until the core suggested.
+    @State private var worktree: Bool?
     /// The text's own height, and the one the user dragged the editor to.
     @State private var textHeight: CGFloat = 0
     @State private var manualHeight: CGFloat?
@@ -524,6 +594,11 @@ struct Composer: View {
         }
         .onChange(of: runOn) { draftMode = nil }
         .onChange(of: newChatProject) { place = nil }
+        .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
+            worktree = nil
+            guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
+            worktree = await session.suggestsWorktree(in: id)
+        }
         .sheet(item: Binding(get: { moving.map(MoveRequest.init) }, set: { moving = $0?.place })) { request in
             if let chat = session.openChat {
                 MoveSheet(session: session, chat: chat, to: request.place) { moving = nil }
@@ -652,6 +727,22 @@ struct Composer: View {
             Button("Codex") { agent = .codex }
         }
         .help("Which agent runs this chat")
+        if offersWorktree {
+            Button { worktree = !(worktree ?? false) } label: {
+                Chip(text: "Own worktree", symbol: "arrow.triangle.branch", tone: worktree == true ? .on : .neutral)
+            }
+            .buttonStyle(.plain)
+            .help(worktree == true
+                ? "Works in its own worktree and branch, beside the checkout. Click to work in the checkout."
+                : "Works in the project's checkout. Click to give it its own worktree and branch.")
+            .accessibilityAddTraits(worktree == true ? .isSelected : [])
+        }
+    }
+
+    /// Git projects' new chats on this Mac may work in their own worktree.
+    private var offersWorktree: Bool {
+        guard session.openChat == nil, runOn == .mac, let id = newChatProject ?? session.generalProjectId else { return false }
+        return session.projects.rows.first { $0.id == id }?.storage == .git
     }
 
     private func deviceSymbol(_ place: Place) -> String {
@@ -711,7 +802,8 @@ struct Composer: View {
             let sent: Bool
             if session.openChat == nil {
                 sent = await session.startChat(
-                    in: newChatProject, on: runOn, agent: agent, text: message, mode: mode, attachments: attachments)
+                    in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
+                    worktree: offersWorktree && worktree == true, attachments: attachments)
             } else {
                 sent = await session.send(message, attachments: attachments)
             }
