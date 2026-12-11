@@ -35,6 +35,7 @@ use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_image
 use crate::metrics::Metrics;
 use crate::streaming::StreamParser;
 use crate::subscription::Screen;
+use crate::turn_activity::{Now, Placement, TurnActivity, Turns, split_lead};
 use crate::turn_flow::{self, QueuedMessage, StopActions};
 use crate::window::{self, Range, WindowPlan};
 
@@ -244,6 +245,21 @@ pub struct TranscriptRow {
     /// Position in the chat, from 1. Stable: use it as the row's identity.
     pub seq: u64,
     pub item: TranscriptItem,
+    /// Shown in its turn's activity panel: the app draws no row for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub grouped: bool,
+    /// The turn's activity panel, drawn below this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub activity: Option<TurnActivity>,
+}
+
+impl TranscriptRow {
+    fn placed(&mut self, placement: Option<&Placement>) {
+        self.grouped = placement.is_some_and(|place| place.grouped);
+        self.activity = placement.and_then(|place| place.activity.clone());
+    }
 }
 
 /// The context reported by the running CLI and the exact size of text
@@ -402,6 +418,8 @@ pub(crate) struct TranscriptState {
     /// ([`depends_on_context`]): unanswered cards, whose buttons depend on
     /// the agent and the policy, and answers with a missing picture.
     cards: BTreeMap<u64, (Row, TranscriptItem)>,
+    /// How the app has the window's rows grouped into panels.
+    placed: BTreeMap<u64, Placement>,
     stream: Option<StreamShown>,
 }
 
@@ -436,12 +454,15 @@ pub(crate) struct TranscriptScreen {
     /// The row count the streaming text follows: when it changes, the text
     /// is a new segment, even if it starts like the last one.
     pub(crate) stream_after: u64,
+    /// The window's turns, for their activity panels.
+    pub(crate) turns: Turns,
 }
 
 /// What a row's view depends on besides the row.
 struct Context<'a> {
     conn: &'a Connection,
     live: &'a Live,
+    placed: &'a BTreeMap<u64, Placement>,
     /// The chat's folder on this device: pictures in answers are shown
     /// only from inside it.
     folder: Option<PathBuf>,
@@ -483,7 +504,17 @@ impl Context<'_> {
             Row::Assistant {
                 text, commentary, ..
             } => TranscriptItem::Assistant {
-                answer: self.markdown(text),
+                answer: self.markdown(match split_lead(text) {
+                    Some((_, rest))
+                        if self
+                            .placed
+                            .get(&seq)
+                            .is_some_and(|place| place.lead_in_panel) =>
+                    {
+                        rest
+                    }
+                    _ => text,
+                }),
                 commentary: *commentary,
             },
             Row::Tool {
@@ -610,7 +641,7 @@ fn missing_picture(item: &TranscriptItem) -> bool {
 }
 
 /// The command or path in one line, without the tool's name in front.
-fn one_line(tool: &str, input: &serde_json::Value) -> String {
+pub(crate) fn one_line(tool: &str, input: &serde_json::Value) -> String {
     let line = summarize(tool, input);
     line.strip_prefix(tool)
         .and_then(|rest| rest.strip_prefix(": "))
@@ -779,10 +810,14 @@ impl TranscriptScreen {
                     }
                 }
             };
-            rows.push(TranscriptRow {
+            let mut row = TranscriptRow {
                 seq: stored.seq,
                 item,
-            });
+                grouped: false,
+                activity: None,
+            };
+            row.placed(context.placed.get(&stored.seq));
+            rows.push(row);
         }
         Ok(rows)
     }
@@ -826,14 +861,36 @@ impl Screen for TranscriptScreen {
                 Some(record) => chats::folder(conn, record.project)?.map(PathBuf::from),
                 None => None,
             };
+            let range = request.range(total);
+            self.turns = {
+                let mut turns = std::mem::take(&mut self.turns);
+                turns.load(
+                    range,
+                    rev,
+                    total,
+                    |first, last| self.range(conn, first, last),
+                    |since, first, last| self.changed_since(conn, since, first, last),
+                )?;
+                turns
+            };
+            let fresh_text = live.streaming_after == total;
+            let now = Now {
+                active: status.is_active(),
+                waiting: status == ChatStatus::NeedsYou,
+                streaming: if fresh_text { &live.streaming } else { "" },
+                thinking: &live.thinking,
+                total,
+            };
+            let placed = self.turns.place(range, &now);
+            let held_back = self.turns.holds_back(&now);
             let context = Context {
                 conn,
                 live: &live,
+                placed: &placed,
                 folder,
                 attachments: (self.local && !self.mirror)
                     .then(|| (self.service.attachments(), chat)),
             };
-            let range = request.range(total);
             let turn_flow::Loaded {
                 queue,
                 queue_paused,
@@ -848,7 +905,7 @@ impl Screen for TranscriptScreen {
                 stop,
                 next_wakeup_ms,
             };
-            let stream = if !live.streaming.is_empty() && live.streaming_after == total {
+            let stream = if !live.streaming.is_empty() && fresh_text && !held_back {
                 if live.streaming_after != self.stream_after {
                     self.stream.restart();
                     self.stream_after = live.streaming_after;
@@ -906,6 +963,7 @@ impl Screen for TranscriptScreen {
                     rev,
                     live: next_live.clone(),
                     cards,
+                    placed,
                     stream,
                 };
                 let newer = next.newer();
@@ -965,14 +1023,30 @@ impl Screen for TranscriptScreen {
                     }
                     if fresh != *item {
                         *item = fresh.clone();
-                        updated.push(TranscriptRow {
+                        let mut row = TranscriptRow {
                             seq: *seq,
                             item: fresh,
-                        });
+                            grouped: false,
+                            activity: None,
+                        };
+                        row.placed(placed.get(seq));
+                        updated.push(row);
                     }
                 }
                 for seq in settled {
                     cards.remove(&seq);
+                }
+                // Rows that moved into or out of a panel, and panels that
+                // changed.
+                let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
+                let ordinary = Placement::default();
+                for seq in first..=last {
+                    let before = previous.placed.get(&seq).unwrap_or(&ordinary);
+                    let after = placed.get(&seq).unwrap_or(&ordinary);
+                    if before != after && !done.contains(&seq) {
+                        let stored = self.range(conn, seq, seq)?;
+                        updated.extend(self.rows(&context, stored, &mut cards)?);
+                    }
                 }
                 updated.sort_by_key(|row| row.seq);
             }
@@ -998,6 +1072,7 @@ impl Screen for TranscriptScreen {
                 rev,
                 live: next_live,
                 cards,
+                placed,
                 stream,
             };
             if total != previous.total || next.newer() != previous.newer() {

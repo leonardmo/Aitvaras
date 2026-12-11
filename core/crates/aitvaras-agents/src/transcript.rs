@@ -14,8 +14,8 @@ use aitvaras_model::{CommandWarning, is_memory_call};
 use uuid::Uuid;
 
 use crate::event::{
-    AgentEvent, CompactTrigger, InputId, RequestId, RequestKind, Role, ToolStatus, TurnOrigin,
-    TurnOutcome, WakeReason,
+    AgentEvent, CompactTrigger, InputId, PlanStep, RequestId, RequestKind, Role, ToolStatus,
+    TurnOrigin, TurnOutcome, WakeReason,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +96,48 @@ pub enum Row {
     Marker(Marker),
 }
 
+/// The name of the tool row that keeps the agent's step list. Its input is
+/// `{"steps": [PlanStep]}`; each turn has at most one, updated in place.
+pub const PLAN_TOOL: &str = "Plan";
+
+/// When a row was first stored and last changed (Unix ms), kept beside it
+/// in its JSON as `"at": [started, changed]`. Rows from before that, and
+/// markers, have none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowTimes {
+    pub started_ms: u64,
+    pub changed_ms: u64,
+}
+
+impl RowTimes {
+    /// The row's JSON with these times.
+    pub fn write(self, row: &Row) -> serde_json::Result<String> {
+        let mut json = serde_json::to_value(row)?;
+        // A marker's JSON is read as a map with one key besides its tag.
+        if !matches!(row, Row::Marker(_))
+            && let Value::Object(fields) = &mut json
+        {
+            fields.insert(
+                "at".into(),
+                Value::from(vec![self.started_ms, self.changed_ms]),
+            );
+        }
+        serde_json::to_string(&json)
+    }
+
+    pub fn read(json: &str) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct At {
+            at: (u64, u64),
+        }
+        let At { at } = serde_json::from_str(json).ok()?;
+        Some(RowTimes {
+            started_ms: at.0,
+            changed_ms: at.1,
+        })
+    }
+}
+
 /// The input a row keeps. A memory tool's row names the memories only, so a
 /// memory's text is gone once it is erased (D20).
 fn kept_input(tool: &str, input: &Value) -> Value {
@@ -128,6 +170,9 @@ pub struct Transcript {
     rows: Vec<Row>,
     /// Text streaming in before its message completes.
     streaming: String,
+    /// The current turn's step list, by row.
+    #[serde(skip)]
+    plan: Option<usize>,
     /// Indices of rows added or changed since the last `take_changed`.
     #[serde(skip)]
     changed: BTreeSet<usize>,
@@ -243,8 +288,12 @@ impl Transcript {
     pub fn apply(&mut self, event: &AgentEvent) {
         match event {
             AgentEvent::TurnStarted {
+                origin: TurnOrigin::User,
+            } => self.plan = None,
+            AgentEvent::TurnStarted {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
+                self.plan = None;
                 self.push(Row::Marker(Marker::Autonomous(*reason)));
             }
             AgentEvent::InputAccepted { input } => self.accept(*input),
@@ -273,6 +322,10 @@ impl Transcript {
                 input: None,
                 ..
             } => {}
+            AgentEvent::PlanUpdated { steps } => self.plan_updated(steps),
+            // Claude's step list: PlanUpdated has it.
+            AgentEvent::ToolStarted { name, input, .. }
+                if name == "TodoWrite" && input["todos"].is_array() => {}
             AgentEvent::ToolStarted { call, name, input } => {
                 if self.tool(call).is_none() {
                     self.flush_streaming();
@@ -415,15 +468,35 @@ impl Transcript {
             }
             AgentEvent::SessionStarted { .. }
             | AgentEvent::Setup(_)
-            | AgentEvent::TurnStarted {
-                origin: TurnOrigin::User,
-            }
             | AgentEvent::ThinkingDelta { .. }
-            | AgentEvent::PlanUpdated { .. }
             | AgentEvent::Usage(_)
             | AgentEvent::ContextAdded { .. }
             | AgentEvent::RateLimit(_)
             | AgentEvent::Exited { .. } => {}
+        }
+    }
+
+    fn plan_updated(&mut self, steps: &[PlanStep]) {
+        let row = Row::Tool {
+            call: String::new(),
+            name: PLAN_TOOL.into(),
+            input: serde_json::json!({ "steps": steps }),
+            state: ToolState::Succeeded,
+            output: String::new(),
+            warnings: Vec::new(),
+        };
+        match self.plan {
+            Some(index) if index < self.rows.len() => {
+                if self.rows[index] != row {
+                    self.rows[index] = row;
+                    self.changed.insert(index);
+                }
+            }
+            _ => {
+                self.flush_streaming();
+                self.plan = Some(self.rows.len());
+                self.push(row);
+            }
         }
     }
 
@@ -507,6 +580,58 @@ fn output_text(output: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::event::{InputId, ToolStatus};
+
+    #[test]
+    fn a_turns_step_list_is_one_row() {
+        let mut t = Transcript::default();
+        let turn = AgentEvent::TurnStarted {
+            origin: TurnOrigin::User,
+        };
+        let plan = |status| AgentEvent::PlanUpdated {
+            steps: vec![PlanStep {
+                text: "Read".into(),
+                status,
+            }],
+        };
+        t.apply(&turn);
+        t.apply(&plan(crate::event::StepStatus::Pending));
+        t.apply(&AgentEvent::ToolStarted {
+            call: "c1".into(),
+            name: "TodoWrite".into(),
+            input: serde_json::json!({ "todos": [] }),
+        });
+        t.apply(&plan(crate::event::StepStatus::Completed));
+        assert_eq!(t.rows().len(), 1);
+        t.apply(&turn);
+        t.apply(&plan(crate::event::StepStatus::Pending));
+        assert_eq!(t.rows().len(), 2);
+    }
+
+    #[test]
+    fn times_travel_beside_every_kind_of_row() {
+        let times = RowTimes {
+            started_ms: 1,
+            changed_ms: 2,
+        };
+        let row = Row::Assistant {
+            item: "m".into(),
+            text: "hi".into(),
+            commentary: false,
+        };
+        let json = times.write(&row).unwrap_or_default();
+        assert_eq!(serde_json::from_str::<Row>(&json).ok(), Some(row));
+        assert_eq!(RowTimes::read(&json), Some(times));
+        for marker in [Marker::StoppedWithoutAnswer, Marker::Notice("x".into())] {
+            let json = times
+                .write(&Row::Marker(marker.clone()))
+                .unwrap_or_default();
+            assert_eq!(
+                serde_json::from_str::<Row>(&json).ok(),
+                Some(Row::Marker(marker))
+            );
+        }
+        assert_eq!(RowTimes::read("{}"), None);
+    }
 
     #[test]
     fn changes_name_new_and_changed_rows_once() {

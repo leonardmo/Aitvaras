@@ -39,6 +39,7 @@ pub mod remote;
 pub mod streaming;
 mod subscription;
 pub mod transcript;
+pub mod turn_activity;
 pub mod turn_flow;
 mod window;
 
@@ -85,6 +86,9 @@ pub use transcript::{
     AttachmentKind, AttachmentView, ContextGauge, MarkerTone, QuestionOptionView, QuestionView,
     StreamChange, Streaming, ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive,
     TranscriptPatch, TranscriptRow,
+};
+pub use turn_activity::{
+    ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
 pub use turn_flow::{QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
 

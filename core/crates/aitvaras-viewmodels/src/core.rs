@@ -1223,6 +1223,7 @@ impl Core {
                 metrics: self.metrics.clone(),
                 stream: crate::streaming::StreamParser::default(),
                 stream_after: 0,
+                turns: crate::turn_activity::Turns::default(),
             },
             self.store.clone(),
             request,

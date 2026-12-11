@@ -2699,6 +2699,118 @@ public func FfiConverterTypeTranscriptListener_lift(_ handle: UInt64) throws -> 
 
 
 
+public struct ActivityEntry: Equatable, Hashable {
+    /**
+     * The transcript row it is.
+     */
+    public var seq: UInt64
+    /**
+     * Seconds since the turn started.
+     */
+    public var at: UInt32?
+    public var kind: ActivityKind
+    /**
+     * The tool's name; empty for narration.
+     */
+    public var name: String
+    /**
+     * The command, file or query; or the sentence.
+     */
+    public var text: String
+    /**
+     * A call's state.
+     */
+    public var state: ToolRowState?
+    /**
+     * A few lines of what a recent or failed call returned, or of a small
+     * edit.
+     */
+    public var detail: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The transcript row it is.
+         */seq: UInt64, 
+        /**
+         * Seconds since the turn started.
+         */at: UInt32?, kind: ActivityKind, 
+        /**
+         * The tool's name; empty for narration.
+         */name: String, 
+        /**
+         * The command, file or query; or the sentence.
+         */text: String, 
+        /**
+         * A call's state.
+         */state: ToolRowState?, 
+        /**
+         * A few lines of what a recent or failed call returned, or of a small
+         * edit.
+         */detail: String) {
+        self.seq = seq
+        self.at = at
+        self.kind = kind
+        self.name = name
+        self.text = text
+        self.state = state
+        self.detail = detail
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ActivityEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeActivityEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityEntry {
+        return
+            try ActivityEntry(
+                seq: FfiConverterUInt64.read(from: &buf), 
+                at: FfiConverterOptionUInt32.read(from: &buf), 
+                kind: FfiConverterTypeActivityKind.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                state: FfiConverterOptionTypeToolRowState.read(from: &buf), 
+                detail: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ActivityEntry, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.seq, into: &buf)
+        FfiConverterOptionUInt32.write(value.at, into: &buf)
+        FfiConverterTypeActivityKind.write(value.kind, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterOptionTypeToolRowState.write(value.state, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeActivityEntry_lift(_ buf: RustBuffer) throws -> ActivityEntry {
+    return try FfiConverterTypeActivityEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeActivityEntry_lower(_ value: ActivityEntry) -> RustBuffer {
+    return FfiConverterTypeActivityEntry.lower(value)
+}
+
+
 public struct ActivityHit: Equatable, Hashable {
     /**
      * Open it with `WindowRequest::Around { seq, .. }`.
@@ -2939,6 +3051,60 @@ public func FfiConverterTypeActivitySearch_lift(_ buf: RustBuffer) throws -> Act
 #endif
 @Sendable public func FfiConverterTypeActivitySearch_lower(_ value: ActivitySearch) -> RustBuffer {
     return FfiConverterTypeActivitySearch.lower(value)
+}
+
+
+public struct ActivityStep: Equatable, Hashable {
+    public var text: String
+    public var state: ActivityStepState
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, state: ActivityStepState) {
+        self.text = text
+        self.state = state
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ActivityStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeActivityStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityStep {
+        return
+            try ActivityStep(
+                text: FfiConverterString.read(from: &buf), 
+                state: FfiConverterTypeActivityStepState.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ActivityStep, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterTypeActivityStepState.write(value.state, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeActivityStep_lift(_ buf: RustBuffer) throws -> ActivityStep {
+    return try FfiConverterTypeActivityStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeActivityStep_lower(_ value: ActivityStep) -> RustBuffer {
+    return FfiConverterTypeActivityStep.lower(value)
 }
 
 
@@ -6216,15 +6382,31 @@ public struct TranscriptRow: Equatable, Hashable {
      */
     public var seq: UInt64
     public var item: TranscriptItem
+    /**
+     * Shown in its turn's activity panel: the app draws no row for it.
+     */
+    public var grouped: Bool
+    /**
+     * The turn's activity panel, drawn below this row.
+     */
+    public var activity: TurnActivity?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * Position in the chat, from 1. Stable: use it as the row's identity.
-         */seq: UInt64, item: TranscriptItem) {
+         */seq: UInt64, item: TranscriptItem, 
+        /**
+         * Shown in its turn's activity panel: the app draws no row for it.
+         */grouped: Bool = false, 
+        /**
+         * The turn's activity panel, drawn below this row.
+         */activity: TurnActivity? = nil) {
         self.seq = seq
         self.item = item
+        self.grouped = grouped
+        self.activity = activity
     }
 
     
@@ -6244,13 +6426,17 @@ public struct FfiConverterTypeTranscriptRow: FfiConverterRustBuffer {
         return
             try TranscriptRow(
                 seq: FfiConverterUInt64.read(from: &buf), 
-                item: FfiConverterTypeTranscriptItem.read(from: &buf)
+                item: FfiConverterTypeTranscriptItem.read(from: &buf), 
+                grouped: FfiConverterBool.read(from: &buf), 
+                activity: FfiConverterOptionTypeTurnActivity.read(from: &buf)
         )
     }
 
     public static func write(_ value: TranscriptRow, into buf: inout [UInt8]) {
         FfiConverterUInt64.write(value.seq, into: &buf)
         FfiConverterTypeTranscriptItem.write(value.item, into: &buf)
+        FfiConverterBool.write(value.grouped, into: &buf)
+        FfiConverterOptionTypeTurnActivity.write(value.activity, into: &buf)
     }
 }
 
@@ -6267,6 +6453,153 @@ public func FfiConverterTypeTranscriptRow_lift(_ buf: RustBuffer) throws -> Tran
 #endif
 @Sendable public func FfiConverterTypeTranscriptRow_lower(_ value: TranscriptRow) -> RustBuffer {
     return FfiConverterTypeTranscriptRow.lower(value)
+}
+
+
+/**
+ * One turn's panel, on the row that starts the turn.
+ */
+public struct TurnActivity: Equatable, Hashable {
+    public var phase: TurnPhase
+    /**
+     * False for a task too small for a panel: only the pill shows.
+     */
+    public var panel: Bool
+    /**
+     * The agent's plan, if it reported one.
+     */
+    public var steps: [ActivityStep]
+    /**
+     * Oldest first, at most the newest 200.
+     */
+    public var entries: [ActivityEntry]
+    /**
+     * Calls in the whole turn.
+     */
+    public var calls: UInt32
+    /**
+     * Different files edited.
+     */
+    public var files: UInt32
+    public var narration: String?
+    /**
+     * The end of the model's reasoning summary, while it streams.
+     */
+    public var thinking: String?
+    /**
+     * Unix ms. Missing for turns from before rows kept their time.
+     */
+    public var startedMs: UInt64?
+    /**
+     * When the timer stopped: the turn ended or waits for the user.
+     */
+    public var stoppedMs: UInt64?
+    /**
+     * Time spent waiting for the user's answers.
+     */
+    public var waitedMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(phase: TurnPhase, 
+        /**
+         * False for a task too small for a panel: only the pill shows.
+         */panel: Bool, 
+        /**
+         * The agent's plan, if it reported one.
+         */steps: [ActivityStep], 
+        /**
+         * Oldest first, at most the newest 200.
+         */entries: [ActivityEntry], 
+        /**
+         * Calls in the whole turn.
+         */calls: UInt32, 
+        /**
+         * Different files edited.
+         */files: UInt32, narration: String?, 
+        /**
+         * The end of the model's reasoning summary, while it streams.
+         */thinking: String?, 
+        /**
+         * Unix ms. Missing for turns from before rows kept their time.
+         */startedMs: UInt64?, 
+        /**
+         * When the timer stopped: the turn ended or waits for the user.
+         */stoppedMs: UInt64?, 
+        /**
+         * Time spent waiting for the user's answers.
+         */waitedMs: UInt64) {
+        self.phase = phase
+        self.panel = panel
+        self.steps = steps
+        self.entries = entries
+        self.calls = calls
+        self.files = files
+        self.narration = narration
+        self.thinking = thinking
+        self.startedMs = startedMs
+        self.stoppedMs = stoppedMs
+        self.waitedMs = waitedMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TurnActivity: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TurnActivity {
+        return
+            try TurnActivity(
+                phase: FfiConverterTypeTurnPhase.read(from: &buf), 
+                panel: FfiConverterBool.read(from: &buf), 
+                steps: FfiConverterSequenceTypeActivityStep.read(from: &buf), 
+                entries: FfiConverterSequenceTypeActivityEntry.read(from: &buf), 
+                calls: FfiConverterUInt32.read(from: &buf), 
+                files: FfiConverterUInt32.read(from: &buf), 
+                narration: FfiConverterOptionString.read(from: &buf), 
+                thinking: FfiConverterOptionString.read(from: &buf), 
+                startedMs: FfiConverterOptionUInt64.read(from: &buf), 
+                stoppedMs: FfiConverterOptionUInt64.read(from: &buf), 
+                waitedMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TurnActivity, into buf: inout [UInt8]) {
+        FfiConverterTypeTurnPhase.write(value.phase, into: &buf)
+        FfiConverterBool.write(value.panel, into: &buf)
+        FfiConverterSequenceTypeActivityStep.write(value.steps, into: &buf)
+        FfiConverterSequenceTypeActivityEntry.write(value.entries, into: &buf)
+        FfiConverterUInt32.write(value.calls, into: &buf)
+        FfiConverterUInt32.write(value.files, into: &buf)
+        FfiConverterOptionString.write(value.narration, into: &buf)
+        FfiConverterOptionString.write(value.thinking, into: &buf)
+        FfiConverterOptionUInt64.write(value.startedMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.stoppedMs, into: &buf)
+        FfiConverterUInt64.write(value.waitedMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTurnActivity_lift(_ buf: RustBuffer) throws -> TurnActivity {
+    return try FfiConverterTypeTurnActivity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTurnActivity_lower(_ value: TurnActivity) -> RustBuffer {
+    return FfiConverterTypeTurnActivity.lower(value)
 }
 
 
@@ -6356,6 +6689,110 @@ public func FfiConverterTypeUsageLimitOptions_lift(_ buf: RustBuffer) throws -> 
 @Sendable public func FfiConverterTypeUsageLimitOptions_lower(_ value: UsageLimitOptions) -> RustBuffer {
     return FfiConverterTypeUsageLimitOptions.lower(value)
 }
+
+
+/**
+ * What an entry is, for its icon and live view.
+ */
+
+public enum ActivityKind: Equatable, Hashable {
+    
+    case narration
+    case terminal
+    case read
+    case search
+    case edit
+    case web
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ActivityKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeActivityKind: FfiConverterRustBuffer {
+    typealias SwiftType = ActivityKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .narration
+        
+        case 2: return .terminal
+        
+        case 3: return .read
+        
+        case 4: return .search
+        
+        case 5: return .edit
+        
+        case 6: return .web
+        
+        case 7: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ActivityKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .narration:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .terminal:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .read:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .search:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .edit:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .web:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeActivityKind_lift(_ buf: RustBuffer) throws -> ActivityKind {
+    return try FfiConverterTypeActivityKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeActivityKind_lower(_ value: ActivityKind) -> RustBuffer {
+    return FfiConverterTypeActivityKind.lower(value)
+}
+
 
 
 /**
@@ -6586,6 +7023,79 @@ public func FfiConverterTypeActivityPatch_lift(_ buf: RustBuffer) throws -> Acti
 #endif
 @Sendable public func FfiConverterTypeActivityPatch_lower(_ value: ActivityPatch) -> RustBuffer {
     return FfiConverterTypeActivityPatch.lower(value)
+}
+
+
+
+
+public enum ActivityStepState: Equatable, Hashable {
+    
+    case pending
+    case active
+    case done
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ActivityStepState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeActivityStepState: FfiConverterRustBuffer {
+    typealias SwiftType = ActivityStepState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityStepState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .pending
+        
+        case 2: return .active
+        
+        case 3: return .done
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ActivityStepState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .pending:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .active:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .done:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeActivityStepState_lift(_ buf: RustBuffer) throws -> ActivityStepState {
+    return try FfiConverterTypeActivityStepState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeActivityStepState_lower(_ value: ActivityStepState) -> RustBuffer {
+    return FfiConverterTypeActivityStepState.lower(value)
 }
 
 
@@ -10341,6 +10851,96 @@ public func FfiConverterTypeTurnAction_lift(_ buf: RustBuffer) throws -> TurnAct
 
 
 
+public enum TurnPhase: Equatable, Hashable {
+    
+    case working
+    /**
+     * Waits for the user; the timer pauses.
+     */
+    case waiting
+    case finished
+    case stopped
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TurnPhase: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTurnPhase: FfiConverterRustBuffer {
+    typealias SwiftType = TurnPhase
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TurnPhase {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .working
+        
+        case 2: return .waiting
+        
+        case 3: return .finished
+        
+        case 4: return .stopped
+        
+        case 5: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TurnPhase, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .working:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .finished:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .stopped:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTurnPhase_lift(_ buf: RustBuffer) throws -> TurnPhase {
+    return try FfiConverterTypeTurnPhase.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTurnPhase_lower(_ value: TurnPhase) -> RustBuffer {
+    return FfiConverterTypeTurnPhase.lower(value)
+}
+
+
+
+
 public enum WindowRequest: Equatable, Hashable {
     
     /**
@@ -10814,6 +11414,30 @@ fileprivate struct FfiConverterOptionTypeStreaming: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTurnActivity: FfiConverterRustBuffer {
+    typealias SwiftType = TurnActivity?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTurnActivity.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTurnActivity.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeUsageLimitOptions: FfiConverterRustBuffer {
     typealias SwiftType = UsageLimitOptions?
 
@@ -10958,6 +11582,30 @@ fileprivate struct FfiConverterOptionTypeProjectStorage: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeToolRowState: FfiConverterRustBuffer {
+    typealias SwiftType = ToolRowState?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeToolRowState.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeToolRowState.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -10975,6 +11623,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeActivityEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [ActivityEntry]
+
+    public static func write(_ value: [ActivityEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeActivityEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ActivityEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ActivityEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeActivityEntry.read(from: &buf))
         }
         return seq
     }
@@ -11025,6 +11698,31 @@ fileprivate struct FfiConverterSequenceTypeActivityRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeActivityRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeActivityStep: FfiConverterRustBuffer {
+    typealias SwiftType = [ActivityStep]
+
+    public static func write(_ value: [ActivityStep], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeActivityStep.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ActivityStep] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ActivityStep]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeActivityStep.read(from: &buf))
         }
         return seq
     }
