@@ -51,7 +51,7 @@ struct RowLayout {
     static let partGap = AitvarasTokens.Space.s
     static let buttonHeight = AitvarasTokens.Control.heightMd
     /// Widest the text column gets, so lines stay readable on wide windows.
-    static let columnMax = CGFloat(AitvarasTokens.ChatRatio.columnWidth) * AitvarasTokens.Chat.size
+    static var columnMax: CGFloat { CGFloat(AitvarasTokens.ChatRatio.columnWidth) * Appearance.shared.chatSize }
     static let sideInset = AitvarasTokens.Space.xl
 
     /// The text column for a table of `width`: centered, at most `columnMax`.
@@ -196,10 +196,10 @@ enum TextMeasure {
 /// Fonts and colors of transcript text.
 @MainActor
 enum RowStyle {
-    static var bodyFont: NSFont { .systemFont(ofSize: AitvarasTokens.Chat.size) }
+    static var bodyFont: NSFont { .systemFont(ofSize: Appearance.shared.chatSize) }
     static var monoFont: NSFont {
         .monospacedSystemFont(
-            ofSize: AitvarasTokens.Chat.size * CGFloat(AitvarasTokens.ChatRatio.codeSize),
+            ofSize: Appearance.shared.chatSize * CGFloat(AitvarasTokens.ChatRatio.codeSize),
             weight: .regular)
     }
 
@@ -252,7 +252,7 @@ enum RowStyle {
         -> NSAttributedString
     {
         let text = NSMutableAttributedString(
-            attributedString: body(title, color: color, font: .boldSystemFont(ofSize: AitvarasTokens.Chat.size)))
+            attributedString: body(title, color: color, font: .boldSystemFont(ofSize: Appearance.shared.chatSize)))
         if let detail, !detail.isEmpty {
             text.append(body("  " + detail, color: AitvarasTokens.Color.Text.secondary))
         }

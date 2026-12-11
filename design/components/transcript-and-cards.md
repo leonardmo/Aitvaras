@@ -7,9 +7,13 @@ question, proposal, memory and result cards".
 
 - One centered column, `chatRatio.columnWidth` em of the chat text (800 pt at
   13 pt), so it grows with ⌘+ / ⌘−. Prose, lists, tables and code share it.
-- Chat text size: `chat.size` (13 pt), ⌘+ / ⌘− / ⌘0 in View, from
-  `chat.sizeMin` to `chat.sizeMax`. The rest of the interface follows system
-  text scaling, not this setting.
+- Chat text size: `chat.size` (13 pt), ⌘+ / ⌘− / ⌘0 in View (Make Text
+  Bigger, Make Text Smaller, Actual Size), from `chat.sizeMin` to
+  `chat.sizeMax` in `chat.sizeStep`; the items grey out at the ends. Kept per
+  device (`appearance.chatTextSize`, Settings > Appearance, a popup in pt).
+  The transcript, the prose column, the composer and the cards' width follow
+  it; the rows on screen are measured again and the top row stays in place.
+  The rest of the interface follows system text scaling, not this setting.
 - Rhythm in em of the chat text: line height `chatRatio.lineHeight`, paragraph
   spacing `chatRatio.paragraphSpacing`, heading spacing
   `chatRatio.headingSpacing`; code at `chatRatio.codeSize`. On the web these

@@ -98,6 +98,21 @@ final class SettingsTests: XCTestCase {
         try await until("the window follows") { Appearance.shared.mode == .light }
     }
 
+    func testTheChatTextSizeIsTheCores() async throws {
+        let settings = session.settings
+        defer { Appearance.shared.resetChatTextSize() }
+        Appearance.shared.makeChatTextBigger()
+        try await until("the core has it") {
+            settings.row(SettingIds.chatTextSize)?.valueJson == "\"14\""
+        }
+        settings.set(SettingIds.chatTextSize, SettingJSON.quoted("18"))
+        try await until("the chat follows") { Appearance.shared.chatSize == 18 }
+        // A size this version doesn't offer is refused by the core.
+        settings.set(SettingIds.chatTextSize, SettingJSON.quoted("40"))
+        try await until("the refusal") { session.lastError != nil }
+        XCTAssertEqual(Appearance.shared.chatSize, 18)
+    }
+
     /// The look this Mac had before it moved into the core is carried over
     /// once, not overwritten by the core's defaults first.
     func testTheLookFromBeforeIsCarriedOver() async throws {
