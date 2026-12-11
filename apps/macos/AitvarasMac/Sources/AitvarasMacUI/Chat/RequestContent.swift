@@ -22,12 +22,15 @@ struct RequestContent: Equatable {
     /// input as JSON, which can be cut off at the end.
     init(tool: String, title: String? = nil, summary: String, detail: String, warnings: [String]) {
         self.warnings = warnings
+        let tool = Self.withoutAgent(tool)
         let name = Self.plainName(tool)
-        self.title = title ?? "Use \(name)"
+        // A connected tool always shows its own name.
+        self.title = name == tool ? title ?? "Use \(name)" : "Use \(name)"
         let input = (try? JSONSerialization.jsonObject(with: Data(detail.utf8))) as? [String: Any]
-        let outside = tool.hasSuffix("run_outside_sandbox")
+        let outside = Self.outside.contains(tool)
 
-        if var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
+        if outside || Self.shells.contains(tool.lowercased()),
+           var input, let line = Self.commandLine(input["command"] ?? input["cmd"]) {
             symbol = outside ? "exclamationmark.shield" : "terminal"
             self.title = outside ? "Run a command outside the sandbox" : "Run a command"
             alwaysRisky = outside
@@ -49,11 +52,11 @@ struct RequestContent: Equatable {
             symbol = "exclamationmark.shield"
             self.title = "Run a command outside the sandbox"
             alwaysRisky = true
-        } else if let input, input["url"] is String {
+        } else if let input, tool.lowercased() == "webfetch", input["url"] is String {
             symbol = "globe"
             self.title = "Open a web page"
         } else if let input, input["file_path"] is String || input["path"] is String {
-            switch name.lowercased() {
+            switch tool.lowercased() {
             case "write": (symbol, self.title) = ("pencil", "Write a file")
             case "edit", "multiedit", "notebookedit": (symbol, self.title) = ("pencil", "Edit a file")
             case "read": (symbol, self.title) = ("doc.text", "Read a file")
@@ -68,6 +71,22 @@ struct RequestContent: Equatable {
         }
         // Without its details, the summary is all there is.
         if let reason, self.detail == reason { self.detail = nil }
+    }
+
+    /// Tools whose `command` is a shell line.
+    private static let shells: Set = ["bash", "shell", "commandexecution"]
+    /// The tool that leaves the sandbox: by its name, as the agents call
+    /// it, and by its title, which is all the Activity pane knows.
+    private static let outside: Set = [
+        "run_outside_sandbox", "mcp__aitvaras__run_outside_sandbox", "Run a command outside the sandbox",
+    ]
+
+    /// The Activity pane's titles say who asks: "Bash (Claude Code)".
+    private static func withoutAgent(_ title: String) -> String {
+        for agent in [" (Claude Code)", " (Codex)"] where title.hasSuffix(agent) {
+            return String(title.dropLast(agent.count))
+        }
+        return title
     }
 
     /// "mcp__calendar__add_event" is "add_event (calendar)".

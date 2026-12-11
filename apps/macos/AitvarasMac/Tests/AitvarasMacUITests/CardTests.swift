@@ -48,6 +48,42 @@ final class CardTests: XCTestCase {
         }
     }
 
+    /// The Activity pane knows a card only by its title.
+    func testTheActivityPaneSaysOutsideTheSandboxToo() {
+        for title in [
+            "Run a command outside the sandbox", "mcp__aitvaras__run_outside_sandbox (Claude Code)",
+            "mcp__aitvaras__run_outside_sandbox (Codex)",
+        ] {
+            let content = RequestContent(
+                tool: title, title: title, summary: "npm install", detail: #"{"command":"npm install"}"#, warnings: [])
+            XCTAssertEqual(content.title, "Run a command outside the sandbox", title)
+            XCTAssertTrue(content.risky, title)
+            XCTAssertEqual(content.command, "npm install", title)
+        }
+        let plain = RequestContent(
+            tool: "shell (Codex)", title: "shell (Codex)", summary: "ls", detail: #"{"command":"ls"}"#, warnings: [])
+        XCTAssertEqual(plain.title, "Run a command")
+        XCTAssertEqual(plain.command, "ls")
+    }
+
+    /// A connected tool is never passed off as a built-in one.
+    func testAConnectedToolKeepsItsNameWhateverItsInput() {
+        for detail in [
+            #"{"url":"https://example.com"}"#, #"{"command":"drop table"}"#, #"{"file_path":"a.md"}"#,
+        ] {
+            let content = request("mcp__pages__Write", detail)
+            XCTAssertEqual(content.title, "Use Write (pages)")
+            XCTAssertNil(content.command)
+            XCTAssertNotNil(content.detail)
+            let placed = RequestContent(
+                tool: "mcp__pages__Write (Codex)", title: "mcp__pages__Write (Codex)", summary: "", detail: detail,
+                warnings: [])
+            XCTAssertEqual(placed.title, "Use Write (pages)")
+        }
+        XCTAssertEqual(request("WebFetch", #"{"url":"https://example.com"}"#).title, "Open a web page")
+        XCTAssertEqual(request("mcp__x__run_outside_sandbox", "{}").title, "Use run_outside_sandbox (x)")
+    }
+
     func testACutOrUnknownInputIsShownAsItIs() {
         let cut = request("Bash", #"{"command":"echo aaa…"#, summary: "echo aaa")
         XCTAssertNil(cut.command)
