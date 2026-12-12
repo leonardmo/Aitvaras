@@ -301,8 +301,11 @@ issues from that app that are still wanted.
     soon as the chat changes again; until then the row says it isn't there.
   - Math is drawn natively (SwiftMath on the Mac, no WebView). A formula
     that can't be drawn shows as its LaTeX source in mono, never as a gap.
-  - Links open on click only for `http`, `https` and `mailto`; any other
-    target keeps its text without the link.
+  - Links open on click only for `http`, `https` and `mailto`. A link to
+    a local path, or a code span that is a path (`src/main.rs`, also with
+    `:line`), becomes a file link when the core finds an existing file
+    inside the chat's folder (after symlinks); it opens in Quick Look,
+    never in its app. Any other target keeps its text without the link.
   - Pictures (PNG, JPEG) show only from inside the chat's folder, at a
     size the core reads first, so the row never jumps when the picture
     loads. A picture over 64 million pixels doesn't show, and the app
@@ -343,8 +346,13 @@ issues from that app that are still wanted.
     Reduce Motion" brings the gliding back on that Mac.
   - The app measures a finished block once per width and keeps its view;
     only the blocks at the frontier are rebuilt each frame.
-- **File previews** use the platform's native previewer (Quick Look on Mac).
-  Diffs stay in the Changes view.
+- **File previews** use the platform's native previewer (Quick Look on Mac),
+  on click or on Space: attachments, pictures in answers, file links in
+  answers, and the files of Read, Edit and Write calls (their transcript
+  rows and the turn panel's history). The core checks every path first:
+  only an existing file inside the chat's folder opens. Copies of chats
+  from other devices and chats running elsewhere have no file here, so
+  their paths stay text. Diffs stay in the Changes view.
 - **Stopped turns** leave a compact row with the reason: Stopped, Connection
   lost, Usage limit reached, or "Aitvaras error · category" (Copy details
   copies only the category).

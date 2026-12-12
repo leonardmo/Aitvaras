@@ -217,6 +217,10 @@ enum Inline {
             if let link = span.link, let url = URL(string: link) {
                 attributes[.link] = url
                 attributes[.foregroundColor] = NSColor(AitvarasTokens.Color.Text.link)
+            } else if let file = span.file, let url = FilePreview.link(file) {
+                // A file in the chat's folder: Quick Look on click or Space.
+                attributes[.link] = url
+                attributes[.foregroundColor] = NSColor(AitvarasTokens.Color.Text.link)
             }
             switch span.kind {
             case .text:

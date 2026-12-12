@@ -358,6 +358,18 @@ impl AitvarasCore {
             .await
     }
 
+    /// An existing file inside the chat's folder that the chat names, for
+    /// Quick Look; `None` for anything else.
+    pub async fn chat_file(
+        &self,
+        chat_id: String,
+        path: String,
+    ) -> Result<Option<String>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.chat_file(&chat_id, &path).await })
+            .await
+    }
+
     pub async fn open_attachment(
         &self,
         chat_id: String,

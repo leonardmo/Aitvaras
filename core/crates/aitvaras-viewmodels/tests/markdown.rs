@@ -1,8 +1,8 @@
 //! Answers parsed into blocks (chat.md, "Readable answers").
 
 use aitvaras_viewmodels::markdown::{
-    ColumnAlignment, ImageSource, MAX_CODE, MdBlock, MdBlockKind, MdSpan, SpanKind, parse,
-    resolve_images,
+    ColumnAlignment, ImageSource, MAX_CODE, Markdown, MdBlock, MdBlockKind, MdSpan, SpanKind,
+    parse, resolve_images,
 };
 use proptest::prelude::*;
 
@@ -469,4 +469,130 @@ proptest! {
         let MdBlockKind::Paragraph { spans } = &blocks[0].kind else { panic!() };
         prop_assert_eq!(text(spans), line);
     }
+}
+
+/// The file each span names, by its text.
+fn files(blocks: &[MdBlock]) -> Vec<(String, Option<String>)> {
+    blocks
+        .iter()
+        .flat_map(|block| match &block.kind {
+            MdBlockKind::Paragraph { spans } | MdBlockKind::Heading { spans, .. } => spans.clone(),
+            MdBlockKind::Table { header, rows, .. } => header
+                .iter()
+                .chain(rows.iter().flatten())
+                .flatten()
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        })
+        .map(|span| (span.text, span.file))
+        .collect()
+}
+
+/// Links to local paths and code spans that are paths name the file only
+/// when it exists inside the chat's folder; nothing else names a file.
+#[test]
+fn spans_name_files_only_inside_the_chats_folder() {
+    let root = tempfile::tempdir().expect("dir");
+    let folder = root.path().join("chat");
+    std::fs::create_dir_all(folder.join("src")).expect("dir");
+    std::fs::write(folder.join("src/main.rs"), "fn main() {}").expect("write");
+    std::fs::write(folder.join("read me.md"), "# hi").expect("write");
+    std::fs::write(root.path().join("secret.txt"), "x").expect("write");
+    std::os::unix::fs::symlink(root.path().join("secret.txt"), folder.join("link.txt"))
+        .expect("link");
+    let main = folder.join("src/main.rs").canonicalize().expect("main");
+    let main = main.to_string_lossy().into_owned();
+    let readme = folder.join("read me.md").canonicalize().expect("readme");
+    let readme = Some(readme.to_string_lossy().into_owned());
+
+    let blocks = Markdown::parse_in(
+        &format!(
+            "[main](src/main.rs) [line](src/main.rs:12) [col](src/main.rs:12:3) [abs]({main}) \
+         [file](file://{main}) [spaced](read%20me.md) [gone](src/gone.rs) [up](../secret.txt) \
+         [link](link.txt) [dir](src) [web](https://example.org) [anchor](#top)\n\n\
+         `src/main.rs` `src/main.rs:7` `read me.md` `cargo test` `x` `../secret.txt`\n\n\
+         | File |\n|---|\n| `src/main.rs` |"
+        ),
+        Some(&folder),
+    )
+    .blocks;
+
+    let main = Some(main);
+    let named: Vec<(String, Option<String>)> = files(&blocks)
+        .into_iter()
+        .filter(|(text, _)| !text.trim().is_empty())
+        .collect();
+    // Spans naming no file merge with the plain text around them.
+    let expect = |text: &str, file: &Option<String>| {
+        let found = named
+            .iter()
+            .find(|(t, _)| {
+                if file.is_some() {
+                    t == text
+                } else {
+                    t.contains(text)
+                }
+            })
+            .unwrap_or_else(|| panic!("{text}: {named:#?}"));
+        assert_eq!(&found.1, file, "{text}");
+    };
+    for text in [
+        "main",
+        "line",
+        "col",
+        "abs",
+        "file",
+        "src/main.rs",
+        "src/main.rs:7",
+        "File",
+    ] {
+        if text == "File" {
+            expect(text, &None);
+        } else {
+            expect(text, &main);
+        }
+    }
+    expect("spaced", &readme);
+    // A code span is one word: a name with a space isn't taken as a path.
+    expect("read me.md", &None);
+    for text in [
+        "gone",
+        "up",
+        "link",
+        "dir",
+        "web",
+        "anchor",
+        "cargo test",
+        "x",
+        "../secret.txt",
+    ] {
+        expect(text, &None);
+    }
+    // The web link keeps its link and names no file.
+    let web = blocks.iter().find_map(|block| match &block.kind {
+        MdBlockKind::Paragraph { spans } => spans.iter().find(|span| span.text == "web").cloned(),
+        _ => None,
+    });
+    assert_eq!(
+        web.and_then(|span| span.link).as_deref(),
+        Some("https://example.org")
+    );
+    // The table cell's code span.
+    let in_table = files(&blocks[2..]);
+    assert!(
+        in_table
+            .iter()
+            .any(|(text, file)| text == "src/main.rs" && *file == main),
+        "{in_table:#?}"
+    );
+
+    // Without a folder (a mirror) nothing names a file, not even the raw target.
+    let blocks = Markdown::parse_in("[main](src/main.rs) `src/main.rs`", None).blocks;
+    assert_eq!(blocks, parse("[main](src/main.rs) `src/main.rs`"));
+    assert!(
+        files(&blocks).iter().all(|(_, file)| file.is_none()),
+        "{:#?}",
+        files(&blocks)
+    );
 }

@@ -33,8 +33,9 @@ struct QuietLine {
         return max(20, width - used)
     }
 
-    /// "**Bash** cargo test", the target in mono.
-    static func tool(_ name: String, _ target: String) -> NSAttributedString {
+    /// "**Bash** cargo test", the target in mono. With `file`, the target
+    /// is a path that previews on click or Space.
+    static func tool(_ name: String, _ target: String, file: Bool = false) -> NSAttributedString {
         let size = AitvarasTokens.Text.footnote
         let text = NSMutableAttributedString(string: name, attributes: [
             .font: NSFont.systemFont(ofSize: size, weight: .medium),
@@ -45,6 +46,11 @@ struct QuietLine {
                 .font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular),
                 .foregroundColor: NSColor(AitvarasTokens.Color.Text.secondary),
             ]))
+            if file {
+                FilePreview.mark(
+                    text, range: NSRange(location: text.length - (target as NSString).length, length: (target as NSString).length),
+                    path: target)
+            }
         }
         return text
     }
@@ -73,9 +79,10 @@ final class QuietLineView: NSView {
         if line.wraps {
             label = TranscriptRowView.label(line.text)
         } else {
-            label = NSTextField(labelWithAttributedString: line.text)
+            label = FileLinkField(labelWithAttributedString: line.text)
             label.lineBreakMode = .byTruncatingTail
             label.isSelectable = true
+            label.allowsEditingTextAttributes = true
             label.toolTip = line.text.string
         }
         trailing = line.trailing.map { NSTextField(labelWithAttributedString: $0) }

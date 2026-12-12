@@ -5873,19 +5873,33 @@ public struct MdSpan: Equatable, Hashable {
      * An `http`, `https` or `mailto` target.
      */
     public var link: String?
+    /**
+     * An existing file in the chat's folder that the span names, as a
+     * full path: a link's local target, or a code span's text. Parsing
+     * keeps a link's local target here; [`resolve_images`] replaces it
+     * with the file or removes it, and only then may an app use it.
+     */
+    public var file: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(text: String, kind: SpanKind, bold: Bool, italic: Bool, strike: Bool, 
         /**
          * An `http`, `https` or `mailto` target.
-         */link: String?) {
+         */link: String?, 
+        /**
+         * An existing file in the chat's folder that the span names, as a
+         * full path: a link's local target, or a code span's text. Parsing
+         * keeps a link's local target here; [`resolve_images`] replaces it
+         * with the file or removes it, and only then may an app use it.
+         */file: String?) {
         self.text = text
         self.kind = kind
         self.bold = bold
         self.italic = italic
         self.strike = strike
         self.link = link
+        self.file = file
     }
 
     
@@ -5909,7 +5923,8 @@ public struct FfiConverterTypeMdSpan: FfiConverterRustBuffer {
                 bold: FfiConverterBool.read(from: &buf), 
                 italic: FfiConverterBool.read(from: &buf), 
                 strike: FfiConverterBool.read(from: &buf), 
-                link: FfiConverterOptionString.read(from: &buf)
+                link: FfiConverterOptionString.read(from: &buf), 
+                file: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5920,6 +5935,7 @@ public struct FfiConverterTypeMdSpan: FfiConverterRustBuffer {
         FfiConverterBool.write(value.italic, into: &buf)
         FfiConverterBool.write(value.strike, into: &buf)
         FfiConverterOptionString.write(value.link, into: &buf)
+        FfiConverterOptionString.write(value.file, into: &buf)
     }
 }
 
