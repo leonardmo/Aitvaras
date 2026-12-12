@@ -93,7 +93,7 @@ marked `→ #n` moved into a new issue for the rewrite.
   instructions say what the chat can display. Rendering, math, pictures and
   the instructions are in #218; the prose width comes with the design in
   #176.
-- → #245 **File previews with the platform previewer** (#62): Quick Look panel
+- ✅ #280 **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
   Changes. Attachments open in Quick Look (click or Space); file references
   and touched files are still open.
