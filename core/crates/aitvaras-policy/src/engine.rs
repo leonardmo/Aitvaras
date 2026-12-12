@@ -113,6 +113,12 @@ impl fmt::Debug for Engine {
 }
 
 impl Engine {
+    /// Posts a notification from outside the policy, such as the Auto
+    /// reviewer's warning about a call that ran in Full access (D33).
+    pub fn notify(&self, notification: aitvaras_model::Notification) {
+        self.notifier.notify(notification);
+    }
+
     pub fn new(store: Store, tools: ToolRegistry, notifier: Arc<dyn Notifier>) -> Arc<Self> {
         Arc::new(Self {
             store,

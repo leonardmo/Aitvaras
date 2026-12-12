@@ -73,6 +73,10 @@ pub enum Row {
             deserialize_with = "CommandWarning::read_list"
         )]
         warnings: Vec<CommandWarning>,
+        /// Why the Auto reviewer would have stopped the call, when it ran
+        /// in Full access (D33). Information only: the call already ran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flagged: Option<String>,
     },
     /// A local command with its output attached (#43).
     Command {
@@ -253,6 +257,24 @@ impl Transcript {
         self.push(Row::Marker(marker));
     }
 
+    /// Puts the reviewer's warning on the row of `call`, a call that ran in
+    /// Full access (D33). Whether the row is still here: an earlier
+    /// session's rows are stored and no longer held.
+    pub fn flag(&mut self, call: &str, reason: &str) -> bool {
+        let found = self
+            .rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Tool { call: this, .. } if this == call));
+        let Some(index) = found else {
+            return false;
+        };
+        if let Row::Tool { flagged, .. } = &mut self.rows[index] {
+            *flagged = Some(reason.to_owned());
+            self.changed.insert(index);
+        }
+        true
+    }
+
     /// Puts a command's warnings (D30) on the rows `event` just made.
     pub fn warn(&mut self, event: &AgentEvent, found: &[CommandWarning]) {
         let (id, for_call) = match event {
@@ -336,6 +358,7 @@ impl Transcript {
                         state: ToolState::Running,
                         output: String::new(),
                         warnings: Vec::new(),
+                        flagged: None,
                     });
                 }
             }
@@ -403,6 +426,7 @@ impl Transcript {
                             state: ToolState::WaitingForApproval,
                             output: String::new(),
                             warnings: Vec::new(),
+                            flagged: None,
                         }),
                     }
                 }
@@ -484,6 +508,7 @@ impl Transcript {
             state: ToolState::Succeeded,
             output: String::new(),
             warnings: Vec::new(),
+            flagged: None,
         };
         match self.plan {
             Some(index) if index < self.rows.len() => {

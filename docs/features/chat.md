@@ -158,7 +158,7 @@ issues from that app that are still wanted.
     blocked card says "The reviewer stopped this" with the reason, above
     the call. A gateway call's row comes from the CLI, so its review shows
     above the composer instead: "Reviewing Save a memory · quick check" with
-    the time so far. Full access's warnings aren't built yet (#275).
+    the time so far.
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
     writing options, no substitutions or redirects except to `/dev/null`,
@@ -178,9 +178,17 @@ issues from that app that are still wanted.
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,
     skills or MCP servers. The reviewer still warns about what it would have
-    blocked (D33). It ends after 60 minutes (Settings → Chats) and the chat
-    returns to its previous mode at the end of the turn running then. The
-    timer and the warnings aren't built yet.
+    blocked (D33): each call it would review in Auto (a native change as
+    the call starts, a change through the gateway as it arrives) gets a
+    review in the background, at most two at a time per chat, and nothing
+    waits for it. A block becomes "The reviewer would have stopped this"
+    with the reason under the call's row (a gateway call's row is the
+    CLI's, so it gets none), an activity entry with that mark and the
+    reason, and a notification. For a memory call the reason is replaced
+    by a fixed one, as it may quote the memory (D20). Full access ends
+    after 60 minutes (Settings → Chats) and the chat returns to its
+    previous mode at the end of the turn running then. The timer isn't
+    built yet.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
     In chats Aitvaras started it stays inside.

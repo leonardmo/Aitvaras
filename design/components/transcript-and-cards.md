@@ -102,6 +102,10 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   digits. A call through Aitvaras's own tools has its row from the CLI, so
   its review is a caption line above the composer, next to the queue: an
   eye glyph, "Reviewing Save a memory · quick check · 0:03".
+- **Flagged:** a call that ran in Full access and that the reviewer would
+  have stopped: under its row, in the warnings' color, "⚠︎ The reviewer
+  would have stopped this:" and the reason. The call already ran; the line
+  only informs.
 - **Notes:** Context compacted; Caught up on N messages (Show); Started on its
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.

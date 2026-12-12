@@ -12255,7 +12255,11 @@ public enum TranscriptItem: Equatable, Hashable {
         /**
          * What a command deserves a second look for (D30), such as
          * "Deletes files".
-         */warnings: [String]
+         */warnings: [String], 
+        /**
+         * Why the Auto reviewer would have stopped it, for a call that ran
+         * in Full access (D33).
+         */flagged: String? = nil
     )
     /**
      * A local command and its output.
@@ -12326,7 +12330,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 4: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
@@ -12365,7 +12369,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -12374,6 +12378,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             FfiConverterBool.write(outputCut, into: &buf)
             FfiConverterSequenceString.write(warnings, into: &buf)
+            FfiConverterOptionString.write(flagged, into: &buf)
             
         
         case let .command(command,output):

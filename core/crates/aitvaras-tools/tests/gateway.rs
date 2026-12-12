@@ -863,12 +863,15 @@ async fn call_tool_gets_the_same_review() {
     );
 }
 
-/// Outside Auto the reviewer is never asked: Ask shows the card, Full
-/// access runs the call.
+/// Ask never asks the reviewer: the card is the user's. Full access tells
+/// the launch about each change, whose review warns afterwards (D33), and
+/// runs the call whatever its reviewer would say.
 #[tokio::test(flavor = "multi_thread")]
-async fn only_auto_asks_the_reviewer() {
+async fn only_auto_holds_a_call_for_the_reviewer() {
     let s = setup().await;
-    let reviews = Reviews::new(ReviewVerdict::Allow);
+    let reviews = Reviews::new(ReviewVerdict::Block {
+        reason: "No.".into(),
+    });
     let agent = s.connect_reviewed(Mode::Ask, &reviews).await;
     let pending = spawn_call(&agent.client, "fake__note", json!({"text": "a"}));
     let card = s.pending_card().await;
@@ -879,11 +882,19 @@ async fn only_auto_asks_the_reviewer() {
     agent
         .mode
         .send_modify(|state| state.mode = Mode::FullAccess);
+    assert!(reviews.asked().is_empty(), "{:?}", reviews.asked());
     assert_eq!(
         text(&call(&agent.client, "fake__note", json!({"text": "b"})).await),
         "noted b"
     );
-    assert!(reviews.asked().is_empty(), "{:?}", reviews.asked());
+    assert_eq!(
+        text(&call(&agent.client, "fake__echo", json!({"text": "c"})).await),
+        "c"
+    );
+    let asked = reviews.asked();
+    assert_eq!(asked.len(), 1, "reads aren't reviewed: {asked:?}");
+    assert_eq!(asked[0].2, json!({"text": "b"}));
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
 }
 
 /// All an agent may know of the tools before it looks one up.

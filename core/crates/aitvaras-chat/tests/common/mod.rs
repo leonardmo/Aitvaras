@@ -45,6 +45,8 @@ pub struct Setup {
     pub inputs: Arc<InputIds>,
     pub dir: tempfile::TempDir,
     pub clock: Arc<ManualClock>,
+    /// What the policy and the chats posted.
+    pub notifier: Arc<RecordingNotifier>,
 }
 
 pub fn open_store(dir: &Path, ids: Arc<SequentialIds>) -> Store {
@@ -96,7 +98,8 @@ async fn reopen_at(
     launcher: Arc<dyn Launcher>,
     clock: Arc<ManualClock>,
 ) -> Setup {
-    let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+    let notifier = RecordingNotifier::new();
+    let engine = Engine::new(store.clone(), ToolRegistry::new(), notifier.clone());
     engine.recover().await.unwrap();
     let service = ChatService::new(
         store.clone(),
@@ -114,6 +117,7 @@ async fn reopen_at(
         inputs,
         dir,
         clock,
+        notifier,
     }
 }
 

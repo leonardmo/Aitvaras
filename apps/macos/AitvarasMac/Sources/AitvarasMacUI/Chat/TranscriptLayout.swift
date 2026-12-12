@@ -296,8 +296,10 @@ enum TranscriptLayouts {
                 parts: parts)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
-        case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings):
-            return tool(name, summary, state, reason, output, outputCut, warnings)
+        case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged):
+            var layout = tool(name, summary, state, reason, output, outputCut, warnings)
+            if let flagged { layout.parts.insert(flaggedPart(flagged), at: min(1, layout.parts.count)) }
+            return layout
         case .command(let command, let output):
             var parts: [RowLayout.Part] = [.text(RowStyle.mono("$ " + command, color: text.terminal))]
             let shown = lastLines(output, cut: false)
@@ -442,6 +444,17 @@ enum TranscriptLayouts {
     /// Text streaming in after the last row.
     static func streaming(_ text: Markdown) -> RowLayout {
         RowLayout(parts: MarkdownLayouts.parts(text, color: AitvarasTokens.Color.Text.secondary))
+    }
+
+    /// The text of a Full access call's mark (D33): the call already ran.
+    static func flaggedText(_ reason: String) -> String {
+        "⚠︎ The reviewer would have stopped this: \(reason)"
+    }
+
+    /// Under a call that ran in Full access and that the reviewer would
+    /// have stopped (D33), in the warnings' color.
+    private static func flaggedPart(_ reason: String) -> RowLayout.Part {
+        .text(RowStyle.caption(flaggedText(reason), color: CommandWarnings.color))
     }
 
     private static func warningParts(_ warnings: [String]) -> [RowLayout.Part] {
