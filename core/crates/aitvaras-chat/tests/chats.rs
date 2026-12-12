@@ -14,7 +14,9 @@ use aitvaras_agents::{
     TurnOutcome, Usage,
 };
 use aitvaras_chat::{ChatError, Sent};
-use aitvaras_model::{ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId, Trigger};
+use aitvaras_model::{
+    ApprovalScope, CardState, ChatId, DecidedBy, Mode, Outcome, ProjectId, Trigger,
+};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
@@ -106,7 +108,7 @@ async fn claude_context_and_compaction_are_reported_from_a_recording() {
 
 #[tokio::test]
 async fn codex_context_and_compaction_are_reported_from_a_recording() {
-    recorded_context(CODEX, (14_694, 258_400), Some((17_793, 258_400))).await;
+    recorded_context(CODEX, (13_963, 258_400), Some((16_916, 258_400))).await;
 }
 
 /// The usage figures of a recorded turn are kept, and garbage changes
@@ -441,7 +443,7 @@ async fn codex_legacy_compaction_preserves_fresh_usage_and_ignores_stale_usage()
     s.finish_turn(chat, None).await;
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, Some((17_793, 258_400)));
+    assert_eq!(s.service.live(chat).context, Some((16_916, 258_400)));
     assert_eq!(
         s.rows(chat)
             .iter()
@@ -781,9 +783,10 @@ async fn bad_input_is_refused() {
 async fn always_allow_lets_the_next_request_run_without_a_card() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
+    // In Ask: in Auto the reviewer judges every change, grant or not (D33).
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "run the tests")
+        .start_chat_in_mode(ProjectId::GENERAL, CLAUDE, "run the tests", Some(Mode::Ask))
         .await
         .unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
@@ -1008,9 +1011,10 @@ async fn tool_rows_change_in_place() {
 async fn a_request_id_reused_by_a_new_process_is_a_new_request() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
+    // In Ask, where a grant covers a command (D33).
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, CODEX, "first")
+        .start_chat_in_mode(ProjectId::GENERAL, CODEX, "first", Some(Mode::Ask))
         .await
         .unwrap();
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))

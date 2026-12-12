@@ -490,6 +490,40 @@ pub fn range(
     collect(statement.query(params![id.as_bytes().as_slice(), first as i64, last as i64])?)
 }
 
+/// The text of the user's last `last` messages in a chat, oldest first,
+/// and how many came before them. For the Auto reviewer (D33), which sees
+/// only the user's own words.
+pub fn user_messages(
+    conn: &Connection,
+    id: ChatId,
+    last: usize,
+) -> Result<(Vec<String>, usize), StoreError> {
+    let chat = id.as_bytes();
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM transcript WHERE chat = ?1 AND json_extract(row, '$.row') = 'user'",
+        params![chat.as_slice()],
+        |row| row.get(0),
+    )?;
+    let mut statement = conn.prepare_cached(
+        "SELECT json_extract(row, '$.text') FROM transcript \
+         WHERE chat = ?1 AND json_extract(row, '$.row') = 'user' ORDER BY seq DESC LIMIT ?2",
+    )?;
+    let mut texts = statement
+        .query_map(
+            params![chat.as_slice(), i64::try_from(last).unwrap_or(i64::MAX)],
+            |row| row.get::<_, Option<String>>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect::<Vec<_>>();
+    texts.reverse();
+    let earlier = usize::try_from(total)
+        .unwrap_or_default()
+        .saturating_sub(texts.len());
+    Ok((texts, earlier))
+}
+
 /// Rows in `first..=last` that changed after `rev`.
 pub fn changed_since(
     conn: &Connection,

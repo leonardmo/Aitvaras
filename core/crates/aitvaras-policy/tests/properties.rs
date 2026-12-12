@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use aitvaras_model::{
     ApprovalScope, DecidedBy, IdSource, InvocationId, Mode, Outcome, Provenance, Risk,
 };
-use aitvaras_policy::{Engine, ToolCall, ToolRegistry, Verdict, decide};
+use aitvaras_policy::{Engine, Review, ToolCall, ToolRegistry, Verdict, decide};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{FakeTool, ManualClock, RecordingNotifier, SequentialIds};
 use proptest::prelude::*;
@@ -155,7 +155,7 @@ async fn run(steps: Vec<(Risk, Mode, Answer, bool)>) -> Result<(), TestCaseError
         let mode = modes[&entry.invocation];
         match by {
             DecidedBy::Policy => prop_assert_eq!(
-                decide(mode, entry.risk, false, false),
+                decide(mode, entry.risk, false, false, Review::NotReviewed),
                 Verdict::Run(DecidedBy::Policy),
                 "an effect ran without asking where {} asks",
                 mode
@@ -164,6 +164,7 @@ async fn run(steps: Vec<(Risk, Mode, Answer, bool)>) -> Result<(), TestCaseError
             DecidedBy::Grant | DecidedBy::User { .. } => {
                 prop_assert_ne!(mode, Mode::FullAccess, "Full access never asks")
             }
+            DecidedBy::Reviewer => prop_assert!(false, "no reviewer in these calls"),
         }
     }
     prop_assert!(store.read(approvals::pending).unwrap().is_empty());

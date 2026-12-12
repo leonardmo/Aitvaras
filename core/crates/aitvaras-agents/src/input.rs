@@ -78,6 +78,11 @@ pub struct TurnInput {
     /// command goes without them.
     pub facts: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// Sent exactly as written: no file mention, skill or command is read
+    /// from the text. For text that isn't the user's, such as the Auto
+    /// reviewer's prompt with the agent's call in it (D33): an `@path` in
+    /// it must never bring a file in.
+    pub literal: bool,
 }
 
 impl TurnInput {
@@ -88,7 +93,29 @@ impl TurnInput {
             catch_up: None,
             facts: None,
             attachments: Vec::new(),
+            literal: false,
         }
+    }
+
+    /// [`TurnInput::text`], sent exactly as written.
+    pub fn literal(id: InputId, text: impl Into<String>) -> Self {
+        Self {
+            literal: true,
+            ..Self::text(id, text)
+        }
+    }
+
+    /// The text's commands, mentions and plain parts, as an adapter sends
+    /// them: one plain part when the input is literal.
+    pub fn segments(
+        &self,
+        context: &MentionContext<'_>,
+        exists: &dyn Fn(&Path) -> bool,
+    ) -> Vec<Segment> {
+        if self.literal {
+            return vec![Segment::Text(self.text.clone())];
+        }
+        parse(&self.text, context, exists)
     }
 }
 

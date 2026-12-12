@@ -15,7 +15,8 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::registry::ToolRegistry;
-use crate::rule::{Verdict, decide};
+use crate::review::{CallReview, ReviewVerdict};
+use crate::rule::{Review, Verdict, decide, reviews};
 
 /// A tool call as an agent (or the user) makes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +74,10 @@ pub enum DecisionError {
     AlreadyDecided(CardState),
     #[error("this card has no project, so it can't be allowed for the project")]
     NoProjectForGrant,
+    /// The reviewer blocked this call: Allow once runs it, but a verdict
+    /// never creates a grant (D33).
+    #[error("the reviewer stopped this call, so it can only be allowed once")]
+    NoGrantForBlock,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -170,6 +175,21 @@ impl Engine {
         self.invoke_tool_with_approval(id, tool, call, None).await
     }
 
+    /// [`Engine::invoke_tool`] with the Auto reviewer for this call (D33).
+    /// It is asked only where the rule uses its verdict ([`reviews`]): a
+    /// change in Auto. What it allows runs; what it blocks becomes a card
+    /// with its reason. A stop while it judges ends the call.
+    pub async fn invoke_reviewed(
+        &self,
+        id: InvocationId,
+        tool: Arc<dyn Tool>,
+        call: ToolCall,
+        review: Arc<dyn CallReview>,
+    ) -> Result<CallResult, PolicyError> {
+        self.invoke_with_grant(id, tool, call, false, None, Some(review))
+            .await
+    }
+
     /// Runs a reversible write covered by a grant for this exact invocation.
     /// The caller must enforce the grant's scope in the tool itself. This
     /// does not grant anything to a future call or to a different tool.
@@ -185,7 +205,8 @@ impl Engine {
                 reason: Some("Outside the grant's scope.".into()),
             });
         }
-        self.invoke_with_grant(id, tool, call, true, None).await
+        self.invoke_with_grant(id, tool, call, true, None, None)
+            .await
     }
 
     /// Sends the persisted card ID to the local UI when it presents its own
@@ -197,7 +218,7 @@ impl Engine {
         call: ToolCall,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
     ) -> Result<CallResult, PolicyError> {
-        self.invoke_with_grant(id, tool, call, false, on_approval)
+        self.invoke_with_grant(id, tool, call, false, on_approval, None)
             .await
     }
 
@@ -208,6 +229,7 @@ impl Engine {
         call: ToolCall,
         scoped_grant: bool,
         on_approval: Option<Box<dyn FnOnce(CardId, String) + Send>>,
+        reviewer: Option<Arc<dyn CallReview>>,
     ) -> Result<CallResult, PolicyError> {
         let definition = tool.definition().clone();
         let mut provenance = call.provenance;
@@ -261,7 +283,13 @@ impl Engine {
 
         let hash = definition.hash();
         // A grant matters only where the mode would ask.
-        let could_ask = decide(call.mode, definition.risk, false, false) == Verdict::Ask;
+        let could_ask = decide(
+            call.mode,
+            definition.risk,
+            false,
+            false,
+            Review::NotReviewed,
+        ) == Verdict::Ask;
         let granted = scoped_grant
             || match (could_ask && !definition.always_asks, call.project) {
                 (true, Some(project)) => {
@@ -280,7 +308,33 @@ impl Engine {
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
             return Ok(self.finish_stopped(guard).await);
         }
-        let decided_by = match decide(call.mode, definition.risk, granted, definition.always_asks) {
+        // The reviewer, where the rule uses its verdict (D33).
+        let mut blocked = None;
+        let review = match reviewer
+            .filter(|_| reviews(call.mode, definition.risk, definition.always_asks))
+        {
+            None => Review::NotReviewed,
+            Some(reviewer) => tokio::select! {
+                biased;
+                // No card exists yet, so only a stop (or the engine going
+                // away) gets here.
+                _ = &mut receiver => return Ok(self.finish_stopped(guard).await),
+                verdict = reviewer.review() => match verdict {
+                    ReviewVerdict::Allow => Review::Allowed,
+                    ReviewVerdict::Block { reason } => {
+                        blocked = Some(reason);
+                        Review::Blocked
+                    }
+                },
+            },
+        };
+        let decided_by = match decide(
+            call.mode,
+            definition.risk,
+            granted,
+            definition.always_asks,
+            review,
+        ) {
             Verdict::Run(by) => {
                 self.lock_waiters().remove(&id);
                 // A stop between the check above and the removal.
@@ -305,6 +359,7 @@ impl Engine {
                     summary: summary.clone(),
                     detail: serde_json::to_string_pretty(&call.input).unwrap_or_default(),
                     warnings,
+                    blocked,
                     provenance,
                     created_ms: self.store.now_ms(),
                     state: CardState::Pending,
@@ -428,6 +483,9 @@ impl Engine {
                 };
                 if scope == ApprovalScope::Project && current.project.is_none() {
                     return Ok(Err(DecisionError::NoProjectForGrant));
+                }
+                if scope == ApprovalScope::Project && current.blocked.is_some() {
+                    return Ok(Err(DecisionError::NoGrantForBlock));
                 }
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {

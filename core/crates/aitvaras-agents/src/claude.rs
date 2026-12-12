@@ -110,12 +110,15 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
         settings["permissions"]["deny"] =
             json!([format!("mcp__{GATEWAY_SERVER}__{RUN_OUTSIDE_TOOL}")]);
     }
-    if matches!(spec.policy, PermissionPolicy::Ask | PermissionPolicy::Plan) {
+    if matches!(
+        spec.policy,
+        PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::Plan
+    ) {
         // Ask rules come before the mode and any allow rule, and a hook's
         // allow doesn't skip them: the user's saved rules, a skill's
         // `allowed-tools` and Claude Code's own read-only commands all
-        // reach Aitvaras, which answers reads itself (D14, #251). Auto
-        // follows once the reviewer (D33) decides there.
+        // reach Aitvaras, which answers reads itself and has the rest
+        // decided by its policy and, in Auto, the reviewer (D14, D33, #251).
         settings["permissions"]["ask"] = json!(ASK_TOOLS);
     }
     if spec.gateway_decides() {
@@ -173,7 +176,7 @@ pub fn arguments(spec: &LaunchSpec, start: &SessionStart) -> Vec<String> {
     args
 }
 
-/// The tools that always ask Aitvaras in Ask and Plan (D14).
+/// The tools that always ask Aitvaras in Ask, Auto and Plan (D14).
 pub const ASK_TOOLS: &[&str] = &[
     "Bash",
     "Monitor",
@@ -185,10 +188,10 @@ pub const ASK_TOOLS: &[&str] = &[
 
 fn permission_mode(policy: PermissionPolicy) -> &'static str {
     match policy {
-        PermissionPolicy::Auto => "acceptEdits",
         PermissionPolicy::FullAccess => "bypassPermissions",
         PermissionPolicy::Plan => "plan",
-        PermissionPolicy::Ask | PermissionPolicy::Lockdown => "default",
+        // Never `acceptEdits`: the mode lives only in Aitvaras (D14).
+        PermissionPolicy::Ask | PermissionPolicy::Auto | PermissionPolicy::Lockdown => "default",
     }
 }
 
@@ -496,7 +499,7 @@ impl Agent for ClaudeAdapter {
             commands: &commands,
             project: &self.cwd,
         };
-        let segments = input::parse(&input.text, &context, &|path| (self.is_file)(path));
+        let segments = input.segments(&context, &|path| (self.is_file)(path));
         let text = input::resolve_paths(&segments);
         let leading = input::leading_command(&segments);
         let control = matches!(

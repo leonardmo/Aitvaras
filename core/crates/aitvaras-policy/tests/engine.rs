@@ -911,3 +911,234 @@ async fn warnings_never_change_the_decision() {
         }
     }
 }
+
+// MARK: The Auto reviewer (D33)
+
+/// A reviewer that answers `verdict`, or waits until stopped when it has
+/// none, and counts how often it was asked.
+struct FakeReview {
+    verdict: Option<aitvaras_policy::ReviewVerdict>,
+    asked: std::sync::atomic::AtomicUsize,
+    started: tokio::sync::Notify,
+}
+
+impl FakeReview {
+    fn new(verdict: Option<aitvaras_policy::ReviewVerdict>) -> Arc<Self> {
+        Arc::new(FakeReview {
+            verdict,
+            asked: Default::default(),
+            started: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn allow() -> Arc<Self> {
+        Self::new(Some(aitvaras_policy::ReviewVerdict::Allow))
+    }
+
+    fn block(reason: &str) -> Arc<Self> {
+        Self::new(Some(aitvaras_policy::ReviewVerdict::Block {
+            reason: reason.into(),
+        }))
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl aitvaras_policy::CallReview for FakeReview {
+    async fn review(&self) -> aitvaras_policy::ReviewVerdict {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        match &self.verdict {
+            Some(verdict) => verdict.clone(),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+impl Setup {
+    fn reviewed(
+        &self,
+        id: InvocationId,
+        tool: &Arc<FakeTool>,
+        mode: Mode,
+        review: &Arc<FakeReview>,
+    ) -> tokio::task::JoinHandle<Result<CallResult, PolicyError>> {
+        let engine = self.engine.clone();
+        let mut call = self.call("unused");
+        call.mode = mode;
+        let tool: Arc<dyn Tool> = tool.clone();
+        let review: Arc<dyn aitvaras_policy::CallReview> = review.clone();
+        tokio::spawn(async move { engine.invoke_reviewed(id, tool, call, review).await })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_the_reviewer_allows_runs_without_a_card() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(&[]).await;
+    let review = FakeReview::allow();
+    let r = s
+        .reviewed(s.invocation(), &tool, Mode::Auto, &review)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(r, CallResult::Succeeded(_)));
+    assert_eq!((tool.runs(), review.asked()), (1, 1));
+    assert_eq!(
+        s.entries().last().unwrap().outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Reviewer
+        }
+    );
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_is_a_card_with_its_reason_and_never_a_grant() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(&[]).await;
+    let review = FakeReview::block("The user asked for a summary, not a deletion.");
+    let call = s.reviewed(s.invocation(), &tool, Mode::Auto, &review);
+    let card = s.pending_card().await;
+    assert_eq!(
+        card.blocked.as_deref(),
+        Some("The user asked for a summary, not a deletion.")
+    );
+    assert_eq!(tool.runs(), 0, "nothing runs before the user answers");
+    assert!(
+        matches!(
+            s.engine.approve(card.id, ApprovalScope::Project).await,
+            Err(DecisionError::NoGrantForBlock)
+        ),
+        "a verdict never creates a grant"
+    );
+    assert!(
+        s.store.read(approvals::pending).unwrap()[0]
+            .state
+            .is_pending()
+    );
+    s.engine
+        .approve(card.id, ApprovalScope::Once)
+        .await
+        .unwrap();
+    assert!(matches!(
+        call.await.unwrap().unwrap(),
+        CallResult::Succeeded(_)
+    ));
+    assert_eq!(
+        s.entries().last().unwrap().outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User {
+                scope: ApprovalScope::Once
+            }
+        }
+    );
+    // The next block asks again: allowing once granted nothing.
+    let again = s.reviewed(s.invocation(), &tool, Mode::Auto, &review);
+    let second = s
+        .wait_until(|s| {
+            s.store
+                .read(approvals::pending)
+                .unwrap()
+                .into_iter()
+                .find(|c| c.id != card.id)
+        })
+        .await;
+    s.engine.deny(second.id, None).await.unwrap();
+    assert!(matches!(
+        again.await.unwrap().unwrap(),
+        CallResult::Denied { .. }
+    ));
+    assert_eq!(tool.runs(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_doesnt_cover_a_block() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(&[]).await;
+    // "Always allow in this project", given in Ask.
+    let review = FakeReview::block("Not asked for.");
+    let first = s.reviewed(s.invocation(), &tool, Mode::Ask, &review);
+    let card = s.pending_card().await;
+    assert_eq!(card.blocked, None, "Ask doesn't review");
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+    // Ask with the grant: runs.
+    s.reviewed(s.invocation(), &tool, Mode::Ask, &review)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(review.asked(), 0);
+    // Auto: the reviewer still judges, and its block still asks.
+    let blocked = s.reviewed(s.invocation(), &tool, Mode::Auto, &review);
+    let card = s.pending_card().await;
+    assert_eq!(card.blocked.as_deref(), Some("Not asked for."));
+    s.engine.deny(card.id, None).await.unwrap();
+    blocked.await.unwrap().unwrap();
+    assert_eq!((tool.runs(), review.asked()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reviewer_judges_only_changes_in_auto() {
+    let s = setup(&[]).await;
+    let review = FakeReview::block("Would block.");
+    // Runs without asking it.
+    for (risk, mode) in [
+        (Risk::Read, Mode::Auto),
+        (Risk::Read, Mode::Ask),
+        (Risk::ReversibleWrite, Mode::FullAccess),
+        (Risk::Confirmable, Mode::FullAccess),
+    ] {
+        let tool = FakeTool::new("t", risk);
+        let r = s
+            .reviewed(s.invocation(), &tool, mode, &review)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(r, CallResult::Succeeded(_)), "{risk} {mode}");
+    }
+    // Asks without asking it: no reason on the card.
+    for (risk, mode) in [
+        (Risk::ReversibleWrite, Mode::Ask),
+        (Risk::Confirmable, Mode::Ask),
+        (Risk::Confirmable, Mode::Auto),
+    ] {
+        let tool = FakeTool::new("t", risk);
+        let call = s.reviewed(s.invocation(), &tool, mode, &review);
+        let card = s.pending_card().await;
+        assert_eq!(card.blocked, None, "{risk} {mode}");
+        s.engine.deny(card.id, None).await.unwrap();
+        call.await.unwrap().unwrap();
+    }
+    assert_eq!(review.asked(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_the_reviewer_judges_ends_the_call() {
+    let tool = FakeTool::new("files.tidy", Risk::ReversibleWrite);
+    let s = setup(&[]).await;
+    let review = FakeReview::new(None);
+    let id = s.invocation();
+    let started = review.started.notified();
+    let call = s.reviewed(id, &tool, Mode::Auto, &review);
+    started.await;
+    assert!(
+        s.engine.is_stoppable(id),
+        "a call under review can be stopped"
+    );
+    s.engine.stop(id).await.unwrap();
+    assert_eq!(call.await.unwrap().unwrap(), CallResult::Cancelled);
+    assert_eq!(tool.runs(), 0);
+    let entries = s
+        .wait_until(|s| Some(s.entries()).filter(|e| !e.is_empty()))
+        .await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].outcome, Outcome::Cancelled);
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}

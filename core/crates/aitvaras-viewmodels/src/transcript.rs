@@ -574,9 +574,10 @@ impl Context<'_> {
                             summary: one_line(tool, input),
                             detail: head(&detail, MAX_DETAIL),
                             warnings: labels(warnings),
-                            can_allow_for_project: card
-                                .as_ref()
-                                .is_some_and(|card| card.project.is_some()),
+                            // Not for a call the reviewer stopped (D33).
+                            can_allow_for_project: card.as_ref().is_some_and(|card| {
+                                card.project.is_some() && card.blocked.is_none()
+                            }),
                             answered: *answered,
                             actionable: waiting
                                 && card.as_ref().is_some_and(|card| card.state.is_pending()),

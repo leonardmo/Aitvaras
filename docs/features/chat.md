@@ -135,23 +135,37 @@ issues from that app that are still wanted.
   - Ask, Auto and Plan use Claude Code's default permission mode with ask
     rules for commands and edits, and Codex's untrusted approval policy in
     its own home, so the CLIs ask Aitvaras and the mode is decided in the
-    core (D14, #251). Built for Ask and Plan, where Claude Code's own plan
-    classifier is off too, and Codex runs in Aitvaras's own home in every
-    mode. Not built yet: Auto still uses `acceptEdits` and `on-request`,
-    and switches together with the reviewer (D33). Edit
+    core (D14, #251). In Plan, Claude Code's own plan classifier is off
+    too, and Codex runs in Aitvaras's own home in every mode. Edit
     requests in Ask go through the ordinary approval card with Allow once,
     Always allow in this project, and Deny. The CLIs' own allow rules don't
     skip Aitvaras (D14).
-  - Auto runs reads and edits in the project at once. Other changes pass
-    the reviewer (D33); what it blocks becomes a card with its reason. Not
-    built yet.
-  - Each request gets its own risk level (`bridge::risk`). A command that
+  - Auto runs reads and edits in the project at once. Other changes of the
+    agent's own tools pass the reviewer (D33): what it allows runs, what it
+    blocks becomes a card with its reason, offering Allow once and Deny
+    (a verdict never creates a grant, and a grant doesn't skip the
+    reviewer). D30's fixed list, leaving the sandbox and input that can't
+    be read always ask, and no grant covers them, not even one for the
+    agent's whole shell. Calls through the gateway, MCP tools and the
+    agents' other native tools aren't reviewed yet: gateway tools run by
+    their mark, the others ask as before (#275). The
+    "Reviewing…" row, the reason on the apps' cards and Full access's
+    warnings come next.
+  - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
     writing options, no substitutions or redirects except to `/dev/null`,
     git only in the project's own repository) is a read: it runs without a
     card in every mode and isn't logged as an effect. A native edit whose
-    files all lie in the chat's folder is a reversible write. Everything
-    else stays confirmable.
+    files all lie in the chat's folder is an edit in the project. Any other
+    command, native edit or Claude Code's fetch is a change, which the
+    reviewer judges in Auto; the agent's own explanation in the call
+    (`reason`, `description`) never reaches it. A command on D30's fixed
+    list (`aitvaras_commands::always_asks`), `run_outside_sandbox` and
+    input it can't read are critical: they always ask, on a definition no
+    grant covers. Any other tool asks, and a project grant covers it as
+    before. Where the launcher has no reviewer, a change that is a command
+    with a warning, or isn't a command, asks the same way (D30's
+    fallback).
   - Successful native file edits without a card appear as a single Activity
     entry per turn. Its details list the distinct paths reported by the CLI.
   - Full access skips routine confirmations. It never drops project instructions,

@@ -3790,7 +3790,8 @@ public struct ApprovalCardView: Equatable, Hashable {
     public var warnings: [String]
     public var projectName: String?
     /**
-     * Whether "Always allow in this project" can be offered.
+     * Whether "Always allow in this project" can be offered: not without
+     * a project, and not for a call the reviewer stopped (D33).
      */
     public var canAllowForProject: Bool
     public var createdMs: UInt64
@@ -3812,7 +3813,8 @@ public struct ApprovalCardView: Equatable, Hashable {
          * files". Information only.
          */warnings: [String] = [], projectName: String?, 
         /**
-         * Whether "Always allow in this project" can be offered.
+         * Whether "Always allow in this project" can be offered: not without
+         * a project, and not for a call the reviewer stopped (D33).
          */canAllowForProject: Bool, createdMs: UInt64) {
         self.id = id
         self.title = title

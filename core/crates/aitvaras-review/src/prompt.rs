@@ -9,7 +9,7 @@ use std::fmt::Write;
 use crate::{Call, ReviewInput};
 
 /// How many of the user's latest messages the reviewer sees.
-const MAX_MESSAGES: usize = 20;
+pub const MAX_MESSAGES: usize = 20;
 /// Characters per user message.
 const MAX_MESSAGE: usize = 2000;
 /// Characters of the call.
@@ -38,11 +38,12 @@ fn context(input: &ReviewInput, fence: &str) -> String {
     let mut out = String::new();
     out.push_str("The user's messages in this chat, oldest first:\n");
     let start = input.user_messages.len().saturating_sub(MAX_MESSAGES);
+    let earlier = start + input.earlier_messages;
     if input.user_messages.is_empty() {
         out.push_str("(none)\n");
     }
-    if start > 0 {
-        let _ = writeln!(out, "({start} earlier messages not shown)");
+    if earlier > 0 {
+        let _ = writeln!(out, "({earlier} earlier messages not shown)");
     }
     for message in &input.user_messages[start..] {
         let _ = writeln!(
@@ -145,6 +146,7 @@ mod tests {
     fn input() -> ReviewInput {
         ReviewInput {
             user_messages: vec!["Fix the failing test".into()],
+            earlier_messages: 0,
             project: Some(Project {
                 name: "Shop".into(),
                 description: Some("A web shop".into()),
@@ -187,6 +189,12 @@ mod tests {
         assert!(prompt.len() < 60_000, "{}", prompt.len());
         assert!(prompt.contains("(80 earlier messages not shown)"));
         assert!(!prompt.contains("- message 79\n"));
+        assert!(prompt.contains("- message 80\n"));
+        // Only the last ones sent, with a count of the rest.
+        input.user_messages = (80..100).map(|i| format!("message {i}")).collect();
+        input.earlier_messages = 80;
+        let prompt = first_prompt(&input, "f00d");
+        assert!(prompt.contains("(80 earlier messages not shown)"));
         assert!(prompt.contains("- message 80\n"));
     }
 

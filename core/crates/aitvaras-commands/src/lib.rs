@@ -19,8 +19,6 @@ mod rules;
 mod scan;
 mod words;
 
-use std::path::PathBuf;
-
 use aitvaras_model::CommandWarning;
 pub use place::Place;
 pub use reads::{is_read, is_read_args};
@@ -30,16 +28,31 @@ pub const MAX_COMMAND: usize = 64 * 1024;
 
 /// What to warn about in `command`, without duplicates.
 pub fn warnings(command: &str, place: &Place) -> Vec<CommandWarning> {
-    run(command, place).0
+    run(command, place).warnings
+}
+
+/// Whether `command` does something on D30's short fixed list, which asks
+/// in Auto whatever the reviewer says, because it can't be undone and
+/// reaches past the device: force-pushing, deleting a branch or tag on a
+/// remote, pushing rewritten history (`--mirror`, `+` and `:` refspecs).
+/// A command longer than [`MAX_COMMAND`] counts as on the list: its end
+/// isn't looked at.
+pub fn always_asks(command: &str, place: &Place) -> bool {
+    command.len() > MAX_COMMAND || run(command, place).always_asks
+}
+
+/// [`always_asks`] for a command given as separate arguments.
+pub fn always_asks_args<S: AsRef<str>>(args: &[S], place: &Place) -> bool {
+    always_asks(&quote(args), place)
 }
 
 /// Whether a shell that ran `command` is certainly in the project folder
 /// afterwards. For shells that keep their folder between commands.
 pub fn ends_in_project(command: &str, place: &Place) -> bool {
-    run(command, place).1 == place.folder.as_deref().map(place::normal)
+    run(command, place).cwd == place.folder.as_deref().map(place::normal)
 }
 
-fn run(command: &str, place: &Place) -> (Vec<CommandWarning>, Option<PathBuf>) {
+fn run(command: &str, place: &Place) -> scan::Found {
     let mut end = command.len().min(MAX_COMMAND);
     while !command.is_char_boundary(end) {
         end -= 1;
@@ -49,9 +62,14 @@ fn run(command: &str, place: &Place) -> (Vec<CommandWarning>, Option<PathBuf>) {
 
 /// Like [`warnings`], for a command given as separate arguments.
 pub fn warnings_for_args<S: AsRef<str>>(args: &[S], place: &Place) -> Vec<CommandWarning> {
+    warnings(&quote(args), place)
+}
+
+/// Separate arguments as one shell command.
+fn quote<S: AsRef<str>>(args: &[S]) -> String {
     let quoted: Vec<String> = args
         .iter()
         .map(|arg| format!("'{}'", arg.as_ref().replace('\'', r"'\''")))
         .collect();
-    warnings(&quoted.join(" "), place)
+    quoted.join(" ")
 }

@@ -112,6 +112,10 @@ pub struct ApprovalCard {
     /// What the command deserves a second look for (D30). Information only.
     #[serde(default, deserialize_with = "CommandWarning::read_list")]
     pub warnings: Vec<CommandWarning>,
+    /// Why the Auto reviewer blocked the call, when the card is there
+    /// because of it (D33).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
     pub provenance: Provenance,
     pub created_ms: u64,
     pub state: CardState,
@@ -161,6 +165,8 @@ pub enum DecidedBy {
     Grant,
     /// The user approved the card.
     User { scope: ApprovalScope },
+    /// The Auto reviewer let it through (D33).
+    Reviewer,
 }
 
 /// The result of one non-read invocation, as the activity log records it.

@@ -314,6 +314,20 @@ impl Launcher for Missing {
     }
 }
 
+/// What the fake Auto reviewer answers (D33).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Says {
+    Allow,
+    /// Blocks with this reason, after the reasoned stage.
+    #[default]
+    Block,
+    /// The launcher has no reviewer: Auto falls back to D30's rules.
+    NoReviewer,
+}
+
+/// The reason [`Says::Block`] gives.
+pub const BLOCK_REASON: &str = "The user didn't ask for this.";
+
 /// Hands out scripted agents; the test drives their events.
 #[derive(Debug, Default)]
 pub struct FakeLauncher {
@@ -322,9 +336,22 @@ pub struct FakeLauncher {
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
     /// The folder each agent started in.
     pub cwds: Mutex<Vec<std::path::PathBuf>>,
+    /// What the reviewer answers. Every review run is a fresh fake agent
+    /// that answers in the fenced form the reviewer expects.
+    pub review: Mutex<Says>,
+    /// The prompt each review run got.
+    pub prompts: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeLauncher {
+    pub fn says(&self, says: Says) {
+        *self.review.lock().unwrap() = says;
+    }
+
+    pub fn prompts(&self) -> Vec<String> {
+        self.prompts.lock().unwrap().clone()
+    }
+
     pub fn latest(&self) -> Arc<FakeAgent> {
         self.agents.lock().unwrap().last().cloned().unwrap()
     }
@@ -349,6 +376,49 @@ impl Launcher for FakeLauncher {
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
+    }
+
+    fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
+        let says = self.review.lock().unwrap().clone();
+        if says == Says::NoReviewer {
+            return None;
+        }
+        let prompts = Arc::clone(&self.prompts);
+        Some(Box::new(move || {
+            let (says, prompts) = (says.clone(), Arc::clone(&prompts));
+            Box::pin(async move {
+                let agent = FakeAgent::new();
+                let run = agent.clone();
+                tokio::spawn(async move {
+                    let prompt = loop {
+                        if let Some(prompt) = run.sent().pop() {
+                            break prompt;
+                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    };
+                    prompts.lock().unwrap().push(prompt.clone());
+                    let fence = prompt
+                        .split("<call-")
+                        .nth(1)
+                        .and_then(|rest| rest.split('>').next())
+                        .unwrap_or_default()
+                        .to_owned();
+                    let text = match says {
+                        Says::Allow => format!("ALLOW {fence}"),
+                        _ => format!("Not asked for.\nVERDICT {fence}: BLOCK: {BLOCK_REASON}"),
+                    };
+                    run.emit(aitvaras_agents::AgentEvent::Message {
+                        item: "review".into(),
+                        role: aitvaras_agents::Role::Assistant,
+                        text,
+                        input: None,
+                        commentary: false,
+                    });
+                    run.end_turn();
+                });
+                Ok(agent as Arc<dyn Agent>)
+            })
+        }))
     }
 }
 

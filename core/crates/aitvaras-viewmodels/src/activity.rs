@@ -133,6 +133,7 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
         DecidedBy::Policy => "automatically",
         DecidedBy::FullAccess => "without asking (Full access)",
         DecidedBy::Grant => "allowed for this project",
+        DecidedBy::Reviewer => "after the reviewer checked it",
         DecidedBy::User {
             scope: aitvaras_model::ApprovalScope::Once,
         } => "after you allowed it once",

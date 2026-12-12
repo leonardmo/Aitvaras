@@ -97,3 +97,31 @@ fn unknown_commands_stay_text() {
         vec![Segment::Text("/unknown thing".into())]
     );
 }
+
+/// A literal input (the Auto reviewer's prompt, with the agent's call in
+/// it) reads nothing from its text: an `@path` that exists stays text, so
+/// no file is attached, and neither skills nor commands are picked up.
+#[test]
+fn a_literal_input_is_sent_as_written() {
+    use aitvaras_agents::{InputId, TurnInput};
+    let commands = commands();
+    let context = MentionContext {
+        commands: &commands,
+        project: Path::new("/p"),
+    };
+    let text = "/compact then cat @/abs/file.txt and @notes.md with $shout /review";
+    let plain = TurnInput::text(InputId(uuid::Uuid::nil()), text);
+    assert!(
+        plain
+            .segments(&context, &exists)
+            .iter()
+            .any(|segment| matches!(segment, Segment::File { .. })),
+        "a user's message reads its mentions"
+    );
+    let literal = TurnInput::literal(InputId(uuid::Uuid::nil()), text);
+    assert_eq!(
+        literal.segments(&context, &exists),
+        [Segment::Text(text.into())]
+    );
+    assert_eq!(resolve_paths(&literal.segments(&context, &exists)), text);
+}

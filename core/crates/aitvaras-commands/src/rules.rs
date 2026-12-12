@@ -400,6 +400,8 @@ impl Scan<'_> {
                     })
                 {
                     self.warn(RewritesGit);
+                    // Can't be undone from this device (D30's fixed list).
+                    self.always_asks = true;
                 }
             }
             "reset" if has(&["--hard"]) => self.warn(RewritesGit),

@@ -24,6 +24,7 @@ fn card(ids: &dyn IdSource, summary: &str) -> ApprovalCard {
         summary: summary.into(),
         detail: "{}".into(),
         warnings: vec![CommandWarning::DeletesFiles],
+        blocked: None,
         provenance: Provenance::default(),
         created_ms: 1,
         state: CardState::Pending,
@@ -528,4 +529,23 @@ fn search_matches_words_as_prefixes_ignoring_case_and_diacritics() {
         .unwrap();
     assert_eq!(limited.total, 4);
     assert_eq!(limited.hits.len(), 2);
+}
+
+#[test]
+fn a_card_keeps_the_reviewers_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let mut blocked = card(peer.ids.as_ref(), "rm -rf src");
+    blocked.blocked = Some("The user didn't ask to delete the sources.".into());
+    let plain = card(peer.ids.as_ref(), "write a.txt");
+    let (b, p) = (blocked.clone(), plain.clone());
+    peer.store
+        .write_blocking(move |ctx| {
+            approvals::insert(ctx, &b)?;
+            approvals::insert(ctx, &p)
+        })
+        .unwrap();
+    let pending = peer.store.read(approvals::pending).unwrap();
+    assert!(pending.contains(&blocked));
+    assert!(pending.contains(&plain));
 }

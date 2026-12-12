@@ -113,7 +113,8 @@ pub fn arguments(spec: &LaunchSpec) -> Vec<String> {
 /// helper reaches the gateway through) by name; the token never appears in
 /// a config or on the command line.
 fn gateway_entry(spec: &LaunchSpec) -> Option<Map<String, Value>> {
-    let gateway = spec.gateway.as_ref()?;
+    // A one-shot run has no tools, the gateway's neither (as for Claude).
+    let gateway = spec.gateway.as_ref().filter(|_| !spec.one_shot)?;
     let mut entry = Map::new();
     entry.insert("command".into(), json!(gateway.helper.to_string_lossy()));
     entry.insert("args".into(), json!(gateway.args));
@@ -207,16 +208,16 @@ fn plugin_name(id: &str) -> &str {
     id.rsplit_once('@').map_or(id, |(name, _)| name)
 }
 
-/// Ask uses Codex's explicit approval policy for edits and untrusted
-/// commands. Aitvaras's outer sandbox still enforces the project boundary.
+/// Ask and Auto use `untrusted`: Codex asks Aitvaras for every command
+/// no rule allows, so the mode lives only in Aitvaras, whose policy and
+/// reviewer decide (D14, D33, #251). Aitvaras's outer sandbox still
+/// enforces the project boundary.
 fn approval_policy(policy: PermissionPolicy, sandboxed: bool) -> &'static str {
     match policy {
         PermissionPolicy::FullAccess => "never",
-        PermissionPolicy::Ask => "untrusted",
+        PermissionPolicy::Ask | PermissionPolicy::Auto => "untrusted",
         PermissionPolicy::Plan if sandboxed => "untrusted",
-        PermissionPolicy::Auto | PermissionPolicy::Plan | PermissionPolicy::Lockdown => {
-            "on-request"
-        }
+        PermissionPolicy::Plan | PermissionPolicy::Lockdown => "on-request",
     }
 }
 
@@ -545,7 +546,7 @@ impl Agent for CodexAdapter {
             commands: &commands,
             project: &self.spec.cwd,
         };
-        let segments = input::parse(&input.text, &context, &|path| path.is_file());
+        let segments = input.segments(&context, &|path| path.is_file());
         if let Some(Segment::Command { name, .. }) = input::leading_command(&segments)
             && name == "compact"
         {

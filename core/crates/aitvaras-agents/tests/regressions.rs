@@ -559,9 +559,9 @@ async fn usage_limit_stops() {
 }
 
 /// Codex's approvals are answered: accept lets the command run, decline
-/// reaches Codex and the turn goes on. Inside Aitvaras's sandbox Codex
-/// asks nothing outside Lockdown (D31), so these replay recordings from
-/// before it until Ask records them again (#127).
+/// reaches Codex and the turn goes on. These replay hand-written
+/// recordings of a command that asks (#127); in Auto, Codex runs with
+/// `untrusted` like in Ask (D14).
 #[tokio::test(start_paused = true)]
 async fn codex_approvals_are_answered() {
     for (fixture, reply, then) in [
@@ -750,8 +750,9 @@ async fn resume_and_fork_are_native() {
 }
 
 /// A policy change reaches the CLI at the next turn: Claude switches its
-/// permission mode, Codex starts the next turn asking for everything but
-/// read-only commands, with a plan card. The sandbox stays the same
+/// permission mode, Codex starts the next turn with a plan card. Codex
+/// asks Aitvaras for every command in Auto already (D14, #251), so its
+/// approval policy stays `untrusted`. The sandbox stays the same
 /// (Aitvaras's, with Codex's own off; D31).
 #[tokio::test(start_paused = true)]
 async fn policy_switch_applies_at_the_next_turn() {
@@ -793,7 +794,7 @@ async fn policy_switch_applies_at_the_next_turn() {
     assert_eq!(
         turns,
         vec![
-            (json!("on-request"), json!({ "type": "dangerFullAccess" })),
+            (json!("untrusted"), json!({ "type": "dangerFullAccess" })),
             (json!("untrusted"), json!({ "type": "dangerFullAccess" })),
         ]
     );

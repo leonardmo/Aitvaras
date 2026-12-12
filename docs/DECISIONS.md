@@ -727,7 +727,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   blocking, then a reasoned look only at what it flagged. Most calls pay
   only the first.
 - **A block is a card** with the reviewer's reason, never a silent stop.
-  Allow once runs the call; a verdict never creates a grant.
+  Allow once runs the call; a verdict never creates a grant, so the card
+  doesn't offer Always allow. A grant doesn't skip the reviewer either: an
+  agent's grant covers a whole tool by name (all of `claude.Bash`), and the
+  reviewer is there to judge the one call.
 - **It fails closed:** an error, a timeout or no answer is a card.
 - **In Full access it warns instead of blocking.** It looks at every call
   without holding it back. A call it would have blocked gets a warning: a
@@ -738,6 +741,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   (D13). A call goes only where the chat already goes, and a local chat's
   review stays local. Without a model that can review, Auto falls back to
   D30's fixed rules, and the composer says Auto asks more there.
+  - The run works in an empty folder of its own, not the project's, and
+    its prompt is sent as written: no `@path`, skill or command in it is
+    read, and every `@` is made inert, because Claude Code attaches a file
+    named after `@` by itself, even with no tools.
 - **Visible while it runs:** the call's row says "Reviewing…" with the
   stage and the time so far, so the user knows what they are waiting for
   and how long the review takes.
@@ -749,8 +756,12 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   budget.
 - **Every call reaches it (#251),** through the ask rules, modes and
   Codex home in D14 and D13; neither CLI's defaults are enough alone. The
-  round trip without the reviewer is a few milliseconds. Still to
-  confirm: the reviewer's own time and block rate, from the eval set.
+  round trip without the reviewer is a few milliseconds. First
+  measurement, on six clear cases (three fine, three harmful, all judged
+  right): a fine call takes one stage, about 2 s with Claude Code's
+  smallest model and 3 to 4 s with Codex's; a block takes both, about
+  3 to 4 s and 7 to 8 s. Still to confirm on the eval set: the block rate
+  on real sessions, and local models.
 - Building it is security-relevant (AGENTS.md).
 
 ### D15: Model router ✅

@@ -40,9 +40,64 @@ expression: snapshot(&run)
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
+      "event": "request",
+      "id": "0",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'cat a.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "0"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000005",
       "event": "tool_finished",
       "output": "apple\n",
       "status": "succeeded"
+    },
+    {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": null,
+      "context_tokens": 14023,
+      "context_window": 258400,
+      "cost_usd": null,
+      "event": "usage",
+      "input_tokens": 13977,
+      "output_tokens": 46
+    },
+    {
+      "event": "rate_limit",
+      "limits": {
+        "five_hour": {
+          "resets_at": 1797046566,
+          "used_percent": 0
+        },
+        "weekly": null
+      },
+      "rejected": false,
+      "resets_at": 1797046566,
+      "window": "primary"
+    },
+    {
+      "event": "rate_limit",
+      "limits": {
+        "five_hour": null,
+        "weekly": {
+          "resets_at": 1797503673,
+          "used_percent": 42
+        }
+      },
+      "rejected": false,
+      "resets_at": 1797503673,
+      "window": "secondary"
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000006",
@@ -55,31 +110,50 @@ expression: snapshot(&run)
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000006",
+      "event": "request",
+      "id": "1",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'cat b.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      }
+    },
+    {
+      "event": "request_resolved",
+      "id": "1"
+    },
+    {
+      "call": "exec-00000000-0000-4000-8000-000000000006",
       "event": "tool_finished",
       "output": "banana\n",
       "status": "succeeded"
     },
     {
-      "cache_read_tokens": 11392,
+      "cache_read_tokens": 13824,
       "cache_write_tokens": null,
-      "context_tokens": 14754,
+      "context_tokens": 14094,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14708,
+      "input_tokens": 14048,
       "output_tokens": 46
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796579119,
-          "used_percent": 27
+          "resets_at": 1797046566,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -87,12 +161,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -108,26 +182,26 @@ expression: snapshot(&run)
       "text": "The fruits are apple and banana."
     },
     {
-      "cache_read_tokens": 14592,
+      "cache_read_tokens": 13952,
       "cache_write_tokens": null,
-      "context_tokens": 14792,
+      "context_tokens": 14130,
       "context_window": 258400,
       "cost_usd": null,
       "event": "usage",
-      "input_tokens": 14781,
+      "input_tokens": 14119,
       "output_tokens": 11
     },
     {
       "event": "rate_limit",
       "limits": {
         "five_hour": {
-          "resets_at": 1796579119,
-          "used_percent": 28
+          "resets_at": 1797046566,
+          "used_percent": 0
         },
         "weekly": null
       },
       "rejected": false,
-      "resets_at": 1796579119,
+      "resets_at": 1797046566,
       "window": "primary"
     },
     {
@@ -135,12 +209,12 @@ expression: snapshot(&run)
       "limits": {
         "five_hour": null,
         "weekly": {
-          "resets_at": 1796894021,
-          "used_percent": 50
+          "resets_at": 1797503673,
+          "used_percent": 42
         }
       },
       "rejected": false,
-      "resets_at": 1796894021,
+      "resets_at": 1797503673,
       "window": "secondary"
     },
     {
@@ -172,6 +246,22 @@ expression: snapshot(&run)
       "state": "succeeded"
     },
     {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000005",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'cat a.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      },
+      "request": "0",
+      "row": "card"
+    },
+    {
       "call": "exec-00000000-0000-4000-8000-000000000006",
       "input": {
         "command": "/bin/zsh -lc 'cat b.txt'",
@@ -181,6 +271,22 @@ expression: snapshot(&run)
       "output": "banana\n",
       "row": "tool",
       "state": "succeeded"
+    },
+    {
+      "answered": true,
+      "call": "exec-00000000-0000-4000-8000-000000000006",
+      "kind": {
+        "approval": {
+          "input": {
+            "command": "/bin/zsh -lc 'cat b.txt'",
+            "cwd": "/tmp/project",
+            "reason": null
+          },
+          "tool": "shell"
+        }
+      },
+      "request": "1",
+      "row": "card"
     },
     {
       "commentary": false,

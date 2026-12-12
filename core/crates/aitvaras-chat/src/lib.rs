@@ -25,9 +25,12 @@ mod edit_audit;
 mod gateway;
 pub mod git;
 mod launcher;
+mod review;
 mod service;
 mod title;
 
+/// The Auto reviewer (D33), for launchers' [`Launcher::reviewer`].
+pub use aitvaras_review as reviewer;
 pub use bridge::{agent_name, agent_title, summarize};
 pub use gateway::{ChatGateway, ChatLaunch, Helper};
 pub use launcher::{CliLauncher, LaunchError, LaunchMode, Launched, Launcher};
