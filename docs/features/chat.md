@@ -146,14 +146,19 @@ issues from that app that are still wanted.
     (a verdict never creates a grant, and a grant doesn't skip the
     reviewer). D30's fixed list, leaving the sandbox and input that can't
     be read always ask, and no grant covers them, not even one for the
-    agent's whole shell. Calls through the gateway, MCP tools and the
-    agents' other native tools aren't reviewed yet: gateway tools run by
-    their mark, the others ask as before (#275).
+    agent's whole shell. Changes through Aitvaras's gateway (its own tools
+    and the MCP servers the user added, `call_tool` included) pass the same
+    reviewer, with their whole input: a field such as `description` is part
+    of what such a call does. Reads run, and a tool marked destructive or
+    always asking gets its card without a review. The agents' other native
+    tools ask as before.
   - While the reviewer runs, the call's row says "Reviewing" with the stage
     (quick check, then taking a closer look) and the time so far, and the
     chat isn't waiting for the user: only a block's card makes it wait. A
     blocked card says "The reviewer stopped this" with the reason, above
-    the call. Full access's warnings aren't built yet (#275).
+    the call. A gateway call's row comes from the CLI, so its review shows
+    above the composer instead: "Reviewing Save a memory · quick check" with
+    the time so far. Full access's warnings aren't built yet (#275).
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
     writing options, no substitutions or redirects except to `/dev/null`,

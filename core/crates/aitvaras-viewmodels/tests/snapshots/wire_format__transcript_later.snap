@@ -206,7 +206,16 @@ expression: later
       ],
       "queuePaused": false,
       "stop": null,
-      "nextWakeupMs": null
+      "nextWakeupMs": null,
+      "reviewing": [
+        {
+          "title": "Save a memory",
+          "reviewing": {
+            "stage": "reasoned",
+            "startedMs": 1796086800000
+          }
+        }
+      ]
     }
   },
   {

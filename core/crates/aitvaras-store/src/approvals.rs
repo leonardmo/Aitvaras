@@ -91,10 +91,12 @@ fn decide_where(
         && let Some(card) = &mut card
         && is_memory_call(&card.tool, &serde_json::Value::Null)
     {
-        // The card showed a memory's text; it isn't kept (D20).
+        // The card showed a memory's text; it isn't kept (D20), nor the
+        // Auto reviewer's reason, which may quote it (D33).
         card.detail.clear();
+        card.blocked = None;
         ctx.conn().execute(
-            "UPDATE approvals SET detail = '' WHERE id = ?1",
+            "UPDATE approvals SET detail = '', blocked = NULL WHERE id = ?1",
             [card.id.as_bytes().as_slice()],
         )?;
     }

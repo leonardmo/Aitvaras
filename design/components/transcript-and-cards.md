@@ -99,7 +99,9 @@ Everything that isn't an answer or a card stays on one line in secondary text:
 - **Reviewing:** a call the Auto reviewer judges, before it has a card: the
   running dot, name, target in mono, then "Reviewing · quick check · 0:03" (or
   "taking a closer look"), the time counting up each second, in tabular
-  digits.
+  digits. A call through Aitvaras's own tools has its row from the CLI, so
+  its review is a caption line above the composer, next to the queue: an
+  eye glyph, "Reviewing Save a memory · quick check · 0:03".
 - **Notes:** Context compacted; Caught up on N messages (Show); Started on its
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.

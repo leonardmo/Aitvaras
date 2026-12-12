@@ -9,8 +9,9 @@ use aitvaras_agents::{AgentEvent, RequestId, RequestKind, ToolStatus};
 use aitvaras_model::ProjectId;
 use aitvaras_viewmodels::markdown::Markdown;
 use aitvaras_viewmodels::{
-    ChatAgent, ChatState, DemoAction, QueuedMessage, StopActions, StreamChange, Streaming,
-    TranscriptItem, TranscriptLive, TranscriptPatch, TurnAction, UsageLimitOptions, WindowRequest,
+    ChatAgent, ChatState, DemoAction, QueuedMessage, ReviewStage, ReviewingView, StopActions,
+    StreamChange, Streaming, ToolReviewView, TranscriptItem, TranscriptLive, TranscriptPatch,
+    TurnAction, UsageLimitOptions, WindowRequest,
 };
 use common::chat::{ChatsMirror, TranscriptMirror, open_chats};
 use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror, open};
@@ -215,6 +216,13 @@ async fn chat_patches_as_json() {
                 queue_paused: false,
                 stop: None,
                 next_wakeup_ms: None,
+                reviewing: vec![ToolReviewView {
+                    title: "Save a memory".into(),
+                    reviewing: ReviewingView {
+                        stage: ReviewStage::Reasoned,
+                        started_ms: 1_796_086_800_000,
+                    },
+                }],
             },
         },
         TranscriptPatch::Live {
@@ -234,6 +242,7 @@ async fn chat_patches_as_json() {
                     }),
                 }),
                 next_wakeup_ms: Some(1_796_087_000_000),
+                reviewing: Vec::new(),
             },
         },
     ];

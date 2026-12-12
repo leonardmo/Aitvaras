@@ -160,6 +160,19 @@ final class CardTests: XCTestCase {
         }
     }
 
+    /// D33: a call through Aitvaras's tools has its review above the
+    /// composer, with the tool's title, the stage and a clock.
+    func testAReviewOfAitvarasToolsNamesTheToolAndTicks() {
+        let started = Date(timeIntervalSince1970: 1_000)
+        for (stage, words) in [(ReviewStage.quick, "quick check"), (.reasoned, "taking a closer look")] {
+            let ticking = ReviewStrip.ticking(ToolReviewView(
+                title: "Save a memory", reviewing: ReviewingView(stage: stage, startedMs: 1_000_000)))
+            XCTAssertEqual(ticking.since, started)
+            XCTAssertEqual(
+                ticking.text(at: started.addingTimeInterval(64)), "Reviewing Save a memory · \(words) · 1:04")
+        }
+    }
+
     /// D33: while the reviewer judges a call its row names the wait, with
     /// the stage and a clock; a block is a card with the reason and no
     /// "Always allow".

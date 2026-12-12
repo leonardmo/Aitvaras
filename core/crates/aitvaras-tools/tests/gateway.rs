@@ -16,14 +16,14 @@ use aitvaras_model::{
     McpServerDefinition, McpTransport, Mode, Outcome, ProjectId, Risk, Setting, SettingValue,
     StoredMark, Trigger,
 };
-use aitvaras_policy::{Engine, ToolRegistry};
+use aitvaras_policy::{CallReview, Engine, ReviewVerdict, ToolRegistry};
 use aitvaras_store::ops::has_grant;
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_tools::socket::HANDSHAKE;
 use aitvaras_tools::{
-    CallState, Gateway, LaunchConnection, LaunchContext, LaunchRegistration, MemorySecrets,
-    Timeouts,
+    CallReviewer, CallState, Gateway, LaunchConnection, LaunchContext, LaunchRegistration,
+    MemorySecrets, Timeouts,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
@@ -205,6 +205,43 @@ impl Setup {
             client,
             changed,
             mode,
+            registration: Some(registration),
+        }
+    }
+
+    /// An agent connected in `mode` whose launch has `reviewer` (D33).
+    async fn connect_reviewed(&self, mode: Mode, reviewer: &Arc<Reviews>) -> Connected {
+        let (sender, state) = watch::channel(CallState {
+            mode,
+            turn: Some("turn-1".into()),
+        });
+        let spec = LaunchSpec::new(self.workdir.path(), Profile::default_home("default"));
+        let reviews = reviewer.clone();
+        let registration =
+            self.gateway
+                .register_launch(
+                    LaunchContext::new(&spec, "claude", None, Some(self.project), state)
+                        .with_reviewer(Some(CallReviewer(Arc::new(move |definition, call| {
+                            reviews.asked.lock().unwrap().push((
+                                definition.title.clone(),
+                                call.tool.clone(),
+                                call.input.clone(),
+                            ));
+                            Some(reviews.clone() as Arc<dyn CallReview>)
+                        })))),
+                )
+                .unwrap();
+        let (mut ours, theirs) = tokio::io::duplex(1 << 16);
+        ours.write_all(format!("{HANDSHAKE} {}\n", registration.token().expose()).as_bytes())
+            .await
+            .unwrap();
+        tokio::spawn(self.gateway.serve_stream(theirs));
+        let (tx, changed) = mpsc::unbounded_channel();
+        let client = Agent { changed: tx }.serve(ours).await.unwrap();
+        Connected {
+            client,
+            changed,
+            mode: sender,
             registration: Some(registration),
         }
     }
@@ -713,6 +750,140 @@ async fn a_name_written_differently_still_needs_its_card() {
     assert_eq!(card.tool, "fake__note");
     s.engine.deny(card.id, None).await.unwrap();
     assert_eq!(pending.await.unwrap().is_error, Some(true));
+}
+
+// MARK: The Auto reviewer (D33)
+
+/// A reviewer that gives one verdict and records every call it was built
+/// for: the tool's title, its name and its input.
+struct Reviews {
+    verdict: ReviewVerdict,
+    asked: std::sync::Mutex<Vec<(String, String, Value)>>,
+}
+
+impl Reviews {
+    fn new(verdict: ReviewVerdict) -> Arc<Self> {
+        Arc::new(Self {
+            verdict,
+            asked: Default::default(),
+        })
+    }
+
+    fn asked(&self) -> Vec<(String, String, Value)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl CallReview for Reviews {
+    async fn review(&self) -> ReviewVerdict {
+        self.verdict.clone()
+    }
+}
+
+/// In Auto a change to a server the user added passes the reviewer, which
+/// sees the whole input; its Allow runs the call without a card.
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_lets_the_reviewer_judge_changes_only() {
+    let s = setup().await;
+    let reviews = Reviews::new(ReviewVerdict::Allow);
+    let agent = s.connect_reviewed(Mode::Auto, &reviews).await;
+
+    assert_eq!(
+        text(&call(&agent.client, "fake__note", json!({"text": "milk"})).await),
+        "noted milk"
+    );
+    let asked = reviews.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1, "fake__note");
+    assert_eq!(asked[0].2, json!({"text": "milk"}));
+    let entries = s.entry_count(1).await;
+    assert!(matches!(
+        entries[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Reviewer
+        }
+    ));
+
+    // Reads run, and a destructive call still asks the user, without it.
+    assert_eq!(
+        text(&call(&agent.client, "fake__echo", json!({"text": "hi"})).await),
+        "hi"
+    );
+    let pending = spawn_call(&agent.client, "fake__wipe", json!({}));
+    let card = s.pending_card().await;
+    assert_eq!(card.risk, Risk::Confirmable);
+    assert_eq!(card.blocked, None);
+    s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+    assert_eq!(reviews.asked().len(), 1, "{:?}", reviews.asked());
+}
+
+/// A block becomes the user's card with the reviewer's reason; the agent
+/// learns only that it was denied.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reviewers_block_becomes_a_card_with_its_reason() {
+    let s = setup().await;
+    let reviews = Reviews::new(ReviewVerdict::Block {
+        reason: "You didn't ask for notes.".into(),
+    });
+    let agent = s.connect_reviewed(Mode::Auto, &reviews).await;
+    let pending = spawn_call(&agent.client, "fake__note", json!({"text": "milk"}));
+    let card = s.pending_card().await;
+    assert_eq!(card.tool, "fake__note");
+    assert_eq!(card.blocked.as_deref(), Some("You didn't ask for notes."));
+    s.engine.deny(card.id, None).await.unwrap();
+    let denied = pending.await.unwrap();
+    assert_eq!(denied.is_error, Some(true));
+    assert!(!text(&denied).contains("notes."), "{}", text(&denied));
+}
+
+/// A call through `call_tool` is the same call to the reviewer.
+#[tokio::test(flavor = "multi_thread")]
+async fn call_tool_gets_the_same_review() {
+    let s = setup().await;
+    let reviews = Reviews::new(ReviewVerdict::Block {
+        reason: "No.".into(),
+    });
+    let agent = s.connect_reviewed(Mode::Auto, &reviews).await;
+    let pending = spawn_call(
+        &agent.client,
+        "call_tool",
+        json!({"server": "fake", "tool": "note", "arguments": {"text": "hi"}}),
+    );
+    let card = s.pending_card().await;
+    assert_eq!(card.blocked.as_deref(), Some("No."));
+    s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+    let asked = reviews.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (asked[0].1.as_str(), &asked[0].2),
+        ("fake__note", &json!({"text": "hi"}))
+    );
+}
+
+/// Outside Auto the reviewer is never asked: Ask shows the card, Full
+/// access runs the call.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_auto_asks_the_reviewer() {
+    let s = setup().await;
+    let reviews = Reviews::new(ReviewVerdict::Allow);
+    let agent = s.connect_reviewed(Mode::Ask, &reviews).await;
+    let pending = spawn_call(&agent.client, "fake__note", json!({"text": "a"}));
+    let card = s.pending_card().await;
+    assert_eq!(card.blocked, None);
+    s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+
+    agent
+        .mode
+        .send_modify(|state| state.mode = Mode::FullAccess);
+    assert_eq!(
+        text(&call(&agent.client, "fake__note", json!({"text": "b"})).await),
+        "noted b"
+    );
+    assert!(reviews.asked().is_empty(), "{:?}", reviews.asked());
 }
 
 /// All an agent may know of the tools before it looks one up.

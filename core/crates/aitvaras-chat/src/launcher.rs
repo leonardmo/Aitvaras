@@ -724,6 +724,7 @@ mod mode_tests {
             project,
             state: state.1,
             title_input: None,
+            reviewer: None,
         };
         let cwd = Path::new("/home/user/project");
         let told = launcher

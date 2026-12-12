@@ -87,8 +87,8 @@ pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, ContextGauge, MarkerTone, QuestionOptionView, QuestionView,
-    StreamChange, Streaming, ToolRowState, TranscriptItem, TranscriptListener, TranscriptLive,
-    TranscriptPatch, TranscriptRow,
+    ReviewStage, ReviewingView, StreamChange, Streaming, ToolReviewView, ToolRowState,
+    TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,

@@ -34,6 +34,8 @@ pub struct ChatLaunch {
     pub state: watch::Receiver<CallState>,
     /// The only input this launch may name, independent of later turns.
     pub title_input: Option<String>,
+    /// The Auto reviewer for the launch's calls (D33).
+    pub reviewer: Option<aitvaras_tools::CallReviewer>,
 }
 
 /// The gateway as chats use it.
@@ -81,7 +83,8 @@ impl ChatGateway {
             Some(launch.project),
             launch.state.clone(),
         )
-        .with_title_input(launch.title_input.clone());
+        .with_title_input(launch.title_input.clone())
+        .with_reviewer(launch.reviewer.clone());
         let connection = self
             .gateway
             .open_launch(&self.dir, context)

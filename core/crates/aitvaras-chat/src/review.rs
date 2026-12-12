@@ -181,6 +181,42 @@ pub(crate) fn review_call(
 /// page (`prompt`), which isn't part of the effect.
 const OWN_WORDS: &[&str] = &["reason", "description", "justification", "prompt"];
 
+/// The verdict for a call nobody can review any more, such as one that
+/// arrives after its chat closed: a block, so it goes to the user (D33
+/// fails closed).
+pub(crate) struct Unreviewable;
+
+impl Unreviewable {
+    pub(crate) fn chat_ended() -> std::sync::Arc<dyn CallReview> {
+        std::sync::Arc::new(Self)
+    }
+}
+
+#[async_trait]
+impl CallReview for Unreviewable {
+    async fn review(&self) -> ReviewVerdict {
+        ReviewVerdict::Block {
+            reason: "The reviewer couldn't look at this: its chat had ended.".into(),
+        }
+    }
+}
+
+/// A call through Aitvaras's gateway as the reviewer reads it: the server
+/// (`aitvaras` for Aitvaras's own tools) and the tool, with the whole input.
+/// Unlike an agent's own tools nothing is taken out: a field such as
+/// `description` is part of what the call does (an event's text).
+pub(crate) fn gateway_call(call: &aitvaras_policy::ToolCall) -> Call {
+    let (server, tool) = call
+        .tool
+        .split_once("__")
+        .unwrap_or(("aitvaras", call.tool.as_str()));
+    Call::Tool {
+        server: server.to_owned(),
+        tool: tool.to_owned(),
+        input: call.input.clone(),
+    }
+}
+
 /// One argument as the shell would need it written.
 fn quote(arg: &str) -> String {
     let plain = !arg.is_empty()
@@ -287,6 +323,14 @@ fn without_credentials(url: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_call_nobody_can_review_goes_to_the_user() {
+        assert!(matches!(
+            Unreviewable::chat_ended().review().await,
+            ReviewVerdict::Block { .. }
+        ));
+    }
 
     #[test]
     fn remotes_come_from_the_config_without_credentials() {
