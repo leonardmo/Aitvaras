@@ -3794,6 +3794,11 @@ public struct ApprovalCardView: Equatable, Hashable {
      * a project, and not for a call the reviewer stopped (D33).
      */
     public var canAllowForProject: Bool
+    /**
+     * Why the Auto reviewer stopped this call (D33); `None` for a card
+     * the policy asked for on its own.
+     */
+    public var blocked: String?
     public var createdMs: UInt64
 
     // Default memberwise initializers are never public by default, so we
@@ -3815,7 +3820,11 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Whether "Always allow in this project" can be offered: not without
          * a project, and not for a call the reviewer stopped (D33).
-         */canAllowForProject: Bool, createdMs: UInt64) {
+         */canAllowForProject: Bool, 
+        /**
+         * Why the Auto reviewer stopped this call (D33); `None` for a card
+         * the policy asked for on its own.
+         */blocked: String? = nil, createdMs: UInt64) {
         self.id = id
         self.title = title
         self.summary = summary
@@ -3823,6 +3832,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.warnings = warnings
         self.projectName = projectName
         self.canAllowForProject = canAllowForProject
+        self.blocked = blocked
         self.createdMs = createdMs
     }
 
@@ -3849,6 +3859,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 warnings: FfiConverterSequenceString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
+                blocked: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -3861,6 +3872,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
+        FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
     }
 }
@@ -6831,6 +6843,70 @@ public func FfiConverterTypeQueuedMessage_lift(_ buf: RustBuffer) throws -> Queu
 #endif
 @Sendable public func FfiConverterTypeQueuedMessage_lower(_ value: QueuedMessage) -> RustBuffer {
     return FfiConverterTypeQueuedMessage.lower(value)
+}
+
+
+/**
+ * The Auto reviewer at work on an approval request (D33): the row says
+ * "Reviewing…" with the stage and the time since `started_ms`.
+ */
+public struct ReviewingView: Equatable, Hashable {
+    public var stage: ReviewStage
+    /**
+     * When the review began, in Unix milliseconds.
+     */
+    public var startedMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stage: ReviewStage, 
+        /**
+         * When the review began, in Unix milliseconds.
+         */startedMs: UInt64) {
+        self.stage = stage
+        self.startedMs = startedMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReviewingView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewingView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewingView {
+        return
+            try ReviewingView(
+                stage: FfiConverterTypeReviewStage.read(from: &buf), 
+                startedMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReviewingView, into buf: inout [UInt8]) {
+        FfiConverterTypeReviewStage.write(value.stage, into: &buf)
+        FfiConverterUInt64.write(value.startedMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewingView_lift(_ buf: RustBuffer) throws -> ReviewingView {
+    return try FfiConverterTypeReviewingView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewingView_lower(_ value: ReviewingView) -> RustBuffer {
+    return FfiConverterTypeReviewingView.lower(value)
 }
 
 
@@ -10957,6 +11033,78 @@ public func FfiConverterTypeProjectsPatch_lift(_ buf: RustBuffer) throws -> Proj
 
 
 
+
+public enum ReviewStage: Equatable, Hashable {
+    
+    /**
+     * The short yes-or-no.
+     */
+    case quick
+    /**
+     * The reasoned look at what the first stage flagged.
+     */
+    case reasoned
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ReviewStage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewStage: FfiConverterRustBuffer {
+    typealias SwiftType = ReviewStage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewStage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .quick
+        
+        case 2: return .reasoned
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ReviewStage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .quick:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .reasoned:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewStage_lift(_ buf: RustBuffer) throws -> ReviewStage {
+    return try FfiConverterTypeReviewStage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewStage_lower(_ value: ReviewStage) -> RustBuffer {
+    return FfiConverterTypeReviewStage.lower(value)
+}
+
+
+
 /**
  * The control a row shows, with what it offers.
  */
@@ -12056,7 +12204,13 @@ public enum TranscriptItem: Equatable, Hashable {
          */canAllowForProject: Bool, answered: Bool, 
         /**
          * Whether its buttons work now.
-         */actionable: Bool
+         */actionable: Bool, 
+        /**
+         * While the Auto reviewer judges the call (D33): no buttons yet.
+         */reviewing: ReviewingView?, 
+        /**
+         * Why the Auto reviewer stopped the call, on its card (D33).
+         */blocked: String?
     )
     /**
      * A plan to approve before the agent implements it.
@@ -12103,7 +12257,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 4: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 6: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
@@ -12153,7 +12307,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked):
             writeInt(&buf, Int32(5))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -12164,6 +12318,8 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(canAllowForProject, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
+            FfiConverterOptionTypeReviewingView.write(reviewing, into: &buf)
+            FfiConverterOptionString.write(blocked, into: &buf)
             
         
         case let .plan(request,plan,answered,actionable):
@@ -13134,6 +13290,30 @@ fileprivate struct FfiConverterOptionTypeListMarker: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeListMarker.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
+    typealias SwiftType = ReviewingView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeReviewingView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeReviewingView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

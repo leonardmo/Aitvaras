@@ -78,6 +78,10 @@ device, or No longer waiting.
 **Ask every time** (no Always allow): outside the sandbox, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped.
 
+A card the **Auto reviewer stopped** starts its body with a risk strip: a
+raised hand, "The reviewer stopped this:" and the reviewer's reason, above the
+call. The card takes the risk tone.
+
 ## Stopped row
 
 A row between dashed hairlines: a glyph (pause when the user stopped it, an
@@ -92,6 +96,10 @@ Everything that isn't an answer or a card stays on one line in secondary text:
 - **Tools:** glyph, name, target in mono. Running: the running dot. Waiting:
   "Waiting for you". Failed: "Failed" in the destructive color with the output
   below. Denied: "You denied it".
+- **Reviewing:** a call the Auto reviewer judges, before it has a card: the
+  running dot, name, target in mono, then "Reviewing · quick check · 0:03" (or
+  "taking a closer look"), the time counting up each second, in tabular
+  digits.
 - **Notes:** Context compacted; Caught up on N messages (Show); Started on its
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.

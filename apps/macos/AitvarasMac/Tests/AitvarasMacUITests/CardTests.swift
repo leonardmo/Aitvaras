@@ -153,11 +153,45 @@ final class CardTests: XCTestCase {
             let layout = TranscriptLayouts.layout(
                 .approval(
                     request: "r", cardId: "c", tool: "Bash", summary: "make test", detail: "{}", warnings: [],
-                    canAllowForProject: true, answered: answered, actionable: false),
+                    canAllowForProject: true, answered: answered, actionable: false, reviewing: nil, blocked: nil),
                 actions: TranscriptActions())
             guard case .line(let line) = layout.parts.first else { return XCTFail("not a line") }
             XCTAssertEqual(line.text.string, words)
         }
+    }
+
+    /// D33: while the reviewer judges a call its row names the wait, with
+    /// the stage and a clock; a block is a card with the reason and no
+    /// "Always allow".
+    func testTheReviewerIsVisibleWhileItRunsAndOnItsCard() {
+        let started = Date(timeIntervalSince1970: 1_000)
+        func item(reviewing: ReviewingView?, blocked: String?, actionable: Bool) -> TranscriptItem {
+            .approval(
+                request: "r", cardId: actionable ? "c" : nil, tool: "Bash", summary: "make test", detail: "{}",
+                warnings: [], canAllowForProject: false, answered: false, actionable: actionable,
+                reviewing: reviewing, blocked: blocked)
+        }
+        for (stage, words) in [(ReviewStage.quick, "quick check"), (.reasoned, "taking a closer look")] {
+            let layout = TranscriptLayouts.layout(
+                item(reviewing: ReviewingView(stage: stage, startedMs: 1_000_000), blocked: nil, actionable: false),
+                actions: TranscriptActions())
+            guard case .line(let line) = layout.parts.first, let ticking = line.ticking else {
+                return XCTFail("not a reviewing line")
+            }
+            if case .running = line.mark {} else { XCTFail("no running dot") }
+            XCTAssertEqual(line.text.string, "Bash  make test")
+            XCTAssertEqual(ticking.since, started)
+            XCTAssertEqual(ticking.text(at: started.addingTimeInterval(64)), "Reviewing · \(words) · 1:04")
+        }
+        let layout = TranscriptLayouts.layout(
+            item(reviewing: nil, blocked: "You didn't ask to upload anything.", actionable: true),
+            actions: TranscriptActions())
+        guard case .card(let content, _) = layout.parts.first, case .request(let request) = content.body else {
+            return XCTFail("not a card")
+        }
+        XCTAssertEqual(request.stopped, "You didn't ask to upload anything.")
+        XCTAssertEqual(content.tone, .risk)
+        XCTAssertEqual(content.buttons.map(\.title), ["Deny", "Allow once"])
     }
 
     func testOnlyAFailedToolShowsItsOutput() {

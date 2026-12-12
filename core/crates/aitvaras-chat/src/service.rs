@@ -14,7 +14,7 @@ use aitvaras_agents::{
 use aitvaras_model::{
     ChatId, CommandWarning, IdSource, InvocationId, Mode, ProjectId, Provenance, Trigger,
 };
-use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall};
+use aitvaras_policy::{CallResult, CallReview, Engine, PolicyError, ToolCall, reviews};
 use aitvaras_store::activity::NewActivity;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
@@ -124,9 +124,29 @@ pub struct OpenRequest {
     /// a new one, so a request ID used again by a later process never
     /// meets an earlier card, grant decision or activity entry.
     pub invocation: Option<InvocationId>,
+    /// While the Auto reviewer judges it (D33): the row says "Reviewing…"
+    /// with the stage and the time so far, and the chat doesn't wait for
+    /// the user until a card appears.
+    pub reviewing: Option<Reviewing>,
+}
+
+/// The Auto reviewer at work on one request (D33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reviewing {
+    pub stage: aitvaras_review::Stage,
+    /// When the review began, in Unix milliseconds.
+    pub started_ms: u64,
 }
 
 impl Live {
+    /// Whether an open request waits for the user: any but one the Auto
+    /// reviewer is still judging (D33).
+    pub fn asks_the_user(&self) -> bool {
+        self.open_requests
+            .iter()
+            .any(|open| open.reviewing.is_none())
+    }
+
     /// The open request a transcript row shows, if it is still open.
     pub fn open_request(&self, seq: u64) -> Option<&OpenRequest> {
         self.open_requests.iter().find(|r| r.seq == Some(seq))
@@ -1843,7 +1863,7 @@ impl ChatService {
                         return Ok(());
                     };
                     let card = approvals::waits_in_chat(ctx.conn(), chat)?;
-                    let asked = !lock(&session.live).open_requests.is_empty();
+                    let asked = lock(&session.live).asks_the_user();
                     let status = match record.status {
                         ChatStatus::Running if card => ChatStatus::NeedsYou,
                         ChatStatus::NeedsYou if !card && !asked => ChatStatus::Running,
@@ -2052,78 +2072,40 @@ impl ChatService {
                         pending
                     })
                 };
+                let prepared = match (&pending, kind) {
+                    (Some(pending), RequestKind::Approval { tool, input }) => {
+                        Some(self.prepare_approval(
+                            session, agent, mode, id, pending, tool, input, warnings,
+                        ))
+                    }
+                    _ => None,
+                };
+                let reviewing = prepared
+                    .as_ref()
+                    .is_some_and(|policy| policy.review.is_some())
+                    .then(|| Reviewing {
+                        stage: aitvaras_review::Stage::Quick,
+                        started_ms: self.store.now_ms(),
+                    });
                 lock(&session.live).open_requests.push(OpenRequest {
                     id: id.0.clone(),
                     seq,
                     invocation: pending.as_ref().map(|pending| pending.invocation),
+                    reviewing,
                 });
-                let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
-                if let (Some(pending), RequestKind::Approval { tool, input }) = (pending, kind) {
+                // A call the reviewer judges waits for it, not for the
+                // user: a block's card makes the chat wait (`watch_cards`).
+                if reviewing.is_none() {
+                    let _ = self.set_status(chat, ChatStatus::NeedsYou, None).await;
+                } else {
+                    self.store.announce(Change::Chat(chat));
+                }
+                if let (Some(pending), Some(policy)) = (pending, prepared) {
                     let service = Arc::clone(self);
                     let session = Arc::clone(session);
                     let agent = Arc::clone(agent);
                     let request = id.clone();
-                    let call = ToolCall {
-                        tool: definition(session.kind, tool).name,
-                        input: input.clone(),
-                        project: Some(session.project),
-                        provenance: Provenance {
-                            chat: Some(chat),
-                            agent: Some(agent_name(session.kind).to_owned()),
-                            input: Some(request.0.clone()),
-                            device: None,
-                            trigger: Trigger::Agent,
-                        },
-                        mode,
-                    };
-                    // A change goes to the Auto reviewer (D33); the policy
-                    // asks it only where its verdict counts. Without one,
-                    // D30's rules decide instead.
-                    let judged = session.judge(tool, input);
-                    let review = match judged {
-                        Judged::Change => self.launcher.reviewer(session.kind).map(|launch| {
-                            let folder = lock(&session.cwd).clone();
-                            let call = crate::review::review_call(
-                                session.kind,
-                                tool,
-                                input,
-                                folder.as_deref(),
-                                &warnings,
-                            );
-                            Arc::new(crate::review::ChatReview::new(
-                                launch,
-                                self.store.clone(),
-                                chat,
-                                session.project,
-                                folder,
-                                call,
-                            )) as Arc<dyn CallReview>
-                        }),
-                        _ => None,
-                    };
-                    let judged = if review.is_none() {
-                        judged.without_reviewer(is_command(session.kind, tool), &warnings)
-                    } else {
-                        judged
-                    };
-                    let approval = Arc::new(
-                        AgentApproval::new(
-                            session.kind,
-                            tool,
-                            input,
-                            warnings,
-                            agent.clone(),
-                            request.clone(),
-                            Arc::clone(&pending.gate),
-                        )
-                        .judged(judged),
-                    );
                     self.runtime.spawn(async move {
-                        let policy = PolicyCall {
-                            approval,
-                            call,
-                            review,
-                        };
                         service
                             .approval(session, agent, request, pending, policy)
                             .await;
@@ -2138,7 +2120,8 @@ impl ChatService {
                 let none_left = {
                     let mut live = lock(&session.live);
                     live.open_requests.retain(|r| r.id != id.0);
-                    live.open_requests.is_empty()
+                    // One the reviewer still judges doesn't wait for the user.
+                    !live.asks_the_user()
                 };
                 if none_left
                     && self
@@ -2282,6 +2265,150 @@ impl ChatService {
         if let Some(reason) = denial(result) {
             let _ = agent.answer(&request, Answer::Deny { reason }).await;
         }
+    }
+
+    /// The policy call for an agent's approval request: its definition by
+    /// what the call is (`bridge::judge`), and in Auto, for a change, the
+    /// reviewer (D33). Without one, D30's rules decide instead.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_approval(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        agent: &Arc<dyn Agent>,
+        mode: Mode,
+        request: &RequestId,
+        pending: &PendingApproval,
+        tool: &str,
+        input: &serde_json::Value,
+        warnings: Vec<CommandWarning>,
+    ) -> PolicyCall {
+        let chat = session.chat;
+        let call = ToolCall {
+            tool: definition(session.kind, tool).name,
+            input: input.clone(),
+            project: Some(session.project),
+            provenance: Provenance {
+                chat: Some(chat),
+                agent: Some(agent_name(session.kind).to_owned()),
+                input: Some(request.0.clone()),
+                device: None,
+                trigger: Trigger::Agent,
+            },
+            mode,
+        };
+        let judged = session.judge(tool, input);
+        let reviewed = judged == Judged::Change && reviews(mode, judged.risk(), false);
+        let review = if reviewed {
+            self.launcher.reviewer(session.kind).map(|launch| {
+                let folder = lock(&session.cwd).clone();
+                let reviewed_call = crate::review::review_call(
+                    session.kind,
+                    tool,
+                    input,
+                    folder.as_deref(),
+                    &warnings,
+                );
+                Arc::new(crate::review::ChatReview::new(
+                    launch,
+                    self.store.clone(),
+                    chat,
+                    session.project,
+                    folder,
+                    reviewed_call,
+                    self.review_watch(session, pending.invocation),
+                )) as Arc<dyn CallReview>
+            })
+        } else {
+            None
+        };
+        let judged = if review.is_none() {
+            judged.without_reviewer(is_command(session.kind, tool), &warnings)
+        } else {
+            judged
+        };
+        let approval = Arc::new(
+            AgentApproval::new(
+                session.kind,
+                tool,
+                input,
+                warnings,
+                agent.clone(),
+                request.clone(),
+                Arc::clone(&pending.gate),
+            )
+            .judged(judged),
+        );
+        PolicyCall {
+            approval,
+            call,
+            review,
+        }
+    }
+
+    /// Shows the reviewer's progress on the request's row: each stage as it
+    /// starts, and nothing once it has decided. A block makes the chat wait
+    /// for the user, as the card that follows needs them.
+    fn review_watch(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        invocation: InvocationId,
+    ) -> crate::review::Watch {
+        use crate::review::Progress;
+        let session = Arc::downgrade(session);
+        let service = Arc::downgrade(self);
+        let store = self.store.clone();
+        Arc::new(move |progress| {
+            let Some(session) = session.upgrade() else {
+                return;
+            };
+            let stage = match progress {
+                Progress::Stage(stage) => Some(stage),
+                Progress::Done { .. } => None,
+            };
+            let changed = {
+                let mut live = lock(&session.live);
+                let Some(open) = live
+                    .open_requests
+                    .iter_mut()
+                    .find(|open| open.invocation == Some(invocation))
+                else {
+                    // The request is gone: answered, or the turn stopped.
+                    return;
+                };
+                let next = stage.map(|stage| Reviewing {
+                    stage,
+                    started_ms: open
+                        .reviewing
+                        .map_or_else(|| store.now_ms(), |reviewing| reviewing.started_ms),
+                });
+                std::mem::replace(&mut open.reviewing, next) != next
+            };
+            if changed {
+                store.announce(Change::Chat(session.chat));
+            }
+            // `watch_cards` does this too, but runs only for launches with a
+            // gateway connection.
+            if progress == (Progress::Done { blocked: true })
+                && let Some(service) = service.upgrade()
+            {
+                let chat = session.chat;
+                service.runtime.clone().spawn(async move {
+                    let _ = service
+                        .store
+                        .write(move |ctx| {
+                            // Only while it still runs: the turn may have
+                            // ended or been stopped meanwhile.
+                            if chats::get(ctx.conn(), chat)?
+                                .is_some_and(|record| record.status == ChatStatus::Running)
+                            {
+                                chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)?;
+                            }
+                            Ok(())
+                        })
+                        .await;
+                });
+            }
+        })
     }
 
     /// Stops approvals still waiting on the policy: one request's, or all.

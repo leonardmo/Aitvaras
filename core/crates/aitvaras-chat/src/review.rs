@@ -11,12 +11,24 @@ use aitvaras_agents::AgentKind;
 use aitvaras_model::{ChatId, CommandWarning, ProjectId};
 use aitvaras_policy::{CallReview, ReviewVerdict};
 use aitvaras_review::agent::{Launch, OneShot};
-use aitvaras_review::{Call, MAX_MESSAGES, Project, ReviewInput, Reviewer, Verdict};
+use aitvaras_review::{Call, MAX_MESSAGES, Project, ReviewInput, Reviewer, Stage, Verdict};
 use aitvaras_store::{Store, StoreError, chats, ops};
 use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::bridge::{agent_name, is_command};
+
+/// The reviewer's progress on one request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Progress {
+    /// A stage starts.
+    Stage(Stage),
+    /// It has decided, or was stopped (`blocked: false`).
+    Done { blocked: bool },
+}
+
+/// Hears the reviewer's progress on one request.
+pub(crate) type Watch = std::sync::Arc<dyn Fn(Progress) + Send + Sync>;
 
 /// The reviewer for one agent request.
 pub(crate) struct ChatReview {
@@ -27,6 +39,7 @@ pub(crate) struct ChatReview {
     /// The folder the agent works in.
     folder: Option<PathBuf>,
     call: Call,
+    watch: Watch,
 }
 
 impl ChatReview {
@@ -37,6 +50,7 @@ impl ChatReview {
         project: ProjectId,
         folder: Option<PathBuf>,
         call: Call,
+        watch: Watch,
     ) -> Self {
         ChatReview {
             reviewer: Reviewer::new(OneShot::new(launch)),
@@ -45,6 +59,7 @@ impl ChatReview {
             project,
             folder,
             call,
+            watch,
         }
     }
 
@@ -82,19 +97,37 @@ impl ChatReview {
 #[async_trait]
 impl CallReview for ChatReview {
     async fn review(&self) -> ReviewVerdict {
-        let input = match self.input().await {
-            Ok(input) => input,
-            Err(error) => {
-                return ReviewVerdict::Block {
-                    reason: format!("The reviewer couldn't read this chat: {error}"),
-                };
-            }
-        };
-        // The stage shows in the "Reviewing…" row once the apps have one.
-        match self.reviewer.review(&input, &|_stage| {}).await.verdict {
-            Verdict::Allow => ReviewVerdict::Allow,
-            Verdict::Block { reason } => ReviewVerdict::Block { reason },
+        // Heard however the review ends, a stop (the future dropped)
+        // included.
+        struct Done<'a> {
+            watch: &'a Watch,
+            blocked: bool,
         }
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                (self.watch)(Progress::Done {
+                    blocked: self.blocked,
+                });
+            }
+        }
+        let mut done = Done {
+            watch: &self.watch,
+            blocked: false,
+        };
+        let verdict = match self.input().await {
+            Ok(input) => {
+                let stage = |stage| (self.watch)(Progress::Stage(stage));
+                match self.reviewer.review(&input, &stage).await.verdict {
+                    Verdict::Allow => ReviewVerdict::Allow,
+                    Verdict::Block { reason } => ReviewVerdict::Block { reason },
+                }
+            }
+            Err(error) => ReviewVerdict::Block {
+                reason: format!("The reviewer couldn't read this chat: {error}"),
+            },
+        };
+        done.blocked = matches!(verdict, ReviewVerdict::Block { .. });
+        verdict
     }
 }
 

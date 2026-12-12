@@ -18,6 +18,25 @@ struct QuietLine {
     var wraps = false
     /// At the trailing edge, such as "Failed".
     var trailing: NSAttributedString?
+    /// At the trailing edge instead, counting up from `since`:
+    /// "Reviewing · quick check · 0:03".
+    var ticking: Ticking?
+
+    struct Ticking: Equatable {
+        var words: String
+        var since: Date
+
+        @MainActor func text(at date: Date) -> String {
+            words + " · " + TurnPanelModel.minutes(date.timeIntervalSince(since))
+        }
+
+        /// Room for the longest it gets in practice.
+        @MainActor var width: CGFloat {
+            TextMeasure.width(of: NSAttributedString(string: words + " · 00:00", attributes: [
+                .font: NSFont.systemFont(ofSize: AitvarasTokens.Text.footnote),
+            ]))
+        }
+    }
 
     static let minHeight: CGFloat = 22
     static let glyphWidth = AitvarasTokens.Icon.frameSm
@@ -30,6 +49,7 @@ struct QuietLine {
 
     func textWidth(_ width: CGFloat) -> CGFloat {
         let used = Self.glyphWidth + Self.gap + (trailing.map { TextMeasure.width(of: $0) + Self.gap } ?? 0)
+            + (ticking.map { $0.width + Self.gap } ?? 0)
         return max(20, width - used)
     }
 
@@ -55,6 +75,7 @@ final class QuietLineView: NSView {
     private let mark: NSView
     private let label: NSTextField
     private let trailing: NSTextField?
+    private let ticking: NSView?
 
     override var isFlipped: Bool { true }
 
@@ -79,10 +100,12 @@ final class QuietLineView: NSView {
             label.toolTip = line.text.string
         }
         trailing = line.trailing.map { NSTextField(labelWithAttributedString: $0) }
+        ticking = line.ticking.map { NSHostingView(rootView: TickingNote(ticking: $0)) }
         super.init(frame: .zero)
         addSubview(mark)
         addSubview(label)
         if let trailing { addSubview(trailing) }
+        if let ticking { addSubview(ticking) }
     }
 
     @available(*, unavailable)
@@ -100,7 +123,15 @@ final class QuietLineView: NSView {
         // One line sits on the glyph's center; more start there too.
         label.frame = NSRect(
             x: x, y: max(0, (bounds.height - height) / 2),
-            width: line.trailing == nil ? width : min(width, TextMeasure.width(of: line.text)), height: height)
+            width: line.trailing == nil && line.ticking == nil ? width : min(width, TextMeasure.width(of: line.text)),
+            height: height)
+        if let ticking, let note = line.ticking {
+            let height = ceil(ticking.fittingSize.height)
+            ticking.frame = NSRect(
+                // Whole points: hosted text at a fractional origin is drawn soft.
+                x: ceil(label.frame.maxX + QuietLine.gap), y: floor((QuietLine.minHeight - height) / 2),
+                width: ceil(note.width), height: height)
+        }
         if let trailing {
             let size = NSSize(
                 width: TextMeasure.width(of: trailing.attributedStringValue), height: ceil(trailing.intrinsicContentSize.height))
@@ -108,5 +139,22 @@ final class QuietLineView: NSView {
                 x: label.frame.maxX + QuietLine.gap, y: (QuietLine.minHeight - size.height) / 2,
                 width: size.width, height: size.height)
         }
+    }
+}
+
+/// A quiet note whose time counts up each second.
+private struct TickingNote: View {
+    let ticking: QuietLine.Ticking
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(verbatim: ticking.text(at: context.date))
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

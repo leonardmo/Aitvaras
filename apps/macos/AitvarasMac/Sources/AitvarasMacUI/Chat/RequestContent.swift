@@ -15,8 +15,17 @@ struct RequestContent: Equatable {
     var warnings: [String] = []
     /// Dangerous even without a warning.
     var alwaysRisky = false
+    /// Why the Auto reviewer stopped this call (D33).
+    var stopped: String?
 
-    var risky: Bool { alwaysRisky || !warnings.isEmpty }
+    var risky: Bool { alwaysRisky || !warnings.isEmpty || stopped != nil }
+
+    /// The same request, stopped by the reviewer for `reason`.
+    func stopped(_ reason: String?) -> RequestContent {
+        var content = self
+        content.stopped = reason.map(Self.visible).flatMap { $0.isEmpty ? nil : $0 }
+        return content
+    }
 
     /// `title` names the tool when nothing better is known; `detail` is its
     /// input as JSON, which can be cut off at the end.
