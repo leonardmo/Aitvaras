@@ -98,10 +98,30 @@ enum Snapshots {
             return "is \(actual.pixelsWide) × \(actual.pixelsHigh), was \(expected.pixelsWide) × \(expected.pixelsHigh)"
         }
         guard let a = pixels(actual), let b = pixels(expected) else { return "can't be read" }
-        var changed = 0
-        for pixel in stride(from: 0, to: a.count, by: 4)
-        where (0..<4).contains(where: { abs(Int(a[pixel + $0]) - Int(b[pixel + $0])) > 3 }) {
-            changed += 1
+        // Tests build unoptimized, where a per-pixel loop over arrays took
+        // minutes for the gallery. Equal pictures, the usual case, are one
+        // memcmp; the rest is a plain loop over raw bytes.
+        let changed = a.withUnsafeBufferPointer { a in
+            b.withUnsafeBufferPointer { b -> Int in
+                guard let pa = a.baseAddress, let pb = b.baseAddress else { return 0 }
+                if memcmp(pa, pb, a.count) == 0 { return 0 }
+                var changed = 0
+                var pixel = 0
+                while pixel < a.count {
+                    var channel = pixel
+                    let end = pixel + 4
+                    while channel < end {
+                        let x = pa[channel], y = pb[channel]
+                        if (x > y ? x - y : y - x) > 3 {
+                            changed += 1
+                            break
+                        }
+                        channel += 1
+                    }
+                    pixel = end
+                }
+                return changed
+            }
         }
         return changed == 0 ? nil : "\(changed) pixels changed"
     }

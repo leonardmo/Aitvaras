@@ -327,15 +327,25 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install xcodegen
+      # Builds the core library once; the steps below reuse it (`-o bindings`)
+      # instead of rebuilding it each time. Regenerating the bindings in
+      # place and asking git is the same check as `make bindings-check`.
       - name: Bindings match the core
         if: env.MAC == 'true'
-        run: make bindings-check
+        run: |
+          make bindings
+          if [[ -n "$(git status --porcelain -- apps/macos/AitvarasMac/Sources)" ]]; then
+            git status --short -- apps/macos/AitvarasMac/Sources
+            git diff --stat -- apps/macos/AitvarasMac/Sources
+            echo "::error::The Swift bindings are out of date: run scripts/core-bindings.sh and commit apps/macos/AitvarasMac/Sources."
+            exit 1
+          fi
       - name: Package tests
         if: env.MAC == 'true'
         env:
           # Where the snapshot tests leave what they drew.
           AITVARAS_SNAPSHOT_DIR: ${{ github.workspace }}/apps/macos/.snapshots
-        run: make test-mac
+        run: make test-mac -o bindings
       # `make mac-snapshots-accept RUN=<run id>` makes these the references.
       - name: Upload screenshots
         if: failure() && env.MAC == 'true'
@@ -347,7 +357,7 @@ jobs:
           if-no-files-found: ignore
       - name: App build
         if: env.MAC == 'true'
-        run: make app-mac
+        run: make app-mac -o bindings
       - name: Upload build log
         if: failure() && env.MAC == 'true'
         uses: actions/upload-artifact@v7
