@@ -2,6 +2,46 @@ import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
+/// Calls through Aitvaras's tools the Auto reviewer judges now (D33),
+/// pinned above the composer: the agent's own row for them is the CLI's,
+/// so the wait gets its name here, with the time so far.
+struct ReviewStrip: View {
+    let reviews: [ToolReviewView]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
+            ForEach(Array(reviews.enumerated()), id: \.offset) { _, review in
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "eye")
+                        .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(verbatim: Self.ticking(review).text(at: context.date))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .monospacedDigit()
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reviewing")
+    }
+
+    /// "Reviewing Save a memory · quick check", counting up from its start.
+    static func ticking(_ review: ToolReviewView) -> QuietLine.Ticking {
+        let stage = switch review.reviewing.stage {
+        case .quick: "quick check"
+        case .reasoned: "taking a closer look"
+        }
+        return QuietLine.Ticking(
+            words: "Reviewing \(review.title) · \(stage)",
+            since: Date(timeIntervalSince1970: Double(review.reviewing.startedMs) / 1000))
+    }
+}
+
 /// Messages sent while a turn runs, pinned above the composer (chat.md,
 /// "Queue"). They go out in order; each can be sent now, edited or
 /// deleted while it waits. Editing holds it and everything behind it.

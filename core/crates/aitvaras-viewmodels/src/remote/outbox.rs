@@ -254,6 +254,7 @@ impl MergeState {
             queue_paused: false,
             stop: None,
             next_wakeup_ms: None,
+            reviewing: Vec::new(),
         });
         live.queue.extend(self.kept.iter().cloned());
         live
@@ -362,6 +363,7 @@ mod tests {
             queue_paused: false,
             stop: None,
             next_wakeup_ms: None,
+            reviewing: Vec::new(),
         }
     }
 

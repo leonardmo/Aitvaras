@@ -50,6 +50,8 @@ struct ToolLauncher {
     /// While held, launches wait, like a CLI that is slow to start.
     slow: tokio::sync::Mutex<()>,
     starting: AtomicUsize,
+    /// The Auto reviewer (D33), as the other chat tests have it.
+    reviews: common::FakeLauncher,
 }
 
 impl ToolLauncher {
@@ -104,6 +106,10 @@ impl Launcher for ToolLauncher {
             connection,
             missing_tools,
         })
+    }
+
+    fn reviewer(&self, kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
+        self.reviews.reviewer(kind)
     }
 }
 
@@ -600,6 +606,8 @@ async fn a_cli_that_cant_connect_says_so_once() {
 async fn a_new_mode_holds_before_the_next_message() {
     for while_running in [false, true] {
         let t = tools().await;
+        // Auto runs it once the reviewer allows it (D33).
+        t.launcher.reviews.says(common::Says::Allow);
         let chat = t.chat(Mode::Auto).await;
         let client = t.connect(0).await;
         let agent = t.launcher.agent(0);
@@ -694,4 +702,124 @@ async fn an_explicit_rename_uses_a_fresh_launch_and_its_own_input() {
     );
     assert_eq!(t.s.chat(chat).title, "Next title");
     assert!(t.no_card());
+}
+
+// MARK: The Auto reviewer (D33)
+
+/// In Auto a change through Aitvaras's tools waits for the reviewer, shown
+/// in the chat's live state with the tool's title, without asking the
+/// user; its Allow runs the call.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_auto_change_through_the_gateway_waits_for_the_reviewer() {
+    use aitvaras_chat::reviewer::Stage;
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Allow);
+    t.launcher.reviews.hold_reviews();
+    let chat = t.chat(Mode::Auto).await;
+    let client = t.connect(0).await;
+
+    let pending = start_call(&client, "aitvaras_draft");
+    let review =
+        t.s.wait_until("the review to show", |s| {
+            s.service.live(chat).reviewing_tools.first().cloned()
+        })
+        .await;
+    assert_eq!(review.title, "Publish");
+    assert_eq!(review.tool, "aitvaras_draft");
+    assert_eq!(review.reviewing.stage, Stage::Quick);
+    assert_eq!(
+        t.s.chat(chat).status,
+        ChatStatus::Running,
+        "not the user's turn"
+    );
+    assert_eq!(t.published.load(Ordering::SeqCst), 0, "nothing runs yet");
+
+    t.launcher.reviews.release_review();
+    assert_eq!(text(&pending.await.unwrap()), "published");
+    assert!(t.s.service.live(chat).reviewing_tools.is_empty());
+    let prompts = t.launcher.reviews.prompts();
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].contains("aitvaras_draft"), "{}", prompts[0]);
+    assert!(matches!(
+        t.s.entries()[0].outcome,
+        Outcome::Succeeded {
+            decided_by: DecidedBy::Reviewer
+        }
+    ));
+}
+
+/// A block is the user's card with the reviewer's reason, and the chat
+/// waits for them. A call that always needs the user gets no review.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reviewers_block_on_a_gateway_call_waits_for_the_user() {
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Block);
+    let chat = t.chat(Mode::Auto).await;
+    let client = t.connect(0).await;
+
+    let pending = start_call(&client, "aitvaras_draft");
+    let card = t.s.pending_card().await;
+    assert_eq!(card.blocked.as_deref(), Some(common::BLOCK_REASON));
+    t.status(chat, ChatStatus::NeedsYou).await;
+    assert!(t.s.service.live(chat).reviewing_tools.is_empty());
+    t.s.engine.deny(card.id, None).await.unwrap();
+    assert_eq!(pending.await.unwrap().is_error, Some(true));
+    t.status(chat, ChatStatus::Running).await;
+
+    let reviewed = t.launcher.reviews.prompts().len();
+    let pending = start_call(&client, "aitvaras_publish");
+    let card = t.s.pending_card().await;
+    assert_eq!(card.blocked, None);
+    t.s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+    assert_eq!(t.launcher.reviews.prompts().len(), reviewed);
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+}
+
+/// Ask never asks the reviewer: the card is the user's at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_never_reviews_a_gateway_call() {
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Allow);
+    let chat = t.chat(Mode::Ask).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_draft");
+    let card = t.s.pending_card().await;
+    assert_eq!(card.blocked, None);
+    t.status(chat, ChatStatus::NeedsYou).await;
+    t.s.engine.deny(card.id, None).await.unwrap();
+    pending.await.unwrap();
+    assert!(t.launcher.reviews.prompts().is_empty());
+}
+
+/// A stop while the reviewer works ends the call and clears the review.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_a_gateway_call_under_review() {
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Allow);
+    t.launcher.reviews.hold_reviews();
+    let chat = t.chat(Mode::Auto).await;
+    let client = t.connect(0).await;
+    let pending = start_call(&client, "aitvaras_draft");
+    t.s.wait_until("the review to show", |s| {
+        s.service.live(chat).reviewing_tools.first().cloned()
+    })
+    .await;
+    t.s.service.stop(chat).await.unwrap();
+    let ended = pending.await.unwrap();
+    assert_eq!(ended.is_error, Some(true));
+    t.s.wait_until("the review to clear", |s| {
+        s.service
+            .live(chat)
+            .reviewing_tools
+            .is_empty()
+            .then_some(())
+    })
+    .await;
+    assert_eq!(t.published.load(Ordering::SeqCst), 0);
+    assert!(
+        t.s.entries()
+            .iter()
+            .all(|entry| !matches!(entry.outcome, Outcome::Succeeded { .. }))
+    );
 }

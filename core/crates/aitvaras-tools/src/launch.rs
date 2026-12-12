@@ -25,6 +25,27 @@ pub struct CallState {
     pub turn: Option<String>,
 }
 
+/// Builds the Auto reviewer (D33) for one call of the launch. The gateway
+/// asks for one only where the policy uses its verdict (a change in Auto,
+/// `aitvaras_policy::reviews`); `None` leaves the call to D30's rules.
+#[derive(Clone)]
+pub struct CallReviewer(
+    pub  Arc<
+        dyn Fn(
+                &aitvaras_model::ToolDefinition,
+                &aitvaras_policy::ToolCall,
+            ) -> Option<Arc<dyn aitvaras_policy::CallReview>>
+            + Send
+            + Sync,
+    >,
+);
+
+impl fmt::Debug for CallReviewer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CallReviewer")
+    }
+}
+
 /// What a token binds a launch to.
 #[derive(Clone, Debug)]
 pub struct LaunchContext {
@@ -46,6 +67,8 @@ pub struct LaunchContext {
     /// adapter runs in.
     may_leave_sandbox: bool,
     pub(crate) title_input: Option<String>,
+    /// The Auto reviewer for the launch's calls; `None` without one.
+    pub(crate) reviewer: Option<CallReviewer>,
 }
 
 impl LaunchContext {
@@ -71,7 +94,14 @@ impl LaunchContext {
             state,
             may_leave_sandbox: may_leave_sandbox(spec),
             title_input: None,
+            reviewer: None,
         }
+    }
+
+    /// The Auto reviewer for the launch's calls (D33).
+    pub fn with_reviewer(mut self, reviewer: Option<CallReviewer>) -> Self {
+        self.reviewer = reviewer;
+        self
     }
 
     /// Binds the title grant to one particular user input for this launch.

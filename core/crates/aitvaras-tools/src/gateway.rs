@@ -626,12 +626,30 @@ impl Inner {
             mode: state.mode,
         };
         let id = InvocationId::new(self.store.ids().as_ref());
+        // A change in Auto passes the reviewer first (D33), as an agent's
+        // own tools do; where the policy wouldn't use its verdict, none is
+        // built.
+        let definition = tool.definition();
+        let reviewer = launch
+            .context
+            .reviewer
+            .as_ref()
+            .filter(|_| {
+                aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
+            })
+            .and_then(|reviewer| (reviewer.0)(definition, &call));
+        let invoke = async {
+            match reviewer {
+                Some(reviewer) => self.engine.invoke_reviewed(id, tool, call, reviewer).await,
+                None => self.engine.invoke_tool(id, tool, call).await,
+            }
+        };
         tokio::select! {
             biased;
             () = cancelled.cancelled() => Ok(CallResult::Cancelled),
             () = calls.cancelled() => Ok(CallResult::Cancelled),
             () = launch.ended.cancelled() => Ok(CallResult::Cancelled),
-            result = self.engine.invoke_tool(id, tool, call) => result,
+            result = invoke => result,
         }
     }
 

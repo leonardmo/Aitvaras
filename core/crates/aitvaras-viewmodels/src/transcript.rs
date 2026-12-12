@@ -352,6 +352,33 @@ pub struct TranscriptLive {
     pub stop: Option<StopActions>,
     /// When the agent's next wake-up is due (Unix ms).
     pub next_wakeup_ms: Option<u64>,
+    /// Calls through Aitvaras's tools the Auto reviewer judges now (D33),
+    /// oldest first. Their rows come from the CLI and stay as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub reviewing: Vec<ToolReviewView>,
+}
+
+/// One call through Aitvaras's tools in the Auto reviewer's hands (D33).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ToolReviewView {
+    /// The tool's title, such as "Save a memory".
+    pub title: String,
+    pub reviewing: ReviewingView,
+}
+
+impl ToolReviewView {
+    fn from_live(live: &Live) -> Vec<Self> {
+        live.reviewing_tools
+            .iter()
+            .map(|review| Self {
+                title: review.title.clone(),
+                reviewing: ReviewingView::from(&review.reviewing),
+            })
+            .collect()
+    }
 }
 
 /// Text streaming in after the last row, before its message is stored
@@ -949,6 +976,7 @@ impl Screen for TranscriptScreen {
                 queue_paused,
                 stop,
                 next_wakeup_ms,
+                reviewing: ToolReviewView::from_live(&live),
             };
             let stream = if !live.streaming.is_empty() && fresh_text && !held_back {
                 if live.streaming_after != self.stream_after {
@@ -1147,6 +1175,45 @@ impl Screen for TranscriptScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_live_state_shows_each_gateway_call_under_review() {
+        use aitvaras_chat::reviewer::Stage;
+        use aitvaras_chat::{Reviewing, ToolReview};
+        let review = |key, title: &str, stage, started_ms| ToolReview {
+            key,
+            tool: format!("tool_{key}"),
+            title: title.into(),
+            reviewing: Reviewing { stage, started_ms },
+        };
+        let live = Live {
+            reviewing_tools: vec![
+                review(1, "Save a memory", Stage::Quick, 10),
+                review(2, "Add an event", Stage::Reasoned, 20),
+            ],
+            ..Live::default()
+        };
+        assert_eq!(
+            ToolReviewView::from_live(&live),
+            [
+                ToolReviewView {
+                    title: "Save a memory".into(),
+                    reviewing: ReviewingView {
+                        stage: ReviewStage::Quick,
+                        started_ms: 10,
+                    },
+                },
+                ToolReviewView {
+                    title: "Add an event".into(),
+                    reviewing: ReviewingView {
+                        stage: ReviewStage::Reasoned,
+                        started_ms: 20,
+                    },
+                },
+            ]
+        );
+        assert!(ToolReviewView::from_live(&Live::default()).is_empty());
+    }
 
     #[test]
     fn output_is_cut_from_the_front_on_a_character_boundary() {

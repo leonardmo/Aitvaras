@@ -503,6 +503,9 @@ struct Composer: View {
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
             }
+            if let reviews = live?.reviewing, !reviews.isEmpty {
+                ReviewStrip(reviews: reviews)
+            }
             if let queue = live?.queue, !queue.isEmpty {
                 QueueStrip(session: session, queue: queue, paused: live?.queuePaused ?? false)
             }

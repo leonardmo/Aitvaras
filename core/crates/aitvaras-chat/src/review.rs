@@ -181,6 +181,22 @@ pub(crate) fn review_call(
 /// page (`prompt`), which isn't part of the effect.
 const OWN_WORDS: &[&str] = &["reason", "description", "justification", "prompt"];
 
+/// A call through Aitvaras's gateway as the reviewer reads it: the server
+/// (`aitvaras` for Aitvaras's own tools) and the tool, with the whole input.
+/// Unlike an agent's own tools nothing is taken out: a field such as
+/// `description` is part of what the call does (an event's text).
+pub(crate) fn gateway_call(call: &aitvaras_policy::ToolCall) -> Call {
+    let (server, tool) = call
+        .tool
+        .split_once("__")
+        .unwrap_or(("aitvaras", call.tool.as_str()));
+    Call::Tool {
+        server: server.to_owned(),
+        tool: tool.to_owned(),
+        input: call.input.clone(),
+    }
+}
+
 /// One argument as the shell would need it written.
 fn quote(arg: &str) -> String {
     let plain = !arg.is_empty()

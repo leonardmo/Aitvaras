@@ -7306,6 +7306,69 @@ public func FfiConverterTypeToolMarkView_lift(_ buf: RustBuffer) throws -> ToolM
 
 
 /**
+ * One call through Aitvaras's tools in the Auto reviewer's hands (D33).
+ */
+public struct ToolReviewView: Equatable, Hashable {
+    /**
+     * The tool's title, such as "Save a memory".
+     */
+    public var title: String
+    public var reviewing: ReviewingView
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The tool's title, such as "Save a memory".
+         */title: String, reviewing: ReviewingView) {
+        self.title = title
+        self.reviewing = reviewing
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ToolReviewView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeToolReviewView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ToolReviewView {
+        return
+            try ToolReviewView(
+                title: FfiConverterString.read(from: &buf), 
+                reviewing: FfiConverterTypeReviewingView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ToolReviewView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterTypeReviewingView.write(value.reviewing, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeToolReviewView_lift(_ buf: RustBuffer) throws -> ToolReviewView {
+    return try FfiConverterTypeToolReviewView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeToolReviewView_lower(_ value: ToolReviewView) -> RustBuffer {
+    return FfiConverterTypeToolReviewView.lower(value)
+}
+
+
+/**
  * An agent CLI the device checked for.
  */
 public struct ToolRow: Equatable, Hashable {
@@ -7400,6 +7463,11 @@ public struct TranscriptLive: Equatable, Hashable {
      * When the agent's next wake-up is due (Unix ms).
      */
     public var nextWakeupMs: UInt64?
+    /**
+     * Calls through Aitvaras's tools the Auto reviewer judges now (D33),
+     * oldest first. Their rows come from the CLI and stay as they are.
+     */
+    public var reviewing: [ToolReviewView]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7417,13 +7485,18 @@ public struct TranscriptLive: Equatable, Hashable {
          */stop: StopActions?, 
         /**
          * When the agent's next wake-up is due (Unix ms).
-         */nextWakeupMs: UInt64?) {
+         */nextWakeupMs: UInt64?, 
+        /**
+         * Calls through Aitvaras's tools the Auto reviewer judges now (D33),
+         * oldest first. Their rows come from the CLI and stay as they are.
+         */reviewing: [ToolReviewView] = []) {
         self.state = state
         self.context = context
         self.queue = queue
         self.queuePaused = queuePaused
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
+        self.reviewing = reviewing
     }
 
     
@@ -7447,7 +7520,8 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
-                nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf)
+                nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
+                reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf)
         )
     }
 
@@ -7458,6 +7532,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
+        FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
     }
 }
 
@@ -14302,6 +14377,31 @@ fileprivate struct FfiConverterSequenceTypeToolMarkView: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeToolMarkView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeToolReviewView: FfiConverterRustBuffer {
+    typealias SwiftType = [ToolReviewView]
+
+    public static func write(_ value: [ToolReviewView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeToolReviewView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ToolReviewView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ToolReviewView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeToolReviewView.read(from: &buf))
         }
         return seq
     }

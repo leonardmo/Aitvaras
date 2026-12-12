@@ -104,6 +104,8 @@ pub struct Live {
     pub thinking: String,
     /// Requests (approvals, plans, questions) the agent waits on.
     pub open_requests: Vec<OpenRequest>,
+    /// Calls through Aitvaras's gateway the Auto reviewer judges (D33).
+    pub reviewing_tools: Vec<ToolReview>,
     /// Last completed turn's usable CLI report (tokens used, context window).
     pub context: Option<(u64, u64)>,
     /// Prompt text sent by Aitvaras since the last compaction, in UTF-8 bytes.
@@ -128,6 +130,20 @@ pub struct OpenRequest {
     /// with the stage and the time so far, and the chat doesn't wait for
     /// the user until a card appears.
     pub reviewing: Option<Reviewing>,
+}
+
+/// The Auto reviewer at work on one call through Aitvaras's gateway (D33).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolReview {
+    /// Tells calls of the same tool apart.
+    pub key: u64,
+    /// The tool's name in the policy: `server__tool` for a server the user
+    /// added, the plain name for Aitvaras's own. The CLI shows it after its
+    /// prefix (`mcp__aitvaras__`).
+    pub tool: String,
+    /// What the user sees for the tool, such as "Save a memory".
+    pub title: String,
+    pub reviewing: Reviewing,
 }
 
 /// The Auto reviewer at work on one request (D33).
@@ -1672,6 +1688,7 @@ impl ChatService {
             project: session.project,
             state,
             title_input,
+            reviewer: self.gateway_reviewer(session, &cwd),
         };
         let launch_cwd = tokio::fs::canonicalize(&cwd)
             .await
@@ -2135,7 +2152,11 @@ impl ChatService {
             AgentEvent::TurnEnded { outcome, .. } => {
                 let _sending = session.sending.lock().await;
                 self.stop_approvals(session, None).await;
-                lock(&session.live).open_requests.clear();
+                {
+                    let mut live = lock(&session.live);
+                    live.open_requests.clear();
+                    live.reviewing_tools.clear();
+                }
                 let status = match outcome {
                     TurnOutcome::Completed => ChatStatus::Idle,
                     TurnOutcome::Interrupted | TurnOutcome::UsageLimit { .. } => {
@@ -2408,6 +2429,84 @@ impl ChatService {
                         .await;
                 });
             }
+        })
+    }
+
+    /// The Auto reviewer for a launch's calls through the gateway (D33), on
+    /// the chat's own agent and model; `None` where the launcher has none.
+    fn gateway_reviewer(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        folder: &std::path::Path,
+    ) -> Option<aitvaras_tools::CallReviewer> {
+        self.launcher.reviewer(session.kind).as_ref()?;
+        let service = Arc::downgrade(self);
+        let session = Arc::downgrade(session);
+        let folder = folder.to_path_buf();
+        Some(aitvaras_tools::CallReviewer(Arc::new(
+            move |definition, call| {
+                let (service, session) = (service.upgrade()?, session.upgrade()?);
+                let launch = service.launcher.reviewer(session.kind)?;
+                let watch = service.tool_review_watch(
+                    &session,
+                    call.tool.clone(),
+                    definition.title.clone(),
+                );
+                Some(Arc::new(crate::review::ChatReview::new(
+                    launch,
+                    service.store.clone(),
+                    session.chat,
+                    session.project,
+                    Some(folder.clone()),
+                    crate::review::gateway_call(call),
+                    watch,
+                )) as Arc<dyn CallReview>)
+            },
+        )))
+    }
+
+    /// Shows the reviewer's progress on a gateway call in the chat's live
+    /// state, where the tool's running row finds it. Its card, after a
+    /// block, makes the chat wait (`watch_cards`, which runs for every
+    /// launch with the gateway).
+    fn tool_review_watch(
+        &self,
+        session: &Arc<Session>,
+        tool: String,
+        title: String,
+    ) -> crate::review::Watch {
+        use crate::review::Progress;
+        static KEYS: AtomicU64 = AtomicU64::new(0);
+        let key = KEYS.fetch_add(1, Ordering::Relaxed);
+        let session = Arc::downgrade(session);
+        let store = self.store.clone();
+        Arc::new(move |progress| {
+            let Some(session) = session.upgrade() else {
+                return;
+            };
+            {
+                let mut live = lock(&session.live);
+                let at = live.reviewing_tools.iter().position(|r| r.key == key);
+                match (progress, at) {
+                    (Progress::Stage(stage), Some(at)) => {
+                        live.reviewing_tools[at].reviewing.stage = stage;
+                    }
+                    (Progress::Stage(stage), None) => live.reviewing_tools.push(ToolReview {
+                        key,
+                        tool: tool.clone(),
+                        title: title.clone(),
+                        reviewing: Reviewing {
+                            stage,
+                            started_ms: store.now_ms(),
+                        },
+                    }),
+                    (Progress::Done { .. }, Some(at)) => {
+                        live.reviewing_tools.remove(at);
+                    }
+                    (Progress::Done { .. }, None) => return,
+                }
+            }
+            store.announce(Change::Chat(session.chat));
         })
     }
 
