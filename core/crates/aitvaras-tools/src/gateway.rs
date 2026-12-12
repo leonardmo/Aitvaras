@@ -627,8 +627,8 @@ impl Inner {
         };
         let id = InvocationId::new(self.store.ids().as_ref());
         // A change in Auto passes the reviewer first (D33), as an agent's
-        // own tools do; where the policy wouldn't use its verdict, none is
-        // built.
+        // own tools do. In Full access the launch starts its review itself
+        // and returns none, so nothing waits.
         let definition = tool.definition();
         let reviewer = launch
             .context
@@ -636,6 +636,13 @@ impl Inner {
             .as_ref()
             .filter(|_| {
                 aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
+                    // Full access: the reviewer looks without holding the
+                    // call back, and warns (D33).
+                    || aitvaras_policy::reviews(
+                        aitvaras_model::Mode::Auto,
+                        definition.risk,
+                        definition.always_asks,
+                    ) && call.mode == aitvaras_model::Mode::FullAccess
             })
             .and_then(|reviewer| (reviewer.0)(definition, &call));
         let invoke = async {

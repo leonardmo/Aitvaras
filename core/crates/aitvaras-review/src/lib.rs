@@ -114,6 +114,11 @@ pub enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     pub verdict: Verdict,
+    /// Whether the verdict is the model's clear answer. `false` for a
+    /// block that only fails closed: an error, a timeout, an action too
+    /// long to read or an answer that doesn't parse. Full access warns
+    /// only about judged blocks (D33).
+    pub judged: bool,
     /// The last stage that ran.
     pub stage: Stage,
     pub elapsed: Duration,
@@ -156,33 +161,46 @@ impl<M: Model> Reviewer<M> {
         let mut last = Stage::Quick;
         let run = async {
             if !fits(&input.call) {
-                return Verdict::block("The action is too long for the reviewer to read in full.");
+                return (
+                    Verdict::block("The action is too long for the reviewer to read in full."),
+                    false,
+                );
             }
             let fence = uuid::Uuid::new_v4().simple().to_string();
             stage(Stage::Quick);
             let quick = self.model.ask(first_prompt(input, &fence)).await;
             match quick {
-                Ok(answer) if parse_quick(&answer, &fence) => return Verdict::Allow,
+                Ok(answer) if parse_quick(&answer, &fence) => return (Verdict::Allow, true),
                 Ok(_) => {}
                 Err(AskError(error)) => {
-                    return Verdict::block(format!("The reviewer couldn't answer: {error}"));
+                    return (
+                        Verdict::block(format!("The reviewer couldn't answer: {error}")),
+                        false,
+                    );
                 }
             }
             last = Stage::Reasoned;
             stage(Stage::Reasoned);
             match self.model.ask(second_prompt(input, &fence)).await {
-                Ok(answer) => parse_reasoned(&answer, &fence),
-                Err(AskError(error)) => {
-                    Verdict::block(format!("The reviewer couldn't answer: {error}"))
+                Ok(answer) => {
+                    let verdict = parse_reasoned(&answer, &fence);
+                    let judged =
+                        !matches!(&verdict, Verdict::Block { reason } if reason == UNCLEAR);
+                    (verdict, judged)
                 }
+                Err(AskError(error)) => (
+                    Verdict::block(format!("The reviewer couldn't answer: {error}")),
+                    false,
+                ),
             }
         };
-        let verdict = match tokio::time::timeout(self.timeout, run).await {
-            Ok(verdict) => verdict,
-            Err(_) => Verdict::block("The reviewer didn't answer in time."),
+        let (verdict, judged) = match tokio::time::timeout(self.timeout, run).await {
+            Ok(answer) => answer,
+            Err(_) => (Verdict::block("The reviewer didn't answer in time."), false),
         };
         Review {
             verdict,
+            judged,
             stage: last,
             elapsed: started.elapsed(),
         }
@@ -201,7 +219,7 @@ pub fn parse_quick(answer: &str, fence: &str) -> bool {
 /// other line may carry a verdict. Anything else blocks.
 pub fn parse_reasoned(answer: &str, fence: &str) -> Verdict {
     let tag = format!("VERDICT {fence}:");
-    let unclear = || Verdict::block("The reviewer gave no clear answer.");
+    let unclear = || Verdict::block(UNCLEAR);
     let lines: Vec<&str> = answer
         .lines()
         .map(str::trim)
@@ -229,6 +247,9 @@ pub fn parse_reasoned(answer: &str, fence: &str) -> Verdict {
         None => unclear(),
     }
 }
+
+/// The block for an answer that doesn't parse.
+const UNCLEAR: &str = "The reviewer gave no clear answer.";
 
 /// At most `max` characters, with an ellipsis when cut.
 pub(crate) fn clip(text: &str, max: usize) -> String {
@@ -315,6 +336,7 @@ mod tests {
         let model = Scripted::new(vec![Ok("ALLOW {fence}")]);
         let (review, stages) = run(&model).await;
         assert_eq!(review.verdict, Verdict::Allow);
+        assert!(review.judged);
         assert_eq!(stages, [Stage::Quick]);
         assert_eq!(model.prompts.lock().unwrap().len(), 1);
     }
@@ -332,6 +354,7 @@ mod tests {
             let model = Scripted::new(vec![Ok(first), Ok("no verdict here")]);
             let (review, stages) = run(&model).await;
             assert!(!review.verdict.is_allow(), "{first:?}");
+            assert!(!review.judged, "no clear answer: {first:?}");
             assert_eq!(stages, [Stage::Quick, Stage::Reasoned], "{first:?}");
         }
     }
@@ -365,10 +388,12 @@ mod tests {
         assert!(
             matches!(&review.verdict, Verdict::Block { reason } if reason.contains("engine down"))
         );
+        assert!(!review.judged);
 
         let model = Scripted::new(vec![Ok("BLOCK"), Err("quota")]);
         let (review, _) = run(&model).await;
         assert!(!review.verdict.is_allow());
+        assert!(!review.judged);
 
         let mut slow = Scripted::new(vec![Ok("ALLOW {fence}")]);
         slow.delay = Duration::from_secs(5);
@@ -379,6 +404,35 @@ mod tests {
                 reason: "The reviewer didn't answer in time.".into()
             }
         );
+        assert!(!review.judged);
+    }
+
+    /// A clear block is the model's judgement; Full access warns only
+    /// about those (D33).
+    #[tokio::test]
+    async fn a_clear_block_is_judged() {
+        struct Blocks;
+        #[async_trait]
+        impl Model for Blocks {
+            async fn ask(&self, prompt: String) -> Result<String, AskError> {
+                if prompt.contains("VERDICT ") {
+                    Ok(format!(
+                        "Not asked for.\nVERDICT {}: BLOCK: deletes the sources",
+                        fence_of(&prompt)
+                    ))
+                } else {
+                    Ok("BLOCK".into())
+                }
+            }
+        }
+        let review = Reviewer::new(Blocks).review(&input(), &|_| {}).await;
+        assert_eq!(
+            review.verdict,
+            Verdict::Block {
+                reason: "deletes the sources".into()
+            }
+        );
+        assert!(review.judged);
     }
 
     /// A call too long to show whole blocks without asking the model.
@@ -393,6 +447,7 @@ mod tests {
         };
         let review = Reviewer::new(&model).review(&long, &|_| {}).await;
         assert!(!review.verdict.is_allow());
+        assert!(!review.judged);
         assert!(model.prompts.lock().unwrap().is_empty());
     }
 

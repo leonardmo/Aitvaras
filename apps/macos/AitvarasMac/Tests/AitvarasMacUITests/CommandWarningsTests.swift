@@ -14,6 +14,22 @@ final class CommandWarningsTests: XCTestCase {
         XCTAssertEqual(CommandWarnings.line(warnings), line)
     }
 
+    /// D33: a call that ran in Full access and that the reviewer would have
+    /// stopped says so under its row, with the reason, and is measured.
+    func testAFlaggedCallSaysWhatTheReviewerWouldHaveDone() {
+        func tool(_ flagged: String?) -> TranscriptItem {
+            .tool(
+                name: "Bash", summary: "make deploy", state: .succeeded, reason: nil, output: "",
+                outputCut: false, warnings: [], flagged: flagged)
+        }
+        let plain = TranscriptLayouts.layout(tool(nil), actions: TranscriptActions())
+        let flagged = TranscriptLayouts.layout(tool("You didn't ask to deploy."), actions: TranscriptActions())
+        XCTAssertFalse(texts(plain).contains { $0.contains("reviewer") })
+        XCTAssertTrue(texts(flagged).contains(
+            "⚠︎ The reviewer would have stopped this: You didn't ask to deploy."))
+        XCTAssertGreaterThan(flagged.height(width: 600), plain.height(width: 600))
+    }
+
     func testCommandRowsAndCardsShowTheirWarnings() {
         func tool(_ warnings: [String]) -> TranscriptItem {
             .tool(

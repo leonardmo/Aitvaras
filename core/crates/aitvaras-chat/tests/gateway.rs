@@ -212,6 +212,8 @@ async fn tools_with(
     for (name, risk) in [
         ("aitvaras_publish", Risk::Confirmable),
         ("aitvaras_draft", Risk::ReversibleWrite),
+        // Named like the memory tools (D20), for what a warning keeps.
+        ("aitvaras_memory_save", Risk::ReversibleWrite),
     ] {
         gateway.add_tool(Arc::new(PublishTool {
             name,
@@ -821,5 +823,63 @@ async fn a_stop_ends_a_gateway_call_under_review() {
         t.s.entries()
             .iter()
             .all(|entry| !matches!(entry.outcome, Outcome::Succeeded { .. }))
+    );
+}
+
+/// In Full access a gateway change runs at once; the reviewer looks
+/// afterwards, and a block is an activity entry and a notification (D33).
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_runs_a_gateway_change_and_warns_afterwards() {
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Block);
+    let chat = t.chat(Mode::FullAccess).await;
+    let client = t.connect(0).await;
+    assert_eq!(text(&call(&client, "aitvaras_draft").await), "published");
+    let entry =
+        t.s.wait_until("the warning", |s| {
+            s.entries()
+                .into_iter()
+                .find(|entry| entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+        })
+        .await;
+    assert_eq!(entry.tool, "aitvaras_draft");
+    assert_eq!(entry.detail.as_deref(), Some(common::BLOCK_REASON));
+    assert_eq!(entry.provenance.chat, Some(chat));
+    common::poll("the notification", || !t.s.notifier.posted().is_empty()).await;
+    assert!(t.s.store.read(approvals::pending).unwrap().is_empty());
+    assert!(
+        t.s.service.live(chat).reviewing_tools.is_empty(),
+        "nothing waits"
+    );
+}
+
+/// A memory call's warning keeps none of the reviewer's words, which may
+/// quote the memory (D20).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_calls_warning_keeps_no_memory_text() {
+    let t = tools().await;
+    t.launcher.reviews.says(common::Says::Block);
+    t.chat(Mode::FullAccess).await;
+    let client = t.connect(0).await;
+    assert_eq!(
+        text(&call(&client, "aitvaras_memory_save").await),
+        "published"
+    );
+    let entry =
+        t.s.wait_until("the warning", |s| {
+            s.entries()
+                .into_iter()
+                .find(|entry| entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+        })
+        .await;
+    let reason = entry.detail.unwrap_or_default();
+    assert!(!reason.contains(common::BLOCK_REASON), "{reason}");
+    common::poll("the notification", || !t.s.notifier.posted().is_empty()).await;
+    let posted = t.s.notifier.posted();
+    assert!(
+        posted
+            .iter()
+            .all(|n| !n.body.contains(common::BLOCK_REASON)),
+        "{posted:?}"
     );
 }

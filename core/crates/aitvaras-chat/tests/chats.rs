@@ -1675,6 +1675,8 @@ async fn commands_carry_warnings_and_are_counted_once_per_turn() {
     for (kind, tool) in [(CLAUDE, "Bash"), (CODEX, "shell")] {
         for mode in [Mode::Ask, Mode::Auto, Mode::FullAccess] {
             let fake = Arc::new(FakeLauncher::default());
+            // Full access reviews each command; this test counts the roll-up.
+            fake.says(common::Says::Allow);
             let s = setup(fake.clone()).await;
             let chat = s
                 .service
