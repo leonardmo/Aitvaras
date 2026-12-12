@@ -78,6 +78,8 @@ public final class AppSession {
         settings = SettingsModel(core: core)
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        FilePreview.open = { [weak self] path in self?.preview(file: path) }
+        FilePreview.watchSpace()
         subscriptions.append(core.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
             guard let self else { return }
             projects.apply($0)
@@ -569,6 +571,19 @@ public final class AppSession {
         if let view = removed.core {
             let core = core
             Task { try? await core.discardAttachment(id: view.id) }
+        }
+    }
+
+    /// Opens a file the open chat names in Quick Look, once the core has
+    /// found it is a file in the chat's folder on this Mac. Copies of
+    /// chats and chats on other devices have no file here.
+    func preview(file path: String) {
+        guard let chat = openChat, chat.place == .mac, !chat.isMirror else { return }
+        let core = core
+        Task { [weak self, weak chat] in
+            guard let chat, let found = try? await core.chatFile(chatId: chat.id, path: path) else { return }
+            guard let self, self.openChat === chat else { return }
+            self.attachmentPreview = URL(filePath: found)
         }
     }
 

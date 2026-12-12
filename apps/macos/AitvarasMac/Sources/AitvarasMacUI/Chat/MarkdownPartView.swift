@@ -304,18 +304,24 @@ final class ImageBlockView: NSView {
     }
 
     override func resetCursorRects() {
-        if file.link != nil { addCursorRect(imageView.frame, cursor: .pointingHand) }
+        addCursorRect(imageView.frame, cursor: .pointingHand)
     }
 
+    /// A badge opens its link; a picture opens in Quick Look.
     override func mouseUp(with event: NSEvent) {
-        guard let link = file.link,
-              imageView.frame.contains(convert(event.locationInWindow, from: nil))
+        guard imageView.frame.contains(convert(event.locationInWindow, from: nil))
         else { return super.mouseUp(with: event) }
-        open(link)
+        if let link = file.link {
+            open(link)
+        } else {
+            preview(file.path)
+        }
     }
 
     /// Opens the picture's link; tests replace it.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Opens the picture in Quick Look; tests replace it.
+    var preview: (String) -> Void = { FilePreview.open($0) }
 }
 
 final class RuleView: NSView {

@@ -345,6 +345,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_changes(uint64_t ptr, R
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_diff(uint64_t ptr, RustBuffer chat_id, RustBuffer path
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHAT_FILE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHAT_FILE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_file(uint64_t ptr, RustBuffer chat_id, RustBuffer path
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(uint64_t ptr, uint32_t days, uint64_t listener
@@ -1258,6 +1263,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_changes(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHAT_DIFF
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHAT_DIFF
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_diff(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHAT_FILE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHAT_FILE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file(void
     
 );
 #endif

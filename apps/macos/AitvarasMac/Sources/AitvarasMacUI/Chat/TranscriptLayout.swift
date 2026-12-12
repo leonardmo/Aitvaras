@@ -396,7 +396,7 @@ enum TranscriptLayouts {
         }
         var layout = line(QuietLine(
             mark: state == .running ? .running : .symbol(symbol(tool: name), text.secondary),
-            text: QuietLine.tool(RequestContent.plainName(name), summary),
+            text: QuietLine.tool(RequestContent.plainName(name), summary, file: names(file: name)),
             trailing: trailing))
         layout.parts += warningParts(warnings)
         if let reason, !reason.isEmpty {
@@ -407,6 +407,11 @@ enum TranscriptLayouts {
             if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         }
         return layout
+    }
+
+    /// Whether a tool's target is one file: Read, Edit and Write.
+    static func names(file tool: String) -> Bool {
+        ["read", "notebookread", "edit", "multiedit", "write", "notebookedit"].contains(tool.lowercased())
     }
 
     /// The symbol of a tool's row and of its bubble.

@@ -1,0 +1,84 @@
+import AitvarasTokens
+import AppKit
+
+/// Files a chat names (a tool's path, a file in an answer) open in Quick
+/// Look on click or Space (chat.md, "File previews"). The text carries an
+/// `aitvaras-file:` link: no app opens that scheme, so a click never
+/// launches the file, and the session asks the core whether the path is
+/// a file in the chat's folder before anything is shown.
+@MainActor
+enum FilePreview {
+    static let scheme = "aitvaras-file"
+
+    /// Set by the session: previews a path the open chat names.
+    static var open: (String) -> Void = { _ in }
+
+    /// The link for a path, as written or resolved.
+    static func link(_ path: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.path = path
+        return components.url
+    }
+
+    /// The path in a link made by `link(_:)`; `nil` for any other link.
+    static func path(in link: Any) -> String? {
+        let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+        guard let url, url.scheme == scheme else { return nil }
+        let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? ""
+        return path.isEmpty ? nil : path
+    }
+
+    /// `text` styled and linked as a file.
+    static func mark(_ text: NSMutableAttributedString, range: NSRange, path: String) {
+        guard let link = link(path) else { return }
+        text.addAttributes([
+            .link: link,
+            .foregroundColor: NSColor(AitvarasTokens.Color.Text.link),
+        ], range: range)
+    }
+
+    /// The file link at the caret or selection of `view`, if any.
+    static func path(at view: NSTextView) -> String? {
+        guard let storage = view.textStorage, storage.length > 0 else { return nil }
+        let range = view.selectedRange()
+        for index in [range.location, range.location - 1] where index >= 0 && index < storage.length {
+            if let link = storage.attribute(.link, at: index, effectiveRange: nil),
+               let path = path(in: link) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    private static var monitor: Any?
+
+    /// Space in selectable text whose caret is in a file link opens it.
+    static func watchSpace() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.charactersIgnoringModifiers == " ",
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  let view = event.window?.firstResponder as? NSTextView,
+                  !view.isEditable,
+                  let path = path(at: view)
+            else { return event }
+            open(path)
+            return nil
+        }
+    }
+}
+
+/// A selectable label whose file links preview instead of opening.
+final class FileLinkField: NSTextField {
+    @objc func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        if let path = FilePreview.path(in: link) {
+            FilePreview.open(path)
+            return true
+        }
+        // Web and mail links open as before.
+        let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+        if let url { NSWorkspace.shared.open(url) }
+        return true
+    }
+}

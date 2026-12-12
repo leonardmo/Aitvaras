@@ -869,6 +869,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func chatDiff(chatId: String, path: String) async throws  -> String
     
     /**
+     * An existing file inside the chat's folder that the chat names, for
+     * Quick Look; `None` for anything else.
+     */
+    func chatFile(chatId: String, path: String) async throws  -> String?
+    
+    /**
      * Requests a local approval and waits for the retention result.
      */
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
@@ -1352,6 +1358,26 @@ open func chatDiff(chatId: String, path: String)async throws  -> String  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * An existing file inside the chat's folder that the chat names, for
+     * Quick Look; `None` for anything else.
+     */
+open func chatFile(chatId: String, path: String)async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -4378,6 +4404,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_diff() != 8943) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file() != 43437) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() != 10686) {

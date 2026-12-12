@@ -762,9 +762,13 @@ private struct History: View {
                     .frame(width: 16, height: 16)
                     .background(Tokens.Color.Fill.pressed, in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: RequestContent.visible("\(entry.plainName) \(entry.text)"))
-                        .lineLimit(3)
-                        .foregroundStyle(Tokens.Color.Text.secondary)
+                    if entry.kind == .read || entry.kind == .edit, !entry.text.isEmpty {
+                        FileTargets(name: entry.plainName, text: entry.text, codex: entry.kind == .edit)
+                    } else {
+                        Text(verbatim: RequestContent.visible("\(entry.plainName) \(entry.text)"))
+                            .lineLimit(3)
+                            .foregroundStyle(Tokens.Color.Text.secondary)
+                    }
                     if entry.state == .failed {
                         Text("Failed").foregroundStyle(Tokens.Color.Accent.destructive)
                         if !entry.detail.isEmpty {
@@ -782,5 +786,53 @@ private struct History: View {
         .font(.system(size: Tokens.Text.footnote))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A Read or Edit call's files: each opens in Quick Look on click, or on
+/// Space once focused (chat.md, "File previews").
+private struct FileTargets: View {
+    let name: String
+    let text: String
+    /// A Codex edit names its files joined by ", ".
+    let codex: Bool
+
+    private var paths: [String] {
+        codex ? text.components(separatedBy: ", ") : [text]
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+            Text(verbatim: name).foregroundStyle(Tokens.Color.Text.secondary)
+            ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
+                FileTarget(path: path)
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+private struct FileTarget: View {
+    let path: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Text(verbatim: RequestContent.visible(path))
+            .truncationMode(.middle)
+            .foregroundStyle(Tokens.Color.Text.link)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .underline(focused)
+            .onTapGesture { FilePreview.open(path) }
+            .onKeyPress(.space) {
+                FilePreview.open(path)
+                return .handled
+            }
+            .pointerStyle(.link)
+            .help("Quick Look")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Preview \(path)")
+            .accessibilityAction { FilePreview.open(path) }
     }
 }
