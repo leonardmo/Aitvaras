@@ -121,10 +121,11 @@ final class TranscriptRowView: NSTableCellView {
     }
 
     static func label(_ text: NSAttributedString) -> NSTextField {
-        let field = NSTextField(wrappingLabelWithString: "")
+        let field = FileLinkField(wrappingLabelWithString: "")
         field.isEditable = false
         field.isSelectable = true
-        // Links open on click (only web and mail links reach here).
+        // Links open on click: web and mail links in the browser or mail
+        // app, files in Quick Look.
         field.allowsEditingTextAttributes = true
         field.drawsBackground = false
         field.attributedStringValue = text

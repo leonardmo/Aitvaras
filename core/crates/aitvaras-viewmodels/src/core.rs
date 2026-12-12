@@ -1649,6 +1649,24 @@ impl Core {
         Ok(())
     }
 
+    /// A file a chat on this device names (in a tool row or an answer),
+    /// for Quick Look: the full path of an existing file inside the chat's
+    /// folder, or `None`. Relative paths count from that folder.
+    pub async fn chat_file(&self, chat: &str, path: &str) -> Result<Option<String>, CoreError> {
+        let Some(folder) = self.chats.folder_of(chat_id(chat)?).await? else {
+            return Ok(None);
+        };
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let folder = folder.canonicalize().ok()?;
+            crate::markdown::resolve_file(&path, &folder)
+        })
+        .await
+        .map_err(|_| CoreError::Invalid {
+            message: "looking up the file was cancelled".into(),
+        })
+    }
+
     /// Opens a referenced original. A mirror only fetches from its verified owner.
     pub async fn open_attachment(
         &self,
