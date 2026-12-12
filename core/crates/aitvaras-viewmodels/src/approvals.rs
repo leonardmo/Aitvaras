@@ -30,6 +30,11 @@ pub struct ApprovalCardView {
     /// Whether "Always allow in this project" can be offered: not without
     /// a project, and not for a call the reviewer stopped (D33).
     pub can_allow_for_project: bool,
+    /// Why the Auto reviewer stopped this call (D33); `None` for a card
+    /// the policy asked for on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub blocked: Option<String>,
     pub created_ms: u64,
 }
 
@@ -51,6 +56,7 @@ impl ApprovalCardView {
             warnings: labels(&card.warnings),
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
+            blocked: card.blocked.clone(),
             created_ms: card.created_ms,
         }
     }

@@ -303,8 +303,15 @@ enum TranscriptLayouts {
             let shown = lastLines(output, cut: false)
             if !shown.isEmpty { parts.append(.text(RowStyle.mono(shown, color: text.terminal))) }
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
-        case .approval(_, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered, let actionable):
+        case .approval(
+            _, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let answered,
+            let actionable, let reviewing, let blocked
+        ):
+            if let reviewing, !answered, !actionable {
+                return self.reviewing(tool, summary, warnings, reviewing)
+            }
             let request = RequestContent(tool: tool, summary: summary, detail: detail, warnings: warnings)
+                .stopped(blocked)
             guard actionable, let cardId else {
                 return resolved(answered, RequestContent.visible(summary.isEmpty ? tool : summary))
             }
@@ -351,6 +358,25 @@ enum TranscriptLayouts {
             return line(QuietLine(
                 mark: .symbol(symbol, color), text: RowStyle.caption(message, color: text.secondary), wraps: true))
         }
+    }
+
+    /// A call the Auto reviewer judges (D33): the running dot, the call, and
+    /// the stage with the time so far, so the wait has a name.
+    static func reviewing(
+        _ tool: String, _ summary: String, _ warnings: [String], _ reviewing: ReviewingView
+    ) -> RowLayout {
+        let stage = switch reviewing.stage {
+        case .quick: "quick check"
+        case .reasoned: "taking a closer look"
+        }
+        var layout = line(QuietLine(
+            mark: .running,
+            text: QuietLine.tool(RequestContent.plainName(tool), summary.isEmpty ? tool : summary),
+            ticking: .init(
+                words: "Reviewing · \(stage)",
+                since: Date(timeIntervalSince1970: Double(reviewing.startedMs) / 1000))))
+        layout.parts += warningParts(warnings)
+        return layout
     }
 
     /// A tool call: one line, with the output only when it failed.

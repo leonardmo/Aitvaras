@@ -1255,3 +1255,52 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
     core.stop_chat(&chat).await.unwrap();
     core.shutdown().await;
 }
+
+/// D33: a call the Auto reviewer stopped reaches the app as a card with
+/// its reason, in the transcript and among the waiting cards, without
+/// "Always allow in this project".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_shows_the_reviewers_reason_on_both_cards() {
+    use common::ApprovalsMirror;
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    // New chats start in Auto, where the fake reviewer blocks every change.
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Run the tests")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let cards = ApprovalsMirror::new();
+    let _t = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let _c = core.subscribe_approvals(cards.clone());
+
+    agent.request("r1", "Bash");
+    let blocked = |w: &common::chat::Transcript| {
+        w.rows.iter().find_map(|row| match &row.item {
+            TranscriptItem::Approval {
+                blocked: Some(reason),
+                actionable: true,
+                can_allow_for_project,
+                reviewing: None,
+                ..
+            } => Some((reason.clone(), *can_allow_for_project)),
+            _ => None,
+        })
+    };
+    mirror
+        .deliveries
+        .until(|| blocked(&mirror.window()).is_some())
+        .await;
+    let (reason, for_project) = blocked(&mirror.window()).unwrap();
+    assert!(!reason.is_empty());
+    assert!(!for_project, "a block never offers a grant");
+    cards.deliveries.until(|| cards.cards().len() == 1).await;
+    let card = cards.cards()[0].clone();
+    assert_eq!(card.blocked.as_deref(), Some(reason.as_str()));
+    assert!(!card.can_allow_for_project);
+    core.shutdown().await;
+}

@@ -233,6 +233,21 @@ struct RequestBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let stopped = content.stopped {
+                HStack(alignment: .firstTextBaseline, spacing: AitvarasTokens.Space.sm) {
+                    Image(systemName: "hand.raised").accessibilityHidden(true)
+                    Text("The reviewer stopped this: \(Text(verbatim: stopped).fontWeight(AitvarasTokens.FontWeight.regular))")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
+                .foregroundStyle(AitvarasTokens.Color.Risk.text)
+                .padding(.horizontal, AitvarasTokens.Space.md)
+                .padding(.vertical, AitvarasTokens.Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AitvarasTokens.Color.Risk.fill)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("The reviewer stopped this: \(stopped)")
+            }
             if let command = content.command {
                 Text("\(Text(verbatim: "$ ").foregroundStyle(AitvarasTokens.Palette.Dusk.light))\(Text(verbatim: command).foregroundStyle(.white).fontWeight(AitvarasTokens.FontWeight.semibold))")
                     .modifier(MonoBlock())

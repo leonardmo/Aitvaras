@@ -23,7 +23,8 @@ final class CommandWarningsTests: XCTestCase {
         func card(_ warnings: [String]) -> TranscriptItem {
             .approval(
                 request: "r", cardId: "c", tool: "Bash", summary: "sudo rm x", detail: "{}",
-                warnings: warnings, canAllowForProject: true, answered: false, actionable: true)
+                warnings: warnings, canAllowForProject: true, answered: false, actionable: true,
+                reviewing: nil, blocked: nil)
         }
         for item in [tool, card] {
             let plain = TranscriptLayouts.layout(item([]), actions: TranscriptActions())
