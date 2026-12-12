@@ -33,3 +33,9 @@ uniffi.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+aitvaras-tools.workspace = true
+security-framework = "3.7"
+uuid.workspace = true
+zeroize = "1"

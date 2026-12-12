@@ -11,10 +11,19 @@ use std::sync::Mutex;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+#[derive(Debug, thiserror::Error)]
+#[error("The server credential could not be saved in the device's secret store.")]
+pub struct SecretWriteError;
+
 pub trait McpSecrets: Send + Sync + fmt::Debug {
     /// The value of `setting` for `server`, or `None` while the user hasn't
     /// entered it.
     fn get(&self, server: Uuid, setting: &str) -> Option<Zeroizing<String>>;
+    /// Writes a value supplied by the user. Deployments without an OS
+    /// secret store refuse the operation.
+    fn save(&self, _server: Uuid, _setting: &str, _value: &str) -> Result<(), SecretWriteError> {
+        Err(SecretWriteError)
+    }
 }
 
 /// Secrets in memory, for tests and the demo.

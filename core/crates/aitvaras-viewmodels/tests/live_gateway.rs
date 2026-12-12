@@ -178,6 +178,60 @@ async fn uses_the_tools(agent: ChatAgent) {
     let notes = log.iter().filter(|entry| entry.tool == "fake__note");
     assert_eq!(notes.count(), 2, "{:#?}", l.rows(id));
     assert!(!l.rows(id).join("").contains("aren't available"));
+    // A Full access chat can draft a proposal and finish its turn,
+    // but only the application can decide the stored card.
+    std::fs::copy(
+        std::env::var("AITVARAS_LIVE_FAKE").unwrap(),
+        l.dir.path().join("live/example-mcp"),
+    )
+    .unwrap();
+    let prompt = "Please change appearance.mode to dark, create a project named Example Setup, and add an MCP server named example-setup, for all projects. The server uses stdio command ./example-mcp, with empty args and environment. Put all three changes into one Aitvaras configuration proposal, then tell me when it's ready for approval.";
+    let chat = core
+        .start_chat_in_mode(project, agent, prompt, ChatMode::FullAccess)
+        .await
+        .unwrap();
+    let id: ChatId = chat.parse().unwrap();
+    assert!(l.finish(id).await.is_empty());
+    let proposals = core
+        .store()
+        .read(|c| aitvaras_store::proposals::list(c, id))
+        .unwrap();
+    assert_eq!(proposals.len(), 1, "{:#?}", l.rows(id));
+    let proposal = &proposals[0];
+    assert_eq!(proposal.requests.len(), 3);
+    assert_eq!(proposal.status, aitvaras_store::proposals::Status::Pending);
+    let setting = || {
+        core.store()
+            .read(|c| aitvaras_store::settings::value(c, "appearance.mode", None))
+            .unwrap()
+    };
+    assert_eq!(setting(), "system");
+    assert!(
+        !core
+            .store()
+            .read(mcp::list_mcp_servers)
+            .unwrap()
+            .iter()
+            .any(|server| server.definition.name == "example-setup")
+    );
+    core.decide_proposal(&proposal.id.to_string(), proposal.revision, true, vec![])
+        .await
+        .unwrap();
+    assert_eq!(setting(), "dark");
+    assert!(
+        core.store()
+            .read(aitvaras_store::ops::list_projects)
+            .unwrap()
+            .iter()
+            .any(|p| p.name == "Example Setup")
+    );
+    assert!(
+        core.store()
+            .read(mcp::list_mcp_servers)
+            .unwrap()
+            .iter()
+            .any(|server| server.definition.name == "example-setup")
+    );
     core.shutdown().await;
 }
 

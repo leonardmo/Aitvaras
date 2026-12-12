@@ -31,6 +31,13 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
+            if !showingChanges, let chat = session.openChat, !chat.isMirror {
+                let proposals = chat.transcript.state.live.proposals
+                if !proposals.isEmpty {
+                    ConfigurationProposals(proposals: proposals, target: chat.target)
+                        .id(ObjectIdentifier(chat))
+                }
+            }
             if showingChanges, let changes {
                 ChangesPane(model: changes, session: session)
                     .task(id: summary?.state) { await changes.refresh() }

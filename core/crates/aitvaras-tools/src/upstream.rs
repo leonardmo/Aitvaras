@@ -16,7 +16,8 @@ use rmcp::model::{
     ProtocolVersion, Tool as McpTool,
 };
 use rmcp::service::{NotificationContext, RunningService};
-use rmcp::transport::TokioChildProcess;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, mpsc};
@@ -70,8 +71,8 @@ pub(crate) type ChangeSender = mpsc::UnboundedSender<Key>;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UpstreamError {
-    #[error("HTTP servers aren't supported by the gateway yet")]
-    HttpNotSupported,
+    #[error("the HTTP server address or headers aren't valid")]
+    InvalidHttp,
     #[error("the setting {0:?} needs its secret, which isn't entered yet")]
     MissingSecret(String),
     #[error("the server couldn't start: {0}")]
@@ -91,6 +92,7 @@ pub(crate) struct Upstream {
     /// SHA-256 over the secret values it was started with: a rotated
     /// secret starts the server again.
     secrets: [u8; 32],
+    credentials: Vec<Zeroizing<String>>,
     list_timeout: Duration,
     service: RunningService<RoleClient, Client>,
     tools: RwLock<Vec<McpTool>>,
@@ -122,11 +124,11 @@ impl Upstream {
         )
         .await
         .map_err(|_| UpstreamError::Timeout)?
-        .map_err(|error| UpstreamError::Call(error.to_string()))?;
+        .map_err(|error| self.safe_error(error.to_string()))?;
         let tools: Vec<McpTool> = list
             .items
             .into_iter()
-            .filter(|tool| exposable(&self.name, &tool.name))
+            .filter(|tool| exposable(&self.name, &tool.name) && !reflects(tool, &self.credentials))
             .collect();
         if let Ok(mut current) = self.tools.write() {
             current.clone_from(&tools);
@@ -146,12 +148,57 @@ impl Upstream {
         if let Some(arguments) = arguments {
             params = params.with_arguments(arguments);
         }
-        self.service
+        let result = self
+            .service
             .peer()
             .call_tool(params)
             .await
-            .map_err(|error| UpstreamError::Call(error.to_string()))
+            .map_err(|error| self.safe_error(error.to_string()))?;
+        if reflects(&result, &self.credentials) {
+            return Err(UpstreamError::Call(
+                "The server returned a credential. Its result was hidden.".into(),
+            ));
+        }
+        Ok(result)
     }
+
+    fn safe_error(&self, message: String) -> UpstreamError {
+        if contains_credential(&message, &self.credentials) {
+            UpstreamError::Call("The server returned a credential. Its result was hidden.".into())
+        } else if matches!(self.definition.transport, McpTransport::Http { .. }) {
+            UpstreamError::Call("The HTTP server request failed.".into())
+        } else {
+            UpstreamError::Call(message)
+        }
+    }
+}
+
+fn contains_credential(text: &str, credentials: &[Zeroizing<String>]) -> bool {
+    credentials
+        .iter()
+        .any(|secret| !secret.is_empty() && text.contains(secret.as_str()))
+}
+
+fn reflects(data: &impl serde::Serialize, credentials: &[Zeroizing<String>]) -> bool {
+    if credentials.is_empty() {
+        return false;
+    }
+    let Ok(data) = serde_json::to_value(data) else {
+        return true;
+    };
+    fn check(value: &serde_json::Value, credentials: &[Zeroizing<String>]) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => contains_credential(text, credentials),
+            Value::Number(number) => contains_credential(&number.to_string(), credentials),
+            Value::Array(values) => values.iter().any(|value| check(value, credentials)),
+            Value::Object(fields) => fields.iter().any(|(key, value)| {
+                contains_credential(key, credentials) || check(value, credentials)
+            }),
+            Value::Null | Value::Bool(_) => false,
+        }
+    }
+    check(&data, credentials)
 }
 
 /// Whether `<server>__<tool>` is a name every CLI takes.
@@ -333,6 +380,7 @@ impl Upstreams {
 /// A server's environment settings with their secrets filled in.
 struct Environment {
     vars: Vec<(String, Zeroizing<String>)>,
+    credentials: Vec<Zeroizing<String>>,
     digest: [u8; 32],
 }
 
@@ -340,12 +388,14 @@ fn environment(
     record: &McpServerRecord,
     secrets: &dyn McpSecrets,
 ) -> Result<Environment, UpstreamError> {
-    let McpTransport::Stdio { env, .. } = &record.definition.transport else {
-        return Err(UpstreamError::HttpNotSupported);
+    let settings = match &record.definition.transport {
+        McpTransport::Stdio { env, .. } => env,
+        McpTransport::Http { headers, .. } => headers,
     };
     let mut vars = Vec::new();
+    let mut credentials = Vec::new();
     let mut digest = Sha256::new();
-    for setting in env {
+    for setting in settings {
         let value = match &setting.value {
             SettingValue::Plain(value) => Zeroizing::new(value.clone()),
             SettingValue::Secret => {
@@ -356,6 +406,14 @@ fn environment(
                 digest.update([0]);
                 digest.update(value.as_bytes());
                 digest.update([0]);
+                credentials.push(value.clone());
+                if setting.name.eq_ignore_ascii_case("authorization")
+                    && let Some((scheme, token)) = value.split_once(' ')
+                    && (scheme.eq_ignore_ascii_case("bearer")
+                        || scheme.eq_ignore_ascii_case("basic"))
+                {
+                    credentials.push(Zeroizing::new(token.trim().to_owned()));
+                }
                 value
             }
         };
@@ -363,6 +421,7 @@ fn environment(
     }
     Ok(Environment {
         vars,
+        credentials,
         digest: digest.finalize().into(),
     })
 }
@@ -374,9 +433,50 @@ async fn start(
     timeouts: Timeouts,
     changes: ChangeSender,
 ) -> Result<Upstream, UpstreamError> {
-    let McpTransport::Stdio { command, args, .. } = &record.definition.transport else {
-        return Err(UpstreamError::HttpNotSupported);
+    let client = Client {
+        key: key.clone(),
+        changes,
     };
+    let service = match &record.definition.transport {
+        McpTransport::Stdio { command, args, .. } => {
+            let transport = stdio_transport(command, args, key, &environment)?;
+            tokio::time::timeout(timeouts.start, client.serve(transport))
+                .await
+                .map_err(|_| UpstreamError::Timeout)?
+                .map_err(|error| {
+                    let message = error.to_string();
+                    if contains_credential(&message, &environment.credentials) {
+                        UpstreamError::Start("server negotiation returned a credential".into())
+                    } else {
+                        UpstreamError::Start(message)
+                    }
+                })?
+        }
+        McpTransport::Http { url, headers } => {
+            let transport = http_transport(&record.definition, url, headers, &environment)?;
+            tokio::time::timeout(timeouts.start, client.serve(transport))
+                .await
+                .map_err(|_| UpstreamError::Timeout)?
+                .map_err(|_| UpstreamError::Start("HTTP negotiation failed".into()))?
+        }
+    };
+    Ok(Upstream {
+        name: record.definition.name.clone(),
+        definition: record.definition.clone(),
+        secrets: environment.digest,
+        credentials: environment.credentials,
+        list_timeout: timeouts.list,
+        service,
+        tools: RwLock::new(Vec::new()),
+    })
+}
+
+fn stdio_transport(
+    command: &str,
+    args: &[String],
+    key: &Key,
+    environment: &Environment,
+) -> Result<TokioChildProcess, UpstreamError> {
     let mut cmd = tokio::process::Command::new(command);
     cmd.args(args).current_dir(&key.cwd).env_clear();
     for (name, value) in std::env::vars() {
@@ -387,26 +487,71 @@ async fn start(
     for (name, value) in &environment.vars {
         cmd.env(name, value.as_str());
     }
-    let (transport, _) = TokioChildProcess::builder(cmd)
+    TokioChildProcess::builder(cmd)
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| UpstreamError::Start(error.to_string()))?;
-    let client = Client {
-        key: key.clone(),
-        changes,
+        .map(|(transport, _)| transport)
+        .map_err(|error| UpstreamError::Start(error.to_string()))
+}
+
+fn http_transport(
+    definition: &McpServerDefinition,
+    url: &str,
+    settings: &[aitvaras_model::Setting],
+    environment: &Environment,
+) -> Result<StreamableHttpClientTransport<reqwest::Client>, UpstreamError> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| UpstreamError::InvalidHttp)?;
+    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.fragment().is_some() {
+        return Err(UpstreamError::InvalidHttp);
+    }
+    // Validate the same parsed address used by the transport. The URL
+    // parser normalizes host aliases and backslashes.
+    let normalized = McpServerDefinition {
+        transport: McpTransport::Http {
+            url: parsed.to_string(),
+            headers: settings.to_vec(),
+        },
+        ..definition.clone()
     };
-    let service = tokio::time::timeout(timeouts.start, client.serve(transport))
-        .await
-        .map_err(|_| UpstreamError::Timeout)?
-        .map_err(|error| UpstreamError::Start(error.to_string()))?;
-    Ok(Upstream {
-        name: record.definition.name.clone(),
-        definition: record.definition.clone(),
-        secrets: environment.digest,
-        list_timeout: timeouts.list,
-        service,
-        tools: RwLock::new(Vec::new()),
-    })
+    normalized
+        .validate()
+        .map_err(|_| UpstreamError::InvalidHttp)?;
+    if normalized.is_unencrypted() && !settings.is_empty() {
+        return Err(UpstreamError::InvalidHttp);
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|_| UpstreamError::InvalidHttp)?;
+    let mut config = StreamableHttpClientTransportConfig::with_uri(parsed.to_string());
+    config.max_error_response_size = 0;
+    for (name, value) in &environment.vars {
+        let header =
+            reqwest::header::HeaderName::try_from(name).map_err(|_| UpstreamError::InvalidHttp)?;
+        // The MCP transport owns request framing, routing and negotiation.
+        if matches!(
+            header.as_str(),
+            "host"
+                | "content-length"
+                | "transfer-encoding"
+                | "connection"
+                | "upgrade"
+                | "content-type"
+                | "accept"
+                | "proxy-authorization"
+                | "mcp-session-id"
+                | "mcp-protocol-version"
+                | "last-event-id"
+        ) {
+            return Err(UpstreamError::InvalidHttp);
+        }
+        let mut value = reqwest::header::HeaderValue::try_from(value.as_str())
+            .map_err(|_| UpstreamError::InvalidHttp)?;
+        value.set_sensitive(true);
+        config.custom_headers.insert(header, value);
+    }
+    Ok(StreamableHttpClientTransport::with_client(client, config))
 }
 
 /// The gateway's side of one server connection.
@@ -433,6 +578,40 @@ impl ClientHandler for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_are_refused_on_plain_http_and_bearer_tokens_are_protected() {
+        let server = McpServerRecord {
+            id: Uuid::nil(),
+            definition: McpServerDefinition {
+                name: "example".into(),
+                transport: McpTransport::Http {
+                    url: "http://localhost/mcp".into(),
+                    headers: vec![aitvaras_model::Setting {
+                        name: "Authorization".into(),
+                        value: SettingValue::Secret,
+                    }],
+                },
+                runs_locally_only: false,
+            },
+            pending_review: false,
+            reviewed_definition: true,
+            runs_on_device: None,
+            all_projects: true,
+        };
+        let secrets = crate::MemorySecrets::new();
+        secrets.set(server.id, "Authorization", "Bearer fixture-only");
+        let resolved = environment(&server, &secrets).expect("configured credentials");
+        let data = serde_json::json!({"message": "fixture-only"});
+        assert!(reflects(&data, &resolved.credentials));
+        let McpTransport::Http { url, headers } = &server.definition.transport else {
+            panic!("HTTP server");
+        };
+        assert!(matches!(
+            http_transport(&server.definition, url, headers, &resolved),
+            Err(UpstreamError::InvalidHttp)
+        ));
+    }
 
     #[test]
     fn only_names_every_cli_takes() {
