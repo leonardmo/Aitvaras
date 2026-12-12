@@ -29,16 +29,15 @@ pub struct CallState {
 /// asks for one only where the policy uses its verdict (a change in Auto,
 /// `aitvaras_policy::reviews`); `None` leaves the call to D30's rules.
 #[derive(Clone)]
-pub struct CallReviewer(
-    pub  Arc<
-        dyn Fn(
-                &aitvaras_model::ToolDefinition,
-                &aitvaras_policy::ToolCall,
-            ) -> Option<Arc<dyn aitvaras_policy::CallReview>>
-            + Send
-            + Sync,
-    >,
-);
+pub struct CallReviewer(pub Arc<ReviewerFor>);
+
+/// The tool's definition and the call in, the reviewer for that call out.
+pub type ReviewerFor = dyn Fn(
+        &aitvaras_model::ToolDefinition,
+        &aitvaras_policy::ToolCall,
+    ) -> Option<Arc<dyn aitvaras_policy::CallReview>>
+    + Send
+    + Sync;
 
 impl fmt::Debug for CallReviewer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

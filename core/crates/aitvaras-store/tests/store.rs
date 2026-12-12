@@ -396,6 +396,55 @@ fn seq_has_no_gaps_so_count_is_the_greatest_seq() {
     );
 }
 
+/// A memory call's card shows its text while it waits and keeps none of it
+/// once decided (D20), not even in the Auto reviewer's reason, which may
+/// quote it (D33).
+#[test]
+fn a_decided_memory_card_keeps_no_text_of_the_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    for state in [
+        CardState::Denied { reason: None },
+        CardState::Approved {
+            scope: ApprovalScope::Once,
+        },
+        CardState::Interrupted,
+    ] {
+        let mut memory = card(peer.ids.as_ref(), "Save a memory");
+        memory.tool = format!("{}save", aitvaras_model::MEMORY_TOOLS);
+        memory.detail = r#"{"text": "has a heart condition"}"#.into();
+        memory.blocked =
+            Some("The user never asked to save that they have a heart condition.".into());
+        let (m, id) = (memory.clone(), memory.id);
+        peer.store
+            .write_blocking(move |ctx| approvals::insert(ctx, &m))
+            .unwrap();
+        let shown = peer
+            .store
+            .read(move |c| approvals::get(c, id))
+            .unwrap()
+            .unwrap();
+        assert!(shown.blocked.is_some(), "the user reads it while it waits");
+        let decided = match peer
+            .store
+            .write_blocking(move |ctx| approvals::decide(ctx, id, &state))
+            .unwrap()
+        {
+            Decide::Decided(card) => card,
+            other => panic!("{other:?}"),
+        };
+        let stored = peer
+            .store
+            .read(move |c| approvals::get(c, id))
+            .unwrap()
+            .unwrap();
+        for card in [&*decided, &stored] {
+            assert!(card.detail.is_empty(), "{card:?}");
+            assert_eq!(card.blocked, None, "{card:?}");
+        }
+    }
+}
+
 #[test]
 fn cards_are_decided_exactly_once() {
     let dir = tempfile::tempdir().unwrap();

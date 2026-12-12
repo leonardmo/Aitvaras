@@ -2445,8 +2445,14 @@ impl ChatService {
         let folder = folder.to_path_buf();
         Some(aitvaras_tools::CallReviewer(Arc::new(
             move |definition, call| {
-                let (service, session) = (service.upgrade()?, session.upgrade()?);
-                let launch = service.launcher.reviewer(session.kind)?;
+                // Fails closed: a call the chat can no longer review is the
+                // user's, never run unreviewed.
+                let (Some(service), Some(session)) = (service.upgrade(), session.upgrade()) else {
+                    return Some(crate::review::Unreviewable::chat_ended());
+                };
+                let Some(launch) = service.launcher.reviewer(session.kind) else {
+                    return Some(crate::review::Unreviewable::chat_ended());
+                };
                 let watch = service.tool_review_watch(
                     &session,
                     call.tool.clone(),
