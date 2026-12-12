@@ -343,6 +343,10 @@ pub struct TranscriptLive {
     /// older peer sends none.
     #[serde(default)]
     pub queue: Vec<QueuedMessage>,
+    /// Configuration cards wait independently of the running turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub proposals: Vec<crate::proposals::ProposalView>,
     /// The queue waits for the user (a turn stopped or failed): their next
     /// message, Send now, Continue or Retry resumes it.
     #[serde(default)]
@@ -973,6 +977,14 @@ impl Screen for TranscriptScreen {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
                 queue,
+                proposals: if self.mirror {
+                    Vec::new()
+                } else {
+                    aitvaras_store::proposals::list(conn, chat)?
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                },
                 queue_paused,
                 stop,
                 next_wakeup_ms,

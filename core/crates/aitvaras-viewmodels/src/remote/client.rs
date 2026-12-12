@@ -325,6 +325,9 @@ impl RemoteClient {
             AppMessage::Action {
                 action: Action::SendMessageWithAttachments { .. },
             } => super::attachments::TRANSFER_TIMEOUT + CALL_DEADLINE,
+            AppMessage::Action {
+                action: Action::ReviewProposalServer { .. },
+            } => Duration::from_secs(75),
             _ => CALL_DEADLINE,
         };
         if !self.paired().contains(&device) {

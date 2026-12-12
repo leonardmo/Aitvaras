@@ -144,6 +144,39 @@ impl Gateway {
         })
     }
 
+    /// Discover a user-approved server's current tools while it is still
+    /// turned off for agents. The caller must authorize the connection.
+    pub async fn check_server(
+        &self,
+        record: &McpServerRecord,
+        folder: &Path,
+    ) -> Result<Vec<(String, StoredMark)>, crate::upstream::UpstreamError> {
+        let upstream = self
+            .inner
+            .upstreams
+            .get(
+                record,
+                folder,
+                self.inner.secrets.as_ref(),
+                &self.inner.changes,
+            )
+            .await?;
+        Ok(upstream
+            .tools()
+            .iter()
+            .map(|tool| {
+                let definition = definition(&record.definition.name, tool, None);
+                (
+                    tool.name.to_string(),
+                    StoredMark {
+                        risk: definition.risk,
+                        definition_hash: definition.hash(),
+                    },
+                )
+            })
+            .collect())
+    }
+
     /// Stops the user's servers and every session. Nothing runs after it.
     pub fn stop(&self) {
         self.inner.shutdown.cancel();
@@ -345,9 +378,22 @@ impl Inner {
         let Some(project) = project else {
             return Vec::new();
         };
-        self.read(move |s| s.read(|c| mcp::servers_in_project(c, project)))
-            .await
-            .unwrap_or_default()
+        self.read(move |s| {
+            let device = s.device_hex();
+            s.read(|c| {
+                Ok(mcp::servers_in_project(c, project)?
+                    .into_iter()
+                    .filter(|server| {
+                        server
+                            .runs_on_device
+                            .as_ref()
+                            .is_none_or(|owner| *owner == device)
+                    })
+                    .collect())
+            })
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// The user's marks. An error isn't an empty list: without the marks,
@@ -427,8 +473,14 @@ impl Inner {
             .tools()
             .iter()
             .map(|tool| {
-                let definition =
-                    definition(&record.definition.name, tool, marks.get(tool.name.as_ref()));
+                let mark = marks.get(tool.name.as_ref());
+                let mut definition = definition(&record.definition.name, tool, mark);
+                if record.reviewed_definition
+                    && mark.is_none_or(|mark| mark.definition_hash != definition.hash())
+                {
+                    definition.risk = aitvaras_model::Risk::Confirmable;
+                    definition.always_asks = true;
+                }
                 Entry {
                     exposed: exposed(&definition, tool),
                     definition,
@@ -626,19 +678,21 @@ impl Inner {
             mode: state.mode,
         };
         let id = InvocationId::new(self.store.ids().as_ref());
-        // A change in Auto passes the reviewer first (D33), as an agent's
-        // own tools do; where the policy wouldn't use its verdict, none is
-        // built.
-        let definition = tool.definition();
-        let reviewer = launch
-            .context
-            .reviewer
-            .as_ref()
-            .filter(|_| {
-                aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
-            })
-            .and_then(|reviewer| (reviewer.0)(definition, &call));
         let invoke = async {
+            if tool.stages_proposal() {
+                return self.engine.invoke_scoped_write(id, tool, call).await;
+            }
+            // In Auto the reviewer judges changes that can actually run.
+            // A proposal draft needs the separate configuration card.
+            let definition = tool.definition();
+            let reviewer = launch
+                .context
+                .reviewer
+                .as_ref()
+                .filter(|_| {
+                    aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
+                })
+                .and_then(|reviewer| (reviewer.0)(definition, &call));
             match reviewer {
                 Some(reviewer) => self.engine.invoke_reviewed(id, tool, call, reviewer).await,
                 None => self.engine.invoke_tool(id, tool, call).await,

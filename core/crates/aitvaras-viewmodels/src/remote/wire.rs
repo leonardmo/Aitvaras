@@ -494,6 +494,21 @@ pub enum Action {
         setting: String,
         value_json: Option<String>,
     },
+    DecideProposal {
+        id: String,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<crate::proposals::ProposalCredential>,
+    },
+    AllowProposalAgain {
+        id: String,
+        revision: u32,
+    },
+    ReviewProposalServer {
+        proposal: String,
+        server: String,
+        picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

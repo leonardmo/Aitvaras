@@ -188,6 +188,10 @@ impl AitvarasCore {
             AgentSource::Disabled
         };
         config.gateway_helper = Some(bundled_helper());
+        #[cfg(target_os = "macos")]
+        {
+            config.mcp_secrets = Some(Arc::new(mcp_secrets::Keychain));
+        }
         let core = runtime.block_on(Core::open(config, Arc::new(SinkNotifier(notifications))))?;
         Ok(Arc::new(AitvarasCore {
             core,
@@ -786,6 +790,39 @@ impl AitvarasCore {
         .await
     }
 
+    pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.allow_proposal_again(&id, revision, None).await })
+            .await
+    }
+
+    pub async fn review_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+        picks: Option<Vec<aitvaras_viewmodels::proposals::ProposalToolChoice>>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.review_proposal_server(&proposal, &server, picks).await })
+            .await
+    }
+
+    /// Decides an in-chat configuration card from the native UI.
+    pub async fn decide_proposal(
+        &self,
+        id: String,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.decide_proposal(&id, revision, approve, credentials)
+                .await
+        })
+        .await
+    }
+
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
@@ -1129,6 +1166,39 @@ impl RemoteCore {
             .await
     }
 
+    pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.allow_proposal_again(id, revision).await })
+            .await
+    }
+
+    pub async fn review_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+        picks: Option<Vec<aitvaras_viewmodels::proposals::ProposalToolChoice>>,
+    ) -> Result<(), CoreError> {
+        let core = self.remote.clone();
+        self.run(async move { core.review_proposal_server(proposal, server, picks).await })
+            .await
+    }
+
+    pub async fn decide_proposal(
+        &self,
+        id: String,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<aitvaras_viewmodels::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        let remote = self.remote.clone();
+        self.run(async move {
+            remote
+                .decide_proposal(id, revision, approve, credentials)
+                .await
+        })
+        .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.approve(&card_id, for_project).await })
@@ -1323,3 +1393,6 @@ impl MarkdownStream {
             .update(&text)
     }
 }
+
+#[cfg(target_os = "macos")]
+mod mcp_secrets;

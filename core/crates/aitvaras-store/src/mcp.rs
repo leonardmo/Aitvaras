@@ -13,6 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::Change;
 use crate::error::StoreError;
 use crate::ops::{EntityKind, entities, field, field_value, project_is_live};
 use crate::store::WriteCtx;
@@ -22,6 +23,9 @@ use crate::store::WriteCtx;
 pub struct McpServerRecord {
     pub id: Uuid,
     pub definition: McpServerDefinition,
+    pub pending_review: bool,
+    pub reviewed_definition: bool,
+    pub runs_on_device: Option<String>,
     /// On in every project unless switched off there.
     pub all_projects: bool,
 }
@@ -46,15 +50,7 @@ impl WriteCtx<'_> {
         definition: &McpServerDefinition,
         all_projects: bool,
     ) -> Result<Uuid, StoreError> {
-        definition
-            .validate()
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
-        let taken = list_mcp_servers(self.conn())?
-            .into_iter()
-            .any(|server| server.definition.name == definition.name && Some(server.id) != id);
-        if taken {
-            return Err(StoreError::Refused("a server with this name exists"));
-        }
+        validate_definition(self.conn(), id, definition)?;
         let id = match id {
             Some(id) if get_mcp_server(self.conn(), id)?.is_none() => {
                 return Err(StoreError::NotFound("MCP server"));
@@ -62,22 +58,98 @@ impl WriteCtx<'_> {
             Some(id) => id,
             None => self.ids().new_uuid(),
         };
-        self.local_op(
-            EntityKind::McpServer,
-            id,
-            field::DEFINITION,
-            serde_json::to_value(definition)?,
-        )?;
+        self.publish_mcp_definition(id, definition, all_projects)?;
+        Ok(id)
+    }
+
+    fn publish_mcp_definition(
+        &mut self,
+        id: Uuid,
+        definition: &McpServerDefinition,
+        all_projects: bool,
+    ) -> Result<(), StoreError> {
+        // Peers receive these registers in order. Write the default before
+        // the definition so a partial sync cannot briefly enable it.
         self.local_op(
             EntityKind::McpServer,
             id,
             field::ALL_PROJECTS,
             Value::Bool(all_projects),
         )?;
+        self.local_op(
+            EntityKind::McpServer,
+            id,
+            field::DEFINITION,
+            serde_json::to_value(definition)?,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn reserve_mcp_server(
+        &mut self,
+        definition: &McpServerDefinition,
+        owner: Option<&str>,
+    ) -> Result<Uuid, StoreError> {
+        validate_definition(self.conn(), None, definition)?;
+        let id = self.ids().new_uuid();
+        self.conn().execute(
+            "INSERT INTO local_mcp_definition (server, definition, owner, pending) VALUES (?1, ?2, ?3, 1)",
+            params![id.as_bytes().as_slice(), serde_json::to_string(definition)?, owner],
+        )?;
+        self.changed(Change::McpServers);
         Ok(id)
     }
 
+    pub(crate) fn activate_mcp_definition(
+        &mut self,
+        record: &McpServerRecord,
+        all_projects: bool,
+    ) -> Result<(), StoreError> {
+        if record.runs_on_device.is_some() {
+            self.conn().execute(
+                "UPDATE local_mcp_definition SET pending = 0 WHERE server = ?1",
+                [record.id.as_bytes().as_slice()],
+            )?;
+            self.changed(Change::McpServers);
+        } else {
+            validate_definition(self.conn(), Some(record.id), &record.definition)?;
+            self.conn().execute(
+                "DELETE FROM local_mcp_definition WHERE server = ?1",
+                [record.id.as_bytes().as_slice()],
+            )?;
+            self.local_op(
+                EntityKind::McpServer,
+                record.id,
+                "pendingReview",
+                Value::Bool(false),
+            )?;
+            self.publish_mcp_definition(record.id, &record.definition, all_projects)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_mcp_local_scope(
+        &mut self,
+        server: Uuid,
+        all_projects: bool,
+    ) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO local_mcp_scope (server, all_projects) VALUES (?1, ?2)",
+            rusqlite::params![server.as_bytes().as_slice(), all_projects],
+        )?;
+        self.changed(Change::McpServers);
+        Ok(())
+    }
+
     pub fn delete_mcp_server(&mut self, id: Uuid) -> Result<(), StoreError> {
+        let local = self.conn().execute(
+            "UPDATE local_mcp_definition SET deleted = 1 WHERE server = ?1 AND deleted = 0",
+            [id.as_bytes().as_slice()],
+        )?;
+        if local > 0 {
+            self.changed(Change::McpServers);
+            return Ok(());
+        }
         if get_mcp_server(self.conn(), id)?.is_none() {
             return Err(StoreError::NotFound("MCP server"));
         }
@@ -93,6 +165,21 @@ impl WriteCtx<'_> {
         project: ProjectId,
         enabled: bool,
     ) -> Result<(), StoreError> {
+        if get_mcp_server(self.conn(), server)?
+            .is_some_and(|record| record.runs_on_device.is_some())
+        {
+            self.conn().execute(
+                "INSERT INTO local_mcp_switch (server, project, enabled) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (server, project) DO UPDATE SET enabled = excluded.enabled",
+                rusqlite::params![
+                    server.as_bytes().as_slice(),
+                    project.as_bytes().as_slice(),
+                    enabled
+                ],
+            )?;
+            self.changed(Change::McpServers);
+            return Ok(());
+        }
         let entity = derived(&[server.as_bytes(), project.0.as_bytes()]);
         let kind = EntityKind::McpServerProject;
         self.local_op(kind, entity, field::SERVER, Value::from(server.to_string()))?;
@@ -164,6 +251,23 @@ impl WriteCtx<'_> {
     }
 }
 
+fn validate_definition(
+    conn: &Connection,
+    id: Option<Uuid>,
+    definition: &McpServerDefinition,
+) -> Result<(), StoreError> {
+    definition
+        .validate()
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    if list_mcp_servers(conn)?
+        .into_iter()
+        .any(|server| server.definition.name == definition.name && Some(server.id) != id)
+    {
+        return Err(StoreError::Refused("a server with this name exists"));
+    }
+    Ok(())
+}
+
 /// Live servers, sorted by name.
 pub fn list_mcp_servers(conn: &Connection) -> Result<Vec<McpServerRecord>, StoreError> {
     let mut servers = Vec::new();
@@ -171,6 +275,24 @@ pub fn list_mcp_servers(conn: &Connection) -> Result<Vec<McpServerRecord>, Store
         if let Some(server) = record(id, &fields)? {
             servers.push(server);
         }
+    }
+    let mut local = conn.prepare(
+        "SELECT server, definition, owner, pending FROM local_mcp_definition WHERE deleted = 0",
+    )?;
+    let mut rows = local.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        let id =
+            Uuid::from_slice(&id).map_err(|_| StoreError::Corrupt("local server ID".into()))?;
+        let definition: String = row.get(1)?;
+        servers.push(McpServerRecord {
+            id,
+            definition: serde_json::from_str(&definition)?,
+            runs_on_device: row.get(2)?,
+            pending_review: row.get(3)?,
+            reviewed_definition: true,
+            all_projects: false,
+        });
     }
     servers.sort_by(|a, b| a.definition.name.cmp(&b.definition.name));
     Ok(servers)
@@ -192,6 +314,9 @@ fn record(id: Uuid, fields: &crate::ops::Fields) -> Result<Option<McpServerRecor
     Ok(Some(McpServerRecord {
         id,
         definition: serde_json::from_value(definition.clone())?,
+        pending_review: field_value(fields, "pendingReview") == Some(&Value::Bool(true)),
+        reviewed_definition: field_value(fields, "pendingReview").is_some(),
+        runs_on_device: None,
         all_projects: field_value(fields, field::ALL_PROJECTS) != Some(&Value::Bool(false)),
     }))
 }
@@ -218,15 +343,37 @@ pub fn servers_in_project(
         };
         switches.insert(server, *enabled);
     }
-    Ok(list_mcp_servers(conn)?
-        .into_iter()
-        .filter(|server| {
+    let mut servers = Vec::new();
+    for mut server in list_mcp_servers(conn)? {
+        if server.pending_review {
+            continue;
+        }
+        let enabled = if server.runs_on_device.is_some() {
+            let on = conn
+                .query_row(
+                    "SELECT coalesce(switch.enabled, scope.all_projects), scope.all_projects
+                 FROM local_mcp_scope scope LEFT JOIN local_mcp_switch switch
+                 ON switch.server = scope.server AND switch.project = ?2 WHERE scope.server = ?1",
+                    rusqlite::params![
+                        server.id.as_bytes().as_slice(),
+                        project.as_bytes().as_slice()
+                    ],
+                    |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            server.all_projects = on.is_some_and(|(_, all)| all);
+            on.is_some_and(|(enabled, _)| enabled)
+        } else {
             switches
                 .get(&server.id)
                 .copied()
                 .unwrap_or(server.all_projects)
-        })
-        .collect())
+        };
+        if enabled {
+            servers.push(server);
+        }
+    }
+    Ok(servers)
 }
 
 /// The user's marks for one server's tools, by tool name.

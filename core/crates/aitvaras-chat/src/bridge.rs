@@ -14,7 +14,8 @@ use aitvaras_agents::launch::{GATEWAY_SERVER, RUN_OUTSIDE_TOOL};
 use aitvaras_agents::{Agent, AgentKind, Answer, RequestId};
 use aitvaras_commands::Place;
 use aitvaras_model::{
-    CommandWarning, Risk, Tool, ToolDefinition, ToolError, ToolOutput, is_memory_call,
+    CommandWarning, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
+    is_configuration_proposal_call, is_memory_call,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -311,7 +312,7 @@ pub(crate) fn moves_shell(
 /// One line for the card and the activity entry: the command or path when
 /// the input has one, otherwise the input itself, shortened.
 pub fn summarize(tool: &str, input: &Value) -> String {
-    if is_memory_call(tool, input) {
+    if is_memory_call(tool, input) || is_configuration_proposal_call(tool, input) {
         return tool.to_owned();
     }
     const MAX: usize = 200;
