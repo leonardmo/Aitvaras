@@ -128,8 +128,9 @@ final class QuietLineView: NSView {
         if let ticking, let note = line.ticking {
             let height = ceil(ticking.fittingSize.height)
             ticking.frame = NSRect(
-                x: label.frame.maxX + QuietLine.gap, y: (QuietLine.minHeight - height) / 2,
-                width: note.width, height: height)
+                // Whole points: hosted text at a fractional origin is drawn soft.
+                x: ceil(label.frame.maxX + QuietLine.gap), y: floor((QuietLine.minHeight - height) / 2),
+                width: ceil(note.width), height: height)
         }
         if let trailing {
             let size = NSSize(
