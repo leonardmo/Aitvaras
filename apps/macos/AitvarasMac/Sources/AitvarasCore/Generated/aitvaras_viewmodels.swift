@@ -6508,6 +6508,370 @@ public func FfiConverterTypeProjectRow_lift(_ buf: RustBuffer) throws -> Project
 }
 
 
+public struct ProposalChangeView: Equatable, Hashable {
+    public var label: String
+    public var before: String
+    public var after: String
+    public var warning: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(label: String, before: String, after: String, warning: String?) {
+        self.label = label
+        self.before = before
+        self.after = after
+        self.warning = warning
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalChangeView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalChangeView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalChangeView {
+        return
+            try ProposalChangeView(
+                label: FfiConverterString.read(from: &buf), 
+                before: FfiConverterString.read(from: &buf), 
+                after: FfiConverterString.read(from: &buf), 
+                warning: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalChangeView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.before, into: &buf)
+        FfiConverterString.write(value.after, into: &buf)
+        FfiConverterOptionString.write(value.warning, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalChangeView_lift(_ buf: RustBuffer) throws -> ProposalChangeView {
+    return try FfiConverterTypeProposalChangeView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalChangeView_lower(_ value: ProposalChangeView) -> RustBuffer {
+    return FfiConverterTypeProposalChangeView.lower(value)
+}
+
+
+public struct ProposalCredential: Equatable, Hashable {
+    public var server: String
+    public var field: String
+    public var value: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(server: String, field: String, value: String) {
+        self.server = server
+        self.field = field
+        self.value = value
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalCredential: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalCredential: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalCredential {
+        return
+            try ProposalCredential(
+                server: FfiConverterString.read(from: &buf), 
+                field: FfiConverterString.read(from: &buf), 
+                value: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalCredential, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.server, into: &buf)
+        FfiConverterString.write(value.field, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalCredential_lift(_ buf: RustBuffer) throws -> ProposalCredential {
+    return try FfiConverterTypeProposalCredential.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalCredential_lower(_ value: ProposalCredential) -> RustBuffer {
+    return FfiConverterTypeProposalCredential.lower(value)
+}
+
+
+public struct ProposalFieldView: Equatable, Hashable {
+    public var server: String
+    public var field: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(server: String, field: String) {
+        self.server = server
+        self.field = field
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalFieldView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalFieldView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalFieldView {
+        return
+            try ProposalFieldView(
+                server: FfiConverterString.read(from: &buf), 
+                field: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalFieldView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.server, into: &buf)
+        FfiConverterString.write(value.field, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalFieldView_lift(_ buf: RustBuffer) throws -> ProposalFieldView {
+    return try FfiConverterTypeProposalFieldView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalFieldView_lower(_ value: ProposalFieldView) -> RustBuffer {
+    return FfiConverterTypeProposalFieldView.lower(value)
+}
+
+
+public struct ProposalServerView: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var status: String
+    public var tools: [ToolMarkView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, status: String, tools: [ToolMarkView]) {
+        self.id = id
+        self.name = name
+        self.status = status
+        self.tools = tools
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalServerView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalServerView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalServerView {
+        return
+            try ProposalServerView(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                status: FfiConverterString.read(from: &buf), 
+                tools: FfiConverterSequenceTypeToolMarkView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalServerView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterSequenceTypeToolMarkView.write(value.tools, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalServerView_lift(_ buf: RustBuffer) throws -> ProposalServerView {
+    return try FfiConverterTypeProposalServerView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalServerView_lower(_ value: ProposalServerView) -> RustBuffer {
+    return FfiConverterTypeProposalServerView.lower(value)
+}
+
+
+public struct ProposalToolChoice: Equatable, Hashable {
+    public var name: String
+    public var risk: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, risk: String) {
+        self.name = name
+        self.risk = risk
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalToolChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalToolChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalToolChoice {
+        return
+            try ProposalToolChoice(
+                name: FfiConverterString.read(from: &buf), 
+                risk: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalToolChoice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.risk, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalToolChoice_lift(_ buf: RustBuffer) throws -> ProposalToolChoice {
+    return try FfiConverterTypeProposalToolChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalToolChoice_lower(_ value: ProposalToolChoice) -> RustBuffer {
+    return FfiConverterTypeProposalToolChoice.lower(value)
+}
+
+
+public struct ProposalView: Equatable, Hashable {
+    public var id: String
+    public var revision: UInt32
+    public var status: String
+    public var mayRepeat: Bool
+    public var changes: [ProposalChangeView]
+    public var fields: [ProposalFieldView]
+    public var servers: [ProposalServerView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, revision: UInt32, status: String, mayRepeat: Bool, changes: [ProposalChangeView], fields: [ProposalFieldView], servers: [ProposalServerView]) {
+        self.id = id
+        self.revision = revision
+        self.status = status
+        self.mayRepeat = mayRepeat
+        self.changes = changes
+        self.fields = fields
+        self.servers = servers
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalView {
+        return
+            try ProposalView(
+                id: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterUInt32.read(from: &buf), 
+                status: FfiConverterString.read(from: &buf), 
+                mayRepeat: FfiConverterBool.read(from: &buf), 
+                changes: FfiConverterSequenceTypeProposalChangeView.read(from: &buf), 
+                fields: FfiConverterSequenceTypeProposalFieldView.read(from: &buf), 
+                servers: FfiConverterSequenceTypeProposalServerView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterUInt32.write(value.revision, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterBool.write(value.mayRepeat, into: &buf)
+        FfiConverterSequenceTypeProposalChangeView.write(value.changes, into: &buf)
+        FfiConverterSequenceTypeProposalFieldView.write(value.fields, into: &buf)
+        FfiConverterSequenceTypeProposalServerView.write(value.servers, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalView_lift(_ buf: RustBuffer) throws -> ProposalView {
+    return try FfiConverterTypeProposalView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalView_lower(_ value: ProposalView) -> RustBuffer {
+    return FfiConverterTypeProposalView.lower(value)
+}
+
+
 /**
  * A pull or merge request as the preview card shows it; the user edits
  * it before opening.
@@ -7451,6 +7815,10 @@ public struct TranscriptLive: Equatable, Hashable {
      */
     public var queue: [QueuedMessage]
     /**
+     * Configuration cards wait independently of the running turn.
+     */
+    public var proposals: [ProposalView]
+    /**
      * The queue waits for the user (a turn stopped or failed): their next
      * message, Send now, Continue or Retry resumes it.
      */
@@ -7477,6 +7845,9 @@ public struct TranscriptLive: Equatable, Hashable {
          * older peer sends none.
          */queue: [QueuedMessage], 
         /**
+         * Configuration cards wait independently of the running turn.
+         */proposals: [ProposalView] = [], 
+        /**
          * The queue waits for the user (a turn stopped or failed): their next
          * message, Send now, Continue or Retry resumes it.
          */queuePaused: Bool = false, 
@@ -7493,6 +7864,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.state = state
         self.context = context
         self.queue = queue
+        self.proposals = proposals
         self.queuePaused = queuePaused
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
@@ -7518,6 +7890,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 context: FfiConverterOptionTypeContextGauge.read(from: &buf), 
                 queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
+                proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
@@ -7529,6 +7902,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
         FfiConverterSequenceTypeQueuedMessage.write(value.queue, into: &buf)
+        FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
@@ -14252,6 +14626,106 @@ fileprivate struct FfiConverterSequenceTypeProjectRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeProjectRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalChangeView: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalChangeView]
+
+    public static func write(_ value: [ProposalChangeView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalChangeView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalChangeView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalChangeView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalChangeView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalFieldView: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalFieldView]
+
+    public static func write(_ value: [ProposalFieldView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalFieldView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalFieldView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalFieldView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalFieldView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalServerView: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalServerView]
+
+    public static func write(_ value: [ProposalServerView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalServerView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalServerView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalServerView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalServerView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalView: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalView]
+
+    public static func write(_ value: [ProposalView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalView.read(from: &buf))
         }
         return seq
     }

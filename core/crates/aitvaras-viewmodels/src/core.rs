@@ -18,7 +18,7 @@ use aitvaras_model::{
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
-use aitvaras_store::{SharedClock, Store, StoreConfig, activity, devices, memory};
+use aitvaras_store::{SharedClock, Store, StoreConfig, StoreError, activity, devices, memory};
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
 use aitvaras_tools::memory::MemoryTool;
@@ -84,6 +84,8 @@ pub struct CoreConfig {
     /// The program the installed CLIs start to reach Aitvaras's tools;
     /// without it chats run without them.
     pub gateway_helper: Option<Helper>,
+    /// The device's secret store for MCP credentials.
+    pub mcp_secrets: Option<Arc<dyn aitvaras_tools::McpSecrets>>,
     /// How CLI sign-ins run; the installed CLIs when `None`.
     pub logins: Option<Arc<dyn LoginRunner>>,
     /// How long a sign-in may take ([`LOGIN_WINDOW`] by default).
@@ -146,6 +148,7 @@ impl CoreConfig {
             workspace: None,
             agents: AgentSource::Installed,
             gateway_helper: None,
+            mcp_secrets: None,
             logins: None,
             login_window: LOGIN_WINDOW,
             home: None,
@@ -170,6 +173,7 @@ pub struct Core {
     engine: Arc<Engine>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
+    mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     gateway: Option<Arc<Gateway>>,
     runtime: Handle,
     frame: Duration,
@@ -302,6 +306,9 @@ impl Core {
         let engine = Engine::new(store.clone(), tools, notifier);
         engine.recover().await?;
         let mut gateway = None;
+        let mcp_secrets = config
+            .mcp_secrets
+            .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
@@ -309,12 +316,10 @@ impl Core {
                     .with_attachments(attachments_dir.clone())
                     .with_memory(store.clone());
                 if let Some(helper) = config.gateway_helper {
-                    // No secret store yet: a server that needs a secret
-                    // doesn't start, and says which one is missing.
                     let running = Arc::new(Gateway::new(
                         store.clone(),
                         engine.clone(),
-                        Arc::new(MemorySecrets::new()),
+                        mcp_secrets.clone(),
                     ));
                     let dir = state_dir.clone().unwrap_or_default().join("gateway");
                     launcher = launcher.with_gateway(Arc::new(ChatGateway::new(
@@ -359,6 +364,7 @@ impl Core {
             engine,
             chats,
             gateway,
+            mcp_secrets,
             runtime: Handle::current(),
             frame: config.frame,
             metrics: Arc::new(Metrics::default()),
@@ -378,6 +384,9 @@ impl Core {
             .set_context(Arc::new(DeviceFacts(Arc::downgrade(&core))));
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
+            for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
+                gateway.add_tool(Arc::new(tool));
+            }
             for tool in MemoryTool::all(&core.store) {
                 gateway.add_tool(Arc::new(tool));
             }
@@ -997,6 +1006,95 @@ impl Core {
         }
     }
 
+    /// The application calls this after a user clicks Approve or Reject.
+    /// No gateway tool exposes this action.
+    pub async fn decide_proposal(
+        self: &Arc<Self>,
+        id: &str,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<crate::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        self.decide_proposal_for(id, revision, approve, credentials, None)
+            .await
+    }
+
+    pub(crate) async fn decide_proposal_for(
+        self: &Arc<Self>,
+        id: &str,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<crate::proposals::ProposalCredential>,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let device = requested_by.map(|device| device.to_hex().chars().take(12).collect());
+        let choice =
+            crate::proposals::UserDecision::new(id, revision, approve, credentials, device)?;
+        crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice)
+            .await?;
+        if approve && let Some(gateway) = self.gateway.clone() {
+            let core = self.clone();
+            let id = id.to_owned();
+            self.runtime.spawn(async move {
+                if let Ok(proposal) = core.load_proposal(&id).await {
+                    let checks = proposal.servers.iter().map(|server| {
+                        crate::proposals::review_server(
+                            &core,
+                            gateway.clone(),
+                            proposal.clone(),
+                            server.id,
+                            None,
+                        )
+                    });
+                    // A slow server does not hold up the approval response.
+                    for check in checks {
+                        let _ = check.await;
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn allow_proposal_again(
+        &self,
+        id: &str,
+        revision: u32,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let device = requested_by.map(|device| device.to_hex().chars().take(12).collect());
+        let choice = crate::proposals::UserDecision::allow_again(id, revision, device)?;
+        crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice).await
+    }
+
+    async fn load_proposal(
+        &self,
+        id: &str,
+    ) -> Result<aitvaras_store::proposals::Proposal, CoreError> {
+        let id = uuid::Uuid::parse_str(id).map_err(|_| CoreError::not_found("proposal"))?;
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            store.read(|conn| aitvaras_store::proposals::get(conn, id))
+        })
+        .await
+        .map_err(|_| CoreError::not_found("proposal"))??
+        .ok_or_else(|| CoreError::not_found("proposal"))
+    }
+
+    pub async fn review_proposal_server(
+        &self,
+        proposal: &str,
+        server: &str,
+        picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
+    ) -> Result<(), CoreError> {
+        let proposal = self.load_proposal(proposal).await?;
+        let server = uuid::Uuid::parse_str(server).map_err(|_| CoreError::not_found("server"))?;
+        let gateway = self.gateway.clone().ok_or_else(|| CoreError::Invalid {
+            message: "The tool gateway is unavailable on this device.".into(),
+        })?;
+        crate::proposals::review_server(self, gateway, proposal, server, picks).await
+    }
+
     pub fn subscribe_projects(&self, listener: Arc<dyn ProjectsListener>) -> Subscription {
         let (_keep, request) = watch::channel(());
         spawn(
@@ -1053,11 +1151,15 @@ impl Core {
         let project = project_id(project)?;
         self.store
             .write(move |ctx| {
-                if aitvaras_store::mcp::get_mcp_server(ctx.conn(), server)?.is_none() {
-                    return Err(aitvaras_store::StoreError::NotFound("MCP server"));
+                let record = aitvaras_store::mcp::get_mcp_server(ctx.conn(), server)?
+                    .ok_or(StoreError::NotFound("MCP server"))?;
+                if record.pending_review {
+                    return Err(StoreError::Refused(
+                        "Review the server's tools in its proposal first.",
+                    ));
                 }
                 if aitvaras_store::ops::get_project(ctx.conn(), project)?.is_none() {
-                    return Err(aitvaras_store::StoreError::NotFound("project"));
+                    return Err(StoreError::NotFound("project"));
                 }
                 ctx.set_mcp_server_enabled(server, project, on)
             })
@@ -2235,6 +2337,41 @@ impl RemoteDevice {
             value_json,
         })
         .await
+    }
+
+    /// Decisions are sent directly to the owning device and never queued.
+    pub async fn decide_proposal(
+        &self,
+        id: String,
+        revision: u32,
+        approve: bool,
+        credentials: Vec<crate::proposals::ProposalCredential>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::DecideProposal {
+            id,
+            revision,
+            approve,
+            credentials,
+        })
+        .await
+    }
+
+    pub async fn review_proposal_server(
+        &self,
+        proposal: String,
+        server: String,
+        picks: Option<Vec<crate::proposals::ProposalToolChoice>>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ReviewProposalServer {
+            proposal,
+            server,
+            picks,
+        })
+        .await
+    }
+
+    pub async fn allow_proposal_again(&self, id: String, revision: u32) -> Result<(), CoreError> {
+        self.done(Action::AllowProposalAgain { id, revision }).await
     }
 
     /// The device's own page: status, agent CLIs, sign-ins.

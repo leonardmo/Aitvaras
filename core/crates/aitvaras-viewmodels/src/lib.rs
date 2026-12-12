@@ -36,6 +36,7 @@ pub mod mirrors;
 pub mod moves;
 pub mod permissions;
 pub mod projects;
+pub mod proposals;
 pub mod remote;
 pub mod settings;
 pub mod streaming;

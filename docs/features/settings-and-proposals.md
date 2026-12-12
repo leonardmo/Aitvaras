@@ -108,6 +108,32 @@ the cutoff stay. The activity log records how many entries were cleared.
 - **Approved configuration runs within its declared limits.** Actions at
   runtime still pass policy (D14).
 
+### Settings, projects and MCP servers (#233)
+
+The gateway offers `aitvaras_read_settings` and
+`aitvaras_propose_configuration`. A proposal belongs to one turn on the
+chat's owning device. It stays in the chat after the turn ends. Repeated
+identical drafts reuse their pending card. An identical rejected draft is
+refused in that chat. The user can reopen the rejected card and allow the
+agent to draft it again.
+
+The native Approve action compares the stored old values in the same writer
+transaction that applies the batch. If a value changed, the card refreshes
+and needs another click. A paired Mac sends the decision directly to the
+chat's owner. An offline peer's decisions are never put in the chat outbox.
+
+Server definitions show the exact command and arguments or HTTP address,
+their project scope, and where they run. Public header and environment values
+are visible in the diff. Credentials go into secure fields and stay in the
+executing device's secret store. A
+server that uses plaintext HTTP cannot take credentials. An approved server
+starts disabled. Its connection check lists the discovered tools and the
+user can confirm or tighten their marks before turning the server on.
+The app keeps the definition on this device until that review finishes.
+Servers assigned to this device keep their definition and project scope here.
+OAuth setup and forwarding a device's server to other devices are tracked
+in #123.
+
 ## Home and attention
 
 - **Home** shows at most five attention rows, decisions first: approvals,

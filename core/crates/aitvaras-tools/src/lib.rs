@@ -41,7 +41,7 @@ pub mod upstream;
 pub use gateway::{Gateway, GatewayError, GatewayServer, LaunchConnection};
 pub use launch::{CallReviewer, CallState, GatewayToken, LaunchContext, LaunchRegistration};
 pub use own::AitvarasTool;
-pub use secrets::{McpSecrets, MemorySecrets};
+pub use secrets::{McpSecrets, MemorySecrets, SecretWriteError};
 pub use upstream::Timeouts;
 
 /// The tool that searches the current tools by name and description.

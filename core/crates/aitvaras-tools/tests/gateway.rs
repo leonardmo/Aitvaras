@@ -588,11 +588,17 @@ async fn a_server_gets_its_secrets_the_project_folder_and_nothing_else() {
 
     s.secrets.set(s.server, "API_KEY", "s3cret");
     let env = |name: &'static str| call(&agent.client, "fake__env", json!({"name": name}));
-    assert_eq!(text(&env("API_KEY").await), "s3cret");
+    let reflected = env("API_KEY").await;
+    assert_eq!(reflected.is_error, Some(true));
+    assert!(text(&reflected).contains("credential"));
+    assert!(!text(&reflected).contains("s3cret"));
     assert_eq!(text(&env("REGION").await), "eu");
     // A rotated secret starts the server again with the new value.
     s.secrets.set(s.server, "API_KEY", "rotated");
-    assert_eq!(text(&env("API_KEY").await), "rotated");
+    let reflected = env("API_KEY").await;
+    assert_eq!(reflected.is_error, Some(true));
+    assert!(!text(&reflected).contains("rotated"));
+    assert_eq!(pids(s.workdir.path()).len(), 2);
     // Aitvaras's own environment doesn't leak into servers.
     assert_eq!(text(&env("CARGO_PKG_NAME").await), "<unset>");
     assert_eq!(text(&env("AITVARAS_MCP_TOKEN").await), "<unset>");
@@ -2376,4 +2382,94 @@ async fn a_memory_that_contains_instructions_stays_quoted() {
     let found = text(&call(&agent.client, "aitvaras_memory_find", json!({})).await);
     let found: Value = serde_json::from_str(&found).unwrap();
     assert_eq!(found["memories"][0]["text"], hostile);
+}
+
+#[tokio::test]
+async fn a_local_http_server_answers_through_the_gateway() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            if socket.read_line(&mut line).await.unwrap() == 0 {
+                continue;
+            }
+            let post = line.starts_with("POST ");
+            let mut length = 0;
+            loop {
+                line.clear();
+                socket.read_line(&mut line).await.unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            socket.read_exact(&mut body).await.unwrap();
+            let response = if post {
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                if request["id"].is_null() {
+                    "HTTP/1.1 202 Accepted\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".into()
+                } else {
+                    let result = match request["method"].as_str().unwrap() {
+                        "initialize" => json!({
+                            "protocolVersion": request["params"]["protocolVersion"],
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "example", "version": "1"}
+                        }),
+                        "tools/list" => json!({"tools": [{
+                            "name": "check", "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        }]}),
+                        "tools/call" => json!({"content": [{"type": "text", "text": "reachable"}]}),
+                        other => panic!("unexpected method: {other}"),
+                    };
+                    let body = json!({"jsonrpc": "2.0", "id": request["id"], "result": result})
+                        .to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                }
+            } else {
+                "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    .into()
+            };
+            socket
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let s = setup().await;
+    s.store
+        .write(move |ctx| {
+            ctx.put_mcp_server(
+                None,
+                &McpServerDefinition {
+                    name: "example".into(),
+                    transport: McpTransport::Http {
+                        url: format!("http://{address}/mcp"),
+                        headers: vec![],
+                    },
+                    runs_locally_only: false,
+                },
+                true,
+            )
+        })
+        .await
+        .unwrap();
+    let agent = s.connect(Mode::Ask).await;
+    let result = call(&agent.client, "example__check", json!({})).await;
+    assert_eq!(text(&result), "reachable");
+    upstream.abort();
 }

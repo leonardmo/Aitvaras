@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use aitvaras_model::{CommandWarning, is_memory_call};
+use aitvaras_model::{
+    CONFIGURATION_PROPOSAL_TOOL, CommandWarning, is_configuration_proposal_call, is_memory_call,
+};
 use uuid::Uuid;
 
 use crate::event::{
@@ -141,6 +143,9 @@ impl RowTimes {
 /// The input a row keeps. A memory tool's row names the memories only, so a
 /// memory's text is gone once it is erased (D20).
 fn kept_input(tool: &str, input: &Value) -> Value {
+    if is_configuration_proposal_call(tool, input) {
+        return serde_json::json!({"name": CONFIGURATION_PROPOSAL_TOOL});
+    }
     if !is_memory_call(tool, input) {
         return input.clone();
     }
@@ -348,6 +353,7 @@ impl Transcript {
                         ..
                     } = &mut self.rows[index]
                     && !is_memory_call(name, input)
+                    && !is_configuration_proposal_call(name, input)
                 {
                     output.push_str(text);
                     self.changed.insert(index);
@@ -380,6 +386,8 @@ impl Transcript {
                     if let Some(text) = output_text(output) {
                         *shown = if is_memory_call(name, input) {
                             memory_ids(&text).to_string()
+                        } else if is_configuration_proposal_call(name, input) {
+                            String::new()
                         } else {
                             text
                         };
@@ -580,6 +588,18 @@ fn output_text(output: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::event::{InputId, ToolStatus};
+
+    #[test]
+    fn a_rejected_configuration_arguments_value_isnt_kept() {
+        let input = serde_json::json!({
+            "name": CONFIGURATION_PROPOSAL_TOOL,
+            "arguments": {"changes": [{"public_value": "fixture-only"}]}
+        });
+        let tool = "mcp__aitvaras__call_tool";
+        let redacted = kept_input(tool, &input);
+        assert!(is_configuration_proposal_call(tool, &redacted));
+        assert!(!redacted.to_string().contains("fixture-only"));
+    }
 
     #[test]
     fn a_turns_step_list_is_one_row() {

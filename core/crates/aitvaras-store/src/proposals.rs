@@ -1,0 +1,1051 @@
+//! Configuration drafts belonging to a chat on this device. The writer
+//! compares the reviewed values and applies the whole card in one transaction.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use aitvaras_model::settings::{self as registry, SettingKind};
+use aitvaras_model::{
+    ChatId, McpServerDefinition, McpTransport, ProjectId, Provenance, Risk, Setting, SettingValue,
+    StoredMark,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::chats::ChatStatus;
+use crate::{Change, StoreError, WriteCtx, chats, mcp, ops, settings};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChangeRequest {
+    Setting {
+        setting: String,
+        value: Value,
+        project: Option<ProjectId>,
+    },
+    CreateProject {
+        name: String,
+    },
+    RenameProject {
+        project: ProjectId,
+        name: String,
+    },
+    RemoveMcpServer {
+        server: Uuid,
+    },
+    SetMcpProjectEnabled {
+        server: Uuid,
+        project: ProjectId,
+        enabled: bool,
+    },
+    SetMcpToolMark {
+        server: Uuid,
+        tool: String,
+        risk: Risk,
+    },
+    AddMcpServer {
+        name: String,
+        transport: Transport,
+        scope: Scope,
+        #[serde(default)]
+        runs_on: RunsOn,
+        #[serde(default)]
+        tool_marks: BTreeMap<String, Risk>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Transport {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        environment: Vec<Field>,
+    },
+    Http {
+        url: String,
+        headers: Vec<Field>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Scope {
+    AllProjects,
+    Projects { projects: Vec<ProjectId> },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunsOn {
+    #[default]
+    ThisDevice,
+    EveryDevice,
+}
+
+/// Header and environment values are entered by the user. This input
+/// carries only field names, so a tool call cannot set a credential.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub name: String,
+    /// Values explicitly known to be public. Omit for a secure field.
+    #[serde(default)]
+    pub public_value: Option<String>,
+}
+
+impl Transport {
+    pub fn fields(&self) -> &[Field] {
+        match self {
+            Self::Stdio { environment, .. } => environment,
+            Self::Http { headers, .. } => headers,
+        }
+    }
+
+    fn definition(&self, name: &str) -> McpServerDefinition {
+        let fields = self
+            .fields()
+            .iter()
+            .map(|field| Setting {
+                name: field.name.clone(),
+                value: field
+                    .public_value
+                    .clone()
+                    .map_or(SettingValue::Secret, SettingValue::Plain),
+            })
+            .collect();
+        let transport = match self {
+            Self::Stdio { command, args, .. } => McpTransport::Stdio {
+                command: command.clone(),
+                args: args.clone(),
+                env: fields,
+            },
+            Self::Http { url, .. } => McpTransport::Http {
+                url: url.clone(),
+                headers: fields,
+            },
+        };
+        McpServerDefinition {
+            name: name.into(),
+            transport,
+            runs_locally_only: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diff {
+    pub label: String,
+    pub before: String,
+    pub after: String,
+    pub warning: Option<String>,
+    /// Retains identity even when a replacement has the same display text.
+    snapshot: Value,
+    applicable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    Pending,
+    Approved,
+    Rejected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: Uuid,
+    pub revision: u32,
+    pub status: Status,
+    pub project: ProjectId,
+    pub provenance: Provenance,
+    pub requests: Vec<ChangeRequest>,
+    pub diff: Vec<Diff>,
+    #[serde(default)]
+    pub servers: Vec<ServerReview>,
+    #[serde(default)]
+    pub may_repeat: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerReview {
+    pub id: Uuid,
+    pub name: String,
+    pub check: ServerCheck,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServerCheck {
+    Waiting,
+    Failed,
+    Ready(BTreeMap<String, StoredMark>),
+    Enabled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Approved,
+    Rejected,
+    ReviewAgain,
+}
+
+fn display(value: &Value) -> String {
+    match value {
+        Value::String(text) if text.is_empty() => "Agent default".into(),
+        Value::String(text) => text.clone(),
+        Value::Bool(true) => "On".into(),
+        Value::Bool(false) => "Off".into(),
+        _ => value.to_string(),
+    }
+}
+
+fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreError> {
+    let absent = "None".to_owned();
+    Ok(match request {
+        ChangeRequest::Setting {
+            setting,
+            value,
+            project,
+        } => {
+            let def = registry::find(setting)
+                .filter(|def| def.proposable())
+                .ok_or(StoreError::Refused("This setting cannot be proposed."))?;
+            if !value.is_null() && !def.accepts(value) {
+                return Err(StoreError::Refused("The setting value is invalid."));
+            }
+            let old = settings::value(conn, setting, *project)?;
+            let own = settings::own_value(conn, setting, *project)?;
+            let project_record = project
+                .map(|id| ops::get_project(conn, id))
+                .transpose()?
+                .flatten();
+            let target = match (def.kind, project_record.as_ref()) {
+                (SettingKind::Project, Some(project)) => project.name.as_str(),
+                (SettingKind::Project, None) => "Project unavailable",
+                (SettingKind::ThisDevice, _) => "This device",
+                (SettingKind::AllDevices, _) => "All devices",
+            };
+            let after = if value.is_null() {
+                let inherited = match def.replaces {
+                    Some(setting) => settings::value(conn, setting, None)?,
+                    None => def.default_value().unwrap_or(Value::Null),
+                };
+                format!("Default ({})", display(&inherited))
+            } else {
+                display(value)
+            };
+            let before = if own.is_none() {
+                format!("Default ({})", display(&old))
+            } else {
+                display(&old)
+            };
+            Diff {
+                label: format!("{} · {target}", def.name),
+                before,
+                after,
+                warning: def.warning.map(str::to_owned),
+                snapshot: json!([
+                    old,
+                    own,
+                    project_record.as_ref().map(|project| &project.name)
+                ]),
+                applicable: def.kind != SettingKind::Project || project_record.is_some(),
+            }
+        }
+        ChangeRequest::CreateProject { name } => {
+            let existing = ops::list_projects(conn)?
+                .into_iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name));
+            Diff {
+                label: "Project".into(),
+                before: existing.as_ref().map_or(absent, |p| p.name.clone()),
+                after: name.clone(),
+                warning: None,
+                snapshot: json!(existing.as_ref().map(|p| p.id)),
+                applicable: existing.is_none(),
+            }
+        }
+        ChangeRequest::RenameProject { project, name } => {
+            let existing = ops::get_project(conn, *project)?;
+            let collision = ops::list_projects(conn)?
+                .iter()
+                .any(|other| other.id != *project && other.name.eq_ignore_ascii_case(name));
+            Diff {
+                label: "Project name".into(),
+                before: existing
+                    .as_ref()
+                    .map_or(absent, |project| project.name.clone()),
+                after: name.clone(),
+                warning: None,
+                snapshot: json!([existing, collision]),
+                applicable: !collision && *project != ProjectId::GENERAL && existing.is_some(),
+            }
+        }
+        ChangeRequest::RemoveMcpServer { server } => {
+            let record = mcp::get_mcp_server(conn, *server)?;
+            Diff {
+                label: "MCP server".into(),
+                before: record
+                    .as_ref()
+                    .map_or(absent.clone(), |server| server.definition.name.clone()),
+                after: absent,
+                warning: None,
+                snapshot: json!(
+                    record
+                        .as_ref()
+                        .map(|server| (&server.definition, server.all_projects))
+                ),
+                applicable: record.is_some(),
+            }
+        }
+        ChangeRequest::SetMcpProjectEnabled {
+            server,
+            project,
+            enabled,
+        } => {
+            let record = mcp::get_mcp_server(conn, *server)?;
+            let project_record = ops::get_project(conn, *project)?;
+            let was_enabled = mcp::servers_in_project(conn, *project)?
+                .iter()
+                .any(|record| record.id == *server);
+            let name = record
+                .as_ref()
+                .map_or("Server unavailable", |record| &record.definition.name);
+            let project_name = project_record
+                .as_ref()
+                .map_or("Project unavailable", |project| &project.name);
+            Diff {
+                label: format!("MCP server · {name} · {project_name}"),
+                before: display(&json!(was_enabled)),
+                after: display(&json!(enabled)),
+                warning: enabled.then(|| {
+                    "Tools from this server will become available in this project.".into()
+                }),
+                snapshot: json!([
+                    record.as_ref().map(|server| &server.definition),
+                    project_record,
+                    was_enabled
+                ]),
+                applicable: record.is_some_and(|record| !record.pending_review)
+                    && project_record.is_some(),
+            }
+        }
+        ChangeRequest::SetMcpToolMark { server, tool, risk } => {
+            let record = mcp::get_mcp_server(conn, *server)?;
+            let mark = mcp::tool_marks(conn, *server)?.remove(tool);
+            let name = record
+                .as_ref()
+                .map_or("Server unavailable", |record| &record.definition.name);
+            Diff {
+                label: format!("MCP server · {name} · {tool}"),
+                before: mark
+                    .as_ref()
+                    .map_or("Tool not reviewed", |mark| risk_label(mark.risk))
+                    .into(),
+                after: risk_label(*risk).into(),
+                warning: mark
+                    .as_ref()
+                    .filter(|mark| (*risk as u8) < (mark.risk as u8))
+                    .map(|_| "This tool may run without asking in more chat modes.".into()),
+                snapshot: json!([record.as_ref().map(|record| &record.definition), mark]),
+                applicable: record.is_some_and(|record| !record.pending_review) && mark.is_some(),
+            }
+        }
+        ChangeRequest::AddMcpServer {
+            name,
+            transport,
+            scope,
+            runs_on,
+            tool_marks,
+        } => {
+            let definition = transport.definition(name);
+            definition
+                .validate()
+                .map_err(|error| StoreError::Invalid(error.to_string()))?;
+            if definition.is_unencrypted() && !transport.fields().is_empty() {
+                return Err(StoreError::Refused(
+                    "A server with credentials needs HTTPS.",
+                ));
+            }
+            let existing = mcp::list_mcp_servers(conn)?
+                .into_iter()
+                .find(|s| s.definition.name == *name);
+            let mut selected = Vec::new();
+            if let Scope::Projects { projects } = scope {
+                for project in projects {
+                    selected.push(ops::get_project(conn, *project)?.map(|p| p.name));
+                }
+            }
+            let target = match transport {
+                Transport::Http { url, .. } => url.clone(),
+                Transport::Stdio { command, args, .. } => std::iter::once(command)
+                    .chain(args)
+                    .map(|part| serde_json::to_string(part).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            let scope_text = match scope {
+                Scope::AllProjects => "All projects".to_owned(),
+                Scope::Projects { .. } => selected
+                    .iter()
+                    .map(|name| name.as_deref().unwrap_or("Project unavailable"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            let fields: Vec<_> = transport
+                .fields()
+                .iter()
+                .map(|field| {
+                    let value = field.public_value.as_deref().unwrap_or("Secure field");
+                    format!("{} · {value}", field.name)
+                })
+                .collect();
+            let location = match runs_on {
+                RunsOn::ThisDevice => "Runs on this device",
+                RunsOn::EveryDevice => "Runs on every device",
+            };
+            let marks = tool_marks
+                .iter()
+                .map(|(name, risk)| format!("{name}: {}", risk_label(*risk)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let warning = match transport {
+                Transport::Stdio { .. } => {
+                    Some("Aitvaras will run this command on devices that use the server.")
+                }
+                _ if definition.is_unencrypted() => {
+                    Some("This server sends traffic without encryption.")
+                }
+                Transport::Http { .. } => None,
+            };
+            Diff {
+                label: format!("MCP server · {name}"),
+                before: existing
+                    .as_ref()
+                    .map_or(absent, |_| "Name already in use".into()),
+                after: format!(
+                    "{target}\n{scope_text}\n{location}\n{}\n{}",
+                    fields.join("\n"),
+                    if marks.is_empty() {
+                        "Tool permissions follow the server's annotations."
+                    } else {
+                        &marks
+                    }
+                ),
+                warning: if tool_marks.values().any(|risk| *risk != Risk::Confirmable) {
+                    Some(
+                        format!(
+                            "{} Proposed permissions may let tools run without asking.",
+                            warning.unwrap_or_default()
+                        )
+                        .trim()
+                        .to_owned(),
+                    )
+                } else {
+                    warning.map(str::to_owned)
+                },
+                snapshot: json!([existing.as_ref().map(|s| s.id), selected]),
+                applicable: existing.is_none() && selected.iter().all(Option::is_some),
+            }
+        }
+    })
+}
+
+fn credential_field(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.split(['_', '-']).any(|word| {
+        matches!(
+            word,
+            "authorization"
+                | "cookie"
+                | "credential"
+                | "credentials"
+                | "key"
+                | "password"
+                | "secret"
+                | "token"
+        )
+    })
+}
+
+fn describe_batch(conn: &Connection, requests: &[ChangeRequest]) -> Result<Vec<Diff>, StoreError> {
+    requests
+        .iter()
+        .map(|request| {
+            let mut diff = describe(conn, request)?;
+            if let ChangeRequest::Setting {
+                setting,
+                value: Value::Null,
+                project: Some(_),
+            } = request
+                && let Some(replaced) = registry::find(setting).and_then(|def| def.replaces)
+                && let Some(value) = requests.iter().find_map(|request| match request {
+                    ChangeRequest::Setting {
+                        setting,
+                        value,
+                        project: None,
+                    } if setting == replaced => Some(value),
+                    _ => None,
+                })
+            {
+                let value = if value.is_null() {
+                    registry::find(replaced)
+                        .and_then(|def| def.default_value())
+                        .unwrap_or_default()
+                } else {
+                    value.clone()
+                };
+                diff.after = format!("Default ({})", display(&value));
+            }
+            Ok(diff)
+        })
+        .collect()
+}
+
+pub fn stage(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    project: ProjectId,
+    provenance: Provenance,
+    mut requests: Vec<ChangeRequest>,
+) -> Result<Uuid, StoreError> {
+    if provenance.trigger != aitvaras_model::Trigger::Agent || provenance.chat != Some(chat) {
+        return Err(StoreError::Refused(
+            "A proposal must belong to its own chat.",
+        ));
+    }
+    let turn = provenance
+        .input
+        .as_deref()
+        .ok_or(StoreError::Refused("No active turn."))?;
+    let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+    if record.project != project
+        || record.archived
+        || !record.user_started
+        || record.status == ChatStatus::Moving
+    {
+        return Err(StoreError::Refused(
+            "This chat cannot propose configuration changes.",
+        ));
+    }
+    if requests.is_empty() || requests.len() > 12 {
+        return Err(StoreError::Refused("Include between 1 and 12 changes."));
+    }
+    let mut keys = BTreeSet::new();
+    let mut project_names = BTreeSet::new();
+    for request in &mut requests {
+        let key = match request {
+            ChangeRequest::Setting {
+                setting, project, ..
+            } => format!("setting:{project:?}:{setting}"),
+            ChangeRequest::CreateProject { name } => {
+                *name = name.trim().to_owned();
+                if name.is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
+                    return Err(StoreError::Refused("The project name is invalid."));
+                }
+                if !project_names.insert(name.to_lowercase()) {
+                    return Err(StoreError::Refused("Choose distinct project names."));
+                }
+                format!("project:{name}")
+            }
+            ChangeRequest::RenameProject { project, name } => {
+                *name = name.trim().to_owned();
+                if name.is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
+                    return Err(StoreError::Refused("The project name is invalid."));
+                }
+                if !project_names.insert(name.to_lowercase()) {
+                    return Err(StoreError::Refused("Choose distinct project names."));
+                }
+                format!("rename:{project}")
+            }
+            ChangeRequest::RemoveMcpServer { server }
+            | ChangeRequest::SetMcpProjectEnabled { server, .. } => {
+                format!("mcp-existing:{server}")
+            }
+            ChangeRequest::SetMcpToolMark { server, tool, .. } => {
+                format!("mcp-mark:{server}:{tool}")
+            }
+            ChangeRequest::AddMcpServer {
+                name,
+                transport,
+                scope,
+                tool_marks,
+                ..
+            } => {
+                if tool_marks.len() > 100
+                    || tool_marks.keys().any(|name| {
+                        name.is_empty()
+                            || name.len() > 128
+                            || !name
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                    })
+                {
+                    return Err(StoreError::Refused(
+                        "Use valid tool names for tool permissions.",
+                    ));
+                }
+                if let Scope::Projects { projects } = scope {
+                    projects.sort_unstable_by_key(|project| project.0);
+                    projects.dedup();
+                    if projects.is_empty() || projects.len() > 32 {
+                        return Err(StoreError::Refused("Choose between 1 and 32 projects."));
+                    }
+                }
+                if transport.fields().iter().any(|field| {
+                    if let Some(value) = &field.public_value
+                        && (credential_field(&field.name) || value.chars().any(char::is_control))
+                    {
+                        return true;
+                    }
+
+                    field.name.is_empty()
+                        || !field
+                            .name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                }) {
+                    return Err(StoreError::Refused(
+                        "Check the field names and use secure fields for credentials.",
+                    ));
+                }
+                format!("mcp:{name}")
+            }
+        };
+        if !keys.insert(key) {
+            return Err(StoreError::Refused("Change each item only once."));
+        }
+    }
+    let diff = describe_batch(ctx.conn(), &requests)?;
+    if diff.iter().any(|change| !change.applicable) {
+        return Err(StoreError::Refused(
+            "One of the targets is unavailable or already exists.",
+        ));
+    }
+    let mut canonical: Vec<_> = requests
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<_, _>>()?;
+    canonical.sort_unstable();
+    let request = serde_json::to_string(&canonical)?;
+    let mut prior = ctx.conn().prepare(
+        "SELECT proposal, request = ?3 FROM proposals WHERE chat = ?1 AND (turn = ?2 OR request = ?3)",
+    )?;
+    let matches = prior.query_map(params![chat.as_bytes().as_slice(), turn, request], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+    })?;
+    for previous in matches {
+        let (previous, same_request) = previous?;
+        let previous: Proposal = serde_json::from_str(&previous)?;
+        match previous.status {
+            Status::Pending if same_request => return Ok(previous.id),
+            Status::Rejected if same_request && !previous.may_repeat => {
+                return Err(StoreError::Refused(
+                    "This proposal was rejected in this chat.",
+                ));
+            }
+            _ if previous.provenance.input.as_deref() == Some(turn) => {
+                return Err(StoreError::Refused("This turn already has a proposal."));
+            }
+            _ => {}
+        }
+    }
+    drop(prior);
+    let pending: u32 = ctx.conn().query_row(
+        &format!("SELECT count(*) FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED})"),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?;
+    if pending >= 10 {
+        return Err(StoreError::Refused(
+            "This chat already has ten pending proposals.",
+        ));
+    }
+    let id = ctx.ids().new_uuid();
+    let proposal = Proposal {
+        id,
+        revision: 1,
+        status: Status::Pending,
+        project,
+        provenance,
+        requests,
+        diff,
+        servers: Vec::new(),
+        may_repeat: false,
+    };
+    ctx.conn().execute(
+        "INSERT INTO proposals (id, chat, turn, request, proposal) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            id.to_string(),
+            chat.as_bytes().as_slice(),
+            proposal.provenance.input,
+            request,
+            serde_json::to_string(&proposal)?
+        ],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(id)
+}
+
+const UNRESOLVED: &str = "
+    json_extract(p.proposal, '$.status') = 'Pending' OR EXISTS (
+        SELECT 1 FROM json_each(p.proposal, '$.servers') AS server
+        JOIN local_mcp_definition AS local
+          ON lower(hex(local.server)) = replace(json_extract(server.value, '$.id'), '-', '')
+        WHERE local.pending = 1 AND local.deleted = 0
+    )
+";
+
+pub fn list(conn: &Connection, chat: ChatId) -> Result<Vec<Proposal>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.proposal FROM proposals p WHERE p.chat = ?1 AND (
+            ({UNRESOLVED}) OR p.rowid IN (
+                SELECT rowid FROM proposals WHERE chat = ?1 ORDER BY rowid DESC LIMIT 10
+            )
+         ) ORDER BY ({UNRESOLVED}) DESC, p.rowid DESC"
+    ))?;
+    let rows = stmt.query_map([chat.as_bytes().as_slice()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), StoreError> {
+    let chat = proposal
+        .provenance
+        .chat
+        .ok_or(StoreError::NotFound("chat"))?;
+    let record = chats::get(conn, chat)?.ok_or(StoreError::NotFound("chat"))?;
+    if record.status == ChatStatus::Moving {
+        return Err(StoreError::Refused("The proposal's chat is moving."));
+    }
+    Ok(())
+}
+
+pub(crate) fn has_unresolved(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM proposals p WHERE p.chat = ?1 AND ({UNRESOLVED}))"),
+        [chat.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn get(conn: &Connection, id: Uuid) -> Result<Option<Proposal>, StoreError> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT proposal FROM proposals WHERE id = ?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    text.map(|text| serde_json::from_str(&text).map_err(StoreError::from))
+        .transpose()
+}
+
+/// Supplies credentials for newly allocated server IDs on approval. The
+/// callback receives server and field names, never a secret from SQLite.
+pub type SaveCredentials<'a> = dyn Fn(Uuid, &str, &[Field]) -> Result<(), StoreError> + 'a;
+
+pub fn decide(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    revision: u32,
+    approve: bool,
+    save_credentials: &SaveCredentials<'_>,
+) -> Result<Decision, StoreError> {
+    let mut proposal = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("proposal"))?;
+    if proposal.status != Status::Pending || proposal.revision != revision {
+        return Err(StoreError::Refused(
+            "Review the current proposal before deciding.",
+        ));
+    }
+    require_stable_chat(ctx.conn(), &proposal)?;
+    let result = if approve {
+        let current = describe_batch(ctx.conn(), &proposal.requests)?;
+        if current != proposal.diff {
+            proposal.diff = current;
+            proposal.revision += 1;
+            Decision::ReviewAgain
+        } else {
+            if current.iter().any(|change| !change.applicable) {
+                return Err(StoreError::Refused(
+                    "One of the proposal's targets is unavailable.",
+                ));
+            }
+            for request in &proposal.requests {
+                if let Some(server) = apply(
+                    ctx,
+                    request,
+                    proposal.provenance.device.as_deref(),
+                    save_credentials,
+                )? {
+                    proposal.servers.push(server);
+                }
+            }
+            proposal.status = Status::Approved;
+            Decision::Approved
+        }
+    } else {
+        proposal.status = Status::Rejected;
+        Decision::Rejected
+    };
+    save(ctx, &proposal)?;
+    Ok(result)
+}
+
+pub fn allow_again(ctx: &mut WriteCtx<'_>, id: Uuid, revision: u32) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("proposal"))?;
+    require_stable_chat(ctx.conn(), &proposal)?;
+    if proposal.status != Status::Rejected || proposal.revision != revision || proposal.may_repeat {
+        return Err(StoreError::Refused(
+            "This proposal cannot be offered again.",
+        ));
+    }
+    proposal.may_repeat = true;
+    save(ctx, &proposal)
+}
+
+fn apply(
+    ctx: &mut WriteCtx<'_>,
+    request: &ChangeRequest,
+    device: Option<&str>,
+    save_credentials: &SaveCredentials<'_>,
+) -> Result<Option<ServerReview>, StoreError> {
+    match request {
+        ChangeRequest::Setting {
+            setting,
+            value,
+            project,
+        } if value.is_null() => {
+            ctx.reset_setting(setting, *project)?;
+        }
+        ChangeRequest::Setting {
+            setting,
+            value,
+            project,
+        } => {
+            ctx.set_setting(setting, *project, value.clone())?;
+        }
+        ChangeRequest::CreateProject { name } => {
+            ctx.create_project(name)?;
+        }
+        ChangeRequest::RenameProject { project, name } => {
+            ctx.rename_project(*project, name)?;
+        }
+        ChangeRequest::RemoveMcpServer { server } => {
+            ctx.delete_mcp_server(*server)?;
+        }
+        ChangeRequest::SetMcpProjectEnabled {
+            server,
+            project,
+            enabled,
+        } => {
+            ctx.set_mcp_server_enabled(*server, *project, *enabled)?;
+        }
+        ChangeRequest::SetMcpToolMark { server, tool, risk } => {
+            let mut mark = mcp::tool_marks(ctx.conn(), *server)?
+                .remove(tool)
+                .ok_or(StoreError::NotFound("reviewed tool"))?;
+            mark.risk = *risk;
+            ctx.set_tool_mark(*server, tool, &mark)?;
+        }
+        ChangeRequest::AddMcpServer {
+            name,
+            transport,
+            runs_on,
+            ..
+        } => {
+            let owner = match runs_on {
+                RunsOn::ThisDevice => {
+                    Some(device.ok_or(StoreError::Refused("The executing device is unknown."))?)
+                }
+                RunsOn::EveryDevice => None,
+            };
+            let server = ctx.reserve_mcp_server(&transport.definition(name), owner)?;
+            let secure: Vec<_> = transport
+                .fields()
+                .iter()
+                .filter(|field| field.public_value.is_none())
+                .cloned()
+                .collect();
+            save_credentials(server, name, &secure)?;
+            return Ok(Some(ServerReview {
+                id: server,
+                name: name.clone(),
+                check: ServerCheck::Waiting,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+pub fn risk_label(risk: Risk) -> &'static str {
+    match risk {
+        Risk::Read => "Read",
+        Risk::ReversibleWrite => "Change",
+        Risk::Confirmable => "Critical",
+    }
+}
+
+fn save(ctx: &mut WriteCtx<'_>, proposal: &Proposal) -> Result<(), StoreError> {
+    let chat = proposal
+        .provenance
+        .chat
+        .ok_or(StoreError::NotFound("chat"))?;
+    ctx.conn().execute(
+        "UPDATE proposals SET proposal = ?2 WHERE id = ?1",
+        params![proposal.id.to_string(), serde_json::to_string(proposal)?],
+    )?;
+    ctx.changed(Change::Chat(chat));
+    Ok(())
+}
+
+pub struct CheckTarget {
+    pub record: mcp::McpServerRecord,
+    pub marks: BTreeMap<String, Risk>,
+    pub project: ProjectId,
+}
+
+impl std::fmt::Debug for CheckTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckTarget")
+            .field("project", &self.project)
+            .finish_non_exhaustive()
+    }
+}
+
+pub fn server_for_check(
+    conn: &Connection,
+    proposal: &Proposal,
+    server_id: Uuid,
+) -> Result<CheckTarget, StoreError> {
+    require_stable_chat(conn, proposal)?;
+    let review = proposal
+        .servers
+        .iter()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    let record = mcp::get_mcp_server(conn, server_id)?.ok_or(StoreError::NotFound("MCP server"))?;
+    for request in &proposal.requests {
+        if let ChangeRequest::AddMcpServer {
+            name,
+            transport,
+            tool_marks,
+            scope,
+            ..
+        } = request
+            && *name == review.name
+            && transport.definition(name) == record.definition
+            && record.pending_review
+            && !record.all_projects
+        {
+            let project = match scope {
+                Scope::AllProjects => proposal.project,
+                Scope::Projects { projects } if projects.contains(&proposal.project) => {
+                    proposal.project
+                }
+                Scope::Projects { projects } => *projects
+                    .first()
+                    .ok_or(StoreError::NotFound("approved project"))?,
+            };
+            if !ops::project_is_live(conn, project)? {
+                return Err(StoreError::NotFound("approved project"));
+            }
+            return Ok(CheckTarget {
+                record,
+                marks: tool_marks.clone(),
+                project,
+            });
+        }
+    }
+    Err(StoreError::Refused("This server's definition has changed."))
+}
+
+pub fn checked(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    result: Option<BTreeMap<String, StoredMark>>,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    let server = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    if matches!(server.check, ServerCheck::Waiting | ServerCheck::Failed) {
+        server.check = result.map_or(ServerCheck::Failed, ServerCheck::Ready);
+        save(ctx, &proposal)?;
+    }
+    Ok(())
+}
+
+pub fn activate(
+    ctx: &mut WriteCtx<'_>,
+    proposal_id: Uuid,
+    server_id: Uuid,
+    picks: &BTreeMap<String, Risk>,
+) -> Result<(), StoreError> {
+    let mut proposal = get(ctx.conn(), proposal_id)?.ok_or(StoreError::NotFound("proposal"))?;
+    require_stable_chat(ctx.conn(), &proposal)?;
+    let review = proposal
+        .servers
+        .iter_mut()
+        .find(|server| server.id == server_id)
+        .ok_or(StoreError::NotFound("proposal server"))?;
+    let ServerCheck::Ready(tools) = &review.check else {
+        return Err(StoreError::Refused("Test the server before turning it on."));
+    };
+    let (definition, scope) = proposal
+        .requests
+        .iter()
+        .find_map(|request| match request {
+            ChangeRequest::AddMcpServer {
+                name,
+                transport,
+                scope,
+                ..
+            } if *name == review.name => Some((transport.definition(name), scope)),
+            _ => None,
+        })
+        .ok_or(StoreError::NotFound("proposed server definition"))?;
+    let stored =
+        mcp::get_mcp_server(ctx.conn(), server_id)?.ok_or(StoreError::NotFound("MCP server"))?;
+    if stored.definition != definition || stored.all_projects || !stored.pending_review {
+        return Err(StoreError::Refused("This server's definition has changed."));
+    }
+    if picks.keys().any(|name| !tools.contains_key(name)) {
+        return Err(StoreError::Refused("The tool list has changed."));
+    }
+    for (name, mark) in tools {
+        let risk = picks.get(name).copied().unwrap_or(mark.risk);
+        if (risk as u8) < (mark.risk as u8) {
+            return Err(StoreError::Refused(
+                "Only stricter tool permissions can be chosen here.",
+            ));
+        }
+        ctx.set_tool_mark(
+            server_id,
+            name,
+            &StoredMark {
+                risk,
+                definition_hash: mark.definition_hash.clone(),
+            },
+        )?;
+    }
+    let local = stored.runs_on_device.is_some();
+    if local {
+        ctx.set_mcp_local_scope(server_id, matches!(scope, Scope::AllProjects))?;
+    }
+    if let Scope::Projects { projects } = scope {
+        for project in projects {
+            if !ops::project_is_live(ctx.conn(), *project)? {
+                return Err(StoreError::Refused(
+                    "A project in the approved scope is unavailable.",
+                ));
+            }
+            ctx.set_mcp_server_enabled(server_id, *project, true)?;
+        }
+    }
+    ctx.activate_mcp_definition(&stored, matches!(scope, Scope::AllProjects))?;
+    review.check = ServerCheck::Enabled;
+    save(ctx, &proposal)
+}

@@ -1746,7 +1746,7 @@ impl ChatService {
 
     /// Where the project's chats run: its folder on this device, or for
     /// General a folder Aitvaras keeps in its own state directory.
-    async fn folder(&self, project: ProjectId) -> Result<PathBuf, String> {
+    pub async fn folder(&self, project: ProjectId) -> Result<PathBuf, String> {
         let stored = self
             .read(move |store| store.read(|conn| chats::folder(conn, project)))
             .await
@@ -2303,6 +2303,13 @@ impl ChatService {
         input: &serde_json::Value,
         warnings: Vec<CommandWarning>,
     ) -> PolicyCall {
+        let redacted;
+        let input = if aitvaras_model::is_configuration_proposal_call(tool, input) {
+            redacted = serde_json::json!({"name": aitvaras_model::CONFIGURATION_PROPOSAL_TOOL});
+            &redacted
+        } else {
+            input
+        };
         let chat = session.chat;
         let call = ToolCall {
             tool: definition(session.kind, tool).name,
