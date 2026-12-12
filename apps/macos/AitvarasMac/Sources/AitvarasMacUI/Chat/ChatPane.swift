@@ -343,7 +343,7 @@ extension View {
     }
 
     fileprivate func composerPlace() -> some View {
-        frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * AitvarasTokens.Chat.size)
+        frame(maxWidth: CGFloat(AitvarasTokens.ChatRatio.composerWidth) * Appearance.shared.chatSize)
             .padding(.horizontal, AitvarasTokens.Space.lg)
             .padding(.bottom, AitvarasTokens.Space.lg)
             .padding(.top, AitvarasTokens.Space.sm)
@@ -523,13 +523,14 @@ struct Composer: View {
                 pastePicture: { png in
                     session.attach(picture: png)
                     return true
-                })
+                },
+                fontSize: Appearance.shared.chatSize)
                 .frame(height: editorHeight)
                 .background(alignment: .top) { textMeasure }
                 .overlay(alignment: .topLeading) {
                     if session.draft.isEmpty {
                         Text(isMoving ? "Moving to another device…" : isWorking ? "Queue a message for after this turn" : "Message")
-                            .font(.system(size: AitvarasTokens.Chat.size))
+                            .font(.system(size: Appearance.shared.chatSize))
                             .foregroundStyle(AitvarasTokens.Color.Text.tertiary)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
@@ -616,7 +617,7 @@ struct Composer: View {
     /// The draft as the editor wraps it, to know how high it is.
     private var textMeasure: some View {
         Text(session.draft.isEmpty || session.draft.hasSuffix("\n") ? session.draft + " " : session.draft)
-            .font(.system(size: AitvarasTokens.Chat.size))
+            .font(.system(size: Appearance.shared.chatSize))
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)

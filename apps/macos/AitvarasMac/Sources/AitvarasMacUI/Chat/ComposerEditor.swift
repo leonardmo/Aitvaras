@@ -13,6 +13,8 @@ struct ComposerEditor: NSViewRepresentable {
     var pasteFiles: ([URL]) -> Bool
     /// A pasted picture, as PNG.
     var pastePicture: (Data) -> Bool
+    /// The chat text size.
+    var fontSize: CGFloat = Appearance.shared.chatSize
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -29,7 +31,7 @@ struct ComposerEditor: NSViewRepresentable {
         view.importsGraphics = false
         view.allowsUndo = true
         view.drawsBackground = false
-        view.font = .systemFont(ofSize: AitvarasTokens.Chat.size)
+        view.font = .systemFont(ofSize: fontSize)
         view.textColor = .labelColor
         view.textContainerInset = .zero
         view.isVerticallyResizable = true
@@ -50,6 +52,9 @@ struct ComposerEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? NSTextView else { return }
+        if view.font?.pointSize != fontSize {
+            view.font = .systemFont(ofSize: fontSize)
+        }
         if view.string != text {
             view.string = text
             view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))

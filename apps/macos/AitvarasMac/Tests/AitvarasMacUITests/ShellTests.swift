@@ -57,6 +57,37 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(appearance.sidebarWidth, AitvarasTokens.Layout.sidebarWidth * 1.5)
     }
 
+    func testTheChatTextSizeStepsWithinItsRangeAndIsKept() {
+        let appearance = Appearance(defaults: defaults) { _ in }
+        XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.size)
+        var posted = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: Appearance.chatSizeChanged, object: appearance, queue: nil) { _ in posted += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        appearance.makeChatTextBigger()
+        XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.size + AitvarasTokens.Chat.sizeStep)
+        for _ in 0..<40 { appearance.makeChatTextBigger() }
+        XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.sizeMax)
+        for _ in 0..<40 { appearance.makeChatTextSmaller() }
+        XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.sizeMin)
+        // Steps past the ends change nothing, so nothing re-measures.
+        let steps = posted
+        appearance.makeChatTextSmaller()
+        XCTAssertEqual(posted, steps)
+        appearance.chatSize = 15.4
+        XCTAssertEqual(appearance.chatSize, 15, "whole points")
+        XCTAssertEqual(Appearance(defaults: defaults) { _ in }.chatSize, 15)
+        appearance.resetChatTextSize()
+        XCTAssertEqual(appearance.chatSize, AitvarasTokens.Chat.size)
+    }
+
+    func testABrokenChatTextSizeFallsBack() {
+        defaults.set(400.0, forKey: "appearance.chatTextSize")
+        XCTAssertEqual(Appearance(defaults: defaults) { _ in }.chatSize, AitvarasTokens.Chat.sizeMax)
+        defaults.set("big", forKey: "appearance.chatTextSize")
+        XCTAssertEqual(Appearance(defaults: defaults) { _ in }.chatSize, AitvarasTokens.Chat.size)
+    }
+
     // MARK: Sidebar
 
     func testACollapsedFolderShowsItsLoudestState() {

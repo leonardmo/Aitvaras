@@ -114,7 +114,7 @@ enum MarkdownLayouts {
 
     /// Extra space above `block` beyond the row's part gap.
     static func spacing(after previous: MdBlock, before block: MdBlock) -> CGFloat {
-        let em = AitvarasTokens.Chat.size
+        let em = Appearance.shared.chatSize
         if case .heading = block.kind {
             return em * CGFloat(AitvarasTokens.ChatRatio.headingSpacing) - RowLayout.partGap
         }
@@ -180,7 +180,7 @@ enum MarkdownLayouts {
         case 3: 1.1
         default: 1
         }
-        return .systemFont(ofSize: (AitvarasTokens.Chat.size * scale).rounded(), weight: level <= 3 ? .semibold : .bold)
+        return .systemFont(ofSize: (Appearance.shared.chatSize * scale).rounded(), weight: level <= 3 ? .semibold : .bold)
     }
 
     /// A picture that isn't drawn: a remote one (never fetched by itself)

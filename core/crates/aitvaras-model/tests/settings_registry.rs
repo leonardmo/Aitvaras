@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_model::settings::{
-    Page, PageGroup, REGISTRY, SearchHit, SettingClass, SettingKind, ValueType, find, search,
+    CHAT_TEXT_SIZES, Page, PageGroup, REGISTRY, SearchHit, SettingClass, SettingKind, ValueType,
+    find, search,
 };
 use serde_json::json;
 
@@ -150,6 +151,38 @@ fn defaults_are_accepted_and_values_are_checked() {
     assert!(colors.accepts(&json!(["000000", "ffFFff"])));
     assert!(!colors.accepts(&json!(["000000"])));
     assert!(!colors.accepts(&json!(["00000G", "000000"])));
+    let size = find("appearance.chatTextSize").unwrap();
+    assert!(size.accepts(&json!("22")));
+    assert!(!size.accepts(&json!("23")), "above chat.sizeMax");
+    assert!(!size.accepts(&json!("10")), "below chat.sizeMin");
+    assert!(
+        !size.accepts(&json!(13)),
+        "stored as text, like other choices"
+    );
+}
+
+/// The chat text sizes are the design tokens' `chat.sizeMin` to
+/// `chat.sizeMax` in `chat.sizeStep`, with `chat.size` as the default.
+#[test]
+fn chat_text_sizes_follow_the_tokens() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../design/tokens/type.tokens.json"
+    );
+    let tokens: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let points = |key: &str| -> u32 {
+        let text = tokens["chat"][key]["$value"].as_str().unwrap();
+        text.trim_end_matches("px").parse().unwrap()
+    };
+    let (min, max, step) = (points("sizeMin"), points("sizeMax"), points("sizeStep"));
+    let expected: Vec<String> = (min..=max)
+        .step_by(step as usize)
+        .map(|size| size.to_string())
+        .collect();
+    assert_eq!(CHAT_TEXT_SIZES, expected.as_slice());
+    let def = find("appearance.chatTextSize").unwrap();
+    assert_eq!(def.default_value(), Some(json!(points("size").to_string())));
 }
 
 /// User-only settings can't be proposed (D16); the activity cleanup removes

@@ -126,6 +126,54 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertTrue(h.lastRowFullyVisible)
     }
 
+    /// ⌘+ re-measures the rows in the new size: following keeps the end in
+    /// view, scrolled back keeps the top row where it was, and the column
+    /// grows with the text.
+    func testTheChatTextSizeReMeasuresAndKeepsThePlace() {
+        defer { Appearance.shared.resetChatTextSize() }
+        let h = TranscriptHarness(width: 1200)
+        h.apply([.reset(rows: messages(1...60), total: 60, newer: 0, live: idle, streaming: nil)])
+        let columnBefore = RowLayout.column(in: 1200).width
+        let heightBefore = h.table.rect(ofRow: 30).height
+        Appearance.shared.chatSize = 18
+        h.layout()
+        XCTAssertGreaterThan(h.table.rect(ofRow: 30).height, heightBefore)
+        XCTAssertGreaterThan(RowLayout.column(in: 1200).width, columnBefore)
+        XCTAssertTrue(h.controller.state.isFollowing)
+        XCTAssertTrue(h.lastRowFullyVisible)
+
+        h.userScroll(toTop: h.table.rect(ofRow: 20).minY + 7)
+        let anchor = h.firstVisibleSeq!
+        let position = h.position(of: anchor)!
+        let measured = h.controller.measurements
+        Appearance.shared.resetChatTextSize()
+        h.layout()
+        XCTAssertEqual(h.firstVisibleSeq, anchor)
+        XCTAssertEqual(h.position(of: anchor)!, position, accuracy: 0.5)
+        XCTAssertFalse(h.controller.state.isFollowing)
+        XCTAssertLessThanOrEqual(h.controller.measurements - measured, 2 * 60, "only the window's rows")
+    }
+
+    /// Text still streaming takes the new size too, not only stored rows.
+    func testStreamingTextTakesTheNewChatTextSize() {
+        defer { Appearance.shared.resetChatTextSize() }
+        let h = TranscriptHarness()
+        h.apply([.reset(rows: messages(1...3), total: 3, newer: 0, live: idle, streaming: nil)])
+        let stream = MarkdownStream()
+        let text = (0..<60).map { "word\($0)" }.joined(separator: " ") + "\n\nNext paragraph.\n\n"
+        h.apply([.live(live: TranscriptLive(state: .running)), .stream(change: stream.update(text: text))])
+        let font = { (h.controller.answer?.visible().first?.part.content).flatMap { content -> CGFloat? in
+            if case .text(let string) = content {
+                return (string.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize
+            }
+            return nil
+        } }
+        XCTAssertEqual(font(), 13)
+        Appearance.shared.chatSize = 20
+        XCTAssertEqual(font(), 20)
+        XCTAssertTrue(h.lastRowFullyVisible)
+    }
+
     func testScrolledBackNothingMovesWhenRowsChangeHeight() {
         let h = TranscriptHarness()
         var rows = messages(1...60)

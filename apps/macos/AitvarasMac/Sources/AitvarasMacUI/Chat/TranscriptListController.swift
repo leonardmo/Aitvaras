@@ -129,6 +129,9 @@ public final class TranscriptListController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(resized),
             name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(chatSizeChanged),
+            name: Appearance.chatSizeChanged, object: nil)
     }
 
     // MARK: Patches
@@ -365,6 +368,26 @@ public final class TranscriptListController: NSObject {
             if widthChanged, tableRowCount > 0 {
                 tableView.noteHeightOfRows(withIndexesChanged: IndexSet(0..<tableRowCount))
             }
+            if state.isFollowing {
+                scrollToBottom()
+            } else if let anchor, let index = window.index(of: anchor.seq) {
+                setTop(tableView.rect(ofRow: index).minY + anchor.offset)
+            }
+        }
+    }
+
+    /// ⌘+ / ⌘− / ⌘0: every row in the window is measured again in the new
+    /// size. The row at the top stays at the top (or the end stays in
+    /// view while following), like a resize.
+    @objc func chatSizeChanged(_ note: Notification?) {
+        let anchor = state.isFollowing ? nil : captureAnchor()
+        heights.removeAll()
+        shownHeights.removeAll()
+        answer?.rebuildInCurrentSize()
+        revealing?.answer.rebuildInCurrentSize()
+        adjust {
+            tableView.reloadData()
+            tableView.tile()
             if state.isFollowing {
                 scrollToBottom()
             } else if let anchor, let index = window.index(of: anchor.seq) {

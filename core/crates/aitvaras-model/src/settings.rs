@@ -205,6 +205,7 @@ pub mod id {
     pub const APPEARANCE_BACKDROP: &str = "appearance.backdrop";
     pub const APPEARANCE_COLORS: &str = "appearance.backdropColors";
     pub const APPEARANCE_ALWAYS_ANIMATE: &str = "appearance.alwaysAnimate";
+    pub const APPEARANCE_CHAT_TEXT_SIZE: &str = "appearance.chatTextSize";
 }
 
 /// The agents a chat can start with, as chats store them.
@@ -215,6 +216,12 @@ pub const AGENTS: &[&str] = &["claude", "codex"];
 pub const MODES: &[&str] = &["ask", "auto"];
 pub const APPEARANCE_MODES: &[&str] = &["system", "light", "dark"];
 pub const BACKDROPS: &[&str] = &["dusk", "ember", "sea", "moss", "graphite", "custom"];
+/// Chat text sizes in points, `chat.sizeMin` to `chat.sizeMax` in
+/// `chat.sizeStep` (design/tokens/type.tokens.json); the default is
+/// `chat.size`. ⌘+ and ⌘− step through them.
+pub const CHAT_TEXT_SIZES: &[&str] = &[
+    "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22",
+];
 
 /// What every entry starts from; each sets what differs.
 const BASE: SettingDef = SettingDef {
@@ -349,6 +356,17 @@ pub const REGISTRY: &[SettingDef] = &[
         search: &["background", "gradient", "color"],
         value: ValueType::ColorPair,
         default: DefaultValue::ColorPair("8296FF", "C49EFF"),
+        place: LOOK,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::APPEARANCE_CHAT_TEXT_SIZE,
+        name: "Chat text size",
+        hint: "⌘+ and ⌘− in a chat, ⌘0 for the default.",
+        search: &["font", "zoom", "bigger", "smaller", "larger", "points"],
+        value: ValueType::Choice(CHAT_TEXT_SIZES),
+        default: DefaultValue::Text("13"),
         place: LOOK,
         kind: SettingKind::ThisDevice,
         ..BASE

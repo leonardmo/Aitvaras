@@ -94,6 +94,19 @@ final class StreamingAnswer {
         rebuild(from: committed, blocks: Array(blocks.prefix(committed)) + added + tail)
     }
 
+    /// Builds every part again in the current chat text size (⌘+ / ⌘−),
+    /// keeping how far the text has appeared.
+    func rebuildInCurrentSize() {
+        let all = blocks
+        blocks = []
+        parts = []
+        units = []
+        starts = []
+        versions = []
+        heights = [:]
+        rebuild(from: 0, blocks: all)
+    }
+
     private func rebuild(from first: Int, blocks new: [MdBlock]) {
         // Blocks before `first` are the same by the protocol; the tail
         // often is too (a block that just finished).

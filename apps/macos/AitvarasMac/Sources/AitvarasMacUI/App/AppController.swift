@@ -106,6 +106,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
             from: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
+    @objc func makeTextBigger(_ sender: Any?) { Appearance.shared.makeChatTextBigger() }
+    @objc func makeTextSmaller(_ sender: Any?) { Appearance.shared.makeChatTextSmaller() }
+    @objc func makeTextActualSize(_ sender: Any?) { Appearance.shared.resetChatTextSize() }
+
     @objc func toggleSidebar(_ sender: Any?) {
         Appearance.shared.sidebarShown.toggle()
     }
@@ -180,6 +184,16 @@ enum MainMenu {
             withTitle: "Switch Appearance", action: #selector(AppController.switchAppearance(_:)), keyEquivalent: "l")
         appearance.keyEquivalentModifierMask = [.command, .shift]
         appearance.target = settingsTarget
+        view.addItem(.separator())
+        // The chat text size (transcript-and-cards.md). ⌘= is the key
+        // under +; ⇧⌘= types + itself on most layouts.
+        for (title, action, key) in [
+            ("Actual Size", #selector(AppController.makeTextActualSize(_:)), "0"),
+            ("Make Text Bigger", #selector(AppController.makeTextBigger(_:)), "+"),
+            ("Make Text Smaller", #selector(AppController.makeTextSmaller(_:)), "-"),
+        ] {
+            view.addItem(withTitle: title, action: action, keyEquivalent: key).target = settingsTarget
+        }
         menu.addItem(submenu(view, title: "View"))
 
         let window = NSMenu(title: "Window")
@@ -200,5 +214,19 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = menu
         return item
+    }
+}
+
+extension AppController: NSMenuItemValidation {
+    /// The text size items grey out at the ends of the range, and Actual
+    /// Size when the text is at it.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let size = Appearance.shared.chatSize
+        switch item.action {
+        case #selector(makeTextBigger(_:)): return size < AitvarasTokens.Chat.sizeMax
+        case #selector(makeTextSmaller(_:)): return size > AitvarasTokens.Chat.sizeMin
+        case #selector(makeTextActualSize(_:)): return size != AitvarasTokens.Chat.size
+        default: return true
+        }
     }
 }

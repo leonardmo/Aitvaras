@@ -49,6 +49,24 @@ final class Appearance {
             report(SettingIds.backdropColors, SettingJSON.array(customColors), changed: customColors != oldValue)
         }
     }
+    /// The chat text size in points (⌘+ / ⌘− / ⌘0): the transcript, the
+    /// composer and the prose column follow it. The rest of the interface
+    /// follows the system's text size instead.
+    var chatSize: CGFloat {
+        get { storedChatSize }
+        set {
+            let size = Self.clampedChatSize(newValue)
+            guard size != storedChatSize else { return }
+            storedChatSize = size
+            defaults.set(Double(size), forKey: "appearance.chatTextSize")
+            report(SettingIds.chatTextSize, SettingJSON.quoted(String(Int(size))), changed: true)
+            NotificationCenter.default.post(name: Self.chatSizeChanged, object: self)
+        }
+    }
+    private var storedChatSize: CGFloat
+    /// Posted when `chatSize` changes, for the AppKit lists that measure
+    /// their rows with it.
+    static let chatSizeChanged = Notification.Name("AitvarasChatSizeChanged")
     /// Sends the user's change to the core (`SettingsModel`).
     @ObservationIgnored var onChange: ((String, String) -> Void)?
     @ObservationIgnored private var fromCore = false
@@ -68,6 +86,8 @@ final class Appearance {
         backdrop = defaults.string(forKey: "appearance.backdrop").flatMap(Backdrop.init) ?? .dusk
         let saved = defaults.stringArray(forKey: "appearance.backdropColors") ?? []
         customColors = saved.count == 2 && saved.allSatisfy { Color(hex: $0) != nil } ? saved : ["8296FF", "C49EFF"]
+        let size = defaults.double(forKey: "appearance.chatTextSize")
+        storedChatSize = size > 0 ? Self.clampedChatSize(CGFloat(size)) : AitvarasTokens.Chat.size
     }
 
     /// Applies values that came from the core without sending them back.
@@ -95,6 +115,18 @@ final class Appearance {
     func switchMode(from dark: Bool) {
         mode = dark ? .light : .dark
     }
+
+    /// Whole points from `chat.sizeMin` to `chat.sizeMax`.
+    static func clampedChatSize(_ size: CGFloat) -> CGFloat {
+        min(max(size.rounded(), AitvarasTokens.Chat.sizeMin), AitvarasTokens.Chat.sizeMax)
+    }
+
+    /// View > Make Text Bigger (⌘+).
+    func makeChatTextBigger() { chatSize += AitvarasTokens.Chat.sizeStep }
+    /// View > Make Text Smaller (⌘−).
+    func makeChatTextSmaller() { chatSize -= AitvarasTokens.Chat.sizeStep }
+    /// View > Actual Size (⌘0).
+    func resetChatTextSize() { chatSize = AitvarasTokens.Chat.size }
 
     var gradient: Gradient { gradient(backdrop) }
 

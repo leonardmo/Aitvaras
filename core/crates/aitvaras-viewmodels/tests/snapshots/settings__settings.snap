@@ -205,6 +205,34 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "appearance.chatTextSize",
+    "name": "Chat text size",
+    "hint": "⌘+ and ⌘− in a chat, ⌘0 for the default.",
+    "page": "appearance",
+    "group": "Appearance",
+    "scope": "thisDevice",
+    "sensitivity": "normal",
+    "control": {
+      "type": "choice",
+      "choices": [
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22"
+      ]
+    },
+    "valueJson": "\"13\"",
+    "isDefault": true
+  },
+  {
     "id": "appearance.alwaysAnimate",
     "name": "Always animate",
     "hint": "Move things even when Reduce motion is on.",

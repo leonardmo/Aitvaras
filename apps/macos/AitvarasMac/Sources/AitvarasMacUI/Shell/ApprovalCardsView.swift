@@ -14,7 +14,7 @@ struct ApprovalCardsView: View {
                     ApprovalCardBox(card: card, session: session)
                 }
             }
-            .frame(maxWidth: AitvarasTokens.Chat.size * AitvarasTokens.ChatRatio.columnWidth)
+            .frame(maxWidth: Appearance.shared.chatSize * AitvarasTokens.ChatRatio.columnWidth)
             .padding(AitvarasTokens.Space.lg)
             .frame(maxWidth: .infinity)
         }

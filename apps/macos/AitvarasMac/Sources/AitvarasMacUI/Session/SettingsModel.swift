@@ -173,6 +173,9 @@ public final class SettingsModel {
                 appearance.customColors = colors
             }
         }
+        if let size = string(SettingIds.chatTextSize).flatMap(Double.init) {
+            appearance.applyingFromCore { appearance.chatSize = Appearance.clampedChatSize(CGFloat(size)) }
+        }
         if let animate = row(SettingIds.alwaysAnimate).flatMap({ SettingJSON.bool($0.valueJson) }) {
             Motion.alwaysAnimate = animate
         }
@@ -222,6 +225,7 @@ enum SettingIds {
     static let backdrop = "appearance.backdrop"
     static let backdropColors = "appearance.backdropColors"
     static let alwaysAnimate = "appearance.alwaysAnimate"
+    static let chatTextSize = "appearance.chatTextSize"
     static let activityClear = "device.activity.clear"
 }
 

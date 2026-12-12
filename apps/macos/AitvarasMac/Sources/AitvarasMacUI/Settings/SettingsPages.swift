@@ -244,12 +244,29 @@ struct AppearancePage: View {
                         .labelsHidden()
                     }
                 }
+                SettingsRow(
+                    label: "Chat text size", hint: "⌘+ and ⌘− in a chat, ⌘0 for the default.",
+                    highlighted: model.highlighted == SettingIds.chatTextSize
+                ) {
+                    Picker("Chat text size", selection: $appearance.chatSize) {
+                        ForEach(Self.chatSizes, id: \.self) { size in
+                            Text("\(Int(size)) pt").tag(size)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
             RegistryGroups(
                 model: model,
                 rows: model.rows(on: .appearance).filter { $0.group != "Appearance" })
         }
     }
+
+    private static let chatSizes = Array(
+        stride(
+            from: AitvarasTokens.Chat.sizeMin, through: AitvarasTokens.Chat.sizeMax,
+            by: AitvarasTokens.Chat.sizeStep))
 
     private func swatch(_ backdrop: Appearance.Backdrop) -> some View {
         Button { appearance.backdrop = backdrop } label: {
