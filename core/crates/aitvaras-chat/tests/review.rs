@@ -247,3 +247,122 @@ async fn a_shell_grant_never_covers_the_fixed_list() {
         "the reviewer judged a critical call"
     );
 }
+
+/// While the reviewer judges a call, its row says so with the stage and
+/// the time it began, and the chat isn't waiting for the user: only a
+/// block's card makes it wait (D33).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_row_shows_the_review_while_it_runs() {
+    use aitvaras_chat::reviewer::Stage;
+    use aitvaras_store::chats::ChatStatus;
+    let (s, fake, chat, agent) = chat(Mode::Auto, Says::Block).await;
+    fake.hold_reviews();
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    let reviewing = |s: &Setup| {
+        s.service
+            .live(chat)
+            .open_requests
+            .first()
+            .and_then(|open| open.reviewing)
+    };
+    let quick = s
+        .wait_until("the quick stage", |s| {
+            reviewing(s).filter(|r| r.stage == Stage::Quick)
+        })
+        .await;
+    poll("the first prompt", || fake.prompts().len() == 1).await;
+    assert_eq!(
+        s.chat(chat).status,
+        ChatStatus::Running,
+        "not the user's turn"
+    );
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    fake.release_review();
+    let reasoned = s
+        .wait_until("the reasoned stage", |s| {
+            reviewing(s).filter(|r| r.stage == Stage::Reasoned)
+        })
+        .await;
+    assert_eq!(
+        reasoned.started_ms, quick.started_ms,
+        "one review, one clock"
+    );
+    fake.release_review();
+    let card = s.pending_card().await;
+    assert!(card.blocked.is_some());
+    s.wait_until("the review to end", |s| {
+        reviewing(s).is_none().then_some(())
+    })
+    .await;
+    s.wait_until("the chat to wait for the user", |s| {
+        (s.chat(chat).status == ChatStatus::NeedsYou).then_some(())
+    })
+    .await;
+    assert!(
+        s.service.live(chat).open_requests.len() == 1,
+        "the request stays open for its card"
+    );
+}
+
+/// In Ask the reviewer never runs, so a request never shows a review and
+/// waits for the user at once; a stop during a review clears it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_review_in_ask_and_a_stop_clears_it() {
+    use aitvaras_store::chats::ChatStatus;
+    let (s, fake, chat, agent) = chat(Mode::Ask, Says::Allow).await;
+    fake.hold_reviews();
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.pending_card().await;
+    assert!(s.service.live(chat).open_requests[0].reviewing.is_none());
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+
+    let (s, fake, chat, agent) = chat_again(Mode::Auto).await;
+    fake.hold_reviews();
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.wait_until("the review", |s| {
+        s.service.live(chat).open_requests.first()?.reviewing
+    })
+    .await;
+    s.service.stop(chat).await.unwrap();
+    s.wait_until("the review to go", |s| {
+        s.service
+            .live(chat)
+            .open_requests
+            .iter()
+            .all(|open| open.reviewing.is_none())
+            .then_some(())
+    })
+    .await;
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}
+
+async fn chat_again(mode: Mode) -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeAgent>) {
+    chat(mode, Says::Allow).await
+}
+
+/// A request that settles while another is still being reviewed leaves
+/// the chat running: a review alone never waits for the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_alone_never_waits_for_the_user() {
+    use aitvaras_store::chats::ChatStatus;
+    let (s, fake, chat, agent) = chat(Mode::Auto, Says::Allow).await;
+    fake.hold_reviews();
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.wait_until("the review", |s| {
+        s.service.live(chat).open_requests.first()?.reviewing
+    })
+    .await;
+    // A read alongside it: it runs at once and the agent settles it.
+    request(&agent, "r2", "Bash", json!({ "command": "ls" }));
+    poll("the read's answer", || agent.answers().len() == 1).await;
+    agent.emit(AgentEvent::RequestResolved {
+        id: aitvaras_agents::RequestId("r2".into()),
+    });
+    s.wait_until("the chat to run again", |s| {
+        (s.chat(chat).status == ChatStatus::Running).then_some(())
+    })
+    .await;
+    assert!(s.service.live(chat).open_requests[0].reviewing.is_some());
+    fake.release_review();
+    answered(&agent, 2).await;
+}

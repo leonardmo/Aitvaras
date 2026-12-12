@@ -46,6 +46,39 @@ pub const MAX_TOOL_OUTPUT: usize = 16 * 1024;
 /// Longest approval detail (the tool's input).
 const MAX_DETAIL: usize = 4 * 1024;
 
+/// The Auto reviewer at work on an approval request (D33): the row says
+/// "Reviewing…" with the stage and the time since `started_ms`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewingView {
+    pub stage: ReviewStage,
+    /// When the review began, in Unix milliseconds.
+    pub started_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewStage {
+    /// The short yes-or-no.
+    Quick,
+    /// The reasoned look at what the first stage flagged.
+    Reasoned,
+}
+
+impl From<&aitvaras_chat::Reviewing> for ReviewingView {
+    fn from(reviewing: &aitvaras_chat::Reviewing) -> Self {
+        ReviewingView {
+            stage: match reviewing.stage {
+                aitvaras_chat::reviewer::Stage::Quick => ReviewStage::Quick,
+                aitvaras_chat::reviewer::Stage::Reasoned => ReviewStage::Reasoned,
+            },
+            started_ms: reviewing.started_ms,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +253,12 @@ pub enum TranscriptItem {
         answered: bool,
         /// Whether its buttons work now.
         actionable: bool,
+        /// While the Auto reviewer judges the call (D33): no buttons yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewing: Option<ReviewingView>,
+        /// Why the Auto reviewer stopped the call, on its card (D33).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocked: Option<String>,
     },
     /// A plan to approve before the agent implements it.
     Plan {
@@ -581,6 +620,11 @@ impl Context<'_> {
                             answered: *answered,
                             actionable: waiting
                                 && card.as_ref().is_some_and(|card| card.state.is_pending()),
+                            reviewing: open
+                                .filter(|_| !answered)
+                                .and_then(|open| open.reviewing.as_ref())
+                                .map(ReviewingView::from),
+                            blocked: card.as_ref().and_then(|card| card.blocked.clone()),
                         }
                     }
                     RequestKind::Plan { text } => TranscriptItem::Plan {

@@ -341,6 +341,9 @@ pub struct FakeLauncher {
     pub review: Mutex<Says>,
     /// The prompt each review run got.
     pub prompts: Arc<Mutex<Vec<String>>>,
+    /// Once set ([`FakeLauncher::hold_reviews`]), each review run waits
+    /// for a permit ([`FakeLauncher::release_review`]) before it answers.
+    pub held: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
 }
 
 impl FakeLauncher {
@@ -350,6 +353,18 @@ impl FakeLauncher {
 
     pub fn prompts(&self) -> Vec<String> {
         self.prompts.lock().unwrap().clone()
+    }
+
+    /// Review runs answer only as [`FakeLauncher::release_review`] lets them.
+    pub fn hold_reviews(&self) {
+        *self.held.lock().unwrap() = Some(Arc::new(tokio::sync::Semaphore::new(0)));
+    }
+
+    /// Lets one held review run answer.
+    pub fn release_review(&self) {
+        if let Some(held) = self.held.lock().unwrap().as_ref() {
+            held.add_permits(1);
+        }
     }
 
     pub fn latest(&self) -> Arc<FakeAgent> {
@@ -384,8 +399,9 @@ impl Launcher for FakeLauncher {
             return None;
         }
         let prompts = Arc::clone(&self.prompts);
+        let held = self.held.lock().unwrap().clone();
         Some(Box::new(move || {
-            let (says, prompts) = (says.clone(), Arc::clone(&prompts));
+            let (says, prompts, held) = (says.clone(), Arc::clone(&prompts), held.clone());
             Box::pin(async move {
                 let agent = FakeAgent::new();
                 let run = agent.clone();
@@ -397,6 +413,9 @@ impl Launcher for FakeLauncher {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     };
                     prompts.lock().unwrap().push(prompt.clone());
+                    if let Some(held) = held {
+                        held.acquire().await.unwrap().forget();
+                    }
                     let fence = prompt
                         .split("<call-")
                         .nth(1)

@@ -148,9 +148,12 @@ issues from that app that are still wanted.
     be read always ask, and no grant covers them, not even one for the
     agent's whole shell. Calls through the gateway, MCP tools and the
     agents' other native tools aren't reviewed yet: gateway tools run by
-    their mark, the others ask as before (#275). The
-    "Reviewing…" row, the reason on the apps' cards and Full access's
-    warnings come next.
+    their mark, the others ask as before (#275).
+  - While the reviewer runs, the call's row says "Reviewing" with the stage
+    (quick check, then taking a closer look) and the time so far, and the
+    chat isn't waiting for the user: only a block's card makes it wait. A
+    blocked card says "The reviewer stopped this" with the reason, above
+    the call. Full access's warnings aren't built yet (#275).
   - Each request is judged on its own (`bridge::judge`). A command that
     only reads (`aitvaras_commands::is_read`: known readers without their
     writing options, no substitutions or redirects except to `/dev/null`,
