@@ -219,6 +219,9 @@ struct Session {
     /// `ScheduleWakeup` calls waiting for their result, by call ID: a
     /// wake-up is stored only once the CLI accepted it.
     wakeup_calls: Mutex<HashMap<String, serde_json::Value>>,
+    /// Reviews of calls that ran in Full access (D33) running at once, so a
+    /// burst of commands doesn't start a reviewer run for each together.
+    flag_reviews: Arc<tokio::sync::Semaphore>,
     /// The stored wake-ups the running CLI process set, which it fires
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
@@ -255,6 +258,26 @@ struct Shell {
 struct PendingApprovals {
     accepting: bool,
     calls: HashMap<RequestId, PendingApproval>,
+}
+
+/// How many calls that ran in Full access one chat reviews at once (D33).
+const FLAG_REVIEWS: usize = 2;
+
+/// The activity entry's mark for a call the reviewer would have stopped.
+pub const FLAGGED: &str = "The reviewer would have stopped this";
+
+/// A call that ran in Full access, as its warning names it (D33).
+struct Flag {
+    /// The agent's call ID, for the mark on its row; `None` for a call
+    /// through the gateway, whose row is the CLI's.
+    call: Option<String>,
+    /// As the activity log names it, such as `claude.Bash`.
+    tool: String,
+    risk: aitvaras_model::Risk,
+    summary: String,
+    /// A memory call: the reviewer's reason may quote the memory, which
+    /// isn't kept outside it (D20).
+    memory: bool,
 }
 
 /// One agent request as the policy runs it: the call, the tool whose run
@@ -1342,6 +1365,7 @@ impl ChatService {
         if let Some(chat) = chat {
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
+                session.flag_reviews.close();
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
@@ -1381,6 +1405,7 @@ impl ChatService {
             })?;
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
+            session.flag_reviews.close();
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
@@ -1414,6 +1439,7 @@ impl ChatService {
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for session in sessions {
+            session.flag_reviews.close();
             let events = lock(&session.events).take();
             if let Some(events) = events {
                 events.abort();
@@ -2217,6 +2243,10 @@ impl ChatService {
                     lock(&session.wakeup_calls).insert(call.clone(), input.clone());
                 }
                 let warnings = session.warnings(name, input);
+                if mode == Mode::FullAccess {
+                    // Judged before the call moves the shell, as a request is.
+                    self.review_after(session, call, name, input, &warnings);
+                }
                 session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
@@ -2453,6 +2483,29 @@ impl ChatService {
                 let Some(launch) = service.launcher.reviewer(session.kind) else {
                     return Some(crate::review::Unreviewable::chat_ended());
                 };
+                if call.mode == Mode::FullAccess {
+                    let review = crate::review::ChatReview::new(
+                        launch,
+                        service.store.clone(),
+                        session.chat,
+                        session.project,
+                        Some(folder.clone()),
+                        crate::review::gateway_call(call),
+                        Arc::new(|_| {}),
+                    );
+                    service.flag_if_blocked(
+                        &session,
+                        Arc::new(review),
+                        Flag {
+                            call: None,
+                            tool: call.tool.clone(),
+                            risk: definition.risk,
+                            summary: definition.title.clone(),
+                            memory: aitvaras_model::is_memory_call(&call.tool, &call.input),
+                        },
+                    );
+                    return None;
+                }
                 let watch = service.tool_review_watch(
                     &session,
                     call.tool.clone(),
@@ -2469,6 +2522,120 @@ impl ChatService {
                 )) as Arc<dyn CallReview>)
             },
         )))
+    }
+
+    /// Full access: the reviewer looks at a native call that started
+    /// without holding it back (D33), for the calls Auto reviews.
+    fn review_after(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        call: &str,
+        tool: &str,
+        input: &serde_json::Value,
+        warnings: &[CommandWarning],
+    ) {
+        // What Auto would review: a change. The CLI's own rows for
+        // Aitvaras's tools are `Asks` here; the gateway reviews those.
+        let judged = session.judge(tool, input);
+        if judged != Judged::Change {
+            return;
+        }
+        let Some(launch) = self.launcher.reviewer(session.kind) else {
+            return;
+        };
+        let folder = lock(&session.cwd).clone();
+        let reviewed =
+            crate::review::review_call(session.kind, tool, input, folder.as_deref(), warnings);
+        let review = crate::review::ChatReview::new(
+            launch,
+            self.store.clone(),
+            session.chat,
+            session.project,
+            folder,
+            reviewed,
+            Arc::new(|_| {}),
+        );
+        self.flag_if_blocked(
+            session,
+            Arc::new(review),
+            Flag {
+                call: Some(call.to_owned()),
+                tool: format!("{}.{tool}", agent_name(session.kind)),
+                risk: judged.risk(),
+                summary: crate::bridge::summarize(tool, input),
+                memory: false,
+            },
+        );
+    }
+
+    /// Runs `review` in the background and warns when it blocks (D33).
+    fn flag_if_blocked(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        review: Arc<crate::review::ChatReview>,
+        flag: Flag,
+    ) {
+        let (service, session) = (Arc::clone(self), Arc::clone(session));
+        let permits = Arc::clone(&session.flag_reviews);
+        self.runtime.spawn(async move {
+            // Closed when the chat is deleted or the app quits.
+            let Ok(_permit) = Arc::clone(&permits).acquire_owned().await else {
+                return;
+            };
+            // Only the model's own block warns: a review that failed says
+            // nothing about the call (D33).
+            if let (aitvaras_policy::ReviewVerdict::Block { reason }, true) = review.judge().await
+                && !permits.is_closed()
+            {
+                service.flagged(&session, flag, reason).await;
+            }
+        });
+    }
+
+    /// A call the reviewer would have stopped: a mark on its row, an
+    /// activity entry and a notification (D33). The call already ran.
+    async fn flagged(&self, session: &Session, flag: Flag, reason: String) {
+        let reason = if flag.memory {
+            "It changed a memory the user didn't ask for.".to_owned()
+        } else {
+            reason
+        };
+        if let Some(call) = &flag.call {
+            let mut state = session.state.lock().await;
+            if state.transcript.flag(call, &reason) {
+                let _ = self.flush(session, &mut state).await;
+            }
+        }
+        let invocation = InvocationId::new(self.store.ids().as_ref());
+        let entry = NewActivity {
+            invocation,
+            project: Some(session.project),
+            tool: flag.tool,
+            risk: flag.risk,
+            summary: flag.summary.clone(),
+            detail: Some(reason.clone()),
+            warnings: vec![FLAGGED.to_owned()],
+            outcome: aitvaras_model::Outcome::Succeeded {
+                decided_by: aitvaras_model::DecidedBy::FullAccess,
+            },
+            provenance: Provenance {
+                chat: Some(session.chat),
+                agent: Some(agent_name(session.kind).to_owned()),
+                input: None,
+                device: None,
+                trigger: Trigger::Agent,
+            },
+        };
+        let _ = self
+            .store
+            .write(move |ctx| aitvaras_store::activity::append(ctx, entry))
+            .await;
+        self.engine.notify(aitvaras_model::Notification {
+            id: invocation.to_string(),
+            title: format!("{FLAGGED}: {}", flag.summary),
+            body: reason,
+            kind: aitvaras_model::NotificationKind::Notice,
+        });
     }
 
     /// Shows the reviewer's progress on a gateway call in the chat's live
@@ -2771,6 +2938,7 @@ impl ChatService {
                     sending: tokio::sync::Mutex::new(()),
                     last_reset: Mutex::new(None),
                     wakeup_calls: Mutex::new(HashMap::new()),
+                    flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
                     own_wakeups: Mutex::new(HashSet::new()),
                 })
             })

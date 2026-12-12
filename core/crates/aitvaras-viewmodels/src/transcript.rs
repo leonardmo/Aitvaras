@@ -232,6 +232,11 @@ pub enum TranscriptItem {
         /// "Deletes files".
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
+        /// Why the Auto reviewer would have stopped it, for a call that ran
+        /// in Full access (D33).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        flagged: Option<String>,
     },
     /// A local command and its output.
     Command { command: String, output: String },
@@ -589,6 +594,7 @@ impl Context<'_> {
                 state,
                 output,
                 warnings,
+                flagged,
                 ..
             } => {
                 let (state, reason) = match state {
@@ -607,6 +613,7 @@ impl Context<'_> {
                     output,
                     output_cut,
                     warnings: labels(warnings),
+                    flagged: flagged.clone(),
                 }
             }
             Row::Command {

@@ -383,6 +383,7 @@ async fn long_tool_output_is_shortened_in_mirrors_and_kept_whole_at_the_owner() 
                 user("Build it"),
                 Row::Tool {
                     warnings: Vec::new(),
+                    flagged: None,
                     call: "c1".into(),
                     name: "Bash".into(),
                     input: serde_json::json!({"command": big_input}),
@@ -1292,6 +1293,7 @@ async fn a_row_changed_in_place_reaches_an_open_mirror_transcript() {
     let (server, mac, _phone, _net, project) = three().await;
     let tool = |state: ToolState, output: &str| Row::Tool {
         warnings: Vec::new(),
+        flagged: None,
         call: "c1".into(),
         name: "Bash".into(),
         input: serde_json::json!({"command": "make"}),

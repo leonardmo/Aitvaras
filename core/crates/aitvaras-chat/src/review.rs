@@ -97,6 +97,14 @@ impl ChatReview {
 #[async_trait]
 impl CallReview for ChatReview {
     async fn review(&self) -> ReviewVerdict {
+        self.judge().await.0
+    }
+}
+
+impl ChatReview {
+    /// The verdict, and whether it is the model's clear answer rather than
+    /// a block that only fails closed (`aitvaras_review::Review::judged`).
+    pub(crate) async fn judge(&self) -> (ReviewVerdict, bool) {
         // Heard however the review ends, a stop (the future dropped)
         // included.
         struct Done<'a> {
@@ -114,20 +122,25 @@ impl CallReview for ChatReview {
             watch: &self.watch,
             blocked: false,
         };
-        let verdict = match self.input().await {
+        let (verdict, judged) = match self.input().await {
             Ok(input) => {
                 let stage = |stage| (self.watch)(Progress::Stage(stage));
-                match self.reviewer.review(&input, &stage).await.verdict {
+                let review = self.reviewer.review(&input, &stage).await;
+                let verdict = match review.verdict {
                     Verdict::Allow => ReviewVerdict::Allow,
                     Verdict::Block { reason } => ReviewVerdict::Block { reason },
-                }
+                };
+                (verdict, review.judged)
             }
-            Err(error) => ReviewVerdict::Block {
-                reason: format!("The reviewer couldn't read this chat: {error}"),
-            },
+            Err(error) => (
+                ReviewVerdict::Block {
+                    reason: format!("The reviewer couldn't read this chat: {error}"),
+                },
+                false,
+            ),
         };
         done.blocked = matches!(verdict, ReviewVerdict::Block { .. });
-        verdict
+        (verdict, judged)
     }
 }
 
