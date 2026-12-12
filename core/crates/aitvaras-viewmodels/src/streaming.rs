@@ -410,7 +410,9 @@ pub struct StreamFeed {
 impl StreamFeed {
     pub fn update(&mut self, text: &str) -> crate::transcript::StreamChange {
         use crate::transcript::{StreamChange, Streaming};
-        let step = self.parser.update(text, |_| {});
+        let step = self
+            .parser
+            .update(text, |blocks| crate::markdown::resolve_images(blocks, None));
         let committed = self.parser.committed();
         let change = match self.sent {
             Some((generation, sent)) if generation == self.parser.generation() => {

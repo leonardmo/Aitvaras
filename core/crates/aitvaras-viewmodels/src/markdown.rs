@@ -14,6 +14,9 @@
 //! - Remote images are never fetched: they show as a link the user can
 //!   click. Local images are resolved against the chat's folder by
 //!   [`resolve_images`].
+//! - A span names a file (`MdSpan::file`) only when [`resolve_images`]
+//!   found it inside the chat's folder: a link to a local path, or a code
+//!   span that is one. Apps open it in their previewer, never run it.
 //! - A code block keeps at most [`MAX_CODE`] bytes.
 
 use std::collections::HashMap;
@@ -37,10 +40,19 @@ pub struct Markdown {
 }
 
 impl Markdown {
+    /// Parsed without a folder: no span names a file.
     pub fn parse(text: &str) -> Self {
+        Self::parse_in(text, None)
+    }
+
+    /// Parsed, with pictures and files resolved against the chat's
+    /// `folder` ([`resolve_images`]).
+    pub fn parse_in(text: &str, folder: Option<&Path>) -> Self {
+        let mut blocks = parse_with(text, &Definitions::new()).0;
+        resolve_images(&mut blocks, folder);
         Markdown {
             text: text.to_owned(),
-            blocks: parse(text),
+            blocks,
         }
     }
 }
@@ -163,6 +175,12 @@ pub struct MdSpan {
     pub strike: bool,
     /// An `http`, `https` or `mailto` target.
     pub link: Option<String>,
+    /// An existing file in the chat's folder that the span names, as a
+    /// full path: a link's local target, or a code span's text. Parsing
+    /// keeps a link's local target here; [`resolve_images`] replaces it
+    /// with the file or removes it, and only then may an app use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl MdSpan {
@@ -172,6 +190,7 @@ impl MdSpan {
             && self.italic == other.italic
             && self.strike == other.strike
             && self.link == other.link
+            && self.file == other.file
     }
 }
 
@@ -183,13 +202,40 @@ pub fn is_openable(target: &str) -> bool {
         .any(|scheme| lower.starts_with(scheme))
 }
 
+/// A link target that may name a file: no scheme, or `file:`.
+fn is_local(target: &str) -> bool {
+    let target = target.trim();
+    if target.is_empty() || target.starts_with('#') {
+        return false;
+    }
+    if target.to_ascii_lowercase().starts_with("file:") {
+        return true;
+    }
+    // `scheme:` before any slash is another kind of link; `a.rs:12` is a
+    // path with a line.
+    match target.split_once(':') {
+        Some((head, tail)) => {
+            head.contains('/')
+                || tail
+                    .split(':')
+                    .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+        }
+        None => true,
+    }
+}
+
 fn is_remote(target: &str) -> bool {
     let lower = target.trim_start().to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
+/// Parses `text` without a folder: pictures stay unavailable and no span
+/// names a file. [`resolve_images`] resolves the raw blocks of
+/// [`parse_with`] instead.
 pub fn parse(text: &str) -> Vec<MdBlock> {
-    parse_with(text, &Definitions::new()).0
+    let mut blocks = parse_with(text, &Definitions::new()).0;
+    resolve_images(&mut blocks, None);
+    blocks
 }
 
 pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
@@ -283,6 +329,8 @@ struct Builder {
     italic: u32,
     strike: u32,
     links: Vec<Option<String>>,
+    /// Local targets of the links being read, as written.
+    files: Vec<Option<String>>,
     /// Alt text and target of the images being read, innermost last (an
     /// image's alt text can hold another image).
     images: Vec<(String, String)>,
@@ -399,9 +447,12 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } => self
-                .links
-                .push(is_openable(&dest_url).then(|| dest_url.to_string())),
+            Tag::Link { dest_url, .. } => {
+                let openable = is_openable(&dest_url);
+                self.links.push(openable.then(|| dest_url.to_string()));
+                self.files
+                    .push((!openable && is_local(&dest_url)).then(|| dest_url.to_string()));
+            }
             Tag::Image { dest_url, .. } => self.images.push((String::new(), dest_url.to_string())),
             // Not enabled; their text still arrives as text.
             Tag::FootnoteDefinition(_)
@@ -506,6 +557,7 @@ impl Builder {
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
             TagEnd::Link => {
                 self.links.pop();
+                self.files.pop();
             }
             TagEnd::Image => {
                 if let Some((alt, url)) = self.images.pop() {
@@ -573,6 +625,7 @@ impl Builder {
             italic: self.italic > 0,
             strike: self.strike > 0,
             link: self.links.iter().rev().find_map(Clone::clone),
+            file: self.files.iter().rev().find_map(Clone::clone),
         };
         if let Some(Inline::Span(last)) = self.inlines.last_mut()
             && kind == SpanKind::Text
@@ -758,15 +811,86 @@ pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 /// Turns references to local pictures into files with their size, when
 /// they are inside `folder` (the chat's folder). Anything else stays
 /// unavailable: an answer can't make the app read a file outside the chat.
+///
+/// Spans get the same treatment: a link's local target, or a code span
+/// whose text is a path, becomes the file it names inside `folder`, and
+/// anything else names no file.
 pub fn resolve_images(blocks: &mut [MdBlock], folder: Option<&Path>) {
+    let folder = folder.and_then(|folder| folder.canonicalize().ok());
     for block in blocks {
-        if let MdBlockKind::Image { source, .. } = &mut block.kind
-            && let ImageSource::Unavailable { reference } = source
-            && let Some(resolved) = folder.and_then(|folder| resolve_image(reference, folder))
-        {
-            *source = resolved;
+        match &mut block.kind {
+            MdBlockKind::Image { source, .. } => {
+                if let ImageSource::Unavailable { reference } = source
+                    && let Some(resolved) = folder
+                        .as_deref()
+                        .and_then(|folder| resolve_image(reference, folder))
+                {
+                    *source = resolved;
+                }
+            }
+            MdBlockKind::Paragraph { spans } | MdBlockKind::Heading { spans, .. } => {
+                resolve_spans(spans, folder.as_deref());
+            }
+            MdBlockKind::Table { header, rows, .. } => {
+                for cell in header.iter_mut().chain(rows.iter_mut().flatten()) {
+                    resolve_spans(cell, folder.as_deref());
+                }
+            }
+            _ => {}
         }
     }
+}
+
+fn resolve_spans(spans: &mut [MdSpan], folder: Option<&Path>) {
+    for span in spans {
+        let named = match (span.file.take(), span.kind) {
+            (Some(target), _) => Some(target),
+            (None, SpanKind::Code) if looks_like_path(&span.text) => Some(span.text.clone()),
+            _ => None,
+        };
+        span.file = named.and_then(|named| folder.and_then(|folder| resolve_file(&named, folder)));
+    }
+}
+
+/// Code that could be a path: one word with a slash or a dot in it.
+fn looks_like_path(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty()
+        && text.len() <= 1024
+        && !text.contains(char::is_whitespace)
+        && (text.contains('/') || text.contains('.'))
+}
+
+/// `reference` (a link target or a path) as an existing file inside
+/// `folder` (already canonical), after symlinks. A reference that isn't a
+/// file as written may end in `:line` or `:line:column`, as agents cite
+/// code.
+pub(crate) fn resolve_file(reference: &str, folder: &Path) -> Option<String> {
+    let reference = reference.trim();
+    let reference = reference.strip_prefix("file://").unwrap_or(reference);
+    let reference = percent_decode(reference.split(['#', '?']).next().unwrap_or(reference));
+    let find = |path: &str| -> Option<String> {
+        if path.is_empty() {
+            return None;
+        }
+        let file = folder.join(path).canonicalize().ok()?;
+        (file.starts_with(folder) && file.is_file()).then(|| file.to_string_lossy().into_owned())
+    };
+    if let Some(file) = find(&reference) {
+        return Some(file);
+    }
+    let mut rest = reference.as_str();
+    for _ in 0..2 {
+        let (head, tail) = rest.rsplit_once(':')?;
+        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        rest = head;
+        if let Some(file) = find(rest) {
+            return Some(file);
+        }
+    }
+    None
 }
 
 fn resolve_image(reference: &str, folder: &Path) -> Option<ImageSource> {

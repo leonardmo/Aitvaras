@@ -140,6 +140,27 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), bytes)
     }
 
+    /// A file the chat names opens in Quick Look only when it is a file in
+    /// the chat's folder; a path out of it opens nothing.
+    func testNamedFilesPreviewOnlyFromTheChatsFolder() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        let project = try XCTUnwrap(session.generalProjectId)
+        let folder = directory.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data("fn main() {}".utf8).write(to: folder.appendingPathComponent("src/main.rs"))
+        try Data("secret".utf8).write(to: directory.appendingPathComponent("outside.txt"))
+        try await session.core.setProjectFolder(projectId: project, folder: folder.path)
+        let started = await session.startChat(in: nil, agent: .codex, text: "Look")
+        XCTAssertTrue(started)
+
+        session.preview(file: "../outside.txt")
+        session.preview(file: directory.appendingPathComponent("outside.txt").path)
+        session.preview(file: "src/main.rs:3")
+        try await until("the preview URL") { session.attachmentPreview != nil }
+        let url = try XCTUnwrap(session.attachmentPreview)
+        XCTAssertEqual(url.resolvingSymlinksInPath().path, folder.appendingPathComponent("src/main.rs").resolvingSymlinksInPath().path)
+    }
+
     func testRenamingAndArchivingKeepTheOpenChatSelected() async throws {
         let started = await session.startChat(in: nil, agent: .codex, text: "Tidy the notes")
         XCTAssertTrue(started)

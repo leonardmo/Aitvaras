@@ -512,9 +512,7 @@ struct Context<'a> {
 
 impl Context<'_> {
     fn markdown(&self, text: &str) -> Markdown {
-        let mut markdown = Markdown::parse(text);
-        resolve_images(&mut markdown.blocks, self.folder.as_deref());
-        markdown
+        Markdown::parse_in(text, self.folder.as_deref())
     }
 
     fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {

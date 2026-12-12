@@ -463,6 +463,13 @@ impl ChatService {
         blocking(move || attachments.discard(id)).await
     }
 
+    /// The folder a chat's agent works in on this device, if it is here:
+    /// its worktree, or its project's folder.
+    pub async fn folder_of(&self, chat: ChatId) -> Result<Option<PathBuf>, ChatError> {
+        let record = self.record(chat).await?;
+        Ok(self.chat_folder(record.id, record.project).await.ok())
+    }
+
     /// Tells the service about its device. Once; later calls are ignored.
     pub fn set_context(&self, context: Arc<dyn TurnContext>) {
         let _ = self.context.set(context);

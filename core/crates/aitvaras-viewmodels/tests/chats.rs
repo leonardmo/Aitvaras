@@ -843,6 +843,53 @@ async fn pictures_in_answers_come_from_the_chats_folder() {
         })
         .await;
 }
+/// Quick Look gets a file a chat names only when it is an existing file in
+/// the chat's folder; other paths, and unknown chats, get nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_files_come_only_from_the_chats_folder() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("project");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/main.rs"), "fn main() {}").unwrap();
+    std::fs::write(root.path().join("secret.txt"), "x").unwrap();
+    core.set_project_folder(&general(), Some(folder.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let main = folder.join("src/main.rs").canonicalize().unwrap();
+    let main = main.to_string_lossy().into_owned();
+
+    assert_eq!(
+        core.chat_file(&chat, "src/main.rs").await.unwrap(),
+        Some(main.clone())
+    );
+    assert_eq!(
+        core.chat_file(&chat, &main).await.unwrap(),
+        Some(main.clone())
+    );
+    assert_eq!(
+        core.chat_file(&chat, "src/main.rs:3").await.unwrap(),
+        Some(main)
+    );
+    assert_eq!(core.chat_file(&chat, "src/gone.rs").await.unwrap(), None);
+    assert_eq!(core.chat_file(&chat, "../secret.txt").await.unwrap(), None);
+    assert_eq!(core.chat_file(&chat, "src").await.unwrap(), None);
+    assert!(matches!(
+        core.chat_file("bogus", "src/main.rs").await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        core.chat_file(NIL, "src/main.rs").await,
+        Err(CoreError::NotFound { .. })
+    ));
+    core.stop_chat(&chat).await.unwrap();
+    core.shutdown().await;
+}
 
 /// A picture the agent creates after its answer was stored shows once the
 /// chat changes again, without reloading the window.
