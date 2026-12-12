@@ -638,9 +638,11 @@ impl Inner {
                 aitvaras_policy::reviews(call.mode, definition.risk, definition.always_asks)
                     // Full access: the reviewer looks without holding the
                     // call back, and warns (D33).
-                    || (call.mode == aitvaras_model::Mode::FullAccess
-                        && definition.risk != aitvaras_model::Risk::Read
-                        && !definition.always_asks)
+                    || aitvaras_policy::reviews(
+                        aitvaras_model::Mode::Auto,
+                        definition.risk,
+                        definition.always_asks,
+                    ) && call.mode == aitvaras_model::Mode::FullAccess
             })
             .and_then(|reviewer| (reviewer.0)(definition, &call));
         let invoke = async {

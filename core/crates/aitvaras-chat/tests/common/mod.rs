@@ -327,6 +327,8 @@ pub enum Says {
     Block,
     /// The launcher has no reviewer: Auto falls back to D30's rules.
     NoReviewer,
+    /// Answers without a verdict: a block that only fails closed.
+    Unclear,
 }
 
 /// The reason [`Says::Block`] gives.
@@ -428,6 +430,7 @@ impl Launcher for FakeLauncher {
                         .to_owned();
                     let text = match says {
                         Says::Allow => format!("ALLOW {fence}"),
+                        Says::Unclear => "I am not sure.".to_owned(),
                         _ => format!("Not asked for.\nVERDICT {fence}: BLOCK: {BLOCK_REASON}"),
                     };
                     run.emit(aitvaras_agents::AgentEvent::Message {

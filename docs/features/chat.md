@@ -181,7 +181,10 @@ issues from that app that are still wanted.
     blocked (D33): each call it would review in Auto (a native change as
     the call starts, a change through the gateway as it arrives) gets a
     review in the background, at most two at a time per chat, and nothing
-    waits for it. A block becomes "The reviewer would have stopped this"
+    waits for it. Deleting the chat or quitting ends the reviews still
+    waiting. Only the model's own block warns: a review that fails (an
+    error, a timeout, no clear answer) says nothing about the call, where
+    in Auto it would be a card. A block becomes "The reviewer would have stopped this"
     with the reason under the call's row (a gateway call's row is the
     CLI's, so it gets none), an activity entry with that mark and the
     reason, and a notification. For a memory call the reason is replaced

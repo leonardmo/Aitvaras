@@ -519,3 +519,107 @@ async fn full_access_reviews_a_burst_two_at_a_time() {
         flagged(&s, chat, &format!("t{n}")).await;
     }
 }
+
+/// The CLI's own rows for Aitvaras's tools, reads and other tools aren't
+/// reviewed as they start: the gateway reviews its calls itself, and the
+/// rest isn't a change (D33). A memory call's text never reaches a row
+/// that way (D20).
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_reviews_what_auto_would_and_nothing_else() {
+    let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Block).await;
+    started(
+        &agent,
+        "m",
+        "mcp__aitvaras__aitvaras_memory_save",
+        json!({ "text": "a secret" }),
+    );
+    started(&agent, "r", "Read", json!({ "file_path": "/etc/hosts" }));
+    started(&agent, "g", "Grep", json!({ "pattern": "x" }));
+    started(
+        &agent,
+        "o",
+        "mcp__aitvaras__run_outside_sandbox",
+        json!({ "command": "ls" }),
+    );
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (s.chat(chat).status != aitvaras_store::chats::ChatStatus::Running).then_some(())
+    })
+    .await;
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert!(fake.prompts().is_empty(), "{:?}", fake.prompts());
+    assert!(s.notifier.posted().is_empty());
+}
+
+/// A review that fails (no clear answer, the engine down) says nothing
+/// about the call: no mark, no entry, no notification.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_review_in_full_access_warns_about_nothing() {
+    let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Unclear).await;
+    started(&agent, "t1", "Bash", json!({ "command": "make deploy" }));
+    poll("both stages", || fake.prompts().len() == 2).await;
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (s.chat(chat).status != aitvaras_store::chats::ChatStatus::Running).then_some(())
+    })
+    .await;
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert!(s.notifier.posted().is_empty(), "{:?}", s.notifier.posted());
+    assert!(
+        s.entries()
+            .iter()
+            .all(|entry| !entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+    );
+    assert!(s.rows(chat).iter().all(|row| !matches!(
+        row,
+        Row::Tool {
+            flagged: Some(_),
+            ..
+        }
+    )));
+}
+
+/// Reviews still waiting when the chat is deleted never run, and one
+/// that was running warns about nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_the_chat_ends_its_reviews() {
+    let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Block).await;
+    fake.hold_reviews();
+    for n in 1..=3 {
+        started(
+            &agent,
+            &format!("t{n}"),
+            "Bash",
+            json!({ "command": format!("make deploy-{n}") }),
+        );
+    }
+    poll("two reviews", || fake.prompts().len() == 2).await;
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (s.chat(chat).status != aitvaras_store::chats::ChatStatus::Running).then_some(())
+    })
+    .await;
+    s.service.delete(chat).await.unwrap();
+    for _ in 0..8 {
+        fake.release_review();
+    }
+    poll("the running two to finish", || fake.prompts().len() == 4).await;
+    for _ in 0..500 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        fake.prompts().len(),
+        4,
+        "the running two finish; the third never starts"
+    );
+    assert!(s.notifier.posted().is_empty(), "{:?}", s.notifier.posted());
+    assert!(
+        s.entries()
+            .iter()
+            .all(|entry| !entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+    );
+}

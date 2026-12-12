@@ -891,8 +891,11 @@ async fn only_auto_holds_a_call_for_the_reviewer() {
         text(&call(&agent.client, "fake__echo", json!({"text": "c"})).await),
         "c"
     );
+    // A destructive tool asks in Auto instead of being reviewed: neither
+    // is it here.
+    call(&agent.client, "fake__wipe", json!({})).await;
     let asked = reviews.asked();
-    assert_eq!(asked.len(), 1, "reads aren't reviewed: {asked:?}");
+    assert_eq!(asked.len(), 1, "only what Auto reviews: {asked:?}");
     assert_eq!(asked[0].2, json!({"text": "b"}));
     assert!(s.store.read(approvals::pending).unwrap().is_empty());
 }

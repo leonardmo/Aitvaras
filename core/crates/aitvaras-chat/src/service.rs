@@ -1365,6 +1365,7 @@ impl ChatService {
         if let Some(chat) = chat {
             let session = lock(&self.sessions).remove(&chat);
             if let Some(session) = session {
+                session.flag_reviews.close();
                 let _launching = session.launching.lock().await;
                 self.detach(&session).await;
             }
@@ -1404,6 +1405,7 @@ impl ChatService {
             })?;
         let session = lock(&self.sessions).remove(&chat);
         if let Some(session) = session {
+            session.flag_reviews.close();
             let _launching = session.launching.lock().await;
             self.detach(&session).await;
         }
@@ -1437,6 +1439,7 @@ impl ChatService {
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for session in sessions {
+            session.flag_reviews.close();
             let events = lock(&session.events).take();
             if let Some(events) = events {
                 events.abort();
@@ -2522,8 +2525,7 @@ impl ChatService {
     }
 
     /// Full access: the reviewer looks at a native call that started
-    /// without holding it back (D33). Reads and edits in the project are
-    /// left alone, as in Auto.
+    /// without holding it back (D33), for the calls Auto reviews.
     fn review_after(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -2532,8 +2534,10 @@ impl ChatService {
         input: &serde_json::Value,
         warnings: &[CommandWarning],
     ) {
+        // What Auto would review: a change. The CLI's own rows for
+        // Aitvaras's tools are `Asks` here; the gateway reviews those.
         let judged = session.judge(tool, input);
-        if matches!(judged, Judged::Read | Judged::InFolder) {
+        if judged != Judged::Change {
             return;
         }
         let Some(launch) = self.launcher.reviewer(session.kind) else {
@@ -2568,16 +2572,21 @@ impl ChatService {
     fn flag_if_blocked(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        review: Arc<dyn CallReview>,
+        review: Arc<crate::review::ChatReview>,
         flag: Flag,
     ) {
         let (service, session) = (Arc::clone(self), Arc::clone(session));
         let permits = Arc::clone(&session.flag_reviews);
         self.runtime.spawn(async move {
-            let Ok(_permit) = permits.acquire_owned().await else {
+            // Closed when the chat is deleted or the app quits.
+            let Ok(_permit) = Arc::clone(&permits).acquire_owned().await else {
                 return;
             };
-            if let aitvaras_policy::ReviewVerdict::Block { reason } = review.review().await {
+            // Only the model's own block warns: a review that failed says
+            // nothing about the call (D33).
+            if let (aitvaras_policy::ReviewVerdict::Block { reason }, true) = review.judge().await
+                && !permits.is_closed()
+            {
                 service.flagged(&session, flag, reason).await;
             }
         });
