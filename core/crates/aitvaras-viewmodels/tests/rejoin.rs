@@ -588,7 +588,10 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
                 assert_eq!(mac.id() != old, fails == 2);
                 if fails == 2 {
                     assert_eq!(Some(mac.id()), committed);
-                    assert!(mac.mesh.trust().pinned().is_empty());
+                    // It knows the user's devices from their list (#159),
+                    // but none of them trusts the new key before it pairs.
+                    let new = DeviceId::from_hex(&mac.id()).unwrap();
+                    assert!(!server.mesh.trust().is_pinned(&new));
                 }
                 mac
             } else {

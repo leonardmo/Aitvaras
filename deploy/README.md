@@ -103,17 +103,19 @@ in the image, because an agent there could swap a CLI's whole folder.
 
 ## Configuration
 
-Only three settings, as flags or environment variables. Everything else
+Only four settings, as flags or environment variables. Everything else
 comes from the paired apps.
 
 | Flag | Environment | Default |
 |---|---|---|
 | `--state-dir` | `AITVARASD_STATE_DIR` | `$XDG_STATE_HOME/aitvarasd` or `~/.local/state/aitvarasd` |
 | `--port` | `AITVARASD_PORT` | random on first start, then kept |
+| `--listen` | `AITVARASD_LISTEN` | all networks; give one address (your VPN's) to be reachable only there |
 | `--log-level` | `AITVARASD_LOG_LEVEL` | `info` |
 
 The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant
-to be public (D9).
+to be public (D9). The server tells your other devices where it listens,
+so they also reach it directly when they paired through another device.
 
 ## Commands
 

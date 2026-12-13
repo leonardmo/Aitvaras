@@ -77,6 +77,7 @@ fn an_older_device_can_read_every_op_the_device_list_writes() {
             ctx.record_known(Y)?;
             ctx.record_paired(Y)?;
             ctx.record_removed(Y)?;
+            ctx.record_addrs(Z, &["192.0.2.7:4000".parse().unwrap()])?;
             replace_key(ctx, Y, Z, &mut |_, _, _| None)
         })
         .unwrap();
@@ -206,4 +207,181 @@ fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
         },
         "named once"
     );
+}
+
+const W: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
+
+fn addr(s: &str) -> std::net::SocketAddr {
+    s.parse().unwrap()
+}
+
+/// A device paired on one device counts on every device that syncs, also
+/// one that never met it; a removal takes it off everywhere, and its
+/// startup record can't bring it back.
+#[test]
+fn every_device_learns_the_paired_ones_and_their_removal() {
+    use aitvaras_store::devices::paired;
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 6), open(dx.path(), 7));
+    z.store
+        .write_blocking(|ctx| {
+            ctx.record_paired(Y)?;
+            ctx.record_paired(&Z.to_ascii_uppercase())
+        })
+        .unwrap();
+    sync(&z, &x);
+    assert_eq!(
+        x.store.read(paired).unwrap(),
+        vec![Y.to_owned(), Z.to_owned()]
+    );
+    x.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
+    sync(&x, &z);
+    z.store
+        .write_blocking(|ctx| ctx.record_known(Y).map(drop))
+        .unwrap();
+    assert_eq!(z.store.read(paired).unwrap(), vec![Z.to_owned()]);
+    assert_eq!(x.store.read(paired).unwrap(), vec![Z.to_owned()]);
+}
+
+/// A record whose ID doesn't come from the key it names, or that names no
+/// key, pins nothing.
+#[test]
+fn a_record_about_another_key_or_no_key_pins_nothing() {
+    use aitvaras_store::devices::paired;
+    use aitvaras_store::ops::{EntityKind, Op};
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 8), open(dx.path(), 9));
+    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+    let mut ops: Vec<Op> = z.store.read(all_ops).unwrap();
+    for op in &mut ops {
+        if op.kind == EntityKind::ToolMark && op.field == "meshId" {
+            op.value = serde_json::Value::from(W);
+        }
+    }
+    let mut bogus = ops.clone();
+    for op in &mut bogus {
+        op.id = uuid::Uuid::new_v4();
+        op.entity = uuid::Uuid::new_v4();
+        if op.field == "meshId" {
+            op.value = serde_json::Value::from("not a key");
+        }
+    }
+    ops.extend(bogus);
+    x.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    assert!(x.store.read(paired).unwrap().is_empty());
+}
+
+/// A listening device's addresses reach the others; garbage, addresses
+/// no other device can use and duplicates are dropped, and recording the
+/// same list again writes nothing.
+#[test]
+fn addresses_travel_and_only_usable_ones_count() {
+    use aitvaras_store::devices::{MAX_ADDRS, addresses};
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 10), open(dx.path(), 11));
+    let wanted = vec![
+        addr("192.0.2.7:4000"),
+        addr("127.0.0.1:4000"),
+        addr("[2001:db8::7]:4000"),
+    ];
+    let given = vec![
+        addr("192.0.2.7:4000"),
+        addr("127.0.0.1:4000"),
+        addr("0.0.0.0:4000"),
+        addr("192.0.2.8:0"),
+        addr("[fe80::1]:4000"),
+        addr("224.0.0.1:4000"),
+        addr("169.254.1.1:4000"),
+        addr("[2001:db8::7]:4000"),
+        addr("192.0.2.7:4000"),
+    ];
+    assert!(
+        z.store
+            .write_blocking({
+                let given = given.clone();
+                move |ctx| ctx.record_addrs(Y, &given)
+            })
+            .unwrap()
+    );
+    let before = z.store.read(all_ops).unwrap().len();
+    assert!(
+        !z.store
+            .write_blocking(move |ctx| ctx.record_addrs(Y, &given))
+            .unwrap()
+    );
+    assert_eq!(z.store.read(all_ops).unwrap().len(), before);
+    // A device that never listened records nothing.
+    assert!(
+        !z.store
+            .write_blocking(|ctx| ctx.record_addrs(Z, &[]))
+            .unwrap()
+    );
+    sync(&z, &x);
+    assert_eq!(x.store.read(|c| addresses(c, Y)).unwrap(), wanted);
+    // Addresses alone don't make a device count.
+    assert_eq!(
+        x.store
+            .read(|c| aitvaras_store::devices::standing(c, Y))
+            .unwrap(),
+        Standing::Unknown
+    );
+
+    // A newer list replaces the older one, and an empty one says it stopped.
+    z.clock.advance_ms(1_000);
+    let many: Vec<_> = (1..=40u16)
+        .map(|p| addr(&format!("198.51.100.1:{p}")))
+        .collect();
+    z.store
+        .write_blocking(move |ctx| ctx.record_addrs(Y, &many))
+        .unwrap();
+    sync(&z, &x);
+    assert_eq!(x.store.read(|c| addresses(c, Y)).unwrap().len(), MAX_ADDRS);
+    z.clock.advance_ms(1_000);
+    assert!(
+        z.store
+            .write_blocking(|ctx| ctx.record_addrs(Y, &[]))
+            .unwrap()
+    );
+    sync(&z, &x);
+    assert!(x.store.read(|c| addresses(c, Y)).unwrap().is_empty());
+}
+
+/// Malformed address records from another device are read as no
+/// addresses, never as an error.
+#[test]
+fn malformed_address_records_read_as_none() {
+    use aitvaras_store::devices::addresses;
+    use aitvaras_store::ops::{EntityKind, Op};
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 12), open(dx.path(), 13));
+    z.store
+        .write_blocking(|ctx| ctx.record_addrs(Y, &[addr("192.0.2.7:4000")]))
+        .unwrap();
+    let template: Op = z
+        .store
+        .read(all_ops)
+        .unwrap()
+        .into_iter()
+        .find(|op| op.kind == EntityKind::ToolMark && op.field == "addrs")
+        .unwrap();
+    for (i, value) in [
+        serde_json::json!("192.0.2.7:4000"),
+        serde_json::json!({"a": 1}),
+        serde_json::json!([1, null, "x".repeat(10_000), "192.0.2.9"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut op = template.clone();
+        op.id = uuid::Uuid::new_v4();
+        op.value = value;
+        // Each one newer than the last, so it wins.
+        op.ts.counter += u32::try_from(i).unwrap() + 1;
+        x.store
+            .write_blocking(move |ctx| ctx.merge_remote(&[op]))
+            .unwrap();
+        assert!(x.store.read(|c| addresses(c, Y)).unwrap().is_empty());
+    }
 }

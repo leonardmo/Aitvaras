@@ -188,6 +188,9 @@ impl Network for Faulty {
     fn revoke(&self, id: &DeviceId) {
         self.inner.trust().revoke(id);
     }
+    fn pin(&self, id: DeviceId) {
+        self.inner.trust().pin(id);
+    }
     fn pinned(&self) -> Vec<DeviceId> {
         self.inner.trust().pinned()
     }

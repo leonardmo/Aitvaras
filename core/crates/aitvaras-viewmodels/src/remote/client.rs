@@ -184,6 +184,41 @@ impl RemoteClient {
         Ok(())
     }
 
+    /// Takes on a device another one paired (D9): this one syncs with it
+    /// from now on. Addresses it was reached at stay. Whether it was new.
+    pub(crate) fn learn_device(&self, id: DeviceId) -> Result<bool, CoreError> {
+        let hex = id.to_hex();
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if peers.pinned.contains(&hex) {
+            return Ok(false);
+        }
+        peers.pinned.push(hex.clone());
+        peers.pinned.sort();
+        // The file can hold pairings this copy lacks (see remove_device).
+        let mut saved = Peers::load(&self.peers_file);
+        if !saved.pinned.contains(&hex) {
+            saved.pinned.push(hex.clone());
+            saved.pinned.sort();
+        }
+        let saved = saved.save(&self.peers_file);
+        drop(peers);
+        self.devices.send_modify(|rows| {
+            if !rows.iter().any(|r| r.id == hex) {
+                rows.push(DeviceRow {
+                    id: hex.clone(),
+                    name: short(&id),
+                    link: DeviceLink::Connecting,
+                    app_version: None,
+                    newer: false,
+                });
+            }
+        });
+        self.kick.notify_one();
+        saved.map(|()| true).map_err(|e| CoreError::Storage {
+            message: e.to_string(),
+        })
+    }
+
     pub(crate) fn remove_device(&self, id: &DeviceId) -> Result<(), CoreError> {
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let hex = id.to_hex();

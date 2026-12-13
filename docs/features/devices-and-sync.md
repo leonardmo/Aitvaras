@@ -11,7 +11,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - On the new device, scan the code or paste the link. The two devices
     prove the one-time secret to each other and pin each other's keys.
   - The new device gets the group's replicated data, and its key is pinned
-    by everyone.
+    by everyone: the pairing is recorded in the replicated list of devices
+    ("The list of devices"), and every device trusts each device on it, so
+    a device paired through any one of them reaches the others directly
+    where it can, without pairing with each.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
@@ -31,6 +34,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   themselves and their paired devices once at startup; a recorded
   removal still wins. A device that knows of a removal answers nothing
   from that key.
+  - Every device trusts every device on the list that wasn't removed, and
+    syncs with it whenever it can reach it. Any paired device can add a
+    device to the list, as it could pair one; the Devices page shows each.
 - **Coming back.** A removed device can be paired again; it gets a new
   device key when it is, with a fresh link as for any device.
   - On a Mac nothing more is needed: it makes the key itself, because its
@@ -39,8 +45,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     `aitvarasd pair --new-key` (plain `aitvarasd pair` is enough when the
     server heard of its removal); the app says so when they paste a link
     for a removed key.
-  - It loses its pairings with every other device, and pairs again with
-    each one it should reach directly.
+  - Its other devices learn the new key from the list of devices once it
+    paired with one of them, and it learns theirs again, so it pairs only
+    once.
   - It keeps its chats, projects and everything else. The old key signs each
     chat over to the new one, like a Move to another device, so copies on
     other devices go on updating (a chat that already changed owners 32
@@ -55,7 +62,12 @@ Decisions: D1, D5, D7, D8, D9, D11.
     database commit decides which key counts, and the rest is finished at
     the next start or pairing.
 - **Addresses** come from the pairing link, a manual entry or the user's
-  VPN, and paired devices tell each other new addresses over the mesh.
+  VPN, and paired devices tell each other new addresses over the mesh: a
+  device that listens records its addresses in the list of devices, and
+  again within a minute when they change. Every device tries those first,
+  then the ones it paired at. A device that only connects out records
+  none. So devices that know each other connect directly while the server
+  is down, and sync converges again when it's back.
   Nothing announces Aitvaras on the network, there's no discovery, no relay
   and no public exposure (D9).
 - **Listening.** Phones only connect outward. The server listens, and a Mac
@@ -65,7 +77,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - **Reachable on** (device settings): all networks, or only chosen
     addresses. The list shows each address with a label (local network,
     likely VPN, public), so the user can pick the VPN address without
-    looking anything up.
+    looking anything up. On the server it's `aitvarasd --listen <address>`
+    (one address).
   - **Port:** random on first start, kept, and changeable in settings.
 
 ## Capabilities and the mesh

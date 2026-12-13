@@ -253,13 +253,16 @@ async fn eventually(mut done: impl FnMut() -> bool) {
 }
 
 /// A server, a Mac and a phone. The Mac and the phone are each paired
-/// with the server only, never with each other. The Mac made a project
-/// all three know.
+/// with the server only, never with each other, and only connect out
+/// (D9): they learn of each other but can't reach each other. The Mac
+/// made a project all three know.
 async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
     let net = MemoryNetwork::new();
     let server = peer(&net, 1, "Server").await;
     let mac = peer(&net, 2, "Mac").await;
     let phone = peer(&net, 3, "Phone").await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
     mac.core
         .pair(&server.mesh.open_pairing().encode())
         .await

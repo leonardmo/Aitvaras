@@ -1,6 +1,7 @@
 //! `aitvarasd`: the headless Aitvaras peer.
 //!
-//! Configuration is only the state directory, the port and the log level
+//! Configuration is only the state directory, the port, the address to
+//! listen on and the log level
 //! (flags or environment); everything else comes from paired apps.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
@@ -29,6 +30,10 @@ struct Cli {
     /// UDP port to listen on (default: random on first start, then kept).
     #[arg(long, env = "AITVARASD_PORT", global = true)]
     port: Option<u16>,
+    /// Be reachable only on this address, such as the VPN's (default: all
+    /// networks, D9). Other devices learn it over the mesh.
+    #[arg(long, env = "AITVARASD_LISTEN", global = true)]
+    listen: Option<std::net::IpAddr>,
     /// error, warn, info, debug or trace.
     #[arg(
         long,
@@ -311,6 +316,7 @@ fn main() -> ExitCode {
             let options = Options {
                 state_dir,
                 port: cli.port,
+                listen: cli.listen,
                 exe,
                 key,
                 feed,

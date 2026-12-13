@@ -667,3 +667,95 @@ async fn a_listener_with_a_new_key_keeps_its_port_and_no_pairing() {
     assert!(checks(server.local_id()) && !checks(old));
     server.close().await;
 }
+
+/// Addresses that never answer, or answer with another device's key,
+/// listed before the right one don't keep a device from being reached
+/// in time (#159: devices record several addresses, some stale).
+#[tokio::test]
+async fn silent_and_foreign_addresses_first_still_reach_the_device() {
+    let (server, rx_s) = listener().await;
+    let (joiner, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    // Paired without a connection yet, as with a device learned from the
+    // replicated list.
+    joiner.trust().pin(server.local_id());
+    server.trust().pin(joiner.local_id());
+    let (other, _rx_o) = listener().await;
+    // Two sockets that swallow every packet, and a device with another key.
+    let silent = [
+        UdpSocket::bind(loopback()).await.expect("bind"),
+        UdpSocket::bind(loopback()).await.expect("bind"),
+    ];
+    let mut addrs: Vec<SocketAddr> = silent
+        .iter()
+        .map(|s| s.local_addr().expect("addr"))
+        .collect();
+    addrs.push(other.local_addr().expect("addr"));
+    addrs.push(server.local_addr().expect("addr"));
+    joiner.set_peer_addrs(server.local_id(), addrs);
+    let started = std::time::Instant::now();
+    let reply = joiner
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("reached"), b"echo:hi");
+    assert!(
+        started.elapsed() < CONNECT_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
+
+    // Only silent addresses: offline within the connect timeout.
+    let (lonely, _rx_l) = phone().await;
+    lonely.trust().pin(server.local_id());
+    lonely.set_peer_addrs(
+        server.local_id(),
+        silent
+            .iter()
+            .map(|s| s.local_addr().expect("addr"))
+            .collect(),
+    );
+    let started = std::time::Instant::now();
+    let err = lonely
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(err, Err(MeshError::Offline(server.local_id())));
+    assert!(started.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(1));
+    server.close().await;
+    other.close().await;
+    joiner.close().await;
+    lonely.close().await;
+}
+
+/// A device that connects in while this one still dials it (it was just
+/// starting up) is online: the dial that fails afterwards neither fails
+/// the call nor marks it offline (#159: a server back from a restart).
+#[tokio::test]
+async fn a_device_that_connects_in_during_a_dial_is_online() {
+    let (a, rx_a) = listener().await;
+    let (b, rx_b) = listener().await;
+    let _ea = echo(rx_a);
+    let _eb = echo(rx_b);
+    a.trust().pin(b.local_id());
+    b.trust().pin(a.local_id());
+    // A still has B's address from before B restarted: nothing answers.
+    let gone = UdpSocket::bind(loopback()).await.expect("bind");
+    a.set_peer_addrs(b.local_id(), vec![gone.local_addr().expect("addr")]);
+    b.set_peer_addrs(a.local_id(), vec![a.local_addr().expect("addr")]);
+    let dialing = {
+        let a = a.clone();
+        let to = b.local_id();
+        tokio::spawn(async move { a.request(to, b"first".to_vec(), DEADLINE).await })
+    };
+    // B, back up, reaches A while A's dial still runs.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reply = b.request(a.local_id(), b"back".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("b->a"), b"echo:back");
+    assert_eq!(
+        dialing.await.expect("join").expect("the dial gives way"),
+        b"echo:first"
+    );
+    let reply = a.request(b.local_id(), b"again".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("not marked offline"), b"echo:again");
+    a.close().await;
+    b.close().await;
+}

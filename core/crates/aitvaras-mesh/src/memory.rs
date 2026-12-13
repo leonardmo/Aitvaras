@@ -2,9 +2,11 @@
 //! capability calls). It enforces the same rules as the real one: both
 //! sides must have pinned each other, offline devices fail fast, pairing
 //! uses the same proofs (with a random value standing in for the TLS
-//! exporter). It is never used between real devices.
+//! exporter), and a device that doesn't listen (a phone, a Mac with a
+//! server) is reached only over a connection it opened. It is never used
+//! between real devices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +27,8 @@ struct Node {
     trust: TrustStore,
     pairing: PairingState,
     online: bool,
+    /// Whether other devices can connect to it (D9).
+    listens: bool,
     /// The device's record of devices that just failed, cleared when one
     /// of them reaches it (as the real mesh does).
     offline: Arc<OfflineTracker>,
@@ -33,6 +37,8 @@ struct Node {
 #[derive(Clone, Default)]
 pub struct MemoryNetwork {
     nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
+    /// Open connections, as (opened by, to). Either side uses one.
+    links: Arc<Mutex<HashSet<(DeviceId, DeviceId)>>>,
 }
 
 impl std::fmt::Debug for MemoryNetwork {
@@ -70,6 +76,7 @@ impl MemoryNetwork {
                     trust: trust.clone(),
                     pairing: pairing.clone(),
                     online: true,
+                    listens: true,
                     offline: offline.clone(),
                 },
             );
@@ -84,12 +91,57 @@ impl MemoryNetwork {
         (mesh, rx)
     }
 
-    /// Simulates a device going offline or coming back.
+    /// Simulates a device going offline or coming back. Going offline
+    /// drops its connections.
     pub fn set_online(&self, id: DeviceId, online: bool) {
         if let Ok(mut nodes) = self.nodes.lock()
             && let Some(node) = nodes.get_mut(&id)
         {
             node.online = online;
+        }
+        if !online {
+            self.drop_links(&id);
+        }
+    }
+
+    /// Makes a device one that only connects out (a phone, a Mac with a
+    /// server, D9): others reach it only over a connection it opened.
+    pub fn set_listening(&self, id: DeviceId, listens: bool) {
+        if let Ok(mut nodes) = self.nodes.lock()
+            && let Some(node) = nodes.get_mut(&id)
+        {
+            node.listens = listens;
+        }
+    }
+
+    fn drop_links(&self, id: &DeviceId) {
+        if let Ok(mut links) = self.links.lock() {
+            links.retain(|(a, b)| a != id && b != id);
+        }
+    }
+
+    /// Whether `from` can reach `to`: `to` listens, or it opened a
+    /// connection to `from` that's still there.
+    fn can_reach(&self, from: &DeviceId, to: &DeviceId) -> bool {
+        let listens = self
+            .nodes
+            .lock()
+            .ok()
+            .and_then(|nodes| nodes.get(to).map(|n| n.listens))
+            .unwrap_or(false);
+        listens
+            || self
+                .links
+                .lock()
+                .is_ok_and(|links| links.contains(&(*to, *from)))
+    }
+
+    /// `from` connected to `to`, unless `to` already has a connection to it.
+    fn open_link(&self, from: &DeviceId, to: &DeviceId) {
+        if let Ok(mut links) = self.links.lock()
+            && !links.contains(&(*to, *from))
+        {
+            links.insert((*from, *to));
         }
     }
 
@@ -164,6 +216,7 @@ impl MemoryMesh {
         {
             nodes.insert(new, node);
         }
+        self.net.drop_links(&old);
     }
 
     pub fn trust(&self) -> &TrustStore {
@@ -204,6 +257,7 @@ impl MemoryMesh {
         }
         their_trust.pin(me);
         self.trust.pin(listener);
+        self.net.open_link(&me, &listener);
         Ok(())
     }
 
@@ -228,10 +282,15 @@ impl MemoryMesh {
             self.offline.mark_failed(to, MeshError::Offline(to));
             return Err(MeshError::Offline(to));
         };
+        if !self.net.can_reach(&me, &to) {
+            self.offline.mark_failed(to, MeshError::Offline(to));
+            return Err(MeshError::Offline(to));
+        }
         // QUIC reports this state (refused in the handshake) the same way.
         if !their_trust.is_pinned(&me) {
             return Err(MeshError::NotPaired(to));
         }
+        self.net.open_link(&me, &to);
         self.net.reached(&me, &to);
         let (tx, rx) = oneshot::channel();
         let msg = Incoming {

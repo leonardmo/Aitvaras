@@ -226,8 +226,11 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   exchange is a `Hello` in the peer protocol (`aitvaras-peer`), and every
   request carries the version too.
 - **Keys** live in the OS secret store behind a trait each app implements
-  (a 0600 file on the server). Pins are public and become replicated
-  pairing data.
+  (a 0600 file on the server). Pins are public and are replicated
+  pairing data: every device trusts each device in the replicated list of
+  devices that wasn't removed, and a listening device records its own
+  addresses there, so devices paired through any one of them reach each
+  other directly (#159).
 - **Dependencies stay current.** TLS, QUIC and crypto crates follow their
   maintained releases; a security advisory comes first (AGENTS.md).
 - The core uses the `Mesh` trait. `iroh` (NAT traversal, self-hostable

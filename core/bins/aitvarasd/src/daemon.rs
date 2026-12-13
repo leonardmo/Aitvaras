@@ -36,6 +36,9 @@ pub struct Options {
     pub state_dir: PathBuf,
     /// Overrides the saved port for this run.
     pub port: Option<u16>,
+    /// Listens only on this address ("Reachable on", D9); all networks
+    /// when unset.
+    pub listen: Option<std::net::IpAddr>,
     pub exe: PathBuf,
     pub key: Option<UpdateKey>,
     pub feed: Feed,
@@ -177,7 +180,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let trust = peers.trust();
     let saved_port = state.saved_port();
     let port = options.port.or(saved_port).unwrap_or(0);
-    let (mesh, inbox) = start_mesh(identity, trust, port).await?;
+    let (mesh, inbox) = start_mesh(identity, trust, options.listen, port).await?;
     let bound = mesh.local_addr()?;
     if options.port.is_none() && saved_port != Some(bound.port()) {
         state.save_port(bound.port())?;
@@ -264,11 +267,14 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
 async fn start_mesh(
     identity: DeviceIdentity,
     trust: aitvaras_mesh::TrustStore,
+    listen: Option<std::net::IpAddr>,
     port: u16,
 ) -> Result<(QuicMesh, mpsc::Receiver<aitvaras_mesh::Incoming>), MeshError> {
     // Every network by default (D9); IPv4 only where IPv6 is off.
     let v6 = SocketAddr::from(([0u16; 8], port));
-    let bind = if std::net::UdpSocket::bind(v6).is_ok() {
+    let bind = if let Some(ip) = listen {
+        SocketAddr::new(ip, port)
+    } else if std::net::UdpSocket::bind(v6).is_ok() {
         v6
     } else {
         SocketAddr::from(([0u8; 4], port))

@@ -42,8 +42,16 @@ pub trait Network: Mesh {
     fn replace_identity(&self, _identity: DeviceIdentity) -> Result<(), MeshError> {
         Err(MeshError::Setup("this mesh keeps its key".into()))
     }
+    /// Trusts `id`, unless it was removed for good (D9): a device paired
+    /// with any of the user's devices.
+    fn pin(&self, id: DeviceId);
     /// Every device trusted now.
     fn pinned(&self) -> Vec<DeviceId>;
+    /// Where other devices can reach this one; empty when it doesn't
+    /// listen.
+    fn listen_addrs(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
     /// Remembers where `id` can be reached.
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
     /// Closes every connection and stops answering, so other devices see
@@ -65,8 +73,18 @@ impl Network for QuicMesh {
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         QuicMesh::replace_identity(self, identity)
     }
+    fn pin(&self, id: DeviceId) {
+        self.trust().pin(id);
+    }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()
+    }
+    fn listen_addrs(&self) -> Vec<std::net::SocketAddr> {
+        if self.is_listening() {
+            self.reachable_addrs().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
     }
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
         self.set_peer_addrs(id, addrs);
@@ -90,6 +108,9 @@ impl Network for MemoryMesh {
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         MemoryMesh::replace_identity(self, identity);
         Ok(())
+    }
+    fn pin(&self, id: DeviceId) {
+        self.trust().pin(id);
     }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()

@@ -17,7 +17,7 @@ use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{Connection, ConnectionError, Endpoint, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 
 use crate::mesh::check_size;
 use crate::offline::OfflineTracker;
@@ -57,6 +57,9 @@ const MAX_PAIRING_CONNECTIONS: usize = 8;
 /// address is real, so this keeps one host on the network from taking
 /// every handshake slot.
 const MAX_HANDSHAKES_PER_IP: usize = 4;
+/// How long a connection attempt runs alone before the next address is
+/// tried too (RFC 8305's recommended delay).
+const CONNECT_STAGGER: Duration = Duration::from_millis(250);
 /// How long a duplicate connection stays open for its in-flight requests.
 const DUPLICATE_GRACE: Duration = Duration::from_secs(2);
 
@@ -294,6 +297,11 @@ impl QuicMesh {
         self.inner.endpoint.local_addr().map_err(setup_err)
     }
 
+    /// Whether other devices can connect to this one.
+    pub fn is_listening(&self) -> bool {
+        self.inner.listen
+    }
+
     /// Addresses to put in a pairing link: the bound address, or every
     /// usable interface address when bound to all networks.
     pub fn reachable_addrs(&self) -> Result<Vec<SocketAddr>, MeshError> {
@@ -483,7 +491,8 @@ impl QuicMesh {
         if !inner.trust.is_pinned(&to) {
             return Err(MeshError::NotPaired(to));
         }
-        inner.offline.check(&to)?;
+        // A device that's offline fails at once, unless it connected in
+        // since: `connection` checks for that first.
         timeout(deadline, async {
             let conn = inner.connection(to).await?;
             let (mut send, mut recv) =
@@ -613,37 +622,70 @@ impl Inner {
         Ok(config)
     }
 
-    /// Tries each address in turn within [`CONNECT_TIMEOUT`] in total.
+    /// Tries the addresses in order, each [`CONNECT_STAGGER`] after the
+    /// one before or as soon as it failed, and keeps the first connection
+    /// (RFC 8305), all within [`CONNECT_TIMEOUT`]: an address that doesn't
+    /// answer never keeps the next ones from being tried. A device that
+    /// refuses this one's key ends the attempt; another key at an address
+    /// (an old address that's someone else's now) doesn't.
     async fn connect_any(
         &self,
         to: DeviceId,
         addrs: &[SocketAddr],
     ) -> Result<Connection, MeshError> {
         let config = self.client_config(to)?;
-        let started = Instant::now();
+        let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+        let mut pending = addrs.iter().copied();
+        let mut attempts = tokio::task::JoinSet::new();
+        let mut next = Some(tokio::time::Instant::now());
         let mut last = MeshError::Offline(to);
-        for addr in addrs {
-            let remaining = CONNECT_TIMEOUT.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
+        loop {
+            if attempts.is_empty() && next.is_none() {
                 break;
             }
-            bump(&self.counters.connect_attempts);
-            // An IP as the server name: rustls sends no SNI for it.
-            let Ok(connecting) =
-                self.endpoint
-                    .connect_with(config.clone(), *addr, &addr.ip().to_string())
-            else {
-                continue;
-            };
-            match timeout(remaining, connecting).await {
-                Ok(Ok(conn)) => return Ok(conn),
-                Ok(Err(e)) => {
-                    last = connection_error(to, &e);
-                    if matches!(last, MeshError::Authentication(_) | MeshError::NotPaired(_)) {
-                        break;
+            tokio::select! {
+                () = tokio::time::sleep_until(next.unwrap_or(deadline)), if next.is_some() => {
+                    match pending.next() {
+                        Some(addr) => {
+                            bump(&self.counters.connect_attempts);
+                            // An IP as the server name: rustls sends no SNI for it.
+                            if let Ok(connecting) = self.endpoint.connect_with(
+                                config.clone(),
+                                addr,
+                                &addr.ip().to_string(),
+                            ) {
+                                attempts.spawn(connecting);
+                                next = Some(tokio::time::Instant::now() + CONNECT_STAGGER);
+                            }
+                        }
+                        None => next = None,
                     }
                 }
-                Err(_) => last = MeshError::Offline(to),
+                Some(done) = attempts.join_next(), if !attempts.is_empty() => {
+                    match done {
+                        Ok(Ok(conn)) => return Ok(conn),
+                        Ok(Err(e)) => {
+                            let e = connection_error(to, &e);
+                            if matches!(e, MeshError::NotPaired(_)) {
+                                return Err(e);
+                            }
+                            // A wrong key says more than no answer.
+                            if !matches!(last, MeshError::Authentication(_)) {
+                                last = e;
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                    if next.is_some() {
+                        next = Some(tokio::time::Instant::now());
+                    }
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    if matches!(last, MeshError::Authentication(_)) {
+                        break;
+                    }
+                    return Err(MeshError::Offline(to));
+                }
             }
         }
         Err(last)
@@ -691,6 +733,9 @@ impl Inner {
                 Err(MeshError::NotPaired(to))
             }
             Ok(conn) => Ok(self.register(to, conn, me)),
+            // It connected in while we dialed (it was just starting up,
+            // say): that connection counts, the failed dial doesn't.
+            Err(_) if let Some(conn) = self.cached(&to) => Ok(conn),
             Err(e) => {
                 self.offline.mark_failed(to, e.clone());
                 Err(e)

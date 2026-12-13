@@ -14,9 +14,17 @@
 //! recorded only at startup, from before this list existed, counts the
 //! same way.
 //!
+//! Every device that counts is trusted by every other one ([`paired`]):
+//! pairing a device with any of the user's devices pins it everywhere
+//! (D9). A device that listens records where it can be reached
+//! ([`WriteCtx::record_addrs`]), so the others can reach it directly, also
+//! while the server is down.
+//!
 //! The records travel as [`EntityKind::ToolMark`] ops, told apart by their
 //! fields: devices on protocol 1.3 refuse a batch with a kind they don't
 //! know, and keep and pass on fields they don't know.
+
+use std::net::{IpAddr, SocketAddr};
 
 use aitvaras_model::ChatId;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -95,6 +103,90 @@ pub fn removed(conn: &Connection) -> Result<Vec<String>, StoreError> {
         // device says nothing about either.
         if entity(&mesh_id).as_bytes().as_slice() == id {
             out.push(mesh_id);
+        }
+    }
+    Ok(out)
+}
+
+/// Every device that counts, by mesh ID (hex, lowercase): recorded as
+/// paired or known at startup, and never removed. This device too.
+pub fn paired(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT entity, value FROM registers WHERE kind = 'toolMark' AND field = ?1",
+    )?;
+    let mut rows = statement.query(params![field::MESH_ID])?;
+    let mut named = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (id, value): (Vec<u8>, String) = (row.get(0)?, row.get(1)?);
+        let Ok(mesh_id) = serde_json::from_str::<String>(&value) else {
+            continue;
+        };
+        // Same check as in `removed`: a record must be about its own key,
+        // and a key is 32 bytes of hex.
+        if mesh_id.len() == 64
+            && mesh_id.bytes().all(|b| b.is_ascii_hexdigit())
+            && entity(&mesh_id).as_bytes().as_slice() == id
+        {
+            named.push(mesh_id.to_ascii_lowercase());
+        }
+    }
+    drop(rows);
+    let mut out = Vec::new();
+    for mesh_id in named {
+        if standing(conn, &mesh_id)? == Standing::Paired {
+            out.push(mesh_id);
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// The most addresses kept for one device.
+pub const MAX_ADDRS: usize = 16;
+
+/// Whether another device could reach `addr`: a port, and an address
+/// that names one host. Loopback counts: a device that listens only there
+/// is reached from its own host (another profile, a test).
+fn usable(addr: &SocketAddr) -> bool {
+    let ip = addr.ip();
+    let link_local = match ip {
+        IpAddr::V4(v4) => v4.is_link_local() || v4.is_broadcast(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    addr.port() != 0 && !ip.is_unspecified() && !ip.is_multicast() && !link_local
+}
+
+/// Where the device with this mesh ID said it can be reached, best first.
+/// Anything that isn't a usable address is left out, and at most
+/// [`MAX_ADDRS`] are kept. A paired device could name a wrong address for
+/// another one; that only makes connecting fail, since the key is checked
+/// in the handshake.
+pub fn addresses(conn: &Connection, mesh_id: &str) -> Result<Vec<SocketAddr>, StoreError> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'toolMark' AND entity = ?1 AND field = ?2",
+            params![entity(mesh_id).as_bytes().as_slice(), field::ADDRS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let listed: Vec<Value> = value
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    let mut out: Vec<SocketAddr> = Vec::new();
+    for item in listed {
+        let Some(addr) = item
+            .as_str()
+            .filter(|s| s.len() <= 64)
+            .and_then(|s| s.parse::<SocketAddr>().ok())
+        else {
+            continue;
+        };
+        if usable(&addr) && !out.contains(&addr) {
+            out.push(addr);
+            if out.len() == MAX_ADDRS {
+                break;
+            }
         }
     }
     Ok(out)
@@ -219,6 +311,51 @@ impl WriteCtx<'_> {
             Value::from(now),
         )?;
         Ok(())
+    }
+
+    /// Records where the device can be reached now, replacing what was
+    /// recorded before; an empty list says it can't be reached. Only usable
+    /// addresses are recorded. Returns whether anything changed.
+    pub fn record_addrs(
+        &mut self,
+        mesh_id: &str,
+        addrs: &[SocketAddr],
+    ) -> Result<bool, StoreError> {
+        let id = mesh_id.to_ascii_lowercase();
+        let mut kept: Vec<SocketAddr> = Vec::new();
+        for addr in addrs.iter().filter(|a| usable(a)) {
+            if !kept.contains(addr) && kept.len() < MAX_ADDRS {
+                kept.push(*addr);
+            }
+        }
+        if addresses(self.conn(), &id)? == kept {
+            let recorded: Option<i64> = self
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM registers WHERE kind = 'toolMark' AND entity = ?1 AND field = ?2",
+                    params![entity(&id).as_bytes().as_slice(), field::ADDRS],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            // Nothing recorded and nothing to say: no op either.
+            if recorded.is_some() || kept.is_empty() {
+                return Ok(false);
+            }
+        }
+        let entity = entity(&id);
+        self.local_op(
+            EntityKind::ToolMark,
+            entity,
+            field::MESH_ID,
+            Value::from(id),
+        )?;
+        self.local_op(
+            EntityKind::ToolMark,
+            entity,
+            field::ADDRS,
+            Value::from(kept.iter().map(ToString::to_string).collect::<Vec<_>>()),
+        )?;
+        Ok(true)
     }
 
     /// Records a device paired before devices were recorded, unless any

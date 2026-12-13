@@ -111,7 +111,8 @@ impl Op {
                 | field::PAIRED_MS
                 | field::REVOKED_MS
                 | field::KNOWN
-                | field::REPLACED_BY,
+                | field::REPLACED_BY
+                | field::ADDRS,
             ) => Change::Devices,
             (
                 EntityKind::ToolMark,
@@ -144,6 +145,7 @@ pub(crate) mod field {
     pub const REVOKED_MS: &str = "revokedMs";
     pub const KNOWN: &str = "known";
     pub const REPLACED_BY: &str = "replacedBy";
+    pub const ADDRS: &str = "addrs";
     pub const SETTING: &str = "setting";
     pub const SETTING_PROJECT: &str = "settingProject";
     pub const SETTING_VALUE: &str = "settingValue";

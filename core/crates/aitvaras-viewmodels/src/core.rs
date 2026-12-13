@@ -524,6 +524,8 @@ impl Core {
                 setup.network.set_addrs(id, addrs.clone());
             }
         }
+        // Before the first sync round, so it reaches every device it knows.
+        let _ = trust_paired(&self.store, setup.network.as_ref(), &client);
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
@@ -637,7 +639,7 @@ impl Core {
             loop {
                 let Some(this) = core.upgrade() else { return };
                 // One that fails is tried again in a minute.
-                let _ = this.drop_removed().await;
+                let _ = this.apply_devices().await;
                 drop(this);
                 let wait = tokio::time::sleep(Duration::from_secs(60));
                 tokio::pin!(wait);
@@ -653,6 +655,41 @@ impl Core {
                 }
             }
         });
+        Ok(())
+    }
+
+    /// Brings the mesh in line with the user's replicated list of devices
+    /// (D9): cuts off the removed ones, trusts and syncs with every other
+    /// one, whichever device paired it, at the addresses it gave, and
+    /// tells the others where this one listens.
+    async fn apply_devices(&self) -> Result<(), CoreError> {
+        // Not while this device pairs: after a change of keys it trusts no
+        // one until the pairing is done, and a call with a key the other
+        // device doesn't know yet would take the pairing's place.
+        let _one = self.pairing.lock().await;
+        let removed = self.drop_removed().await;
+        let trusted = self
+            .mesh_link()
+            .and_then(|mesh| trust_paired(&self.store, mesh.network.as_ref(), &mesh.client));
+        let told = self.tell_addrs().await;
+        removed.and(trusted).and(told)
+    }
+
+    /// Records where this device listens, so every other one can reach it
+    /// directly, also while the server is down (D9). Nothing for a device
+    /// that only connects out.
+    async fn tell_addrs(&self) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id().to_hex();
+        let addrs = mesh.network.listen_addrs();
+        self.store
+            .write(move |ctx| {
+                if devices::standing(ctx.conn(), &me)? == devices::Standing::Removed {
+                    return Ok(());
+                }
+                ctx.record_addrs(&me, &addrs).map(drop)
+            })
+            .await?;
         Ok(())
     }
 
@@ -847,16 +884,18 @@ impl Core {
         let me = mesh.network.local_id().to_hex();
         mesh.network
             .set_addrs(parsed.listener, parsed.addrs.clone());
+        // Saved before the list changes: applying the list reaches each
+        // device at the addresses it was paired at too.
+        mesh.client
+            .add_device(parsed.listener, parsed.addrs.clone())?;
         // Both devices join the user's replicated list of devices, so every
-        // other device takes their chat mirrors.
+        // other device trusts the new one and takes their chat mirrors.
         self.store
             .write(move |ctx| {
                 ctx.record_paired(&listener)?;
                 ctx.record_paired(&me)
             })
             .await?;
-        mesh.client
-            .add_device(parsed.listener, parsed.addrs.clone())?;
         mesh.mirrorer.kick();
         Ok(parsed.listener.to_hex())
     }
@@ -3010,4 +3049,43 @@ impl RemoteDevice {
         })
         .await
     }
+}
+
+/// Trusts every device of the user's that wasn't removed, whichever device
+/// paired it (D9), and reaches it at the addresses it recorded, then at
+/// those it was paired at. The client syncs with each from then on.
+fn trust_paired(
+    store: &aitvaras_store::Store,
+    network: &dyn crate::remote::Network,
+    client: &RemoteClient,
+) -> Result<(), CoreError> {
+    let me = network.local_id();
+    let known = store.read(|conn| {
+        let mut out = Vec::new();
+        for id in devices::paired(conn)? {
+            let addrs = devices::addresses(conn, &id)?;
+            out.push((id, addrs));
+        }
+        Ok(out)
+    })?;
+    let saved = client.peers().addrs;
+    let mut result = Ok(());
+    for (hex, mut addrs) in known {
+        let Some(id) = DeviceId::from_hex(&hex).filter(|id| *id != me) else {
+            continue;
+        };
+        network.pin(id);
+        // Removed here, maybe just now: the list will say so too.
+        if !network.pinned().contains(&id) {
+            continue;
+        }
+        for addr in saved.get(&hex).into_iter().flatten() {
+            if !addrs.contains(addr) {
+                addrs.push(*addr);
+            }
+        }
+        network.set_addrs(id, addrs);
+        result = result.and(client.learn_device(id).map(drop));
+    }
+    result
 }
