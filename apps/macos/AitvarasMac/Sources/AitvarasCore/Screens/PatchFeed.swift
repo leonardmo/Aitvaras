@@ -71,3 +71,7 @@ extension PatchFeed: PermissionsListener where Patch == PermissionsPatch {
 extension PatchFeed: McpServersListener where Patch == McpServersPatch {
     public func onPatches(patches: [McpServersPatch]) { forward(patches) }
 }
+
+extension PatchFeed: MemoryListener where Patch == MemoryPatch {
+    public func onPatches(patches: [MemoryPatch]) { forward(patches) }
+}

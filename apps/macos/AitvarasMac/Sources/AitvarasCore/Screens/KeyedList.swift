@@ -129,3 +129,14 @@ extension McpServersPatch: KeyedListPatch {
         }
     }
 }
+
+extension MemoryPatch: KeyedListPatch {
+    public var edit: ListEdit<MemoryPageRow> {
+        switch self {
+        case .reset(let rows): .reset(rows)
+        case .insert(let index, let row): .insert(Int(index), row)
+        case .remove(let index): .remove(Int(index))
+        case .update(let index, let row): .update(Int(index), row)
+        }
+    }
+}

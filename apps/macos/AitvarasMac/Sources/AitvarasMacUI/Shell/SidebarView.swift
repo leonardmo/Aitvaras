@@ -300,6 +300,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         VStack(spacing: AitvarasTokens.Space.s) {
             AitvarasTokens.Color.Line.separator.frame(height: 1)
             HStack(spacing: AitvarasTokens.Space.xxs) {
+                icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
                 icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting for you" : "Activity",
                      count: model.waiting, on: model.selection == .activity) { actions.select(.activity) }
                 icon("laptopcomputer.and.iphone", "Devices", count: model.outdatedDevices,
