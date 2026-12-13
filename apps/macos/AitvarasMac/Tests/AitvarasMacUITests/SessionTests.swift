@@ -124,7 +124,7 @@ final class SessionTests: XCTestCase {
         let file = try await session.core.stageAttachmentData(name: "Example.txt", data: bytes)
         let id = try await session.core.startChatWith(
             projectId: project, agent: .claudeCode, text: "", mode: nil,
-            worktree: false, attachments: [file.id])
+            worktree: false, attachments: [file.id], model: nil, effort: nil)
         session.select(.chat(id))
         let chat = try XCTUnwrap(session.openChat)
         try await until("the attachment row") { !chat.transcript.window.rows.isEmpty }

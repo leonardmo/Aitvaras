@@ -35,6 +35,12 @@ public final class AppSession {
     var pickingFolder: FolderRequest?
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    /// The models each agent's CLI offers on this Mac, for the Model chip
+    /// (#282). Empty until read, or when a CLI lists none.
+    public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// Read once per run; the core reads a CLI's list again at its start
+    /// when the CLI changed.
+    @ObservationIgnored private var modelsLoaded = false
     var attachmentPreview: URL?
     /// The paired devices, in the Devices list's order.
     public private(set) var devices: [PairedDevice] = []
@@ -426,12 +432,13 @@ public final class AppSession {
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
-        worktree: Bool = false, attachments: [String] = []
+        worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
             let id = try await target.startChat(
-                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
+                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
+                model: model, effort: effort)
             select(.chat(id, on: place))
             return true
         } catch {
@@ -467,6 +474,40 @@ public final class AppSession {
         case "codex": .codex
         case "claude": .claudeCode
         default: nil
+        }
+    }
+
+    /// Shows the lists the core has, then asks it to read them again where
+    /// a CLI changed since.
+    func loadAgentModels() async {
+        guard !modelsLoaded else { return }
+        modelsLoaded = true
+        for agent in ChatAgent.all {
+            if let stored = try? await core.agentModels(agent: agent) { agentModels[agent] = stored }
+        }
+        for agent in ChatAgent.all {
+            if let fresh = try? await core.refreshAgentModels(agent: agent) { agentModels[agent] = fresh }
+        }
+    }
+
+    /// The model and effort new chats in the project start with, from
+    /// this Mac's settings: the project's own, else its last choice.
+    func newChatModel(in project: String?) async -> (agent: ChatAgent, model: String, effort: String)? {
+        guard let id = project ?? generalProjectId,
+              let defaults = try? await core.newChatDefaults(projectId: id)
+        else { return nil }
+        let agent: ChatAgent = defaults.agent == "codex" ? .codex : .claudeCode
+        return (agent, defaults.model, defaults.effort)
+    }
+
+    /// Changes the open chat's model and effort; they apply from its next
+    /// turn.
+    func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
+        guard case .mac(let core) = chat.target else { return }
+        do {
+            try await core.setChatModel(chatId: chat.id, model: choice.model, effort: choice.effort)
+        } catch {
+            lastError = Self.describe(error)
         }
     }
 

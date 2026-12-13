@@ -49,7 +49,7 @@ struct ComposerSection: View {
     private var row: some View {
         ComposerControls {
             Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            Chip(text: "Claude Code", symbol: "cloud", opensMenu: true)
+            Chip(text: "Claude · Sonnet 5.5 · High", symbol: "cloud", opensMenu: true)
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
             if fold == .full {
