@@ -852,6 +852,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func addMcpServer(input: McpServerInput) async throws  -> String
     
+    func allowProposalAgain(id: String, revision: UInt32) async throws 
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -898,6 +900,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func continueFromMirror(chatId: String) async throws  -> String
     
     func createProject(name: String) async throws  -> ProjectRow
+    
+    /**
+     * Decides an in-chat configuration card from the native UI.
+     */
+    func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential]) async throws 
     
     /**
      * Asks to delete a chat of this device; returns the approval card.
@@ -996,6 +1003,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func removeGrant(grantId: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
+    
+    func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
     /**
      * Starts a demo tool call; returns its invocation ID.
@@ -1276,6 +1285,22 @@ open func addMcpServer(input: McpServerInput)async throws  -> String  {
         )
 }
     
+open func allowProposalAgain(id: String, revision: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1473,6 +1498,25 @@ open func createProject(name: String)async throws  -> ProjectRow  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeProjectRow_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Decides an in-chat configuration card from the native UI.
+     */
+open func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_proposal(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision),FfiConverterBool.lower(approve),FfiConverterSequenceTypeProposalCredential.lower(credentials)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1881,6 +1925,22 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_review_proposal_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterOptionSequenceTypeProposalToolChoice.lower(picks)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2923,6 +2983,8 @@ public func FfiConverterTypeNotificationSink_lift(_ handle: UInt64) throws -> No
  */
 public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
+    func allowProposalAgain(id: String, revision: UInt32) async throws 
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -2935,6 +2997,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * Creates `~/Aitvaras/Projects/<name>` there and uses it.
      */
     func createProjectFolder(projectId: String) async throws 
+    
+    func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential]) async throws 
     
     /**
      * Asks that device to delete one of its chats; returns the approval
@@ -2974,6 +3038,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func relayLogin(login: String, port: UInt16) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
+    
+    func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
     func sendMessage(chatId: String, text: String) async throws 
     
@@ -3086,6 +3152,22 @@ open class RemoteCore: RemoteCoreProtocol, @unchecked Sendable {
     
 
     
+open func allowProposalAgain(id: String, revision: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_allow_proposal_again(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3159,6 +3241,22 @@ open func createProjectFolder(projectId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_create_project_folder(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_decide_proposal(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision),FfiConverterBool.lower(approve),FfiConverterSequenceTypeProposalCredential.lower(credentials)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3345,6 +3443,22 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_review_proposal_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterOptionSequenceTypeProposalToolChoice.lower(picks)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4217,6 +4331,30 @@ fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypeProposalToolChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalToolChoice]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeProposalToolChoice.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeProposalToolChoice.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -4234,6 +4372,56 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalCredential: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalCredential]
+
+    public static func write(_ value: [ProposalCredential], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalCredential.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalCredential] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalCredential]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalCredential.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProposalToolChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalToolChoice]
+
+    public static func write(_ value: [ProposalToolChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalToolChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalToolChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalToolChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalToolChoice.read(from: &buf))
         }
         return seq
     }
@@ -4391,6 +4579,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4422,6 +4613,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_create_project() != 16511) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_proposal() != 20043) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 20221) {
@@ -4494,6 +4688,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_chat() != 45094) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() != 11933) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo() != 60587) {
@@ -4616,6 +4813,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again() != 50972) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan() != 5420) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4629,6 +4829,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder() != 37196) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_decide_proposal() != 37001) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() != 37377) {
@@ -4662,6 +4865,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server() != 23460) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message() != 24716) {

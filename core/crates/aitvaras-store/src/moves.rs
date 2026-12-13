@@ -225,6 +225,11 @@ pub fn freeze(
     if record.status == ChatStatus::Moving {
         return Err(StoreError::Refused("the chat is already moving"));
     }
+    if crate::proposals::has_unresolved(ctx.conn(), chat)? {
+        return Err(StoreError::Refused(
+            "Resolve the chat's configuration proposal before moving it.",
+        ));
+    }
     insert(
         ctx,
         id,

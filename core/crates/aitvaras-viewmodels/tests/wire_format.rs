@@ -213,6 +213,20 @@ async fn chat_patches_as_json() {
                     held: false,
                     waiting_on: Some("server".into()),
                 }],
+                proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
+                    id: "00000000-0000-0000-0000-00000000000a".into(),
+                    revision: 1,
+                    status: "pending".into(),
+                    may_repeat: false,
+                    changes: vec![aitvaras_viewmodels::proposals::ProposalChangeView {
+                        label: "Light or dark".into(),
+                        before: "system".into(),
+                        after: "dark".into(),
+                        warning: None,
+                    }],
+                    fields: Vec::new(),
+                    servers: Vec::new(),
+                }],
                 queue_paused: false,
                 stop: None,
                 next_wakeup_ms: None,
@@ -230,6 +244,7 @@ async fn chat_patches_as_json() {
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),
+                proposals: Vec::new(),
                 queue_paused: true,
                 stop: Some(StopActions {
                     after_seq: 41,

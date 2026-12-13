@@ -62,20 +62,25 @@ impl ToolDefinition {
 /// What the names of Aitvaras's memory tools start with.
 pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
 
-/// Whether `name` is one of the memory tools, as the gateway or an agent's
-/// CLI names it. Exact, so no other tool's calls go unseen.
-fn is_memory_tool(name: &str) -> bool {
+/// The gateway's configuration proposal tool.
+pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
+
+fn own_tool_name(name: &str) -> &str {
     let name = ["claude.", "codex."]
         .iter()
         .find_map(|agent| name.strip_prefix(agent))
         .unwrap_or(name);
     // Agents also write the gateway's name in their own ways, calls that
     // fail among them.
-    let name = ["mcp__aitvaras__", "aitvaras__", "aitvaras.", "aitvaras/"]
+    ["mcp__aitvaras__", "aitvaras__", "aitvaras.", "aitvaras/"]
         .iter()
         .find_map(|gateway| name.strip_prefix(gateway))
-        .unwrap_or(name);
-    name.strip_prefix(MEMORY_TOOLS)
+        .unwrap_or(name)
+}
+
+fn is_memory_tool(name: &str) -> bool {
+    own_tool_name(name)
+        .strip_prefix(MEMORY_TOOLS)
         .is_some_and(|what| matches!(what, "save" | "find" | "update" | "trash"))
 }
 
@@ -92,6 +97,21 @@ pub fn is_memory_call(tool: &str, input: &serde_json::Value) -> bool {
     tool == "mcp__aitvaras__call_tool"
         && word("server").is_none_or(|server| server == "aitvaras")
         && word("name").or(word("tool")).is_some_and(is_memory_tool)
+}
+
+/// The persisted proposal card is the record of its changes. Raw agent
+/// arguments are omitted even when the gateway refused the input.
+pub fn is_configuration_proposal_call(tool: &str, input: &serde_json::Value) -> bool {
+    let is_proposal = |name| own_tool_name(name) == CONFIGURATION_PROPOSAL_TOOL;
+    is_proposal(tool)
+        || (own_tool_name(tool) == "call_tool"
+            && input["server"]
+                .as_str()
+                .is_none_or(|server| server == "aitvaras")
+            && input["name"]
+                .as_str()
+                .or(input["tool"].as_str())
+                .is_some_and(is_proposal))
 }
 
 /// Hex SHA-256 of a [`ToolDefinition`].
@@ -136,6 +156,12 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// decides.
     fn warnings(&self, _input: &serde_json::Value) -> Vec<CommandWarning> {
         Vec::new()
+    }
+
+    /// A trusted gateway tool that only records a draft for the user to
+    /// review. Its scope never includes applying the draft.
+    fn stages_proposal(&self) -> bool {
+        false
     }
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;

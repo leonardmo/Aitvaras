@@ -154,6 +154,10 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let mut config = CoreConfig::new(state.database());
     config.workspace = home.as_ref().map(|h| h.join("Aitvaras").join("Projects"));
     config.home = home;
+    let secrets = Arc::new(FileSecretStore::new(state.secrets()));
+    config.mcp_secrets = Some(Arc::new(aitvaras_viewmodels::proposals::StoredMcpSecrets(
+        secrets.clone(),
+    )));
     // This binary is the helper too, so an update replaces both at once.
     config.gateway_helper = Some(GatewayHelper {
         program: options.exe.clone(),
@@ -165,10 +169,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     core.register_tool(UpdateTool::new(updater.clone()));
 
     let identity = core
-        .device_identity(
-            Arc::new(FileSecretStore::new(state.secrets())),
-            &state.peers_file(),
-        )
+        .device_identity(secrets, &state.peers_file())
         .await
         .map_err(|e| DaemonError::Core(e.to_string()))?;
     let me = identity.id();

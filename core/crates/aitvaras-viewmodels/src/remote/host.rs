@@ -396,6 +396,30 @@ impl ScreenHost {
                 core.deny(&card, reason).await?;
                 Reply::Done
             }
+            Action::AllowProposalAgain { id, revision } => {
+                core.allow_proposal_again(&id, revision, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::ReviewProposalServer {
+                proposal,
+                server,
+                picks,
+            } => {
+                core.review_proposal_server(&proposal, &server, picks)
+                    .await?;
+                Reply::Done
+            }
+            Action::DecideProposal {
+                id,
+                revision,
+                approve,
+                credentials,
+            } => {
+                core.decide_proposal_for(&id, revision, approve, credentials, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::SetSetting {
                 setting,
                 value_json,

@@ -37,6 +37,7 @@ mod migrate;
 pub mod mirrors;
 pub mod moves;
 pub mod ops;
+pub mod proposals;
 pub mod replication;
 pub mod settings;
 mod store;

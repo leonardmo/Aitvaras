@@ -129,16 +129,29 @@ fn init_logging(level: &str) {
     let journal = std::env::var_os("JOURNAL_STREAM").is_some();
     let filter = tracing_subscriber::EnvFilter::try_new(level)
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    use tracing_subscriber::prelude::*;
+
+    let layer = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
         .with_target(false)
         .with_ansi(!journal);
+    let diagnostics = tracing_subscriber::filter::filter_fn(may_log);
+    let subscriber = tracing_subscriber::registry().with(filter);
     if journal {
-        builder.without_time().init();
+        subscriber
+            .with(layer.without_time().with_filter(diagnostics))
+            .init();
     } else {
-        builder.init();
+        subscriber.with(layer.with_filter(diagnostics)).init();
     }
+}
+
+// The transport library emits upstream MCP session IDs as diagnostic fields.
+fn may_log(metadata: &tracing::Metadata<'_>) -> bool {
+    let source = metadata.module_path().unwrap_or(metadata.target());
+    [source, metadata.target()]
+        .iter()
+        .all(|source| *source != "rmcp" && !source.starts_with("rmcp::"))
 }
 
 /// Update key and feed. Release builds use only the key built in and
@@ -331,4 +344,22 @@ fn fail(reply: Result<ControlReply, String>) -> ExitCode {
         Err(message) => eprintln!("{message}"),
     }
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod logging_tests {
+    #[test]
+    fn upstream_protocol_traces_are_excluded_even_at_info_level() {
+        let filter = tracing_subscriber::filter::filter_fn(super::may_log);
+        let subscriber = tracing_subscriber::layer::SubscriberExt::with(
+            tracing_subscriber::registry(),
+            tracing_subscriber::Layer::with_filter(tracing_subscriber::fmt::layer(), filter),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(
+                !tracing::enabled!(target: "rmcp::transport::streamable_http_client", tracing::Level::INFO)
+            );
+            assert!(tracing::enabled!(target: "aitvarasd", tracing::Level::INFO));
+        });
+    }
 }

@@ -1427,3 +1427,89 @@ async fn the_servers_settings_refuse_what_isnt_its_own_and_fail_offline() {
         Some("\"system\"")
     );
 }
+
+#[tokio::test]
+async fn an_offline_proposal_decision_requires_a_fresh_click() {
+    use aitvaras_model::{ChatId, ProjectId, Provenance, Trigger};
+    use aitvaras_store::chats::{self, NewChat};
+    use aitvaras_store::proposals::{self, ChangeRequest, Status};
+    use serde_json::json;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(30)).await;
+    let store = server.core.store();
+    let chat = ChatId::new(store.ids().as_ref());
+    let card = store
+        .write(move |ctx| {
+            ctx.ensure_general()?;
+            chats::create(
+                ctx,
+                &NewChat::by_user(chat, ProjectId::GENERAL, "codex", "Change appearance."),
+            )?;
+            proposals::stage(
+                ctx,
+                chat,
+                ProjectId::GENERAL,
+                Provenance {
+                    chat: Some(chat),
+                    agent: Some("codex".into()),
+                    input: Some("example".into()),
+                    trigger: Trigger::Agent,
+                    ..Provenance::default()
+                },
+                vec![ChangeRequest::Setting {
+                    setting: "appearance.mode".into(),
+                    project: None,
+                    value: json!("dark"),
+                }],
+            )
+        })
+        .await
+        .unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let status = || {
+        store
+            .read(|conn| proposals::get(conn, card))
+            .unwrap()
+            .unwrap()
+            .status
+    };
+
+    let action = json!({"type": "action", "action": {
+        "type": "decideProposal", "id": card, "revision": 1, "approve": true, "credentials": []
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    let (stranger, _inbox) = net.join(device(9));
+    assert!(
+        stranger
+            .request(device(1), body.clone(), Duration::from_secs(1))
+            .await
+            .is_err()
+    );
+    assert_eq!(status(), Status::Pending);
+
+    net.set_online(device(1), false);
+    assert!(matches!(
+        remote
+            .decide_proposal(card.to_string(), 1, true, vec![])
+            .await,
+        Err(CoreError::Unreachable { .. })
+    ));
+    assert_eq!(status(), Status::Pending);
+    net.set_online(device(1), true);
+    // A new connection can be attempted after the existing mesh backoff.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while let Err(error @ CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the owner is back: {error:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status(), Status::Pending);
+
+    remote
+        .decide_proposal(card.to_string(), 1, true, vec![])
+        .await
+        .unwrap();
+    assert_eq!(status(), Status::Approved);
+}

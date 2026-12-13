@@ -204,6 +204,24 @@ expression: later
           "waitingOn": "server"
         }
       ],
+      "proposals": [
+        {
+          "id": "00000000-0000-0000-0000-00000000000a",
+          "revision": 1,
+          "status": "pending",
+          "mayRepeat": false,
+          "changes": [
+            {
+              "label": "Light or dark",
+              "before": "system",
+              "after": "dark",
+              "warning": null
+            }
+          ],
+          "fields": [],
+          "servers": []
+        }
+      ],
       "queuePaused": false,
       "stop": null,
       "nextWakeupMs": null,
