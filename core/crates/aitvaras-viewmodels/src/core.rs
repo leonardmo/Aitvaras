@@ -368,7 +368,10 @@ impl Core {
         {
             let chats = Arc::clone(&chats);
             tokio::spawn(async move {
-                for kind in [aitvaras_agents::AgentKind::Claude, aitvaras_agents::AgentKind::Codex] {
+                for kind in [
+                    aitvaras_agents::AgentKind::Claude,
+                    aitvaras_agents::AgentKind::Codex,
+                ] {
                     let _ = chats.refresh_models(kind, false).await;
                 }
             });
@@ -2050,7 +2053,10 @@ impl Core {
 
     /// Reads `agent`'s list again when its CLI changed since the last read,
     /// and returns it.
-    pub async fn refresh_agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
+    pub async fn refresh_agent_models(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Vec<ChatModel>, CoreError> {
         Ok(self
             .chats
             .refresh_models(agent.kind(), false)

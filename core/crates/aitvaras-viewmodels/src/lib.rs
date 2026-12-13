@@ -64,8 +64,7 @@ pub use changes::{
 };
 pub use chats::{
     ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
-    ChatsPatch,
-    MirrorsListener, MirrorsPatch,
+    ChatsPatch, MirrorsListener, MirrorsPatch,
 };
 pub use demo::DemoAction;
 pub use error::CoreError;

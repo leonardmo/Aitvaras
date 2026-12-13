@@ -586,7 +586,8 @@ impl AitvarasCore {
     /// The models an agent offers on this device, as last read.
     pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.agent_models(agent).await }).await
+        self.run(async move { core.agent_models(agent).await })
+            .await
     }
 
     /// Reads an agent's list again when its CLI changed, and returns it.

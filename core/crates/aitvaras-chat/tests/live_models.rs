@@ -60,10 +60,20 @@ async fn live_models(kind: AgentKind, cheapest: &str) {
     service.recover().await.unwrap();
 
     let models = service.refresh_models(kind, true).await.unwrap();
-    eprintln!("{kind:?} lists: {:?}", models.iter().map(|m| (&m.id, &m.efforts)).collect::<Vec<_>>());
+    eprintln!(
+        "{kind:?} lists: {:?}",
+        models
+            .iter()
+            .map(|m| (&m.id, &m.efforts))
+            .collect::<Vec<_>>()
+    );
     assert!(!models.is_empty(), "the CLI lists its models");
     assert!(models.iter().all(|m| safe_value(&m.id)));
-    assert_eq!(models.iter().filter(|m| m.default).count(), 1, "one default");
+    assert_eq!(
+        models.iter().filter(|m| m.default).count(),
+        1,
+        "one default"
+    );
 
     // The cheapest model: the recordings' alias resolves to one in the list.
     let model = models
@@ -93,11 +103,20 @@ async fn live_models(kind: AgentKind, cheapest: &str) {
     // Another effort from the next turn on: the CLI starts again, resumed.
     let other = efforts.get(1).cloned().unwrap_or_default();
     service.set_model(id, &model.id, &other).await.unwrap();
-    service.send(id, "Reply with the single word: ping").await.unwrap();
+    service
+        .send(id, "Reply with the single word: ping")
+        .await
+        .unwrap();
     let chat = wait_idle(&store, id).await;
-    assert_eq!(chat.status, chats::ChatStatus::Idle, "the turn after the change ran");
+    assert_eq!(
+        chat.status,
+        chats::ChatStatus::Idle,
+        "the turn after the change ran"
+    );
     assert_eq!(chat.effort, other);
-    let rows = store.read(|conn| chats::range(conn, id, 1, chat.rows)).unwrap();
+    let rows = store
+        .read(|conn| chats::range(conn, id, 1, chat.rows))
+        .unwrap();
     let answers = rows
         .iter()
         .filter(|row| row.json.contains("\"assistant\""))
