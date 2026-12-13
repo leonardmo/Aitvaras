@@ -268,6 +268,8 @@ async fn attachments_shown_on_another_device_carry_no_path() {
             None,
             false,
             std::slice::from_ref(&staged.id),
+            None,
+            None,
         )
         .await
         .unwrap();

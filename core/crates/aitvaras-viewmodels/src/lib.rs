@@ -63,7 +63,8 @@ pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
 pub use chats::{
-    ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatWorktree, ChatsListener, ChatsPatch,
+    ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
+    ChatsPatch,
     MirrorsListener, MirrorsPatch,
 };
 pub use demo::DemoAction;

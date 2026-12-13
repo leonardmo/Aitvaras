@@ -4468,6 +4468,107 @@ public func FfiConverterTypeChatLink_lift(_ buf: RustBuffer) throws -> ChatLink 
 }
 
 
+/**
+ * One model an agent CLI offers on this device (#282), for the Model chip.
+ */
+public struct ChatModel: Equatable, Hashable {
+    /**
+     * What the chat stores: a concrete model, never an alias.
+     */
+    public var id: String
+    public var name: String
+    public var description: String
+    /**
+     * The effort levels it accepts, lowest first; empty: none.
+     */
+    public var efforts: [String]
+    public var defaultEffort: String?
+    /**
+     * The CLI's default model.
+     */
+    public var isDefault: Bool
+    /**
+     * Listed under "More" (older or less common models).
+     */
+    public var more: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What the chat stores: a concrete model, never an alias.
+         */id: String, name: String, description: String, 
+        /**
+         * The effort levels it accepts, lowest first; empty: none.
+         */efforts: [String], defaultEffort: String?, 
+        /**
+         * The CLI's default model.
+         */isDefault: Bool, 
+        /**
+         * Listed under "More" (older or less common models).
+         */more: Bool) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.efforts = efforts
+        self.defaultEffort = defaultEffort
+        self.isDefault = isDefault
+        self.more = more
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatModel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatModel: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatModel {
+        return
+            try ChatModel(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                efforts: FfiConverterSequenceString.read(from: &buf), 
+                defaultEffort: FfiConverterOptionString.read(from: &buf), 
+                isDefault: FfiConverterBool.read(from: &buf), 
+                more: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatModel, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterSequenceString.write(value.efforts, into: &buf)
+        FfiConverterOptionString.write(value.defaultEffort, into: &buf)
+        FfiConverterBool.write(value.isDefault, into: &buf)
+        FfiConverterBool.write(value.more, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatModel_lift(_ buf: RustBuffer) throws -> ChatModel {
+    return try FfiConverterTypeChatModel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatModel_lower(_ value: ChatModel) -> RustBuffer {
+    return FfiConverterTypeChatModel.lower(value)
+}
+
+
 public struct ChatSummary: Equatable, Hashable {
     public var id: String
     public var projectId: String
@@ -4512,6 +4613,15 @@ public struct ChatSummary: Equatable, Hashable {
      * chat has it. An older peer sends none.
      */
     public var keepAwake: Bool
+    /**
+     * The model the chat runs with; empty: the CLI's own default (#282).
+     * An older peer sends none.
+     */
+    public var model: String
+    /**
+     * The effort; empty: the model's default or none.
+     */
+    public var effort: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4542,7 +4652,14 @@ public struct ChatSummary: Equatable, Hashable {
          * "Keep this Mac awake until it continues" holds for this chat; the
          * sidebar shows it, and the app holds a power assertion while any
          * chat has it. An older peer sends none.
-         */keepAwake: Bool = false) {
+         */keepAwake: Bool = false, 
+        /**
+         * The model the chat runs with; empty: the CLI's own default (#282).
+         * An older peer sends none.
+         */model: String = "", 
+        /**
+         * The effort; empty: the model's default or none.
+         */effort: String = "") {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -4559,6 +4676,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.continuedAs = continuedAs
         self.worktree = worktree
         self.keepAwake = keepAwake
+        self.model = model
+        self.effort = effort
     }
 
     
@@ -4592,7 +4711,9 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 continuedFrom: FfiConverterOptionTypeChatLink.read(from: &buf), 
                 continuedAs: FfiConverterSequenceTypeChatLink.read(from: &buf), 
                 worktree: FfiConverterOptionTypeChatWorktree.read(from: &buf), 
-                keepAwake: FfiConverterBool.read(from: &buf)
+                keepAwake: FfiConverterBool.read(from: &buf), 
+                model: FfiConverterString.read(from: &buf), 
+                effort: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -4613,6 +4734,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterSequenceTypeChatLink.write(value.continuedAs, into: &buf)
         FfiConverterOptionTypeChatWorktree.write(value.worktree, into: &buf)
         FfiConverterBool.write(value.keepAwake, into: &buf)
+        FfiConverterString.write(value.model, into: &buf)
+        FfiConverterString.write(value.effort, into: &buf)
     }
 }
 
