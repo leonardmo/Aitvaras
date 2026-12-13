@@ -107,6 +107,16 @@ searching.
   delete, restore from trash and archive, each memory's source and history,
   and **Recent changes**, a list of everything that changed, by whom, with
   Undo. Cleanup shows up there too.
+  - The three filters: where (everywhere, general only, one project),
+    state (in use, archived, trash) and kind (all, always known, local
+    models only). Recent changes and Always known show while nothing is
+    searched in the memories in use.
+  - What the user changes there is written as the user's own change in the
+    memory's history, which is its record; it doesn't go through the
+    policy's cards.
+- **Undo** takes back a change only while it is the memory's latest; a
+  chat's line then says Undone, or drops Undo when the memory changed
+  again. A line shows the memory as it is now, and "Erased" once it is.
 
 ## Later
 
