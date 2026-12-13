@@ -780,7 +780,9 @@ struct Composer: View {
         if let draftChoice, draftChoice.agent == agent {
             return .pinned(agent: agent, model: draftChoice.model, effort: draftChoice.effort, in: models)
         }
-        if let defaultChoice, defaultChoice.agent == agent {
+        // This Mac's project default is for chats here; another device
+        // applies its own.
+        if runOn == .mac, let defaultChoice, defaultChoice.agent == agent {
             return .pinned(agent: agent, model: defaultChoice.model, effort: defaultChoice.effort, in: models)
         }
         return .pinned(agent: agent, model: "", effort: "", in: models)
@@ -885,14 +887,15 @@ struct Composer: View {
         Task {
             let sent: Bool
             if session.openChat == nil {
-                // Empty: the device's own default, which an older device
-                // also understands.
-                let choice = newChoice
+                // Another device gets a model only when the user picked
+                // one there; otherwise it applies its own project default,
+                // which an older device also understands.
+                let picked = runOn == .mac || (draftChoice?.agent == agent && draftChoice?.model.isEmpty == false)
+                let choice = picked ? newChoice : nil
                 sent = await session.startChat(
                     in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
                     worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: runOn == .mac || !choice.model.isEmpty ? choice.model : nil,
-                    effort: runOn == .mac || !choice.effort.isEmpty ? choice.effort : nil)
+                    model: choice.map(\.model), effort: choice.map(\.effort))
             } else {
                 sent = await session.send(message, attachments: attachments)
             }

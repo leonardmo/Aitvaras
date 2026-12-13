@@ -128,12 +128,15 @@ issues from that app that are still wanted.
     switching the agent in a running chat (with the catch-up handover,
     #282), and accounts and local models.
   - For a chat on another device, the chip offers that device's lists:
-    each device's status report carries the models its CLIs listed, and
+    the status report of a device that runs chats for others (the server)
+    carries the models of the CLIs it found, and
     this device checks them on receipt (only values a chat could pass on,
     at most 64 models and 12 efforts each, names shortened). The device
-    that runs the chat checks every choice against its own list again. A
-    device on an older version reports no lists; there the chip offers
-    only the CLI's default, and a running chat's chip stays hidden.
+    that runs the chat checks every choice against its own list again.
+    Unless the user picks, a new chat there starts with that device's own
+    project default. A device on an older version, or a Mac (whose report
+    lists no CLIs yet), reports no lists; there the chip offers only the
+    CLI's default, and a running chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is

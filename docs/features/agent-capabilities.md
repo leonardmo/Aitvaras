@@ -51,8 +51,8 @@ CLI's `--version` changed.
 Values that start with `-` or contain anything but letters, digits and
 `-_.:/[]` are dropped. With no list, a chat runs the CLI's own default.
 
-Each device's status report carries the lists of the CLIs it found (peer
-protocol 1.5), so another device can offer them; that device drops any
+A device's status report carries the lists of the CLIs its probe found
+(peer protocol 1.5; the server probes, the Mac app doesn't yet), so another device can offer them; that device drops any
 value that fails the same check, and the device that runs the chat checks
 the choice against its own list.
 
