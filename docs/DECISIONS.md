@@ -732,8 +732,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   agent's grant covers a whole tool by name (all of `claude.Bash`), and the
   reviewer is there to judge the one call.
 - **It fails closed:** an error, a timeout or no answer is a card.
-- **In Full access it warns instead of blocking.** It looks at every call
-  without holding it back. A call it would have blocked gets a warning: a
+- **In Full access it warns instead of blocking.** It looks at the calls Auto's
+  reviewer would review, and at native commands and edits Auto always asks
+  about (D30's fixed list, input it can't read), without holding them back. A call it would have blocked gets a warning: a
   notification, a mark on the row and an activity entry.
 - **In Ask it isn't used:** every change already has a card.
 - **Which model:** the chat's own agent and model, in a one-shot run (no
