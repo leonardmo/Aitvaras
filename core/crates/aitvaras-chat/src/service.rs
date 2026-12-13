@@ -2548,10 +2548,14 @@ impl ChatService {
         input: &serde_json::Value,
         warnings: &[CommandWarning],
     ) {
-        // What Auto would review: a change. The CLI's own rows for
-        // Aitvaras's tools are `Asks` here; the gateway reviews those.
+        // What Auto would review or stop: a change, and a critical call
+        // (D30's fixed list, input that can't be read), which Auto always
+        // asks about. `run_outside_sandbox` has its own card in every mode.
+        // The CLI's own rows for Aitvaras's tools are `Asks` here; the
+        // gateway reviews those.
         let judged = session.judge(tool, input);
-        if judged != Judged::Change {
+        let critical = judged == Judged::Critical && !crate::bridge::runs_outside(tool);
+        if judged != Judged::Change && !critical {
             return;
         }
         let Some(launch) = self.launcher.reviewer(session.kind) else {

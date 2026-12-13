@@ -179,7 +179,9 @@ issues from that app that are still wanted.
   - Full access skips routine confirmations. It never drops project instructions,
     skills or MCP servers. The reviewer still warns about what it would have
     blocked (D33): each call it would review in Auto (a native change as
-    the call starts, a change through the gateway as it arrives) gets a
+    the call starts, a change through the gateway as it arrives) and each
+    native call Auto always asks about (D30's fixed list such as a force
+    push, and a call whose input can't be read) gets a
     review in the background, at most two at a time per chat, and nothing
     waits for it. Deleting the chat or quitting ends the reviews still
     waiting. Only the model's own block warns: a review that fails (an

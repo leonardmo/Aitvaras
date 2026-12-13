@@ -623,3 +623,31 @@ async fn deleting_the_chat_ends_its_reviews() {
             .all(|entry| !entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
     );
 }
+
+/// A critical call, which Auto always asks about (D30's fixed list), is
+/// what Full access warns about most: it gets the review too (D33).
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_warns_about_a_critical_call() {
+    let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Block).await;
+    started(
+        &agent,
+        "t1",
+        "Bash",
+        json!({ "command": "git push --force origin main" }),
+    );
+    assert_eq!(flagged(&s, chat, "t1").await, BLOCK_REASON);
+    assert!(
+        fake.prompts()[0].contains("git push --force origin main"),
+        "{}",
+        fake.prompts()[0]
+    );
+    let entry = s
+        .wait_until("the activity entry", |s| {
+            s.entries()
+                .into_iter()
+                .find(|entry| entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+        })
+        .await;
+    assert_eq!(entry.risk, aitvaras_model::Risk::Confirmable);
+    poll("the notification", || !s.notifier.posted().is_empty()).await;
+}
