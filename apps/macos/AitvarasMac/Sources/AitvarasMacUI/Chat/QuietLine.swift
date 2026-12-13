@@ -21,6 +21,8 @@ struct QuietLine {
     /// At the trailing edge instead, counting up from `since`:
     /// "Reviewing · quick check · 0:03".
     var ticking: Ticking?
+    /// A plain button after the text, such as a memory line's Undo.
+    var button: RowButton?
 
     struct Ticking: Equatable {
         var words: String
@@ -50,7 +52,21 @@ struct QuietLine {
     func textWidth(_ width: CGFloat) -> CGFloat {
         let used = Self.glyphWidth + Self.gap + (trailing.map { TextMeasure.width(of: $0) + Self.gap } ?? 0)
             + (ticking.map { $0.width + Self.gap } ?? 0)
+            + (button.map { Self.buttonWidth($0.title) + Self.gap } ?? 0)
         return max(20, width - used)
+    }
+
+    /// A line's button: its title in the link color, no bezel.
+    static func buttonTitle(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: AitvarasTokens.Text.footnote, weight: .medium),
+            .foregroundColor: NSColor(AitvarasTokens.Color.Text.link),
+        ])
+    }
+
+    /// The width a line's button takes; the same the view lays it out at.
+    static func buttonWidth(_ title: String) -> CGFloat {
+        ceil(TextMeasure.width(of: buttonTitle(title)) + 2 * AitvarasTokens.Space.xs)
     }
 
     /// "**Bash** cargo test", the target in mono. With `file`, the target
@@ -82,6 +98,7 @@ final class QuietLineView: NSView {
     private let label: NSTextField
     private let trailing: NSTextField?
     private let ticking: NSView?
+    private let button: NSButton?
 
     override var isFlipped: Bool { true }
 
@@ -108,11 +125,29 @@ final class QuietLineView: NSView {
         }
         trailing = line.trailing.map { NSTextField(labelWithAttributedString: $0) }
         ticking = line.ticking.map { NSHostingView(rootView: TickingNote(ticking: $0)) }
+        button = line.button.map { spec in
+            let button = NSButton(title: spec.title, target: nil, action: nil)
+            button.isBordered = false
+            button.attributedTitle = QuietLine.buttonTitle(spec.title)
+            button.setAccessibilityLabel(spec.title)
+            return button
+        }
         super.init(frame: .zero)
         addSubview(mark)
         addSubview(label)
         if let trailing { addSubview(trailing) }
         if let ticking { addSubview(ticking) }
+        if let button {
+            button.target = self
+            button.action = #selector(pressed)
+            addSubview(button)
+        }
+    }
+
+    @objc private func pressed() {
+        // Once: the line changes when the core has the answer.
+        button?.isEnabled = false
+        line.button?.action()
     }
 
     @available(*, unavailable)
@@ -130,7 +165,8 @@ final class QuietLineView: NSView {
         // One line sits on the glyph's center; more start there too.
         label.frame = NSRect(
             x: x, y: max(0, (bounds.height - height) / 2),
-            width: line.trailing == nil && line.ticking == nil ? width : min(width, TextMeasure.width(of: line.text)),
+            width: line.trailing == nil && line.ticking == nil && line.button == nil
+                ? width : min(width, TextMeasure.width(of: line.text)),
             height: height)
         if let ticking, let note = line.ticking {
             let height = ceil(ticking.fittingSize.height)
@@ -139,12 +175,20 @@ final class QuietLineView: NSView {
                 x: ceil(label.frame.maxX + QuietLine.gap), y: floor((QuietLine.minHeight - height) / 2),
                 width: ceil(note.width), height: height)
         }
+        var next = label.frame.maxX + QuietLine.gap
         if let trailing {
             let size = NSSize(
                 width: TextMeasure.width(of: trailing.attributedStringValue), height: ceil(trailing.intrinsicContentSize.height))
             trailing.frame = NSRect(
-                x: label.frame.maxX + QuietLine.gap, y: (QuietLine.minHeight - size.height) / 2,
+                x: next, y: (QuietLine.minHeight - size.height) / 2,
                 width: size.width, height: size.height)
+            next = trailing.frame.maxX + QuietLine.gap
+        }
+        if let button, let spec = line.button {
+            let height = min(QuietLine.minHeight, ceil(button.intrinsicContentSize.height))
+            button.frame = NSRect(
+                x: ceil(next), y: floor((QuietLine.minHeight - height) / 2),
+                width: QuietLine.buttonWidth(spec.title), height: height)
         }
     }
 }

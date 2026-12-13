@@ -32,6 +32,7 @@ use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
 use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, resolve_images};
+use crate::memory::{self, MemoryLineView};
 use crate::metrics::Metrics;
 use crate::streaming::StreamParser;
 use crate::subscription::Screen;
@@ -237,6 +238,11 @@ pub enum TranscriptItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ffi", uniffi(default))]
         flagged: Option<String>,
+        /// A finished memory tool call (D20): the app shows this line, with
+        /// Undo, instead of the tool row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        memory: Option<MemoryLineView>,
     },
     /// A local command and its output.
     Command { command: String, output: String },
@@ -491,8 +497,9 @@ pub(crate) struct TranscriptState {
     live: TranscriptLive,
     /// Rows in the window whose view depends on more than the row
     /// ([`depends_on_context`]): unanswered cards, whose buttons depend on
-    /// the agent and the policy, and answers with a missing picture.
-    cards: BTreeMap<u64, (Row, TranscriptItem)>,
+    /// the agent and the policy, answers with a missing picture, and
+    /// memory lines, which show the memory as it is now.
+    cards: BTreeMap<u64, Card>,
     /// How the app has the window's rows grouped into panels.
     placed: BTreeMap<u64, Placement>,
     stream: Option<StreamShown>,
@@ -533,9 +540,14 @@ pub(crate) struct TranscriptScreen {
     pub(crate) turns: Turns,
 }
 
+/// A row whose view can change independently, and the view as the app has it.
+type Card = (Row, TranscriptItem);
+
 /// What a row's view depends on besides the row.
 struct Context<'a> {
     conn: &'a Connection,
+    /// The chat's ID, as memory changes name it.
+    chat: String,
     live: &'a Live,
     placed: &'a BTreeMap<u64, Placement>,
     /// The chat's folder on this device: pictures in answers are shown
@@ -599,6 +611,7 @@ impl Context<'_> {
                 flagged,
                 ..
             } => {
+                let memory = memory::line(self.conn, &self.chat, name, input, state, output)?;
                 let (state, reason) = match state {
                     ToolState::Running => (ToolRowState::Running, None),
                     ToolState::WaitingForApproval => (ToolRowState::WaitingForApproval, None),
@@ -616,6 +629,7 @@ impl Context<'_> {
                     output_cut,
                     warnings: labels(warnings),
                     flagged: flagged.clone(),
+                    memory,
                 }
             }
             Row::Command {
@@ -698,10 +712,22 @@ fn depends_on_context(row: &Row, item: &TranscriptItem) -> bool {
     ) || missing_picture(item)
 }
 
-/// Whether an answer's view can change: only a picture that may still
-/// appear inside the chat's folder.
+/// Whether a row's view can change without the row: a card, a memory line,
+/// or a picture that may still appear inside the chat's folder.
 fn may_change(row: &Row, item: &TranscriptItem, folder: Option<&std::path::Path>) -> bool {
-    depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some())
+    is_memory_line(item)
+        || (depends_on_context(row, item) && (matches!(row, Row::Card { .. }) || folder.is_some()))
+}
+
+/// A memory line shows the memory as it is now: its title, Undo, Erased.
+fn is_memory_line(item: &TranscriptItem) -> bool {
+    matches!(
+        item,
+        TranscriptItem::Tool {
+            memory: Some(_),
+            ..
+        }
+    )
 }
 
 fn missing_picture(item: &TranscriptItem) -> bool {
@@ -866,7 +892,7 @@ impl TranscriptScreen {
         &self,
         context: &Context<'_>,
         stored: Vec<StoredRow>,
-        cards: &mut BTreeMap<u64, (Row, TranscriptItem)>,
+        cards: &mut BTreeMap<u64, Card>,
     ) -> Result<Vec<TranscriptRow>, StoreError> {
         self.metrics.rows_read(stored.len());
         let mut rows = Vec::with_capacity(stored.len());
@@ -910,7 +936,9 @@ impl Screen for TranscriptScreen {
     type Patch = TranscriptPatch;
 
     fn cares(&self, change: Change) -> bool {
-        change == Change::Chat(self.chat) || change == Change::Approvals
+        change == Change::Chat(self.chat)
+            || change == Change::Approvals
+            || change == Change::Memories
     }
 
     fn update(
@@ -918,9 +946,10 @@ impl Screen for TranscriptScreen {
         store: &Store,
         request: &WindowRequest,
         previous: Option<&TranscriptState>,
-        _changes: &[Change],
+        changes: &[Change],
     ) -> Result<(TranscriptState, Vec<TranscriptPatch>), StoreError> {
         let chat = self.chat;
+        let memories_changed = changes.contains(&Change::Memories);
         let request = *request;
         store.read(|conn| {
             // An unknown chat shows as empty (the ID came from a list that
@@ -966,6 +995,7 @@ impl Screen for TranscriptScreen {
             let held_back = self.turns.holds_back(&now);
             let context = Context {
                 conn,
+                chat: chat.to_string(),
                 live: &live,
                 placed: &placed,
                 folder,
@@ -1068,7 +1098,7 @@ impl Screen for TranscriptScreen {
                     }],
                 ));
             };
-            let mut cards: BTreeMap<u64, (Row, TranscriptItem)> = match kept {
+            let mut cards: BTreeMap<u64, Card> = match kept {
                 Some((first, last)) => previous
                     .cards
                     .range(first..=last)
@@ -1100,11 +1130,17 @@ impl Screen for TranscriptScreen {
                 let mut settled = Vec::new();
                 for (seq, (row, item)) in cards.iter_mut() {
                     // A missing picture can only appear after a stored row
-                    // changed (a tool wrote it) or the turn moved on: not
-                    // on every streaming frame.
+                    // changed (a tool wrote it) or the turn moved on, and a
+                    // memory line only after a memory changed: not on every
+                    // streaming frame.
                     let card = matches!(row, Row::Card { .. });
                     let moved = rev != previous.rev || next_live.state != previous.live.state;
-                    if done.contains(seq) || (!card && !moved) {
+                    let refresh = if is_memory_line(item) {
+                        memories_changed
+                    } else {
+                        card || moved
+                    };
+                    if done.contains(seq) || !refresh {
                         continue;
                     }
                     let fresh = context.item(*seq, row)?;

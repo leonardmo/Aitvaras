@@ -105,6 +105,18 @@ extension GallerySample {
                 name: name, summary: target, state: state, reason: reason, output: output, outputCut: false,
                 warnings: warnings, flagged: flagged)
         }
+        func memory(
+            _ kind: MemoryLineKind, _ titles: [String], undo: Bool = false, undone: Bool = false
+        ) -> TranscriptItem {
+            let line = MemoryLineView(
+                kind: kind,
+                memories: titles.enumerated().map { MemoryRefView(id: "m\($0.offset)", title: $0.element) },
+                undo: undo ? MemoryUndoView(memoryId: "m0", changeId: "c0") : nil,
+                undone: undone)
+            return .tool(
+                name: "mcp__aitvaras__aitvaras_memory_save", summary: "", state: .succeeded, reason: nil,
+                output: "", outputCut: false, warnings: [], memory: line)
+        }
         func decided(_ answered: Bool) -> TranscriptItem {
             .approval(
                 request: "r", cardId: nil, tool: "Bash", summary: "npm run build && npm test", detail: "{}",
@@ -131,6 +143,12 @@ extension GallerySample {
             tool("Bash", "cargo test merge", .failed, output: "running 4 tests\ntest merges_both_logs ... FAILED"),
             tool("WebFetch", "example.com", .denied, reason: "Not now"),
             decided(true), decided(false),
+            // Memory lines (#224), as the catalog's cards section shows them.
+            memory(.saved, ["The tomatoes are sown in the first week of April"], undo: true),
+            memory(.changed, ["Answers start with the result"], undo: true),
+            memory(.trashed, ["The trip starts on May 3"], undo: true),
+            memory(.found, ["Prefers short answers", "Tests run with npm test", "The trip starts on May 3"]),
+            memory(.saved, ["Is allergic to peanuts"], undone: true),
             .marker(text: "Context compacted", tone: .info),
             .marker(text: "Stopped", tone: .warning),
             .marker(text: "Failed: no connection", tone: .error),

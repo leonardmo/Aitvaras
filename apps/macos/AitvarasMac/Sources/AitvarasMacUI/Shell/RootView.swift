@@ -3,7 +3,7 @@ import AitvarasTokens
 import SwiftUI
 
 /// The window: the sidebar, and beside it a chat, the activity log, the
-/// devices or the settings.
+/// Memory page, the devices or the settings.
 public struct RootView: View {
     @Bindable var session: AppSession
     let appearance: Appearance
@@ -20,6 +20,8 @@ public struct RootView: View {
             switch session.selection {
             case .activity:
                 ActivityPane(session: session)
+            case .memory:
+                MemoryPane(session: session, model: session.memory)
             case .devices, .settings:
                 SettingsPane(session: session)
             case .chat, .mirror, .newChat:

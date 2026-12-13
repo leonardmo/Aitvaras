@@ -250,10 +250,15 @@ async fn approval_buttons_follow_the_policy_card() {
     };
     mirror
         .deliveries
-        .until(|| approval(&mirror.window()).is_some_and(|(_, actionable, _)| actionable))
+        .until(|| {
+            let w = mirror.window();
+            approval(&w).is_some_and(|(_, actionable, _)| actionable)
+                && w.live
+                    .as_ref()
+                    .is_some_and(|live| live.state == ChatState::NeedsYou)
+        })
         .await;
     let w = mirror.window();
-    assert_eq!(w.live.as_ref().unwrap().state, ChatState::NeedsYou);
     let (card, _, _) = approval(&w).unwrap();
     let card = card.unwrap();
 

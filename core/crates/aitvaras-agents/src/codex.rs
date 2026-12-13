@@ -1219,7 +1219,8 @@ impl CodexProtocol {
                     });
                 }
                 self.items.remove(id);
-                let failed = matches!(item["status"].as_str(), Some("failed"))
+                let failed = item["result"]["isError"] == true
+                    || matches!(item["status"].as_str(), Some("failed"))
                     || item["exitCode"].as_i64().is_some_and(|code| code != 0);
                 let status = match (self.denied.remove(id), item["status"].as_str()) {
                     (Some(reason), _) => ToolStatus::Denied { reason },
@@ -1233,7 +1234,8 @@ impl CodexProtocol {
                     turn.after_tool = true;
                 }
                 let output = item
-                    .get("aggregatedOutput")
+                    .pointer("/result/content")
+                    .or_else(|| item.get("aggregatedOutput"))
                     .filter(|value| !value.is_null())
                     .cloned()
                     .unwrap_or_else(|| item.clone());

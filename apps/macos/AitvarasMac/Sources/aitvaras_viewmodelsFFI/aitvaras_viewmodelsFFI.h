@@ -278,6 +278,13 @@ typedef void (*UniffiCallbackInterfaceMcpServersListenerMethod0)(uint64_t, RustB
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MEMORY_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MEMORY_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceMemoryListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PERMISSIONS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfacePermissionsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -384,6 +391,15 @@ typedef struct UniffiVTableCallbackInterfaceMcpServersListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceMcpServersListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceMcpServersListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MEMORY_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MEMORY_LISTENER
+typedef struct UniffiVTableCallbackInterfaceMemoryListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceMemoryListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceMemoryListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PERMISSIONS_LISTENER
@@ -557,6 +573,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_mcpserverslistener(const
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MCPSERVERSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MCPSERVERSLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_mcpserverslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MEMORYLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MEMORYLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_memorylistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MEMORYLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_MEMORYLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_memorylistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MEMORYLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_MEMORYLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_memorylistener(const UniffiVTableCallbackInterfaceMemoryListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MEMORYLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_MEMORYLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_memorylistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PERMISSIONSLISTENER
@@ -1011,6 +1047,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_mirrorslistener_on_patches(v
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MCPSERVERSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MCPSERVERSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MEMORYLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_MEMORYLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_memorylistener_on_patches(void
     
 );
 #endif

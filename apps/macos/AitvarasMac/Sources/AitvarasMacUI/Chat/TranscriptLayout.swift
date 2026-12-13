@@ -270,6 +270,10 @@ struct TranscriptActions {
     /// In a copy of a chat: the device its files stay on.
     var attachmentsOwner: String?
     var answerQuestions: (_ request: String, _ answers: [QuestionAnswer]) -> Void = { _, _ in }
+    /// Undo on a memory line (D20).
+    var undoMemory: (_ undo: MemoryUndoView) -> Void = { _ in }
+    /// Opens the Memory page.
+    var openMemory: () -> Void = {}
 }
 
 @MainActor
@@ -296,7 +300,11 @@ enum TranscriptLayouts {
                 parts: parts)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(answer, color: commentary ? text.secondary : text.primary))
-        case .tool(let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged):
+        case .tool(
+            let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
+            let memory
+        ):
+            if let memory { return memoryLine(memory, actions: actions) }
             var layout = tool(name, summary, state, reason, output, outputCut, warnings)
             if let flagged { layout.parts.insert(flaggedPart(flagged), at: min(1, layout.parts.count)) }
             return layout
@@ -409,6 +417,45 @@ enum TranscriptLayouts {
             if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         }
         return layout
+    }
+
+    /// A memory tool call (D20; transcript-and-cards.md, "Memory"): one
+    /// quiet line, "Saved: …" with Undo while the change is the memory's
+    /// latest, "Recalled 3 memories" with Show. An erased memory reads
+    /// "Erased".
+    static func memoryLine(_ memory: MemoryLineView, actions: TranscriptActions) -> RowLayout {
+        let secondary = AitvarasTokens.Color.Text.secondary
+        let (symbol, text) = memoryWords(memory)
+        var button: RowButton?
+        if let undo = memory.undo {
+            button = RowButton(title: "Undo", kind: .plain) { actions.undoMemory(undo) }
+        } else if memory.kind == .found, !memory.memories.isEmpty {
+            button = RowButton(title: "Show", kind: .plain) { actions.openMemory() }
+        }
+        return line(QuietLine(
+            mark: .symbol(symbol, secondary),
+            text: RowStyle.caption(text, color: secondary),
+            trailing: memory.undone ? RowStyle.caption("Undone", color: secondary) : nil,
+            button: button))
+    }
+
+    /// The glyph and words of a memory line.
+    static func memoryWords(_ memory: MemoryLineView) -> (String, String) {
+        func title(_ reference: MemoryRefView?) -> String {
+            guard let reference else { return "a sensitive memory" }
+            return reference.title ?? "Erased"
+        }
+        switch memory.kind {
+        case .saved: return ("lightbulb", "Saved: " + title(memory.memories.first))
+        case .changed: return ("pencil", "Changed: " + title(memory.memories.first))
+        case .trashed: return ("trash", "Moved to trash: " + title(memory.memories.first))
+        case .found:
+            switch memory.memories.count {
+            case 0: return ("magnifyingglass", "Recalled no memories")
+            case 1: return ("magnifyingglass", "Recalled: " + title(memory.memories.first))
+            default: return ("magnifyingglass", "Recalled \(memory.memories.count) memories")
+            }
+        }
     }
 
     /// Whether a tool's target is one file: Read, Edit and Write.

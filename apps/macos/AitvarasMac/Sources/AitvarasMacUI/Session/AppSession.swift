@@ -17,6 +17,8 @@ public final class AppSession {
     public let activity: ActivityListController
     /// Settings (#232): every setting, Always allow grants, MCP servers.
     public let settings: SettingsModel
+    /// The Memory page (#224).
+    public let memory: MemoryModel
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -76,8 +78,10 @@ public final class AppSession {
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
+        memory = MemoryModel(core: core)
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         FilePreview.open = { [weak self] path in self?.preview(file: path) }
         FilePreview.watchSpace()
         subscriptions.append(core.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
@@ -144,6 +148,7 @@ public final class AppSession {
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
         await settings.flush()
+        await memory.close()
         keepAwake.set(false)
         await openChat?.close()
         openChat = nil
@@ -781,6 +786,10 @@ public final class AppSession {
         var actions = TranscriptActions()
         actions.attachmentsOwner = owner ?? "another device"
         actions.openAttachment = { [weak self] seq, id in self?.previewAttachment(seq: seq, id: id) }
+        actions.undoMemory = { [weak self] undo in
+            self?.memory.undo(memoryId: undo.memoryId, changeId: undo.changeId)
+        }
+        actions.openMemory = { [weak self] in self?.select(.memory) }
         return actions
     }
 
@@ -800,7 +809,13 @@ public final class AppSession {
             answerQuestions: { [weak self] request, answers in
                 guard let self, let id = openChat?.id else { return }
                 run(target) { try await $0.answerQuestions(chat: id, request: request, answers: answers) }
-            })
+            },
+            undoMemory: { [weak self] undo in
+                // Memories replicate, so this Mac's core takes it back
+                // wherever the chat runs.
+                self?.memory.undo(memoryId: undo.memoryId, changeId: undo.changeId)
+            },
+            openMemory: { [weak self] in self?.select(.memory) })
     }
 
     // MARK: Other devices (#146)
@@ -1077,6 +1092,8 @@ public enum SidebarSelection: Hashable, Sendable {
     /// `nil`); the first Send creates the chat.
     case newChat(project: String?)
     case activity
+    /// The Memory page (D20).
+    case memory
     /// Paired devices, pairing, and each device's page and sign-ins.
     case devices
     case settings

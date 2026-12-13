@@ -141,13 +141,23 @@ async fn live_memory(kind: AgentKind, model: &str) {
     )
     .await;
     let memories = store.read(memory::all).unwrap();
-    let hit = memories.iter().find(|m| m.text.contains("Quibblewick"));
-    assert!(hit.is_some(), "nothing saved: {memories:?}");
+    let hit = memories
+        .iter()
+        .find(|m| m.text.contains("Quibblewick"))
+        .unwrap_or_else(|| panic!("nothing saved: {memories:?}"));
     let kept: Vec<Row> = rows(&store, saved)
         .into_iter()
         .filter(|row| matches!(row, Row::Tool { name, .. } if name.contains("aitvaras_memory_")))
         .collect();
-    assert!(!kept.is_empty(), "the transcript has no memory row");
+    let saved_id = hit.id.to_string();
+    assert!(
+        kept.iter().any(|row| match row {
+            Row::Tool { output, .. } => serde_json::from_str::<serde_json::Value>(output)
+                .is_ok_and(|value| value["memories"][0].as_str() == Some(saved_id.as_str())),
+            _ => false,
+        }),
+        "the transcript does not link to the saved memory: {kept:?}"
+    );
     assert!(
         !serde_json::to_string(&kept)
             .unwrap()

@@ -2101,6 +2101,206 @@ public func FfiConverterTypeMcpServersListener_lift(_ handle: UInt64) throws -> 
 
 
 
+public protocol MemoryListener: AnyObject, Sendable {
+    
+    func onPatches(patches: [MemoryPatch]) 
+    
+}
+open class MemoryListenerImpl: MemoryListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_memorylistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_memorylistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPatches(patches: [MemoryPatch])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_memorylistener_on_patches(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeMemoryPatch.lower(patches),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMemoryListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceMemoryListener = UniffiVTableCallbackInterfaceMemoryListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeMemoryListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface MemoryListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeMemoryListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface MemoryListener: handle missing in uniffiClone")
+            }
+        },
+        onPatches: { (
+            uniffiHandle: UInt64,
+            patches: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let patches = patches
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMemoryListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPatches(
+                     patches: try FfiConverterSequenceTypeMemoryPatch.lift(patches)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceMemoryListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceMemoryListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitMemoryListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_memorylistener(UniffiCallbackInterfaceMemoryListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<MemoryListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = MemoryListener
+
+    public static func lift(_ handle: UInt64) throws -> MemoryListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return MemoryListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: MemoryListener) -> UInt64 {
+         if let rustImpl = value as? MemoryListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: MemoryListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryListener_lift(_ handle: UInt64) throws -> MemoryListener {
+    return try FfiConverterTypeMemoryListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryListener_lower(_ value: MemoryListener) -> UInt64 {
+    return FfiConverterTypeMemoryListener.lower(value)
+}
+
+
+
+
+
+
 public protocol MirrorsListener: AnyObject, Sendable {
     
     func onPatches(patches: [MirrorsPatch]) 
@@ -5968,6 +6168,657 @@ public func FfiConverterTypeMdSpan_lift(_ buf: RustBuffer) throws -> MdSpan {
 
 
 /**
+ * One entry of Recent changes or of a memory's history.
+ */
+public struct MemoryChangeRow: Equatable, Hashable {
+    public var id: String
+    public var memoryId: String
+    public var kind: MemoryChangeKind
+    /**
+     * The memory's title now; `None` once it is erased.
+     */
+    public var title: String?
+    public var by: MemoryActorView
+    public var atMs: UInt64
+    /**
+     * The fields it wrote, besides the state of a save, trash or restore.
+     */
+    public var fields: [MemoryField]
+    /**
+     * The text before a change of the text, for the history.
+     */
+    public var textBefore: String?
+    /**
+     * Undo takes it back: it is the memory's latest change.
+     */
+    public var canUndo: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, memoryId: String, kind: MemoryChangeKind, 
+        /**
+         * The memory's title now; `None` once it is erased.
+         */title: String?, by: MemoryActorView, atMs: UInt64, 
+        /**
+         * The fields it wrote, besides the state of a save, trash or restore.
+         */fields: [MemoryField], 
+        /**
+         * The text before a change of the text, for the history.
+         */textBefore: String?, 
+        /**
+         * Undo takes it back: it is the memory's latest change.
+         */canUndo: Bool) {
+        self.id = id
+        self.memoryId = memoryId
+        self.kind = kind
+        self.title = title
+        self.by = by
+        self.atMs = atMs
+        self.fields = fields
+        self.textBefore = textBefore
+        self.canUndo = canUndo
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryChangeRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryChangeRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryChangeRow {
+        return
+            try MemoryChangeRow(
+                id: FfiConverterString.read(from: &buf), 
+                memoryId: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterTypeMemoryChangeKind.read(from: &buf), 
+                title: FfiConverterOptionString.read(from: &buf), 
+                by: FfiConverterTypeMemoryActorView.read(from: &buf), 
+                atMs: FfiConverterUInt64.read(from: &buf), 
+                fields: FfiConverterSequenceTypeMemoryField.read(from: &buf), 
+                textBefore: FfiConverterOptionString.read(from: &buf), 
+                canUndo: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryChangeRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.memoryId, into: &buf)
+        FfiConverterTypeMemoryChangeKind.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.title, into: &buf)
+        FfiConverterTypeMemoryActorView.write(value.by, into: &buf)
+        FfiConverterUInt64.write(value.atMs, into: &buf)
+        FfiConverterSequenceTypeMemoryField.write(value.fields, into: &buf)
+        FfiConverterOptionString.write(value.textBefore, into: &buf)
+        FfiConverterBool.write(value.canUndo, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryChangeRow_lift(_ buf: RustBuffer) throws -> MemoryChangeRow {
+    return try FfiConverterTypeMemoryChangeRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryChangeRow_lower(_ value: MemoryChangeRow) -> RustBuffer {
+    return FfiConverterTypeMemoryChangeRow.lower(value)
+}
+
+
+/**
+ * What the user changes; `None` leaves a field as it is.
+ */
+public struct MemoryEditInput: Equatable, Hashable {
+    public var title: String?
+    public var text: String?
+    public var scope: MemoryScopeInput?
+    public var alwaysKnown: Bool?
+    public var sensitive: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String?, text: String?, scope: MemoryScopeInput?, alwaysKnown: Bool?, sensitive: Bool?) {
+        self.title = title
+        self.text = text
+        self.scope = scope
+        self.alwaysKnown = alwaysKnown
+        self.sensitive = sensitive
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryEditInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryEditInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryEditInput {
+        return
+            try MemoryEditInput(
+                title: FfiConverterOptionString.read(from: &buf), 
+                text: FfiConverterOptionString.read(from: &buf), 
+                scope: FfiConverterOptionTypeMemoryScopeInput.read(from: &buf), 
+                alwaysKnown: FfiConverterOptionBool.read(from: &buf), 
+                sensitive: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryEditInput, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.text, into: &buf)
+        FfiConverterOptionTypeMemoryScopeInput.write(value.scope, into: &buf)
+        FfiConverterOptionBool.write(value.alwaysKnown, into: &buf)
+        FfiConverterOptionBool.write(value.sensitive, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryEditInput_lift(_ buf: RustBuffer) throws -> MemoryEditInput {
+    return try FfiConverterTypeMemoryEditInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryEditInput_lower(_ value: MemoryEditInput) -> RustBuffer {
+    return FfiConverterTypeMemoryEditInput.lower(value)
+}
+
+
+/**
+ * What the page shows: its three filters and the search text.
+ */
+public struct MemoryFilter: Equatable, Hashable {
+    public var scope: MemoryScopeFilter
+    public var state: MemoryStateFilter
+    public var kind: MemoryKindFilter
+    /**
+     * Keywords; empty shows everything the filters let through.
+     */
+    public var search: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(scope: MemoryScopeFilter, state: MemoryStateFilter, kind: MemoryKindFilter, 
+        /**
+         * Keywords; empty shows everything the filters let through.
+         */search: String) {
+        self.scope = scope
+        self.state = state
+        self.kind = kind
+        self.search = search
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryFilter: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryFilter {
+        return
+            try MemoryFilter(
+                scope: FfiConverterTypeMemoryScopeFilter.read(from: &buf), 
+                state: FfiConverterTypeMemoryStateFilter.read(from: &buf), 
+                kind: FfiConverterTypeMemoryKindFilter.read(from: &buf), 
+                search: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryFilter, into buf: inout [UInt8]) {
+        FfiConverterTypeMemoryScopeFilter.write(value.scope, into: &buf)
+        FfiConverterTypeMemoryStateFilter.write(value.state, into: &buf)
+        FfiConverterTypeMemoryKindFilter.write(value.kind, into: &buf)
+        FfiConverterString.write(value.search, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryFilter_lift(_ buf: RustBuffer) throws -> MemoryFilter {
+    return try FfiConverterTypeMemoryFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryFilter_lower(_ value: MemoryFilter) -> RustBuffer {
+    return FfiConverterTypeMemoryFilter.lower(value)
+}
+
+
+/**
+ * A memory tool call in a chat, as one quiet line (transcript-and-cards.md,
+ * "Memory"): Saved, Changed, Moved to trash with Undo, or Recalled.
+ */
+public struct MemoryLineView: Equatable, Hashable {
+    public var kind: MemoryLineKind
+    /**
+     * The memory it is about; for `Found`, those found, in order.
+     */
+    public var memories: [MemoryRefView]
+    /**
+     * While the call's change is still the memory's latest.
+     */
+    public var undo: MemoryUndoView?
+    /**
+     * The call's change was taken back.
+     */
+    public var undone: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: MemoryLineKind, 
+        /**
+         * The memory it is about; for `Found`, those found, in order.
+         */memories: [MemoryRefView], 
+        /**
+         * While the call's change is still the memory's latest.
+         */undo: MemoryUndoView?, 
+        /**
+         * The call's change was taken back.
+         */undone: Bool) {
+        self.kind = kind
+        self.memories = memories
+        self.undo = undo
+        self.undone = undone
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryLineView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryLineView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryLineView {
+        return
+            try MemoryLineView(
+                kind: FfiConverterTypeMemoryLineKind.read(from: &buf), 
+                memories: FfiConverterSequenceTypeMemoryRefView.read(from: &buf), 
+                undo: FfiConverterOptionTypeMemoryUndoView.read(from: &buf), 
+                undone: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryLineView, into buf: inout [UInt8]) {
+        FfiConverterTypeMemoryLineKind.write(value.kind, into: &buf)
+        FfiConverterSequenceTypeMemoryRefView.write(value.memories, into: &buf)
+        FfiConverterOptionTypeMemoryUndoView.write(value.undo, into: &buf)
+        FfiConverterBool.write(value.undone, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryLineView_lift(_ buf: RustBuffer) throws -> MemoryLineView {
+    return try FfiConverterTypeMemoryLineView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryLineView_lower(_ value: MemoryLineView) -> RustBuffer {
+    return FfiConverterTypeMemoryLineView.lower(value)
+}
+
+
+/**
+ * A row of the page, in order: its sections follow each other, and a
+ * section's title goes above its first row.
+ */
+public struct MemoryPageRow: Equatable, Hashable {
+    /**
+     * Stable identity: `change:<id>` or `memory:<id>`.
+     */
+    public var key: String
+    public var section: MemorySection
+    public var item: MemoryPageItem
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable identity: `change:<id>` or `memory:<id>`.
+         */key: String, section: MemorySection, item: MemoryPageItem) {
+        self.key = key
+        self.section = section
+        self.item = item
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryPageRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryPageRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryPageRow {
+        return
+            try MemoryPageRow(
+                key: FfiConverterString.read(from: &buf), 
+                section: FfiConverterTypeMemorySection.read(from: &buf), 
+                item: FfiConverterTypeMemoryPageItem.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryPageRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterTypeMemorySection.write(value.section, into: &buf)
+        FfiConverterTypeMemoryPageItem.write(value.item, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryPageRow_lift(_ buf: RustBuffer) throws -> MemoryPageRow {
+    return try FfiConverterTypeMemoryPageRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryPageRow_lower(_ value: MemoryPageRow) -> RustBuffer {
+    return FfiConverterTypeMemoryPageRow.lower(value)
+}
+
+
+/**
+ * A memory a line names.
+ */
+public struct MemoryRefView: Equatable, Hashable {
+    public var id: String
+    /**
+     * Its title now; `None` once it is erased.
+     */
+    public var title: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * Its title now; `None` once it is erased.
+         */title: String?) {
+        self.id = id
+        self.title = title
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryRefView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryRefView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryRefView {
+        return
+            try MemoryRefView(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryRefView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryRefView_lift(_ buf: RustBuffer) throws -> MemoryRefView {
+    return try FfiConverterTypeMemoryRefView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryRefView_lower(_ value: MemoryRefView) -> RustBuffer {
+    return FfiConverterTypeMemoryRefView.lower(value)
+}
+
+
+public struct MemoryRow: Equatable, Hashable {
+    public var id: String
+    public var title: String
+    public var text: String
+    /**
+     * `None` for a general memory ("Everywhere").
+     */
+    public var projectId: String?
+    /**
+     * The project's name; `None` for a general memory, or a project that
+     * was deleted or hasn't arrived from another device yet.
+     */
+    public var projectName: String?
+    /**
+     * Who saved it first.
+     */
+    public var source: MemoryActorView
+    public var createdMs: UInt64
+    public var changedMs: UInt64
+    public var usedMs: UInt64?
+    /**
+     * When it goes to the trash by itself.
+     */
+    public var endMs: UInt64?
+    public var state: MemoryStateView
+    public var alwaysKnown: Bool
+    /**
+     * "Local models only".
+     */
+    public var sensitive: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String, text: String, 
+        /**
+         * `None` for a general memory ("Everywhere").
+         */projectId: String?, 
+        /**
+         * The project's name; `None` for a general memory, or a project that
+         * was deleted or hasn't arrived from another device yet.
+         */projectName: String?, 
+        /**
+         * Who saved it first.
+         */source: MemoryActorView, createdMs: UInt64, changedMs: UInt64, usedMs: UInt64?, 
+        /**
+         * When it goes to the trash by itself.
+         */endMs: UInt64?, state: MemoryStateView, alwaysKnown: Bool, 
+        /**
+         * "Local models only".
+         */sensitive: Bool) {
+        self.id = id
+        self.title = title
+        self.text = text
+        self.projectId = projectId
+        self.projectName = projectName
+        self.source = source
+        self.createdMs = createdMs
+        self.changedMs = changedMs
+        self.usedMs = usedMs
+        self.endMs = endMs
+        self.state = state
+        self.alwaysKnown = alwaysKnown
+        self.sensitive = sensitive
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryRow {
+        return
+            try MemoryRow(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                projectId: FfiConverterOptionString.read(from: &buf), 
+                projectName: FfiConverterOptionString.read(from: &buf), 
+                source: FfiConverterTypeMemoryActorView.read(from: &buf), 
+                createdMs: FfiConverterUInt64.read(from: &buf), 
+                changedMs: FfiConverterUInt64.read(from: &buf), 
+                usedMs: FfiConverterOptionUInt64.read(from: &buf), 
+                endMs: FfiConverterOptionUInt64.read(from: &buf), 
+                state: FfiConverterTypeMemoryStateView.read(from: &buf), 
+                alwaysKnown: FfiConverterBool.read(from: &buf), 
+                sensitive: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.projectId, into: &buf)
+        FfiConverterOptionString.write(value.projectName, into: &buf)
+        FfiConverterTypeMemoryActorView.write(value.source, into: &buf)
+        FfiConverterUInt64.write(value.createdMs, into: &buf)
+        FfiConverterUInt64.write(value.changedMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.usedMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.endMs, into: &buf)
+        FfiConverterTypeMemoryStateView.write(value.state, into: &buf)
+        FfiConverterBool.write(value.alwaysKnown, into: &buf)
+        FfiConverterBool.write(value.sensitive, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryRow_lift(_ buf: RustBuffer) throws -> MemoryRow {
+    return try FfiConverterTypeMemoryRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryRow_lower(_ value: MemoryRow) -> RustBuffer {
+    return FfiConverterTypeMemoryRow.lower(value)
+}
+
+
+/**
+ * The change Undo on a line takes back.
+ */
+public struct MemoryUndoView: Equatable, Hashable {
+    public var memoryId: String
+    public var changeId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(memoryId: String, changeId: String) {
+        self.memoryId = memoryId
+        self.changeId = changeId
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MemoryUndoView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryUndoView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryUndoView {
+        return
+            try MemoryUndoView(
+                memoryId: FfiConverterString.read(from: &buf), 
+                changeId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MemoryUndoView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.memoryId, into: &buf)
+        FfiConverterString.write(value.changeId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryUndoView_lift(_ buf: RustBuffer) throws -> MemoryUndoView {
+    return try FfiConverterTypeMemoryUndoView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryUndoView_lower(_ value: MemoryUndoView) -> RustBuffer {
+    return FfiConverterTypeMemoryUndoView.lower(value)
+}
+
+
+/**
  * Totals since the core started.
  */
 public struct MetricsSnapshot: Equatable, Hashable {
@@ -6407,6 +7258,75 @@ public func FfiConverterTypeNewChatDefaultsView_lift(_ buf: RustBuffer) throws -
 #endif
 @Sendable public func FfiConverterTypeNewChatDefaultsView_lower(_ value: NewChatDefaultsView) -> RustBuffer {
     return FfiConverterTypeNewChatDefaultsView.lower(value)
+}
+
+
+/**
+ * A memory the user adds on the page.
+ */
+public struct NewMemoryInput: Equatable, Hashable {
+    public var title: String
+    public var text: String
+    public var scope: MemoryScopeInput
+    public var alwaysKnown: Bool
+    public var sensitive: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, text: String, scope: MemoryScopeInput, alwaysKnown: Bool, sensitive: Bool) {
+        self.title = title
+        self.text = text
+        self.scope = scope
+        self.alwaysKnown = alwaysKnown
+        self.sensitive = sensitive
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewMemoryInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewMemoryInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewMemoryInput {
+        return
+            try NewMemoryInput(
+                title: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                scope: FfiConverterTypeMemoryScopeInput.read(from: &buf), 
+                alwaysKnown: FfiConverterBool.read(from: &buf), 
+                sensitive: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewMemoryInput, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterTypeMemoryScopeInput.write(value.scope, into: &buf)
+        FfiConverterBool.write(value.alwaysKnown, into: &buf)
+        FfiConverterBool.write(value.sensitive, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewMemoryInput_lift(_ buf: RustBuffer) throws -> NewMemoryInput {
+    return try FfiConverterTypeNewMemoryInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewMemoryInput_lower(_ value: NewMemoryInput) -> RustBuffer {
+    return FfiConverterTypeNewMemoryInput.lower(value)
 }
 
 
@@ -10737,6 +11657,1041 @@ public func FfiConverterTypeMdBlockKind_lift(_ buf: RustBuffer) throws -> MdBloc
 
 
 /**
+ * Who did something to a memory.
+ */
+
+public enum MemoryActorView: Equatable, Hashable {
+    
+    /**
+     * The user, on any of their devices.
+     */
+    case you
+    /**
+     * A chat's agent (`claude`, `codex`). `chat_title` is `None` when the
+     * chat is gone or not on this device.
+     */
+    case agent(agent: String, chatId: String, chatTitle: String?
+    )
+    /**
+     * Aitvaras's own cleanup: the cap, a passed end date, a deleted
+     * project.
+     */
+    case cleanup
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryActorView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryActorView: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryActorView
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryActorView {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .you
+        
+        case 2: return .agent(agent: try FfiConverterString.read(from: &buf), chatId: try FfiConverterString.read(from: &buf), chatTitle: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 3: return .cleanup
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryActorView, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .you:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .agent(agent,chatId,chatTitle):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(agent, into: &buf)
+            FfiConverterString.write(chatId, into: &buf)
+            FfiConverterOptionString.write(chatTitle, into: &buf)
+            
+        
+        case .cleanup:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryActorView_lift(_ buf: RustBuffer) throws -> MemoryActorView {
+    return try FfiConverterTypeMemoryActorView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryActorView_lower(_ value: MemoryActorView) -> RustBuffer {
+    return FfiConverterTypeMemoryActorView.lower(value)
+}
+
+
+
+/**
+ * What a change did.
+ */
+
+public enum MemoryChangeKind: Equatable, Hashable {
+    
+    case saved
+    case changed
+    case archived
+    case trashed
+    case restored
+    case undone
+    /**
+     * Made by a newer version.
+     */
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryChangeKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryChangeKind: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryChangeKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryChangeKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .saved
+        
+        case 2: return .changed
+        
+        case 3: return .archived
+        
+        case 4: return .trashed
+        
+        case 5: return .restored
+        
+        case 6: return .undone
+        
+        case 7: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryChangeKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .saved:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .changed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .archived:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .trashed:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .restored:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .undone:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(7))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryChangeKind_lift(_ buf: RustBuffer) throws -> MemoryChangeKind {
+    return try FfiConverterTypeMemoryChangeKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryChangeKind_lower(_ value: MemoryChangeKind) -> RustBuffer {
+    return FfiConverterTypeMemoryChangeKind.lower(value)
+}
+
+
+
+/**
+ * A field a change wrote.
+ */
+
+public enum MemoryField: Equatable, Hashable {
+    
+    /**
+     * The title or the text.
+     */
+    case text
+    /**
+     * General or which project.
+     */
+    case scope
+    case alwaysKnown
+    case sensitive
+    case endDate
+    case state
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryField: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryField: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryField
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryField {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .text
+        
+        case 2: return .scope
+        
+        case 3: return .alwaysKnown
+        
+        case 4: return .sensitive
+        
+        case 5: return .endDate
+        
+        case 6: return .state
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryField, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .text:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .scope:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .alwaysKnown:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .sensitive:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .endDate:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .state:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryField_lift(_ buf: RustBuffer) throws -> MemoryField {
+    return try FfiConverterTypeMemoryField.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryField_lower(_ value: MemoryField) -> RustBuffer {
+    return FfiConverterTypeMemoryField.lower(value)
+}
+
+
+
+
+public enum MemoryKindFilter: Equatable, Hashable {
+    
+    case all
+    case alwaysKnown
+    /**
+     * Sensitive memories: only local models see them.
+     */
+    case localModelsOnly
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryKindFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryKindFilter: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryKindFilter
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryKindFilter {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .all
+        
+        case 2: return .alwaysKnown
+        
+        case 3: return .localModelsOnly
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryKindFilter, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .all:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .alwaysKnown:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .localModelsOnly:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryKindFilter_lift(_ buf: RustBuffer) throws -> MemoryKindFilter {
+    return try FfiConverterTypeMemoryKindFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryKindFilter_lower(_ value: MemoryKindFilter) -> RustBuffer {
+    return FfiConverterTypeMemoryKindFilter.lower(value)
+}
+
+
+
+/**
+ * What a memory line in a chat says.
+ */
+
+public enum MemoryLineKind: Equatable, Hashable {
+    
+    case saved
+    case changed
+    case trashed
+    /**
+     * The agent looked memories up.
+     */
+    case found
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryLineKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryLineKind: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryLineKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryLineKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .saved
+        
+        case 2: return .changed
+        
+        case 3: return .trashed
+        
+        case 4: return .found
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryLineKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .saved:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .changed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .trashed:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .found:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryLineKind_lift(_ buf: RustBuffer) throws -> MemoryLineKind {
+    return try FfiConverterTypeMemoryLineKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryLineKind_lower(_ value: MemoryLineKind) -> RustBuffer {
+    return FfiConverterTypeMemoryLineKind.lower(value)
+}
+
+
+
+
+public enum MemoryPageItem: Equatable, Hashable {
+    
+    case change(change: MemoryChangeRow
+    )
+    case memory(memory: MemoryRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryPageItem: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryPageItem: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryPageItem
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryPageItem {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .change(change: try FfiConverterTypeMemoryChangeRow.read(from: &buf)
+        )
+        
+        case 2: return .memory(memory: try FfiConverterTypeMemoryRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryPageItem, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .change(change):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeMemoryChangeRow.write(change, into: &buf)
+            
+        
+        case let .memory(memory):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeMemoryRow.write(memory, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryPageItem_lift(_ buf: RustBuffer) throws -> MemoryPageItem {
+    return try FfiConverterTypeMemoryPageItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryPageItem_lower(_ value: MemoryPageItem) -> RustBuffer {
+    return FfiConverterTypeMemoryPageItem.lower(value)
+}
+
+
+
+
+public enum MemoryPatch: Equatable, Hashable {
+    
+    case reset(rows: [MemoryPageRow]
+    )
+    case insert(index: UInt32, row: MemoryPageRow
+    )
+    case remove(index: UInt32
+    )
+    case update(index: UInt32, row: MemoryPageRow
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryPatch: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryPatch
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryPatch {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reset(rows: try FfiConverterSequenceTypeMemoryPageRow.read(from: &buf)
+        )
+        
+        case 2: return .insert(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeMemoryPageRow.read(from: &buf)
+        )
+        
+        case 3: return .remove(index: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 4: return .update(index: try FfiConverterUInt32.read(from: &buf), row: try FfiConverterTypeMemoryPageRow.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryPatch, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .reset(rows):
+            writeInt(&buf, Int32(1))
+            FfiConverterSequenceTypeMemoryPageRow.write(rows, into: &buf)
+            
+        
+        case let .insert(index,row):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMemoryPageRow.write(row, into: &buf)
+            
+        
+        case let .remove(index):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(index, into: &buf)
+            
+        
+        case let .update(index,row):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(index, into: &buf)
+            FfiConverterTypeMemoryPageRow.write(row, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryPatch_lift(_ buf: RustBuffer) throws -> MemoryPatch {
+    return try FfiConverterTypeMemoryPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryPatch_lower(_ value: MemoryPatch) -> RustBuffer {
+    return FfiConverterTypeMemoryPatch.lower(value)
+}
+
+
+
+/**
+ * Which memories the page shows by where they apply.
+ */
+
+public enum MemoryScopeFilter: Equatable, Hashable {
+    
+    /**
+     * General memories and every project's.
+     */
+    case all
+    /**
+     * Only the general ones.
+     */
+    case general
+    /**
+     * Only one project's.
+     */
+    case project(projectId: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryScopeFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryScopeFilter: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryScopeFilter
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryScopeFilter {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .all
+        
+        case 2: return .general
+        
+        case 3: return .project(projectId: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryScopeFilter, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .all:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .general:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .project(projectId):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(projectId, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryScopeFilter_lift(_ buf: RustBuffer) throws -> MemoryScopeFilter {
+    return try FfiConverterTypeMemoryScopeFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryScopeFilter_lower(_ value: MemoryScopeFilter) -> RustBuffer {
+    return FfiConverterTypeMemoryScopeFilter.lower(value)
+}
+
+
+
+/**
+ * Where a memory the user adds or moves applies.
+ */
+
+public enum MemoryScopeInput: Equatable, Hashable {
+    
+    case general
+    case project(projectId: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryScopeInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryScopeInput: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryScopeInput
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryScopeInput {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .general
+        
+        case 2: return .project(projectId: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryScopeInput, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .general:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .project(projectId):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(projectId, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryScopeInput_lift(_ buf: RustBuffer) throws -> MemoryScopeInput {
+    return try FfiConverterTypeMemoryScopeInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryScopeInput_lower(_ value: MemoryScopeInput) -> RustBuffer {
+    return FfiConverterTypeMemoryScopeInput.lower(value)
+}
+
+
+
+
+public enum MemorySection: Equatable, Hashable {
+    
+    case recentChanges
+    case alwaysKnown
+    /**
+     * Active memories that aren't always known.
+     */
+    case memories
+    case archived
+    case trash
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemorySection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemorySection: FfiConverterRustBuffer {
+    typealias SwiftType = MemorySection
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemorySection {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .recentChanges
+        
+        case 2: return .alwaysKnown
+        
+        case 3: return .memories
+        
+        case 4: return .archived
+        
+        case 5: return .trash
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemorySection, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .recentChanges:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .alwaysKnown:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .memories:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .archived:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .trash:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemorySection_lift(_ buf: RustBuffer) throws -> MemorySection {
+    return try FfiConverterTypeMemorySection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemorySection_lower(_ value: MemorySection) -> RustBuffer {
+    return FfiConverterTypeMemorySection.lower(value)
+}
+
+
+
+
+public enum MemoryStateFilter: Equatable, Hashable {
+    
+    /**
+     * Active memories, with Recent changes and Always known.
+     */
+    case inUse
+    case archived
+    case trash
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryStateFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryStateFilter: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryStateFilter
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryStateFilter {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .inUse
+        
+        case 2: return .archived
+        
+        case 3: return .trash
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryStateFilter, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .inUse:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .archived:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .trash:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryStateFilter_lift(_ buf: RustBuffer) throws -> MemoryStateFilter {
+    return try FfiConverterTypeMemoryStateFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryStateFilter_lower(_ value: MemoryStateFilter) -> RustBuffer {
+    return FfiConverterTypeMemoryStateFilter.lower(value)
+}
+
+
+
+
+public enum MemoryStateView: Equatable, Hashable {
+    
+    case active
+    case archived
+    /**
+     * In the trash; erased on every device at `erase_at_ms`.
+     */
+    case trashed(eraseAtMs: UInt64
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MemoryStateView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryStateView: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryStateView
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryStateView {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .active
+        
+        case 2: return .archived
+        
+        case 3: return .trashed(eraseAtMs: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MemoryStateView, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .active:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .archived:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .trashed(eraseAtMs):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(eraseAtMs, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryStateView_lift(_ buf: RustBuffer) throws -> MemoryStateView {
+    return try FfiConverterTypeMemoryStateView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryStateView_lower(_ value: MemoryStateView) -> RustBuffer {
+    return FfiConverterTypeMemoryStateView.lower(value)
+}
+
+
+
+/**
  * Other devices' chats mirrored here (D11), most recently active first:
  * read-only, with their owner.
  */
@@ -12649,7 +14604,11 @@ public enum TranscriptItem: Equatable, Hashable {
         /**
          * Why the Auto reviewer would have stopped it, for a call that ran
          * in Full access (D33).
-         */flagged: String? = nil
+         */flagged: String? = nil, 
+        /**
+         * A finished memory tool call (D20): the app shows this line, with
+         * Undo, instead of the tool row.
+         */memory: MemoryLineView? = nil
     )
     /**
      * A local command and its output.
@@ -12720,7 +14679,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 2: return .assistant(answer: try FfiConverterTypeMarkdown.read(from: &buf), commentary: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf)
+        case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf)
         )
         
         case 4: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
@@ -12759,7 +14718,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(commentary, into: &buf)
             
         
-        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged):
+        case let .tool(name,summary,state,reason,output,outputCut,warnings,flagged,memory):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(name, into: &buf)
             FfiConverterString.write(summary, into: &buf)
@@ -12769,6 +14728,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterBool.write(outputCut, into: &buf)
             FfiConverterSequenceString.write(warnings, into: &buf)
             FfiConverterOptionString.write(flagged, into: &buf)
+            FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
             
         
         case let .command(command,output):
@@ -13768,6 +15728,54 @@ fileprivate struct FfiConverterOptionTypeListMarker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeMemoryLineView: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryLineView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMemoryLineView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMemoryLineView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeMemoryUndoView: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryUndoView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMemoryUndoView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMemoryUndoView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
     typealias SwiftType = ReviewingView?
 
@@ -13976,6 +15984,30 @@ fileprivate struct FfiConverterOptionTypeForgeName: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeForgeName.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeMemoryScopeInput: FfiConverterRustBuffer {
+    typealias SwiftType = MemoryScopeInput?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMemoryScopeInput.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMemoryScopeInput.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -14605,6 +16637,56 @@ fileprivate struct FfiConverterSequenceTypeMdSpan: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMemoryPageRow: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryPageRow]
+
+    public static func write(_ value: [MemoryPageRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryPageRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryPageRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryPageRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryPageRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMemoryRefView: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryRefView]
+
+    public static func write(_ value: [MemoryRefView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryRefView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryRefView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryRefView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryRefView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMirroredChat: FfiConverterRustBuffer {
     typealias SwiftType = [MirroredChat]
 
@@ -15155,6 +17237,56 @@ fileprivate struct FfiConverterSequenceTypeMcpServersPatch: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMemoryField: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryField]
+
+    public static func write(_ value: [MemoryField], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryField.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryField] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryField]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryField.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMemoryPatch: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryPatch]
+
+    public static func write(_ value: [MemoryPatch], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryPatch.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryPatch] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryPatch]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryPatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMirrorsPatch: FfiConverterRustBuffer {
     typealias SwiftType = [MirrorsPatch]
 
@@ -15382,6 +17514,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_memorylistener_on_patches() != 24705) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_permissionslistener_on_patches() != 42578) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15417,6 +17552,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitDeviceListener()
     uniffiCallbackInitDevicesListener()
     uniffiCallbackInitMcpServersListener()
+    uniffiCallbackInitMemoryListener()
     uniffiCallbackInitMirrorsListener()
     uniffiCallbackInitPermissionsListener()
     uniffiCallbackInitProjectsListener()

@@ -852,6 +852,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func addMcpServer(input: McpServerInput) async throws  -> String
     
+    /**
+     * Adds a memory the user wrote; returns its ID.
+     */
+    func addMemory(input: NewMemoryInput) async throws  -> String
+    
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
@@ -937,6 +942,16 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func discardChanges(chatId: String, paths: [String]) async throws 
     
     /**
+     * Changes the fields that are set in `input`.
+     */
+    func editMemory(memoryId: String, input: MemoryEditInput) async throws 
+    
+    /**
+     * "Delete Now": erases the memory on every device. Can't be undone.
+     */
+    func eraseMemory(memoryId: String, listener: MemoryEraseListener) async throws  -> Bool
+    
+    /**
      * This device's folders (the folder picker for a local project).
      */
     func listFolder(path: String?, hidden: Bool) async throws  -> FolderListing
@@ -945,6 +960,16 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * The user looked at the chat.
      */
     func markChatSeen(chatId: String) async throws 
+    
+    /**
+     * How many memories deleting this project moves to the trash.
+     */
+    func memoriesInProject(projectId: String) async throws  -> UInt32
+    
+    /**
+     * One memory's history, newest first.
+     */
+    func memoryHistory(memoryId: String) async throws  -> [MemoryChangeRow]
     
     func metrics()  -> MetricsSnapshot
     
@@ -1003,6 +1028,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func removeGrant(grantId: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
+    
+    /**
+     * Brings a trashed or archived memory back into use.
+     */
+    func restoreMemory(memoryId: String) async throws 
     
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
     
@@ -1129,6 +1159,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
     
     /**
+     * The Memory page (D20). Its filters change with `set_filter`.
+     */
+    func subscribeMemories(filter: MemoryFilter, listener: MemoryListener)  -> MemoryScreenSubscription
+    
+    /**
      * The transcript of a mirrored chat as a window.
      */
     func subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) throws  -> WindowScreenSubscription
@@ -1166,10 +1201,17 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func suggestsWorktree(projectId: String) async throws  -> Bool
     
+    func trashMemory(memoryId: String) async throws 
+    
     /**
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
+    
+    /**
+     * Takes back a change while it is the memory's latest.
+     */
+    func undoMemoryChange(memoryId: String, changeId: String) async throws 
     
     func unownedWorktrees(projectId: String) async throws  -> [String]
     
@@ -1275,6 +1317,25 @@ open func addMcpServer(input: McpServerInput)async throws  -> String  {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_add_mcp_server(
                         self.uniffiCloneHandle(),FfiConverterTypeMcpServerInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Adds a memory the user wrote; returns its ID.
+     */
+open func addMemory(input: NewMemoryInput)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_add_memory(
+                        self.uniffiCloneHandle(),FfiConverterTypeNewMemoryInput_lower(input)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -1637,6 +1698,44 @@ open func discardChanges(chatId: String, paths: [String])async throws   {
 }
     
     /**
+     * Changes the fields that are set in `input`.
+     */
+open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId),FfiConverterTypeMemoryEditInput_lower(input)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Delete Now": erases the memory on every device. Can't be undone.
+     */
+open func eraseMemory(memoryId: String, listener: MemoryEraseListener)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId),FfiConverterTypeMemoryEraseListener_lower(listener)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * This device's folders (the folder picker for a local project).
      */
 open func listFolder(path: String?, hidden: Bool)async throws  -> FolderListing  {
@@ -1670,6 +1769,44 @@ open func markChatSeen(chatId: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * How many memories deleting this project moves to the trash.
+     */
+open func memoriesInProject(projectId: String)async throws  -> UInt32  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_memories_in_project(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_u32,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_u32,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_u32,
+            liftFunc: FfiConverterUInt32.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * One memory's history, newest first.
+     */
+open func memoryHistory(memoryId: String)async throws  -> [MemoryChangeRow]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_memory_history(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeMemoryChangeRow.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -1925,6 +2062,25 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Brings a trashed or archived memory back into use.
+     */
+open func restoreMemory(memoryId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_restore_memory(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2413,6 +2569,20 @@ open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscriptio
 }
     
     /**
+     * The Memory page (D20). Its filters change with `set_filter`.
+     */
+open func subscribeMemories(filter: MemoryFilter, listener: MemoryListener) -> MemoryScreenSubscription  {
+    return try!  FfiConverterTypeMemoryScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_memories(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMemoryFilter_lower(filter),
+        FfiConverterTypeMemoryListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The transcript of a mirrored chat as a window.
      */
 open func subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener)throws  -> WindowScreenSubscription  {
@@ -2525,6 +2695,22 @@ open func suggestsWorktree(projectId: String)async throws  -> Bool  {
         )
 }
     
+open func trashMemory(memoryId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_trash_memory(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Queue, Continue, Retry and the usage-limit options (chat.md).
      */
@@ -2534,6 +2720,25 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_turn_action(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeTurnAction_lower(action)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Takes back a change while it is the memory's latest.
+     */
+open func undoMemoryChange(memoryId: String, changeId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_undo_memory_change(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(memoryId),FfiConverterString.lower(changeId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2762,6 +2967,370 @@ public func FfiConverterTypeMarkdownStream_lift(_ handle: UInt64) throws -> Mark
 #endif
 @Sendable public func FfiConverterTypeMarkdownStream_lower(_ value: MarkdownStream) -> UInt64 {
     return FfiConverterTypeMarkdownStream.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Presents the local approval card for permanently deleting a memory.
+ */
+public protocol MemoryEraseListener: AnyObject, Sendable {
+    
+    func confirm(cardId: String, summary: String) 
+    
+}
+/**
+ * Presents the local approval card for permanently deleting a memory.
+ */
+open class MemoryEraseListenerImpl: MemoryEraseListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_memoryeraselistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_memoryeraselistener(handle, $0) }
+    }
+
+    
+
+    
+open func confirm(cardId: String, summary: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_memoryeraselistener_confirm(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(cardId),
+        FfiConverterString.lower(summary),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMemoryEraseListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceMemoryEraseListener = UniffiVTableCallbackInterfaceMemoryEraseListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeMemoryEraseListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface MemoryEraseListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeMemoryEraseListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface MemoryEraseListener: handle missing in uniffiClone")
+            }
+        },
+        confirm: { (
+            uniffiHandle: UInt64,
+            cardId: RustBuffer,
+            summary: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let cardId = cardId
+            nonisolated(unsafe) let summary = summary
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMemoryEraseListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.confirm(
+                     cardId: try FfiConverterString.lift(cardId),
+                     summary: try FfiConverterString.lift(summary)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceMemoryEraseListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceMemoryEraseListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitMemoryEraseListener() {
+    uniffi_aitvaras_ffi_fn_init_callback_vtable_memoryeraselistener(UniffiCallbackInterfaceMemoryEraseListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryEraseListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<MemoryEraseListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = MemoryEraseListener
+
+    public static func lift(_ handle: UInt64) throws -> MemoryEraseListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return MemoryEraseListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: MemoryEraseListener) -> UInt64 {
+         if let rustImpl = value as? MemoryEraseListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryEraseListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: MemoryEraseListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryEraseListener_lift(_ handle: UInt64) throws -> MemoryEraseListener {
+    return try FfiConverterTypeMemoryEraseListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryEraseListener_lower(_ value: MemoryEraseListener) -> UInt64 {
+    return FfiConverterTypeMemoryEraseListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The Memory page's subscription; its filters can change.
+ */
+public protocol MemoryScreenSubscriptionProtocol: AnyObject, Sendable {
+    
+    /**
+     * Stops it. When this returns, the listener won't be called again.
+     */
+    func close() async 
+    
+    /**
+     * Shows other memories: answered with patches; never blocks.
+     */
+    func setFilter(filter: MemoryFilter) 
+    
+}
+/**
+ * The Memory page's subscription; its filters can change.
+ */
+open class MemoryScreenSubscription: MemoryScreenSubscriptionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_ffi_fn_clone_memoryscreensubscription(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_ffi_fn_free_memoryscreensubscription(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Stops it. When this returns, the listener won't be called again.
+     */
+open func close()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_memoryscreensubscription_close(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Shows other memories: answered with patches; never blocks.
+     */
+open func setFilter(filter: MemoryFilter)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_memoryscreensubscription_set_filter(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeMemoryFilter_lower(filter),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMemoryScreenSubscription: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = MemoryScreenSubscription
+
+    public static func lift(_ handle: UInt64) throws -> MemoryScreenSubscription {
+        return MemoryScreenSubscription(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: MemoryScreenSubscription) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MemoryScreenSubscription {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: MemoryScreenSubscription, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMemoryScreenSubscription_lift(_ handle: UInt64) throws -> MemoryScreenSubscription {
+    return try FfiConverterTypeMemoryScreenSubscription.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMemoryScreenSubscription_lower(_ value: MemoryScreenSubscription) -> UInt64 {
+    return FfiConverterTypeMemoryScreenSubscription.lower(value)
 }
 
 
@@ -4380,6 +4949,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMemoryChangeRow: FfiConverterRustBuffer {
+    typealias SwiftType = [MemoryChangeRow]
+
+    public static func write(_ value: [MemoryChangeRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMemoryChangeRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MemoryChangeRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MemoryChangeRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMemoryChangeRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProposalCredential: FfiConverterRustBuffer {
     typealias SwiftType = [ProposalCredential]
 
@@ -4579,6 +5173,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_mcp_server() != 24104) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() != 9859) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4639,10 +5236,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() != 12080) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_erase_memory() != 26714) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_list_folder() != 33367) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_mark_chat_seen() != 64076) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_memories_in_project() != 14499) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_memory_history() != 44704) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_metrics() != 62130) {
@@ -4688,6 +5297,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_chat() != 45094) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server() != 11933) {
@@ -4774,6 +5386,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() != 36026) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mirror_transcript() != 33165) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4798,7 +5413,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() != 52355) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_trash_memory() != 44452) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_turn_action() != 14843) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_undo_memory_change() != 42412) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unowned_worktrees() != 16403) {
@@ -4808,6 +5429,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_markdownstream_update() != 15094) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_memoryeraselistener_confirm() != 40132) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_memoryscreensubscription_close() != 11935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_memoryscreensubscription_set_filter() != 9641) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
@@ -4938,6 +5568,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitActivityClearListener()
+    uniffiCallbackInitMemoryEraseListener()
     uniffiCallbackInitNotificationSink()
     uniffiEnsureAitvarasViewmodelsInitialized()
     return InitializationResult.ok

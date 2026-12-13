@@ -39,6 +39,10 @@ use crate::folders::{
 };
 use crate::logins::{InstalledLogins, LOGIN_WINDOW, LoginRunner, LoginTool, Logins, SignInCli};
 use crate::mcp_servers::{McpServerInput, McpServersListener, McpServersScreen};
+use crate::memory::{
+    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemoryScopeInput, MemoryScreen,
+    MemorySubscription, NewMemoryInput,
+};
 use crate::metrics::{Metrics, MetricsSnapshot};
 use crate::projects::ProjectsPatch;
 use crate::projects::{
@@ -1140,6 +1144,184 @@ impl Core {
         Ok(())
     }
 
+    /// The Memory page (D20), with the filters it starts with.
+    pub fn subscribe_memories(
+        &self,
+        filter: MemoryFilter,
+        listener: Arc<dyn MemoryListener>,
+    ) -> MemorySubscription {
+        let (sender, request) = watch::channel(filter);
+        let subscription = spawn(
+            &self.runtime,
+            MemoryScreen { listener },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        );
+        MemorySubscription {
+            subscription,
+            filter: sender,
+        }
+    }
+
+    /// One memory's history, newest first: what changed, by whom.
+    pub async fn memory_history(&self, memory: &str) -> Result<Vec<MemoryChangeRow>, CoreError> {
+        let id = memory_id(memory)?;
+        self.read_blocking(move |conn| crate::memory::history(conn, id))
+            .await
+    }
+
+    /// Adds a memory the user wrote. Returns its ID.
+    pub async fn add_memory(&self, input: NewMemoryInput) -> Result<String, CoreError> {
+        let scope = scope_input(&input.scope)?;
+        let new = aitvaras_store::memory::NewMemory {
+            title: input.title,
+            text: input.text,
+            scope,
+            always_known: input.always_known,
+            sensitive: input.sensitive,
+            end_ms: None,
+        };
+        let id =
+            crate::memory::reversible_write(self, "memory.add", "Add memory", None, move |ctx| {
+                live_scope(ctx.conn(), scope)?;
+                memory::save(ctx, &new, &memory::By::user())
+            })
+            .await?;
+        Ok(id.to_string())
+    }
+
+    /// Changes what the user changed of a memory.
+    pub async fn edit_memory(&self, memory: &str, input: MemoryEditInput) -> Result<(), CoreError> {
+        let id = memory_id(memory)?;
+        let scope = input.scope.as_ref().map(scope_input).transpose()?;
+        let edit = aitvaras_store::memory::Edit {
+            title: input.title,
+            text: input.text,
+            scope,
+            always_known: input.always_known,
+            sensitive: input.sensitive,
+            end_ms: None,
+        };
+        crate::memory::reversible_write(self, "memory.edit", "Edit memory", Some(id), move |ctx| {
+            if let Some(scope) = scope {
+                live_scope(ctx.conn(), scope)?;
+            }
+            memory::edit(ctx, id, &edit, &memory::By::user())
+        })
+        .await
+    }
+
+    /// Moves a memory to the trash; it is erased after 30 days.
+    pub async fn trash_memory(&self, memory: &str) -> Result<(), CoreError> {
+        let id = memory_id(memory)?;
+        crate::memory::reversible_write(
+            self,
+            "memory.trash",
+            "Move memory to trash",
+            Some(id),
+            move |ctx| memory::trash(ctx, id, &memory::By::user()),
+        )
+        .await
+    }
+
+    /// Brings a trashed or archived memory back into use.
+    pub async fn restore_memory(&self, memory: &str) -> Result<(), CoreError> {
+        let id = memory_id(memory)?;
+        crate::memory::reversible_write(
+            self,
+            "memory.restore",
+            "Restore memory",
+            Some(id),
+            move |ctx| memory::restore(ctx, id, &memory::By::user()),
+        )
+        .await
+    }
+
+    /// "Delete Now" applies only to the same revision in the trash.
+    pub async fn erase_memory(
+        &self,
+        memory: &str,
+        confirm: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<bool, CoreError> {
+        let id = memory_id(memory)?;
+        let revision = self
+            .read_blocking(move |conn| {
+                let item =
+                    memory::get(conn, id)?.ok_or(aitvaras_store::StoreError::NotFound("memory"))?;
+                if !matches!(item.state, memory::State::Trashed { .. }) {
+                    return Err(aitvaras_store::StoreError::Refused(
+                        "Only a memory in the trash can be erased.",
+                    ));
+                }
+                memory::revision(conn, id)
+            })
+            .await?;
+        let erase = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            let current = memory::get(ctx.conn(), id)?
+                .ok_or(aitvaras_store::StoreError::NotFound("memory"))?;
+            if memory::revision(ctx.conn(), id)? != revision
+                || !matches!(current.state, memory::State::Trashed { .. })
+            {
+                return Err(aitvaras_store::StoreError::Refused(
+                    "The memory changed while awaiting confirmation.",
+                ));
+            }
+            memory::erase(ctx, id)
+        };
+        let confirmation = Box::new(move |card: aitvaras_model::CardId, summary| {
+            confirm(card.to_string(), summary);
+        });
+        Ok(crate::memory::user_write(
+            self,
+            "memory.erase",
+            "Permanently erase memory",
+            Some(id),
+            Box::new(erase),
+            Some(confirmation),
+        )
+        .await?
+        .is_some())
+    }
+
+    /// Takes back a change if it is still the memory's latest.
+    pub async fn undo_memory_change(&self, memory: &str, change: &str) -> Result<(), CoreError> {
+        let id = memory_id(memory)?;
+        let change: uuid::Uuid = change.parse().map_err(|_| CoreError::not_found("change"))?;
+        crate::memory::reversible_write(
+            self,
+            "memory.undo",
+            "Undo memory change",
+            Some(id),
+            move |ctx| memory::undo(ctx, id, change, &memory::By::user()),
+        )
+        .await
+    }
+
+    /// How many memories deleting this project moves to the trash, for its
+    /// confirmation.
+    pub async fn memories_in_project(&self, project: &str) -> Result<u32, CoreError> {
+        let project = project_id(project)?;
+        let count = self
+            .read_blocking(move |conn| memory::count_in_project(conn, project))
+            .await?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// A store read on the blocking pool.
+    async fn read_blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> Result<T, aitvaras_store::StoreError> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        let store = self.store.clone();
+        Ok(tokio::task::spawn_blocking(move || store.read(f))
+            .await
+            .map_err(|_| CoreError::Storage {
+                message: "reading was cancelled".into(),
+            })??)
+    }
+
     /// Switches a server on or off in one project.
     pub async fn set_mcp_server_on(
         &self,
@@ -2147,6 +2329,30 @@ impl From<ChatError> for CoreError {
 
 fn project_id(id: &str) -> Result<ProjectId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("project"))
+}
+
+fn memory_id(id: &str) -> Result<uuid::Uuid, CoreError> {
+    id.parse().map_err(|_| CoreError::not_found("memory"))
+}
+
+fn scope_input(scope: &MemoryScopeInput) -> Result<ProjectId, CoreError> {
+    match scope {
+        MemoryScopeInput::General => Ok(ProjectId::GENERAL),
+        MemoryScopeInput::Project { project_id: id } => project_id(id),
+    }
+}
+
+/// Refuses a project that doesn't exist or was deleted: its memories would
+/// go to the trash at the next cleanup.
+fn live_scope(
+    conn: &rusqlite::Connection,
+    scope: ProjectId,
+) -> Result<(), aitvaras_store::StoreError> {
+    if scope == ProjectId::GENERAL || aitvaras_store::ops::get_project(conn, scope)?.is_some() {
+        Ok(())
+    } else {
+        Err(aitvaras_store::StoreError::NotFound("project"))
+    }
 }
 
 /// The chat service's view of this device (agents.md, "Where the agent
