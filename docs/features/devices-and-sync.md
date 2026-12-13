@@ -46,8 +46,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     server heard of its removal); the app says so when they paste a link
     for a removed key.
   - Its other devices learn the new key from the list of devices once it
-    paired with one of them, and it learns theirs again, so it pairs only
-    once.
+    paired with one of them, through any device they sync with, and it
+    learns theirs again. A device that only ever reached the one that came
+    back (a phone that talks only to its server) can't hear of it that way
+    and pairs with it again.
   - It keeps its chats, projects and everything else. The old key signs each
     chat over to the new one, like a Move to another device, so copies on
     other devices go on updating (a chat that already changed owners 32

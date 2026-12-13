@@ -110,7 +110,7 @@ comes from the paired apps.
 |---|---|---|
 | `--state-dir` | `AITVARASD_STATE_DIR` | `$XDG_STATE_HOME/aitvarasd` or `~/.local/state/aitvarasd` |
 | `--port` | `AITVARASD_PORT` | random on first start, then kept |
-| `--listen` | `AITVARASD_LISTEN` | all networks; give one address (your VPN's) to be reachable only there |
+| `--listen` | `AITVARASD_LISTEN` | all networks; give one address (your VPN's) to be reachable only there. Outgoing connections use it too, so devices are reached only over that network (and its IP version) |
 | `--log-level` | `AITVARASD_LOG_LEVEL` | `info` |
 
 The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant

@@ -663,9 +663,11 @@ impl Core {
     /// one, whichever device paired it, at the addresses it gave, and
     /// tells the others where this one listens.
     async fn apply_devices(&self) -> Result<(), CoreError> {
-        // Not while this device pairs: after a change of keys it trusts no
-        // one until the pairing is done, and a call with a key the other
-        // device doesn't know yet would take the pairing's place.
+        // Not while this device pairs with a link: mid-pairing, a call with
+        // a key the other device doesn't know yet would only land in its
+        // pairing window. Afterwards, and on a device that just showed a
+        // link with a new key, calling the others early only gets "not
+        // paired" until they hear of the key.
         let _one = self.pairing.lock().await;
         let removed = self.drop_removed().await;
         let trusted = self
