@@ -651,3 +651,60 @@ async fn full_access_warns_about_a_critical_call() {
     assert_eq!(entry.risk, aitvaras_model::Risk::Confirmable);
     poll("the notification", || !s.notifier.posted().is_empty()).await;
 }
+
+/// A command whose input can't be read is critical too, and goes to the
+/// reviewer whole; the argv form of the fixed list is the same as the string.
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_warns_about_unreadable_and_argv_critical_calls() {
+    let (s, fake, chat, agent) = chat(Mode::FullAccess, Says::Block).await;
+    started(&agent, "t1", "Bash", json!({ "command": ["git", 1] }));
+    assert_eq!(flagged(&s, chat, "t1").await, BLOCK_REASON);
+    started(
+        &agent,
+        "t2",
+        "Bash",
+        json!({ "command": ["git", "push", "--force", "origin", "main"] }),
+    );
+    assert_eq!(flagged(&s, chat, "t2").await, BLOCK_REASON);
+    assert!(
+        fake.prompts().iter().any(|p| p.contains("--force")),
+        "{:?}",
+        fake.prompts()
+    );
+}
+
+/// A critical call the reviewer allows, or can't judge, leaves no warning.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_critical_call_the_reviewer_allows_or_cant_judge_warns_about_nothing() {
+    for (says, stages) in [(Says::Allow, 1), (Says::Unclear, 2)] {
+        let (s, fake, chat, agent) = chat(Mode::FullAccess, says).await;
+        started(
+            &agent,
+            "t1",
+            "Bash",
+            json!({ "command": "git push --force origin main" }),
+        );
+        poll("the review", || fake.prompts().len() == stages).await;
+        agent.end_turn();
+        s.wait_until("the turn to end", |s| {
+            (s.chat(chat).status != aitvaras_store::chats::ChatStatus::Running).then_some(())
+        })
+        .await;
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+        assert!(s.notifier.posted().is_empty(), "{:?}", s.notifier.posted());
+        assert!(
+            s.entries()
+                .iter()
+                .all(|entry| !entry.warnings.iter().any(|w| w == aitvaras_chat::FLAGGED))
+        );
+        assert!(s.rows(chat).iter().all(|row| !matches!(
+            row,
+            Row::Tool {
+                flagged: Some(_),
+                ..
+            }
+        )));
+    }
+}
