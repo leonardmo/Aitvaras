@@ -26,6 +26,7 @@
 //! ([`Change`]), so view models recompute only what they show.
 
 pub mod activity;
+pub mod agent_models;
 pub mod approvals;
 pub mod backup;
 pub mod chats;

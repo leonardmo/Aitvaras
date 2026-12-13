@@ -36,6 +36,9 @@ pub struct ChatLaunch {
     pub title_input: Option<String>,
     /// The Auto reviewer for the launch's calls (D33).
     pub reviewer: Option<aitvaras_tools::CallReviewer>,
+    /// The chat's model and effort; empty: the CLI's default (#282).
+    pub model: String,
+    pub effort: String,
 }
 
 /// The gateway as chats use it.

@@ -1011,6 +1011,8 @@ mod tests {
                         title: "Hello".into(),
                         mode: None,
                         user_started: true,
+                        model: String::new(),
+                        effort: String::new(),
                     },
                 )
             })
