@@ -2487,3 +2487,23 @@ async fn a_local_http_server_answers_through_the_gateway() {
     assert_eq!(text(&result), "reachable");
     upstream.abort();
 }
+
+#[tokio::test]
+async fn the_connection_check_stops_its_temporary_server() {
+    let s = setup().await;
+    let mut record = s
+        .store
+        .read(|conn| aitvaras_store::mcp::get_mcp_server(conn, s.server))
+        .unwrap()
+        .unwrap();
+    record.pending_review = true;
+    record.all_projects = false;
+    let tools = s
+        .gateway
+        .check_server(&record, s.workdir.path())
+        .await
+        .unwrap();
+    assert!(tools.iter().any(|(name, _)| name == "echo"));
+    assert_eq!(pids(s.workdir.path()).len(), 1);
+    all_exit(s.workdir.path()).await;
+}

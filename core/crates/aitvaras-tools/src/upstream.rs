@@ -261,6 +261,28 @@ impl Upstreams {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Discover a disabled server without retaining it in the runtime cache.
+    pub(crate) async fn probe(
+        &self,
+        record: &McpServerRecord,
+        cwd: &Path,
+        secrets: &dyn McpSecrets,
+    ) -> Result<Vec<McpTool>, UpstreamError> {
+        let key = Key {
+            server: record.id,
+            cwd: cwd.to_owned(),
+        };
+        let environment = environment(record, secrets)?;
+        let (changes, _notifications) = mpsc::unbounded_channel();
+        let mut server = start(record, &key, environment, self.timeouts, changes).await?;
+        let tools = server.refetch().await;
+        let _ = server
+            .service
+            .close_with_timeout(Duration::from_secs(5))
+            .await;
+        tools
+    }
+
     /// The running server for `record` in `cwd`, started if needed. A server
     /// whose definition or secrets changed, or that stopped, is started
     /// again.

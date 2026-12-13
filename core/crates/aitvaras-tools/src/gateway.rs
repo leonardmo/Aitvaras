@@ -151,18 +151,12 @@ impl Gateway {
         record: &McpServerRecord,
         folder: &Path,
     ) -> Result<Vec<(String, StoredMark)>, crate::upstream::UpstreamError> {
-        let upstream = self
+        let tools = self
             .inner
             .upstreams
-            .get(
-                record,
-                folder,
-                self.inner.secrets.as_ref(),
-                &self.inner.changes,
-            )
+            .probe(record, folder, self.inner.secrets.as_ref())
             .await?;
-        Ok(upstream
-            .tools()
+        Ok(tools
             .iter()
             .map(|tool| {
                 let definition = definition(&record.definition.name, tool, None);
