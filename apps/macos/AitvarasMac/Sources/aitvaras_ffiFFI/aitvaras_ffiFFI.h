@@ -250,6 +250,13 @@ typedef void (*UniffiCallbackInterfaceActivityClearListenerMethod0)(uint64_t, Ru
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_MEMORY_ERASE_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_MEMORY_ERASE_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceMemoryEraseListenerMethod0)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD0
 typedef void (*UniffiCallbackInterfaceNotificationSinkMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -264,6 +271,15 @@ typedef struct UniffiVTableCallbackInterfaceActivityClearListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceActivityClearListenerMethod0 _Nonnull confirm;
 } UniffiVTableCallbackInterfaceActivityClearListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MEMORY_ERASE_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MEMORY_ERASE_LISTENER
+typedef struct UniffiVTableCallbackInterfaceMemoryEraseListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceMemoryEraseListenerMethod0 _Nonnull confirm;
+} UniffiVTableCallbackInterfaceMemoryEraseListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_NOTIFICATION_SINK
@@ -432,7 +448,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_edit_memory(uint64_t ptr, Ru
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ERASE_MEMORY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ERASE_MEMORY
-uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(uint64_t ptr, RustBuffer memory_id
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_erase_memory(uint64_t ptr, RustBuffer memory_id, uint64_t listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_LIST_FOLDER
@@ -764,6 +780,26 @@ uint64_t uniffi_aitvaras_ffi_fn_constructor_markdownstream_new(RustCallStatus *_
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MARKDOWNSTREAM_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MARKDOWNSTREAM_UPDATE
 RustBuffer uniffi_aitvaras_ffi_fn_method_markdownstream_update(uint64_t ptr, RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_MEMORYERASELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_MEMORYERASELISTENER
+uint64_t uniffi_aitvaras_ffi_fn_clone_memoryeraselistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_MEMORYERASELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_MEMORYERASELISTENER
+void uniffi_aitvaras_ffi_fn_free_memoryeraselistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_MEMORYERASELISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_MEMORYERASELISTENER
+void uniffi_aitvaras_ffi_fn_init_callback_vtable_memoryeraselistener(const UniffiVTableCallbackInterfaceMemoryEraseListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MEMORYERASELISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_MEMORYERASELISTENER_CONFIRM
+void uniffi_aitvaras_ffi_fn_method_memoryeraselistener_confirm(uint64_t ptr, RustBuffer card_id, RustBuffer summary, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_MEMORYSCREENSUBSCRIPTION
@@ -1844,6 +1880,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MARKDOWNSTREAM_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MARKDOWNSTREAM_UPDATE
 uint16_t uniffi_aitvaras_ffi_checksum_method_markdownstream_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MEMORYERASELISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_MEMORYERASELISTENER_CONFIRM
+uint16_t uniffi_aitvaras_ffi_checksum_method_memoryeraselistener_confirm(void
     
 );
 #endif

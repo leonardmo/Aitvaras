@@ -111,9 +111,9 @@ searching.
     state (in use, archived, trash) and kind (all, always known, local
     models only). Recent changes and Always known show while nothing is
     searched in the memories in use.
-  - What the user changes there is written as the user's own change in the
-    memory's history, which is its record; it doesn't go through the
-    policy's cards.
+  - User changes go through policy and appear in Activity without memory
+    text. Delete Now requires a one-time approval. The confirmation applies
+    only to the memory revision that was in the trash when asked.
 - **Undo** takes back a change only while it is the memory's latest; a
   chat's line then says Undone, or drops Undo when the memory changed
   again. A line shows the memory as it is now, and "Erased" once it is.

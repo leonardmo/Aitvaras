@@ -55,8 +55,8 @@ final class MemoryTests: XCTestCase {
 
     func testAddedMemoriesShowInTheirSections() async throws {
         let model = session.memory
-        model.add(input("Prefers short answers", alwaysKnown: true))
-        model.add(input("Tests run with npm test"))
+        try await model.add(input("Prefers short answers", alwaysKnown: true))
+        try await model.add(input("Tests run with npm test"))
         try await until("both memories") { memories.count == 2 }
         XCTAssertEqual(model.sections.map(\.id), [.recentChanges, .alwaysKnown, .memories])
         XCTAssertEqual(model.sections.map { MemoryModel.title(of: $0.id) }, ["Recent changes", "Always known", "Memories"])
@@ -65,7 +65,7 @@ final class MemoryTests: XCTestCase {
 
     func testFiltersAskTheCoreForOtherRows() async throws {
         let model = session.memory
-        model.add(input("The trip starts on May 3"))
+        try await model.add(input("The trip starts on May 3"))
         try await until("the memory") { memories.count == 1 }
         model.trash(memories[0])
         try await until("it left the page") { memories.isEmpty }
@@ -83,7 +83,7 @@ final class MemoryTests: XCTestCase {
 
     func testUndoFromRecentChanges() async throws {
         let model = session.memory
-        model.add(input("Prefers short answers"))
+        try await model.add(input("Prefers short answers"))
         try await until("the memory") { memories.count == 1 }
         model.setAlwaysKnown(memories[0], true)
         try await until("always known") { memories.first?.alwaysKnown == true }
@@ -96,6 +96,42 @@ final class MemoryTests: XCTestCase {
         // An undo that comes too late says why.
         model.undo(change)
         try await until("the refusal") { session.lastError != nil }
+    }
+
+    func testMovingTheMemoryOutOfThePageClosesItsEditSheet() async throws {
+        let model = session.memory
+        try await model.add(input("Prefers short answers"))
+        try await until("the memory") { memories.count == 1 }
+        let memory = try XCTUnwrap(memories.first)
+        model.editing = memory
+
+        try await session.core.trashMemory(memoryId: memory.id)
+        try await until("the sheet candidate was removed") { model.editing == nil }
+    }
+
+    func testDeleteNowWaitsForPolicyAndCanBeCancelled() async throws {
+        let model = session.memory
+        try await model.add(input("Prefers short answers"))
+        try await until("the memory") { memories.count == 1 }
+        let memory = try XCTUnwrap(memories.first)
+        try await session.core.trashMemory(memoryId: memory.id)
+        model.filter.state = .trash
+        try await until("the memory in Trash") {
+            if case .some(.trashed) = memories.first?.state { return true }
+            return false
+        }
+
+        model.erase(memory)
+        try await until("the pending policy card") { model.eraseConfirmation != nil }
+        XCTAssertEqual(memories.first?.id, memory.id)
+        model.answerErase(try XCTUnwrap(model.eraseConfirmation), approve: false)
+        try await until("the cancelled confirmation") { model.eraseConfirmation == nil }
+        XCTAssertEqual(memories.first?.id, memory.id)
+
+        model.erase(memory)
+        try await until("the new policy card") { model.eraseConfirmation != nil }
+        model.answerErase(try XCTUnwrap(model.eraseConfirmation), approve: true)
+        try await until("the memory is gone") { memories.isEmpty }
     }
 
     func testAnEditSendsOnlyWhatChanged() {
@@ -134,7 +170,7 @@ final class MemoryTests: XCTestCase {
 
     func testEveryStateOfThePageRenders() async throws {
         let model = session.memory
-        model.add(input("Prefers short answers", alwaysKnown: true))
+        try await model.add(input("Prefers short answers", alwaysKnown: true))
         try await until("the memory") { memories.count == 1 }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),

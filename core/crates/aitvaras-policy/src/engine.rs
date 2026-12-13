@@ -217,7 +217,7 @@ impl Engine {
 
     /// Sends the persisted card ID to the local UI when it presents its own
     /// confirmation dialog for this call.
-    pub(crate) async fn invoke_tool_with_approval(
+    pub async fn invoke_tool_with_approval(
         &self,
         id: InvocationId,
         tool: Arc<dyn Tool>,

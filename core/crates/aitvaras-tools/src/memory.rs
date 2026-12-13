@@ -300,8 +300,8 @@ impl Tool for Bound {
             Kind::Update => self.update(parse(input)?).await?,
             Kind::Trash => {
                 let TrashInput { id } = parse(input)?;
-                self.trash(vec![id]).await?;
-                json!({ "trashed": id })
+                let change = self.trash(id).await?;
+                json!({ "trashed": id, "change": change })
             }
         };
         Ok(ToolOutput {
@@ -353,12 +353,12 @@ impl Bound {
     fn trasher(
         &self,
         ending: bool,
-    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<(), StoreError> + use<> {
+    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<Option<Uuid>, StoreError> + use<> {
         let (by, chat, up_to) = (self.by.clone(), self.chat.clone(), self.trash_up_to);
         move |ctx, ids| {
             let count = ids.len() + usize::from(ending);
             if count == 0 {
-                return Ok(());
+                return Ok(None);
             }
             // Counted again here: calls can run at the same time.
             if memory::trashed_in_chat(ctx.conn(), &chat)? + count > up_to {
@@ -368,13 +368,17 @@ impl Bound {
                     aitvaras_model::MEMORY_TOOLS
                 )));
             }
-            ids.iter().try_for_each(|id| memory::trash(ctx, *id, &by))
+            let mut change = None;
+            for id in ids {
+                change = memory::trash_with_change(ctx, *id, &by)?;
+            }
+            Ok(change)
         }
     }
 
-    async fn trash(&self, ids: Vec<Uuid>) -> Result<(), ToolError> {
+    async fn trash(&self, id: Uuid) -> Result<Option<Uuid>, ToolError> {
         let trash = self.trasher(false);
-        self.write(move |ctx| trash(ctx, &ids)).await
+        self.write(move |ctx| trash(ctx, &[id])).await
     }
 
     async fn save(&self, input: SaveInput) -> Result<Value, ToolError> {
@@ -448,12 +452,13 @@ impl Bound {
         };
         let ending = edit.end_ms.is_some();
         let (by, trash) = (self.by.clone(), self.trasher(ending));
-        self.write(move |ctx| {
-            trash(ctx, &input.replaces)?;
-            memory::edit(ctx, id, &edit, &by)
-        })
-        .await?;
-        Ok(json!({ "changed": id }))
+        let change = self
+            .write(move |ctx| {
+                trash(ctx, &input.replaces)?;
+                memory::edit_with_change(ctx, id, &edit, &by)
+            })
+            .await?;
+        Ok(json!({ "changed": id, "change": change }))
     }
 
     fn quoted(&self, memories: &[Memory]) -> Value {

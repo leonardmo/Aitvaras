@@ -174,6 +174,26 @@ fn memory_ids(text: &str) -> Value {
     serde_json::json!({ "memories": ids })
 }
 
+/// Keep only typed result references. UUIDs in titles, memory text and
+/// error strings are not references.
+fn memory_result(text: &str) -> Value {
+    let Ok(result) = serde_json::from_str::<Value>(text) else {
+        return Value::Null;
+    };
+    let id = |value: &Value| value.as_str().and_then(|id| Uuid::try_parse(id).ok());
+    let mut ids = Vec::new();
+    if let Some(memories) = result["memories"].as_array() {
+        ids.extend(memories.iter().filter_map(|memory| id(&memory["id"])));
+    } else {
+        ids.extend(
+            ["saved", "changed", "trashed"]
+                .iter()
+                .find_map(|key| id(&result[key])),
+        );
+    }
+    serde_json::json!({ "memories": ids, "change": id(&result["change"]) })
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Transcript {
     rows: Vec<Row>,
@@ -408,7 +428,7 @@ impl Transcript {
                     // chunks (Codex doesn't stream the first one).
                     if let Some(text) = output_text(output) {
                         *shown = if is_memory_call(name, input) {
-                            memory_ids(&text).to_string()
+                            memory_result(&text).to_string()
                         } else if is_configuration_proposal_call(name, input) {
                             String::new()
                         } else {
@@ -744,7 +764,7 @@ mod tests {
             t.apply(&AgentEvent::ToolFinished {
                 call: "c1".into(),
                 status: ToolStatus::Succeeded,
-                output: Value::String(format!("{{\"id\": \"{id}\", \"text\": \"a secret\"}}")),
+                output: Value::String(format!("{{\"changed\": \"{id}\", \"text\": \"a secret\"}}")),
             });
             let stored = serde_json::to_string(&t).unwrap_or_default();
             assert!(!stored.contains("secret"), "{stored}");

@@ -62,6 +62,12 @@ pub trait ActivityClearListener: Send + Sync {
     fn confirm(&self, card_id: String, summary: String);
 }
 
+/// Presents the local approval card for permanently deleting a memory.
+#[uniffi::export(with_foreign)]
+pub trait MemoryEraseListener: Send + Sync {
+    fn confirm(&self, card_id: String, summary: String);
+}
+
 /// How the app opens the core.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct CoreOptions {
@@ -798,10 +804,19 @@ impl AitvarasCore {
     }
 
     /// "Delete Now": erases the memory on every device. Can't be undone.
-    pub async fn erase_memory(&self, memory_id: String) -> Result<(), CoreError> {
+    pub async fn erase_memory(
+        &self,
+        memory_id: String,
+        listener: Arc<dyn MemoryEraseListener>,
+    ) -> Result<bool, CoreError> {
         let core = self.core.clone();
-        self.run(async move { core.erase_memory(&memory_id).await })
+        self.run(async move {
+            core.erase_memory(&memory_id, move |card, summary| {
+                listener.confirm(card, summary)
+            })
             .await
+        })
+        .await
     }
 
     /// Takes back a change while it is the memory's latest.

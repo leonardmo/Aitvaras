@@ -156,6 +156,8 @@ pub struct Entry {
     pub device: String,
     /// The changed fields' earlier values.
     pub before: Map<String, Value>,
+    /// Which change a user took back, even if a concurrent change sorts between them.
+    pub undo_of: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -166,6 +168,8 @@ struct StoredChange {
     by: Actor,
     at_ms: u64,
     before: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undo_of: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +606,24 @@ pub fn count_in_project(conn: &Connection, project: ProjectId) -> Result<usize, 
         .count())
 }
 
+/// The winning register versions, including any independently synced
+/// fields whose history marker has not arrived yet.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revision(Vec<(String, i64, i64, Vec<u8>)>);
+
+pub fn revision(conn: &Connection, id: Uuid) -> Result<Revision, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT field, wall, counter, device FROM registers
+         WHERE kind = 'memory' AND entity = ?1 ORDER BY field",
+    )?;
+    let fields = statement
+        .query_map([id.as_bytes().as_slice()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Revision(fields))
+}
+
 /// The latest changes of all memories, or of one (its history), newest
 /// first.
 pub fn changes(
@@ -632,6 +654,7 @@ pub fn changes(
                 at_ms: change.at_ms,
                 device: format!("{:032x}", op.ts.device.0),
                 before: change.before,
+                undo_of: change.undo_of,
             })
         })
         .collect())
@@ -734,6 +757,17 @@ fn write(
     by: &Actor,
     fields: Vec<(&str, Value)>,
 ) -> Result<Option<Uuid>, StoreError> {
+    write_change(ctx, id, what, by, fields, None)
+}
+
+fn write_change(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    what: What,
+    by: &Actor,
+    fields: Vec<(&str, Value)>,
+    undo_of: Option<Uuid>,
+) -> Result<Option<Uuid>, StoreError> {
     let mut before = Map::new();
     for (name, value) in fields {
         let old = register(ctx.conn(), id, name)?;
@@ -752,6 +786,7 @@ fn write(
         by: by.clone(),
         at_ms: ctx.now_ms(),
         before,
+        undo_of,
     };
     let value = serde_json::to_value(&change)?;
     ctx.local_op(EntityKind::Memory, id, CHANGE, value)?;
@@ -807,6 +842,15 @@ pub fn save(ctx: &mut WriteCtx<'_>, new: &NewMemory, by: &By) -> Result<Uuid, St
 
 /// Changes a memory. An archived one becomes active again.
 pub fn edit(ctx: &mut WriteCtx<'_>, id: Uuid, edit: &Edit, by: &By) -> Result<(), StoreError> {
+    edit_with_change(ctx, id, edit, by).map(drop)
+}
+
+pub fn edit_with_change(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    edit: &Edit,
+    by: &By,
+) -> Result<Option<Uuid>, StoreError> {
     let old = reach(ctx.conn(), id, by)?;
     let scope = edit.scope.unwrap_or(old.scope);
     check_scope(scope, by)?;
@@ -841,26 +885,45 @@ pub fn edit(ctx: &mut WriteCtx<'_>, id: Uuid, edit: &Edit, by: &By) -> Result<()
     if old.state == State::Archived {
         fields.push((STATE, serde_json::to_value(State::Active)?));
     }
-    write(ctx, id, What::Changed, &by.actor, fields)?;
-    enforce_cap(ctx, scope, Some(id))
+    let change = write(ctx, id, What::Changed, &by.actor, fields)?;
+    enforce_cap(ctx, scope, Some(id))?;
+    Ok(change)
 }
 
 pub fn trash(ctx: &mut WriteCtx<'_>, id: Uuid, by: &By) -> Result<(), StoreError> {
+    trash_with_change(ctx, id, by).map(drop)
+}
+
+pub fn trash_with_change(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    by: &By,
+) -> Result<Option<Uuid>, StoreError> {
     let old = reach(ctx.conn(), id, by)?;
     if matches!(old.state, State::Trashed { .. }) {
-        return Ok(());
+        return Ok(None);
     }
+    write_trash(ctx, id, by, What::Trashed, None)
+}
+
+fn write_trash(
+    ctx: &mut WriteCtx<'_>,
+    id: Uuid,
+    by: &By,
+    what: What,
+    undo_of: Option<Uuid>,
+) -> Result<Option<Uuid>, StoreError> {
     let state = State::Trashed {
         at_ms: ctx.now_ms(),
     };
-    write(
+    write_change(
         ctx,
         id,
-        What::Trashed,
+        what,
         &by.actor,
         vec![(STATE, serde_json::to_value(state)?)],
-    )?;
-    Ok(())
+        undo_of,
+    )
 }
 
 /// Makes a trashed or archived memory active again.
@@ -888,7 +951,7 @@ pub fn undo(ctx: &mut WriteCtx<'_>, id: Uuid, change: Uuid, by: &By) -> Result<(
     }
     let entry: StoredChange = serde_json::from_value(register(ctx.conn(), id, CHANGE)?)?;
     if entry.what == What::Saved {
-        return trash(ctx, id, by);
+        return write_trash(ctx, id, by, What::Undone, Some(change)).map(drop);
     }
     // A trashed memory's latest change can also be an edit made elsewhere.
     let leaves_trash = matches!(old.state, State::Trashed { .. })
@@ -913,7 +976,7 @@ pub fn undo(ctx: &mut WriteCtx<'_>, id: Uuid, change: Uuid, by: &By) -> Result<(
             *value = serde_json::to_value(State::Trashed { at_ms })?;
         }
     }
-    write(ctx, id, What::Undone, &by.actor, fields)?;
+    write_change(ctx, id, What::Undone, &by.actor, fields, Some(change))?;
     match get(ctx.conn(), id)? {
         Some(now) if now.state == State::Active && old.state != State::Active => stay(ctx, &now),
         _ => Ok(()),

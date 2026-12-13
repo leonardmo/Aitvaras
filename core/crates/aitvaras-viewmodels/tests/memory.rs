@@ -85,6 +85,30 @@ async fn fresh(h: &Harness, filter: MemoryFilter) -> Vec<MemoryPageRow> {
     mirror.rows()
 }
 
+async fn request_erase(
+    core: &aitvaras_viewmodels::Core,
+    id: &str,
+    approve: bool,
+) -> Result<bool, CoreError> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let result = core.erase_memory(id, move |card, _| {
+        let _ = sender.send(card);
+    });
+    tokio::pin!(result);
+    tokio::select! {
+        result = &mut result => return result,
+        card = receiver => {
+            let card = card.unwrap();
+            if approve {
+                core.approve(&card, false).await.unwrap();
+            } else {
+                core.deny(&card, None).await.unwrap();
+            }
+        }
+    }
+    result.await
+}
+
 fn general() -> String {
     ProjectId::GENERAL.to_string()
 }
@@ -446,7 +470,27 @@ async fn actions_change_the_page_and_bogus_input_is_refused() {
         memory_ids(&fresh(&h, MemoryFilter::default()).await),
         std::slice::from_ref(&id)
     );
-    h.core.erase_memory(&id).await.unwrap();
+    h.core.trash_memory(&id).await.unwrap();
+    assert!(!request_erase(&h.core, &id, false).await.unwrap());
+    assert!(!h.core.memory_history(&id).await.unwrap().is_empty());
+    assert!(request_erase(&h.core, &id, true).await.unwrap());
+    let activity = h
+        .core
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, 100))
+        .unwrap();
+    let erase = activity.last().unwrap();
+    assert_eq!(erase.tool, "memory.erase");
+    assert_eq!(erase.risk, aitvaras_model::Risk::Confirmable);
+    assert_eq!(erase.provenance.trigger, aitvaras_model::Trigger::User);
+    assert_eq!(erase.provenance.input.as_deref(), Some(id.as_str()));
+    assert!(matches!(
+        erase.outcome,
+        aitvaras_model::Outcome::Succeeded {
+            decided_by: aitvaras_model::DecidedBy::User { .. }
+        }
+    ));
+    assert!(!serde_json::to_string(&activity).unwrap().contains("April"));
     for state in [
         MemoryStateFilter::InUse,
         MemoryStateFilter::Archived,
@@ -474,7 +518,7 @@ async fn actions_change_the_page_and_bogus_input_is_refused() {
             Err(CoreError::NotFound { .. })
         ));
         assert!(matches!(
-            h.core.erase_memory(bogus).await,
+            request_erase(&h.core, bogus, true).await,
             Err(CoreError::NotFound { .. })
         ));
         assert!(matches!(
@@ -625,7 +669,10 @@ async fn a_chat_shows_its_memory_calls_as_lines_with_undo() {
     call(
         "c2",
         "mcp__aitvaras__aitvaras_memory_find",
-        serde_json::json!({ "memories": [{"id": saved}, {"id": other}] }),
+        serde_json::json!({ "memories": [
+            {"id": saved, "text": "Build ID 00000000-0000-0000-0000-000000000123"},
+            {"id": other}
+        ] }),
     );
     // Says it saved one it didn't: no Undo for another chat's change.
     call(
@@ -696,7 +743,7 @@ async fn a_chat_shows_its_memory_calls_as_lines_with_undo() {
     assert!(line.undo.is_none());
 
     // Erased: the line no longer has the title, and no row has the text.
-    core.erase_memory(&saved.to_string()).await.unwrap();
+    assert!(request_erase(core, &saved.to_string(), true).await.unwrap());
     let line = line_at(&mirror, 2, |line| line.memories[0].title.is_none()).await;
     assert_eq!(line.kind, MemoryLineKind::Saved);
     let found = line_at(&mirror, 3, |line| line.memories[0].title.is_none()).await;
@@ -710,6 +757,159 @@ async fn a_chat_shows_its_memory_calls_as_lines_with_undo() {
         "{json}"
     );
     core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_update_points_to_its_own_change_even_with_a_shared_clock_tick() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Update this memory")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 20 }, mirror.clone())
+        .unwrap();
+    let id = agent_saves(&c.h, &chat, "Original", ProjectId::GENERAL).await;
+    let by = By {
+        actor: Actor::Agent {
+            agent: "claude".into(),
+            chat: chat.clone(),
+        },
+        access: Some(Access {
+            project: ProjectId::GENERAL,
+            local: false,
+        }),
+    };
+    let mut changes = Vec::new();
+    for (index, title) in ["First", "Second", "Second"].into_iter().enumerate() {
+        let by = by.clone();
+        let change =
+            c.h.core
+                .store()
+                .write(move |ctx| {
+                    let edit = memory::Edit {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    };
+                    memory::edit_with_change(ctx, id, &edit, &by)
+                })
+                .await
+                .unwrap();
+        changes.push(change.map(|id| id.to_string()));
+        let call = format!("update{index}");
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.clone(),
+            name: "mcp__aitvaras__aitvaras_memory_update".into(),
+            input: serde_json::json!({ "id": id, "title": title }),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call,
+            status: ToolStatus::Succeeded,
+            output: serde_json::Value::String(
+                serde_json::json!({ "changed": id, "change": change }).to_string(),
+            ),
+        });
+        let line = line_at(&mirror, index as u64 + 2, |_| true).await;
+        assert_eq!(line.undo.map(|undo| undo.change_id), changes[index]);
+    }
+    assert!(changes[0].is_some() && changes[1].is_some() && changes[2].is_none());
+    let first = line_at(&mirror, 2, |_| true).await;
+    assert!(first.undo.is_none());
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirming_erase_after_a_restore_keeps_the_memory() {
+    for trash_again in [false, true] {
+        let h = open().await;
+        let id = h
+            .core
+            .add_memory(input("Keep this", MemoryScopeInput::General))
+            .await
+            .unwrap();
+        h.core.trash_memory(&id).await.unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let erase = h.core.erase_memory(&id, move |card, _| {
+            let _ = sender.send(card);
+        });
+        tokio::pin!(erase);
+        tokio::select! {
+            result = &mut erase => panic!("erase completed before approval: {result:?}"),
+            card = receiver => {
+                h.core.restore_memory(&id).await.unwrap();
+                if trash_again {
+                    h.core.trash_memory(&id).await.unwrap();
+                }
+                h.core.approve(&card.unwrap(), false).await.unwrap();
+            }
+        }
+        assert!(matches!(erase.await, Err(CoreError::Invalid { .. })));
+        assert!(!h.core.memory_history(&id).await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirming_erase_refuses_a_synced_edit_before_its_history_arrives() {
+    use aitvaras_store::ops::EntityKind;
+    use aitvaras_store::replication::{ops_missing, version_vector};
+    let owner = open().await;
+    let peer_dir = tempfile::tempdir().unwrap();
+    let clock = aitvaras_testkit::ManualClock::new();
+    let peer_store = aitvaras_store::Store::open(aitvaras_store::StoreConfig {
+        path: peer_dir.path().join("core.sqlite"),
+        clock: clock.clone(),
+        ids: aitvaras_testkit::SequentialIds::with_prefix(2),
+        readers: 2,
+    })
+    .unwrap();
+    let memory = owner
+        .core
+        .add_memory(input("Original", MemoryScopeInput::General))
+        .await
+        .unwrap();
+    let id: uuid::Uuid = memory.parse().unwrap();
+    let owner_store = owner.core.store();
+    assert_ne!(peer_store.device_hex(), owner_store.device_hex());
+    let original_ops = owner_store
+        .read(|conn| ops_missing(conn, &Default::default(), 100).map(|(ops, _)| ops))
+        .unwrap();
+    peer_store
+        .write(move |ctx| ctx.merge_remote(&original_ops))
+        .await
+        .unwrap();
+    owner.core.trash_memory(&memory).await.unwrap();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let erase = owner.core.erase_memory(&memory, move |card, _| {
+        let _ = sender.send(card);
+    });
+    tokio::pin!(erase);
+    tokio::select! {
+        result = &mut erase => panic!("erase completed before approval: {result:?}"),
+        card = receiver => {
+            clock.advance_ms(1);
+            peer_store.write(move |ctx| memory::edit(ctx, id, &memory::Edit {
+                text: Some("A newer peer edit".into()), ..Default::default()
+            }, &By::user())).await.unwrap();
+            let known = owner_store.read(version_vector).unwrap();
+            let content = peer_store.read(|conn| {
+                let (ops, _) = ops_missing(conn, &known, 100)?;
+                Ok(ops.into_iter().find(|op| op.kind == EntityKind::Memory && op.field == "content"))
+            }).unwrap().unwrap();
+            owner_store.write(move |ctx| ctx.merge_remote(&[content])).await.unwrap();
+            assert_eq!(owner_store.read(|conn| memory::get(conn, id)).unwrap().unwrap().text, "A newer peer edit");
+            owner.core.approve(&card.unwrap(), false).await.unwrap();
+        }
+    }
+    assert!(matches!(erase.await, Err(CoreError::Invalid { .. })));
+    assert!(
+        owner_store
+            .read(|conn| memory::get(conn, id))
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[derive(Clone, Debug)]
@@ -795,7 +995,7 @@ proptest! {
                     }
                     Step::Trash(n) => { let _ = h.core.trash_memory(&id(n)).await; }
                     Step::Restore(n) => { let _ = h.core.restore_memory(&id(n)).await; }
-                    Step::Erase(n) => { let _ = h.core.erase_memory(&id(n)).await; }
+                    Step::Erase(n) => { let _ = request_erase(&h.core, &id(n), true).await; }
                     Step::UndoLatest(n) => {
                         if let Some(latest) = h.core.memory_history(&id(n)).await.ok()
                             .and_then(|history| history.first().cloned())

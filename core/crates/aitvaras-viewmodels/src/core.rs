@@ -1183,9 +1183,8 @@ impl Core {
             sensitive: input.sensitive,
             end_ms: None,
         };
-        let id = self
-            .store
-            .write(move |ctx| {
+        let id =
+            crate::memory::reversible_write(self, "memory.add", "Add memory", None, move |ctx| {
                 live_scope(ctx.conn(), scope)?;
                 memory::save(ctx, &new, &memory::By::user())
             })
@@ -1193,8 +1192,7 @@ impl Core {
         Ok(id.to_string())
     }
 
-    /// Changes what the user changed of a memory. Only the user lifts the
-    /// sensitive flag; this is the user.
+    /// Changes what the user changed of a memory.
     pub async fn edit_memory(&self, memory: &str, input: MemoryEditInput) -> Result<(), CoreError> {
         let id = memory_id(memory)?;
         let scope = input.scope.as_ref().map(scope_input).transpose()?;
@@ -1206,52 +1204,99 @@ impl Core {
             sensitive: input.sensitive,
             end_ms: None,
         };
-        self.store
-            .write(move |ctx| {
-                if let Some(scope) = scope {
-                    live_scope(ctx.conn(), scope)?;
-                }
-                memory::edit(ctx, id, &edit, &memory::By::user())
-            })
-            .await?;
-        Ok(())
+        crate::memory::reversible_write(self, "memory.edit", "Edit memory", Some(id), move |ctx| {
+            if let Some(scope) = scope {
+                live_scope(ctx.conn(), scope)?;
+            }
+            memory::edit(ctx, id, &edit, &memory::By::user())
+        })
+        .await
     }
 
     /// Moves a memory to the trash; it is erased after 30 days.
     pub async fn trash_memory(&self, memory: &str) -> Result<(), CoreError> {
         let id = memory_id(memory)?;
-        self.store
-            .write(move |ctx| memory::trash(ctx, id, &memory::By::user()))
-            .await?;
-        Ok(())
+        crate::memory::reversible_write(
+            self,
+            "memory.trash",
+            "Move memory to trash",
+            Some(id),
+            move |ctx| memory::trash(ctx, id, &memory::By::user()),
+        )
+        .await
     }
 
     /// Brings a trashed or archived memory back into use.
     pub async fn restore_memory(&self, memory: &str) -> Result<(), CoreError> {
         let id = memory_id(memory)?;
-        self.store
-            .write(move |ctx| memory::restore(ctx, id, &memory::By::user()))
-            .await?;
-        Ok(())
+        crate::memory::reversible_write(
+            self,
+            "memory.restore",
+            "Restore memory",
+            Some(id),
+            move |ctx| memory::restore(ctx, id, &memory::By::user()),
+        )
+        .await
     }
 
-    /// "Delete Now": erases the memory on every device at once, its text
-    /// and history included. Can't be undone.
-    pub async fn erase_memory(&self, memory: &str) -> Result<(), CoreError> {
+    /// "Delete Now" applies only to the same revision in the trash.
+    pub async fn erase_memory(
+        &self,
+        memory: &str,
+        confirm: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<bool, CoreError> {
         let id = memory_id(memory)?;
-        self.store.write(move |ctx| memory::erase(ctx, id)).await?;
-        Ok(())
+        let revision = self
+            .read_blocking(move |conn| {
+                let item =
+                    memory::get(conn, id)?.ok_or(aitvaras_store::StoreError::NotFound("memory"))?;
+                if !matches!(item.state, memory::State::Trashed { .. }) {
+                    return Err(aitvaras_store::StoreError::Refused(
+                        "Only a memory in the trash can be erased.",
+                    ));
+                }
+                memory::revision(conn, id)
+            })
+            .await?;
+        let erase = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            let current = memory::get(ctx.conn(), id)?
+                .ok_or(aitvaras_store::StoreError::NotFound("memory"))?;
+            if memory::revision(ctx.conn(), id)? != revision
+                || !matches!(current.state, memory::State::Trashed { .. })
+            {
+                return Err(aitvaras_store::StoreError::Refused(
+                    "The memory changed while awaiting confirmation.",
+                ));
+            }
+            memory::erase(ctx, id)
+        };
+        let confirmation = Box::new(move |card: aitvaras_model::CardId, summary| {
+            confirm(card.to_string(), summary);
+        });
+        Ok(crate::memory::user_write(
+            self,
+            "memory.erase",
+            "Permanently erase memory",
+            Some(id),
+            Box::new(erase),
+            Some(confirmation),
+        )
+        .await?
+        .is_some())
     }
 
-    /// Takes back `change` if it is still the memory's latest; refused
-    /// when the memory changed again since.
+    /// Takes back a change if it is still the memory's latest.
     pub async fn undo_memory_change(&self, memory: &str, change: &str) -> Result<(), CoreError> {
         let id = memory_id(memory)?;
         let change: uuid::Uuid = change.parse().map_err(|_| CoreError::not_found("change"))?;
-        self.store
-            .write(move |ctx| memory::undo(ctx, id, change, &memory::By::user()))
-            .await?;
-        Ok(())
+        crate::memory::reversible_write(
+            self,
+            "memory.undo",
+            "Undo memory change",
+            Some(id),
+            move |ctx| memory::undo(ctx, id, change, &memory::By::user()),
+        )
+        .await
     }
 
     /// How many memories deleting this project moves to the trash, for its

@@ -4,13 +4,13 @@ expression: rows
 ---
 [
   {
-    "key": "change:00000000-0000-0000-0000-000000000038",
+    "key": "change:00000000-0000-0000-0000-00000000003f",
     "section": "recentChanges",
     "item": {
       "type": "change",
       "change": {
-        "id": "00000000-0000-0000-0000-000000000038",
-        "memoryId": "00000000-0000-0000-0000-00000000002b",
+        "id": "00000000-0000-0000-0000-00000000003f",
+        "memoryId": "00000000-0000-0000-0000-000000000030",
         "kind": "trashed",
         "title": "The trip starts on May 3",
         "by": {
@@ -26,13 +26,13 @@ expression: rows
     }
   },
   {
-    "key": "change:00000000-0000-0000-0000-000000000035",
+    "key": "change:00000000-0000-0000-0000-00000000003a",
     "section": "recentChanges",
     "item": {
       "type": "change",
       "change": {
-        "id": "00000000-0000-0000-0000-000000000035",
-        "memoryId": "00000000-0000-0000-0000-00000000002b",
+        "id": "00000000-0000-0000-0000-00000000003a",
+        "memoryId": "00000000-0000-0000-0000-000000000030",
         "kind": "saved",
         "title": "The trip starts on May 3",
         "by": {
@@ -46,13 +46,13 @@ expression: rows
     }
   },
   {
-    "key": "change:00000000-0000-0000-0000-000000000029",
+    "key": "change:00000000-0000-0000-0000-00000000002d",
     "section": "recentChanges",
     "item": {
       "type": "change",
       "change": {
-        "id": "00000000-0000-0000-0000-000000000029",
-        "memoryId": "00000000-0000-0000-0000-00000000001f",
+        "id": "00000000-0000-0000-0000-00000000002d",
+        "memoryId": "00000000-0000-0000-0000-000000000023",
         "kind": "saved",
         "title": "Tomatoes are sown in April",
         "by": {
@@ -69,13 +69,13 @@ expression: rows
     }
   },
   {
-    "key": "change:00000000-0000-0000-0000-00000000001d",
+    "key": "change:00000000-0000-0000-0000-000000000020",
     "section": "recentChanges",
     "item": {
       "type": "change",
       "change": {
-        "id": "00000000-0000-0000-0000-00000000001d",
-        "memoryId": "00000000-0000-0000-0000-000000000013",
+        "id": "00000000-0000-0000-0000-000000000020",
+        "memoryId": "00000000-0000-0000-0000-000000000016",
         "kind": "saved",
         "title": "Is allergic to peanuts",
         "by": {
@@ -89,13 +89,13 @@ expression: rows
     }
   },
   {
-    "key": "change:00000000-0000-0000-0000-000000000011",
+    "key": "change:00000000-0000-0000-0000-000000000012",
     "section": "recentChanges",
     "item": {
       "type": "change",
       "change": {
-        "id": "00000000-0000-0000-0000-000000000011",
-        "memoryId": "00000000-0000-0000-0000-000000000007",
+        "id": "00000000-0000-0000-0000-000000000012",
+        "memoryId": "00000000-0000-0000-0000-000000000008",
         "kind": "saved",
         "title": "Prefers short answers",
         "by": {
@@ -109,12 +109,12 @@ expression: rows
     }
   },
   {
-    "key": "memory:00000000-0000-0000-0000-000000000007",
+    "key": "memory:00000000-0000-0000-0000-000000000008",
     "section": "alwaysKnown",
     "item": {
       "type": "memory",
       "memory": {
-        "id": "00000000-0000-0000-0000-000000000007",
+        "id": "00000000-0000-0000-0000-000000000008",
         "title": "Prefers short answers",
         "text": "Prefers short answers, and why it matters.",
         "projectId": null,
@@ -135,12 +135,12 @@ expression: rows
     }
   },
   {
-    "key": "memory:00000000-0000-0000-0000-00000000001f",
+    "key": "memory:00000000-0000-0000-0000-000000000023",
     "section": "memories",
     "item": {
       "type": "memory",
       "memory": {
-        "id": "00000000-0000-0000-0000-00000000001f",
+        "id": "00000000-0000-0000-0000-000000000023",
         "title": "Tomatoes are sown in April",
         "text": "Tomatoes are sown in April, as the agent learned it.",
         "projectId": "00000000-0000-0000-0000-000000000004",
@@ -164,12 +164,12 @@ expression: rows
     }
   },
   {
-    "key": "memory:00000000-0000-0000-0000-000000000013",
+    "key": "memory:00000000-0000-0000-0000-000000000016",
     "section": "memories",
     "item": {
       "type": "memory",
       "memory": {
-        "id": "00000000-0000-0000-0000-000000000013",
+        "id": "00000000-0000-0000-0000-000000000016",
         "title": "Is allergic to peanuts",
         "text": "Is allergic to peanuts, and why it matters.",
         "projectId": null,

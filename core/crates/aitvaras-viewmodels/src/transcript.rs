@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aitvaras_agents::transcript::{Marker, Row, RowTimes, ToolState};
+use aitvaras_agents::transcript::{Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
 use aitvaras_chat::{ChatService, Live, summarize};
 use aitvaras_model::ChatId;
@@ -540,9 +540,8 @@ pub(crate) struct TranscriptScreen {
     pub(crate) turns: Turns,
 }
 
-/// A row whose view can change without the row: the row, when it was
-/// written, and its view as the app has it.
-type Card = (Row, Option<RowTimes>, TranscriptItem);
+/// A row whose view can change independently, and the view as the app has it.
+type Card = (Row, TranscriptItem);
 
 /// What a row's view depends on besides the row.
 struct Context<'a> {
@@ -564,12 +563,7 @@ impl Context<'_> {
         Markdown::parse_in(text, self.folder.as_deref())
     }
 
-    fn item(
-        &self,
-        seq: u64,
-        row: &Row,
-        times: Option<RowTimes>,
-    ) -> Result<TranscriptItem, StoreError> {
+    fn item(&self, seq: u64, row: &Row) -> Result<TranscriptItem, StoreError> {
         // Matched by row, not by request ID: a later CLI process can use an
         // ID again, and then only the newest row is the open request.
         let open = self.live.open_request(seq);
@@ -617,8 +611,7 @@ impl Context<'_> {
                 flagged,
                 ..
             } => {
-                let memory =
-                    memory::line(self.conn, &self.chat, name, input, state, output, times)?;
+                let memory = memory::line(self.conn, &self.chat, name, input, state, output)?;
                 let (state, reason) = match state {
                     ToolState::Running => (ToolRowState::Running, None),
                     ToolState::WaitingForApproval => (ToolRowState::WaitingForApproval, None),
@@ -906,10 +899,9 @@ impl TranscriptScreen {
         for stored in stored {
             let item = match serde_json::from_str::<Row>(&stored.json) {
                 Ok(row) => {
-                    let times = RowTimes::read(&stored.json);
-                    let item = context.item(stored.seq, &row, times)?;
+                    let item = context.item(stored.seq, &row)?;
                     if may_change(&row, &item, context.folder.as_deref()) {
-                        cards.insert(stored.seq, (row, times, item.clone()));
+                        cards.insert(stored.seq, (row, item.clone()));
                     } else {
                         cards.remove(&stored.seq);
                     }
@@ -1136,7 +1128,7 @@ impl Screen for TranscriptScreen {
                 }
                 let done: BTreeSet<u64> = updated.iter().map(|row| row.seq).collect();
                 let mut settled = Vec::new();
-                for (seq, (row, times, item)) in cards.iter_mut() {
+                for (seq, (row, item)) in cards.iter_mut() {
                     // A missing picture can only appear after a stored row
                     // changed (a tool wrote it) or the turn moved on, and a
                     // memory line only after a memory changed: not on every
@@ -1151,7 +1143,7 @@ impl Screen for TranscriptScreen {
                     if done.contains(seq) || !refresh {
                         continue;
                     }
-                    let fresh = context.item(*seq, row, *times)?;
+                    let fresh = context.item(*seq, row)?;
                     if !may_change(row, &fresh, context.folder.as_deref()) {
                         settled.push(*seq);
                     }

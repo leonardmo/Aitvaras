@@ -22,6 +22,14 @@ public final class MemoryModel {
     /// The add sheet is open.
     public var adding = false
 
+    struct EraseConfirmation: Identifiable {
+        let id: String
+    }
+
+    var eraseConfirmation: EraseConfirmation?
+    private var requestingErase = false
+    var submittingErase = false
+
     public static let defaultFilter = MemoryFilter(scope: .all, state: .inUse, kind: .all, search: "")
 
     @ObservationIgnored private let core: AitvarasCore
@@ -35,7 +43,12 @@ public final class MemoryModel {
     init(core: AitvarasCore) {
         self.core = core
         subscription = core.subscribeMemories(filter: filter, listener: PatchFeed<MemoryPatch> { [weak self] in
-            self?.rows.apply($0)
+            guard let self else { return }
+            self.rows.apply($0)
+            if let editing = self.editing,
+                !self.rows.rows.contains(where: { $0.key == "memory:\(editing.id)" }) {
+                self.editing = nil
+            }
         })
     }
 
@@ -79,8 +92,12 @@ public final class MemoryModel {
 
     // MARK: Actions
 
-    public func add(_ input: NewMemoryInput) {
-        perform { try await $0.addMemory(input: input) }
+    func add(_ input: NewMemoryInput) async throws {
+        _ = try await core.addMemory(input: input)
+    }
+
+    func save(_ memory: MemoryRow, _ input: MemoryEditInput) async throws {
+        try await core.editMemory(memoryId: memory.id, input: input)
     }
 
     public func edit(_ memory: MemoryRow, _ input: MemoryEditInput) {
@@ -107,10 +124,42 @@ public final class MemoryModel {
         perform { try await $0.restoreMemory(memoryId: id) }
     }
 
-    /// "Delete Now…": erased on every device, after the page confirmed it.
+    /// Requests the policy card before showing the permanent deletion dialog.
     public func erase(_ memory: MemoryRow) {
-        let id = memory.id
-        perform { try await $0.eraseMemory(memoryId: id) }
+        guard !requestingErase else { return }
+        requestingErase = true
+        let memoryId = memory.id
+        let listener = MemoryEraseDialog { [weak self] cardId in
+            self?.eraseConfirmation = EraseConfirmation(id: cardId)
+        }
+        Task {
+            defer {
+                eraseConfirmation = nil
+                requestingErase = false
+            }
+            do {
+                _ = try await core.eraseMemory(memoryId: memoryId, listener: listener)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    func answerErase(_ card: EraseConfirmation, approve: Bool) {
+        guard !submittingErase else { return }
+        submittingErase = true
+        Task {
+            defer { submittingErase = false }
+            do {
+                if approve {
+                    try await core.approve(cardId: card.id, forProject: false)
+                } else {
+                    try await core.deny(cardId: card.id, reason: nil)
+                }
+            } catch {
+                report(error)
+            }
+        }
     }
 
     public func undo(_ change: MemoryChangeRow) {
@@ -141,6 +190,18 @@ public final class MemoryModel {
                 report(error)
             }
         }
+    }
+}
+
+private final class MemoryEraseDialog: MemoryEraseListener {
+    let present: @MainActor @Sendable (String) -> Void
+
+    init(present: @escaping @MainActor @Sendable (String) -> Void) {
+        self.present = present
+    }
+
+    func confirm(cardId: String, summary: String) {
+        Task { @MainActor in present(cardId) }
     }
 }
 

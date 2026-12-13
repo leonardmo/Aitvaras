@@ -8,12 +8,12 @@
 //! gone from here as well, and a chat's line says "Erased".
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use aitvaras_agents::transcript::{RowTimes, ToolState};
+use aitvaras_agents::transcript::ToolState;
 use aitvaras_model::{ChatId, MEMORY_TOOLS, ProjectId, is_memory_call};
 use aitvaras_store::memory::{self, Actor, Entry, Memory, State, What};
-use aitvaras_store::{Change, Store, StoreError, chats, mirrors, ops};
+use aitvaras_store::{Change, Store, StoreError, WriteCtx, chats, mirrors, ops};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +22,139 @@ use uuid::Uuid;
 
 use crate::diff::{Edit, keyed_diff};
 use crate::subscription::{Screen, Subscription};
+
+/// One UI action with private inputs captured in the writer closure.
+type WriteMemory<T> = Box<dyn FnOnce(&mut WriteCtx<'_>) -> Result<T, StoreError> + Send>;
+
+struct UserMemoryWrite<T> {
+    operation: Mutex<Option<WriteMemory<T>>>,
+    store: Store,
+    definition: aitvaras_model::ToolDefinition,
+    result: Mutex<Option<Result<T, StoreError>>>,
+}
+
+impl<T> std::fmt::Debug for UserMemoryWrite<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("UserMemoryWrite")
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl<T: Send + 'static> aitvaras_model::Tool for UserMemoryWrite<T> {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _: Value) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        use aitvaras_model::{ToolError, ToolOutput};
+        let operation = self
+            .operation
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .ok_or_else(|| ToolError::Failed("The memory action was already run.".into()))?;
+        let result = self.store.write(operation).await;
+        let outcome = if result.is_ok() {
+            Ok(ToolOutput {
+                summary: self.definition.title.clone(),
+                detail: None,
+            })
+        } else {
+            // The UI can show the typed error. Activity must never get memory content.
+            Err(ToolError::Failed(
+                "The memory action could not be completed.".into(),
+            ))
+        };
+        if let Ok(mut slot) = self.result.lock() {
+            *slot = Some(result);
+        }
+        outcome
+    }
+}
+
+pub(crate) type ConfirmMemoryErase = Box<dyn FnOnce(aitvaras_model::CardId, String) + Send>;
+
+pub(crate) async fn user_write<T: Send + 'static>(
+    core: &crate::Core,
+    name: &'static str,
+    title: &'static str,
+    memory: Option<Uuid>,
+    operation: WriteMemory<T>,
+    confirmation: Option<ConfirmMemoryErase>,
+) -> Result<Option<T>, crate::CoreError> {
+    use aitvaras_model::{InvocationId, Mode, Provenance, Risk, ToolDefinition, Trigger};
+    use aitvaras_policy::{CallResult, ToolCall};
+
+    let store = core.store().clone();
+    let invocation = InvocationId::new(store.ids().as_ref());
+    let confirms = confirmation.is_some();
+    let tool = Arc::new(UserMemoryWrite {
+        operation: Mutex::new(Some(operation)),
+        store,
+        definition: ToolDefinition {
+            name: name.into(),
+            title: title.into(),
+            description: title.into(),
+            risk: if confirms {
+                Risk::Confirmable
+            } else {
+                Risk::ReversibleWrite
+            },
+            input_schema: serde_json::json!({"type": "object"}),
+            annotations: None,
+            always_asks: confirms,
+        },
+        result: Mutex::default(),
+    });
+    let outcome = core
+        .engine()
+        .invoke_tool_with_approval(
+            invocation,
+            tool.clone(),
+            ToolCall {
+                tool: name.into(),
+                input: Value::Null,
+                project: None,
+                provenance: Provenance {
+                    input: memory.map(|id| id.to_string()),
+                    trigger: Trigger::User,
+                    ..Provenance::default()
+                },
+                mode: Mode::Auto,
+            },
+            confirmation,
+        )
+        .await?;
+    if let Some(result) = tool.result.lock().ok().and_then(|mut slot| slot.take()) {
+        return result.map(Some).map_err(Into::into);
+    }
+    match outcome {
+        CallResult::Denied { .. } | CallResult::Cancelled if confirms => Ok(None),
+        result => Err(crate::CoreError::Invalid {
+            message: result.message_for_agent(),
+        }),
+    }
+}
+
+pub(crate) async fn reversible_write<T: Send + 'static>(
+    core: &crate::Core,
+    name: &'static str,
+    title: &'static str,
+    memory: Option<Uuid>,
+    operation: impl FnOnce(&mut WriteCtx<'_>) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, crate::CoreError> {
+    user_write(core, name, title, memory, Box::new(operation), None)
+        .await?
+        .ok_or_else(|| crate::CoreError::Invalid {
+            message: "The memory action was cancelled.".into(),
+        })
+}
 
 /// Changes listed under "Recent changes".
 pub const RECENT_CHANGES: usize = 8;
@@ -536,9 +669,13 @@ fn page(conn: &Connection, filter: &MemoryFilter) -> Result<Vec<MemoryPageRow>, 
         for entry in memory::changes(conn, None, RECENT_CHANGES * 8)? {
             let memory = by_id.get(&entry.memory).copied();
             let shown = match memory {
-                Some(memory) => scope_matches(&filter.scope, memory.scope),
+                Some(memory) => {
+                    scope_matches(&filter.scope, memory.scope) && kind_matches(filter.kind, memory)
+                }
                 // Erased: its scope is gone with it.
-                None => filter.scope == MemoryScopeFilter::All,
+                None => {
+                    filter.scope == MemoryScopeFilter::All && filter.kind == MemoryKindFilter::All
+                }
             };
             if !shown {
                 continue;
@@ -703,7 +840,6 @@ pub(crate) fn line(
     input: &Value,
     state: &ToolState,
     output: &str,
-    times: Option<RowTimes>,
 ) -> Result<Option<MemoryLineView>, StoreError> {
     if *state != ToolState::Succeeded || !is_memory_call(name, input) {
         return Ok(None);
@@ -744,13 +880,17 @@ pub(crate) fn line(
         MemoryLineKind::Changed => What::Changed,
         _ => What::Trashed,
     };
-    // Newest first. This call's change is this chat's latest of its kind
-    // that was made before the row finished.
+    // A save has a unique memory ID. Updates and trash operations need
+    // their exact change ID. Legacy rows can still show the memory, but
+    // cannot safely offer Undo when several changes share the same clock.
+    let change = serde_json::from_str::<Value>(output)
+        .ok()
+        .and_then(|value| value["change"].as_str()?.parse::<Uuid>().ok());
     let entries = memory::changes(conn, Some(id), HISTORY)?;
     let own = entries.iter().position(|entry| {
         entry.what == what
             && matches!(&entry.by, Actor::Agent { chat: by, .. } if by == chat)
-            && times.is_none_or(|times| entry.at_ms <= times.changed_ms)
+            && (what == What::Saved || change == Some(entry.id))
     });
     let current = all.iter().find(|memory| memory.id == id);
     let (undo, undone) = match own {
@@ -762,13 +902,9 @@ pub(crate) fn line(
                     memory_id: id.to_string(),
                     change_id: entry.id.to_string(),
                 });
-            // Undoing a save moves the memory to the trash.
-            let undone = index > 0
-                && match entries[index - 1].what {
-                    What::Undone => true,
-                    What::Trashed => what == What::Saved && entries[index - 1].by == Actor::User,
-                    _ => false,
-                };
+            let undone = entries[..index]
+                .iter()
+                .any(|later| later.undo_of == Some(entry.id));
             (undo, undone)
         }
         None => (None, false),

@@ -10,7 +10,6 @@ import SwiftUI
 struct MemoryPane: View {
     let session: AppSession
     @Bindable var model: MemoryModel
-    @State private var erasing: MemoryRow?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +27,7 @@ struct MemoryPane: View {
                                 case .change(let change):
                                     MemoryChangeLine(change: change) { model.undo(change) }
                                 case .memory(let memory):
-                                    MemoryRowView(memory: memory, model: model) { erasing = memory }
+                                    MemoryRowView(memory: memory, model: model) { model.erase(memory) }
                                 }
                             }
                         }
@@ -46,14 +45,22 @@ struct MemoryPane: View {
         ) { request in
             MemorySheet(request: request, model: model, projects: projectChoices)
         }
-        .confirmationDialog(
-            "Delete “\(erasing?.title ?? "")” now?",
-            isPresented: Binding(get: { erasing != nil }, set: { if !$0 { erasing = nil } }),
-            presenting: erasing
-        ) { memory in
-            Button("Delete Now", role: .destructive) { model.erase(memory) }
-        } message: { _ in
-            Text("It is erased on all your devices, with its history. This can’t be undone.")
+        .sheet(item: $model.eraseConfirmation) { card in
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                Text("Delete this memory now?")
+                    .font(.headline)
+                Text("It will be erased on all your devices, with its history. This can’t be undone.")
+                HStack {
+                    Spacer()
+                    Button("Cancel") { model.answerErase(card, approve: false) }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Delete Now", role: .destructive) { model.answerErase(card, approve: true) }
+                }
+                .disabled(model.submittingErase)
+            }
+            .padding(AitvarasTokens.Space.xl)
+            .frame(width: 380)
+            .interactiveDismissDisabled()
         }
     }
 
@@ -279,6 +286,8 @@ struct MemorySheet: View {
     @State private var alwaysKnown = false
     @State private var localOnly = false
     @State private var history: [MemoryChangeRow] = []
+    @State private var saving = false
+    @State private var saveError: String?
 
     /// The limits the core enforces.
     static let maxTitle = 80
@@ -334,17 +343,24 @@ struct MemorySheet: View {
                 Button("Cancel") { dismiss() }
                     .buttonStyle(.aitvaras(.secondary))
                     .keyboardShortcut(.cancelAction)
-                Button(original == nil ? "Add" : "Save") {
-                    save()
-                    dismiss()
-                }
-                .buttonStyle(.aitvaras(.primary))
-                .keyboardShortcut(.defaultAction)
-                .disabled(!valid)
+                Button(original == nil ? "Add" : "Save") { submit() }
+                    .buttonStyle(.aitvaras(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!valid)
             }
         }
         .padding(AitvarasTokens.Space.xl)
         .frame(width: 460)
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .safeAreaInset(edge: .bottom) {
+            if let saveError {
+                Text(saveError)
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding([.horizontal, .bottom], AitvarasTokens.Space.xl)
+            }
+        }
         .task {
             guard let original else { return }
             title = original.title
@@ -352,7 +368,9 @@ struct MemorySheet: View {
             projectId = original.projectId
             alwaysKnown = original.alwaysKnown
             localOnly = original.sensitive
-            history = await model.history(of: original)
+            let loaded = await model.history(of: original)
+            guard !Task.isCancelled, model.editing?.id == original.id else { return }
+            history = loaded
         }
     }
 
@@ -368,9 +386,23 @@ struct MemorySheet: View {
         id.map { MemoryScopeInput.project(projectId: $0) } ?? .general
     }
 
-    private func save() {
+    private func submit() {
+        saving = true
+        saveError = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await save()
+                dismiss()
+            } catch {
+                saveError = AppSession.describe(error)
+            }
+        }
+    }
+
+    private func save() async throws {
         guard let original else {
-            model.add(NewMemoryInput(
+            try await model.add(NewMemoryInput(
                 title: trimmedTitle, text: trimmedText, scope: scope(projectId),
                 alwaysKnown: alwaysKnown, sensitive: localOnly))
             return
@@ -378,7 +410,7 @@ struct MemorySheet: View {
         let edit = Self.edit(
             from: original, title: trimmedTitle, text: trimmedText, projectId: projectId,
             alwaysKnown: alwaysKnown, localOnly: localOnly)
-        model.edit(original, edit)
+        try await model.save(original, edit)
     }
 
     /// Only the fields that differ from what the sheet opened with.
