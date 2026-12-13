@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aitvaras_agents::ModelInfo;
 use aitvaras_agents::login::{LoginCli, LoginCommand};
 use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
 use aitvaras_peer::protocol::{Envelope, Request};
-use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::LoginRunner;
 use aitvaras_viewmodels::{
@@ -101,6 +102,21 @@ async fn peer(
     runner: Option<Arc<dyn LoginRunner>>,
     window: Duration,
 ) -> Peer {
+    let info = Arc::new(Info(if serve { "server" } else { "mac" }));
+    peer_with(net, n, serve, runner, window, info, Vec::new()).await
+}
+
+/// [`peer`] with its own status and the models its fake CLI lists,
+/// stored before the mesh starts.
+async fn peer_with(
+    net: &MemoryNetwork,
+    n: u8,
+    serve: bool,
+    runner: Option<Arc<dyn LoginRunner>>,
+    window: Duration,
+    info: Arc<dyn PeerHost>,
+    models: Vec<ModelInfo>,
+) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let launcher = Arc::new(FakeLauncher::default());
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
@@ -115,12 +131,17 @@ async fn peer(
     config.login_window = window;
     config.home = Some(dir.path().join("home"));
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    if !models.is_empty() {
+        *launcher.models.lock().unwrap() = models;
+        let stored = core.refresh_agent_models(ChatAgent::ClaudeCode).await.unwrap();
+        assert!(!stored.is_empty());
+    }
     let (mesh, inbox) = net.join(device(n));
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
         peers_file: dir.path().join("peers.json"),
-        info: Arc::new(Info(if serve { "server" } else { "mac" })),
+        info,
         serve_screens: serve,
     })
     .unwrap();
@@ -1514,4 +1535,138 @@ async fn an_offline_proposal_decision_requires_a_fresh_click() {
         .await
         .unwrap();
     assert_eq!(status(), Status::Approved);
+}
+
+/// A server whose Claude Code CLI is found and lists models.
+#[derive(Debug)]
+struct WithClaude;
+
+impl PeerHost for WithClaude {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: "server".into(),
+            tools: vec![ToolProbe {
+                name: "claude".into(),
+                found: true,
+                install: None,
+                docs: String::new(),
+                models: Vec::new(),
+            }],
+            ..StatusReport::default()
+        }
+    }
+}
+
+fn listed(id: &str, efforts: &[&str], default: bool) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        name: id.to_uppercase(),
+        description: String::new(),
+        efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+        default_effort: efforts.last().map(|e| (*e).to_owned()),
+        default,
+        more: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    // What the server's CLI lists, with values no chat may pass on: the
+    // report carries them as stored, and the Mac drops them on receipt.
+    let models = vec![
+        listed("big-1", &["low", "high"], true),
+        listed("small-1", &[], false),
+        listed("--dangerously-skip-permissions", &[], false),
+        listed("ok-2", &["low", "--yolo"], false),
+    ];
+    let server = peer_with(&net, 1, true, None, window, Arc::new(WithClaude), models).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+
+    eventually("the server's models reach the Mac", || {
+        !remote.agent_models(ChatAgent::ClaudeCode).is_empty()
+    })
+    .await;
+    let offered = remote.agent_models(ChatAgent::ClaudeCode);
+    let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["big-1", "small-1", "ok-2"]);
+    assert_eq!(offered[2].efforts, ["low"]);
+    assert_eq!(offered[2].default_effort, None);
+    assert!(remote.agent_models(ChatAgent::Codex).is_empty());
+    // This Mac's own lists are untouched.
+    assert!(
+        mac.core
+            .agent_models(ChatAgent::ClaudeCode)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_with(
+            &general(),
+            ChatAgent::ClaudeCode,
+            "Hello",
+            None,
+            Some("small-1".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|row| row.model == "small-1"))
+        .await;
+    remote.set_chat_model(&chat, "big-1", "low").await.unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| row.model == "big-1" && row.effort == "low")
+        })
+        .await;
+
+    // A value from the Mac is checked against the server's own list, so
+    // what the report carried never decides what runs there.
+    for (model, effort) in [
+        ("--dangerously-skip-permissions", ""),
+        ("not-listed", ""),
+        ("big-1", "--yolo"),
+    ] {
+        assert!(
+            matches!(
+                remote.set_chat_model(&chat, model, effort).await,
+                Err(CoreError::Invalid { .. })
+            ),
+            "{model:?} {effort:?}"
+        );
+        assert!(
+            remote
+                .start_chat_with(
+                    &general(),
+                    ChatAgent::ClaudeCode,
+                    "Hi",
+                    None,
+                    Some(model.into()),
+                    Some(effort.into()),
+                )
+                .await
+                .is_err(),
+            "{model:?} {effort:?}"
+        );
+    }
+    let row = chats.get(&chat).unwrap();
+    assert_eq!((row.model.as_str(), row.effort.as_str()), ("big-1", "low"));
+    assert_eq!(server.launcher.launched(), 1);
+    assert_eq!(mac.launcher.launched(), 0);
 }

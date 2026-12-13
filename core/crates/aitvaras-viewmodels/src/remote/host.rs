@@ -320,6 +320,26 @@ impl ScreenHost {
                     .start_chat_in_mode(&project, agent, &text, mode)
                     .await?,
             },
+            Action::StartChatWithModel {
+                project,
+                agent,
+                text,
+                mode,
+                model,
+                effort,
+            } => Reply::Created {
+                id: core
+                    .start_chat_with(&project, agent, &text, mode, false, &[], model, effort)
+                    .await?,
+            },
+            Action::SetChatModel {
+                chat,
+                model,
+                effort,
+            } => {
+                core.set_chat_model(&chat, &model, &effort).await?;
+                Reply::Done
+            }
             Action::SetChatMode { chat, mode } => {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done

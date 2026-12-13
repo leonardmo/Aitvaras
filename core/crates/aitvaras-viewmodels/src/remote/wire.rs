@@ -389,9 +389,27 @@ pub enum Action {
         text: String,
         mode: ChatMode,
     },
+    /// A new chat with a model and effort from this device's list
+    /// (#282). The owner checks them against its own list; a distinct tag
+    /// so an older owner refuses instead of starting with its default.
+    StartChatWithModel {
+        project: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     SetChatMode {
         chat: String,
         mode: ChatMode,
+    },
+    /// Changes a chat's model and effort from its next turn (#282),
+    /// checked against the owner's own list.
+    SetChatModel {
+        chat: String,
+        model: String,
+        effort: String,
     },
     RenameChat {
         chat: String,
