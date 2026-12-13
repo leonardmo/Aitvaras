@@ -31,6 +31,7 @@ pub mod folders;
 pub mod logins;
 pub mod markdown;
 pub mod mcp_servers;
+pub mod memory;
 pub mod metrics;
 pub mod mirrors;
 pub mod moves;
@@ -72,6 +73,13 @@ pub use logins::{CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
     McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
+};
+pub use memory::{
+    MemoryActorView, MemoryChangeKind, MemoryChangeRow, MemoryEditInput, MemoryField, MemoryFilter,
+    MemoryKindFilter, MemoryLineKind, MemoryLineView, MemoryListener, MemoryPageItem,
+    MemoryPageRow, MemoryPatch, MemoryRefView, MemoryRow, MemoryScopeFilter, MemoryScopeInput,
+    MemorySection, MemoryStateFilter, MemoryStateView, MemorySubscription, MemoryUndoView,
+    NewMemoryInput,
 };
 pub use metrics::MetricsSnapshot;
 pub use mirrors::MirroredChat;

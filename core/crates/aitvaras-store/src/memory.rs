@@ -488,6 +488,12 @@ pub fn search(
     Ok(found.into_iter().map(|(_, memory)| memory).collect())
 }
 
+/// How well a memory matches what the user typed on the Memory page, by
+/// the same keywords as [`search`]; 0 when it doesn't match.
+pub fn score_for(query: &str, memory: &Memory) -> usize {
+    score(&words(query), memory)
+}
+
 fn score(wanted: &BTreeSet<String>, memory: &Memory) -> usize {
     let title = words(&memory.title);
     let text = words(&memory.text);

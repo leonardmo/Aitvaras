@@ -19,10 +19,11 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
     ChangesView, ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction,
     DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest,
-    McpServerInput, McpServersListener, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NewChatsRunOn, OpenError, ProjectMirrors, ProjectRow, ProjectStorage,
-    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription,
-    TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
+    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
+    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
+    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, ProjectMirrors, ProjectRow,
+    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli,
+    Subscription, TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
     WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
@@ -743,6 +744,84 @@ impl AitvarasCore {
             .await
     }
 
+    /// The Memory page (D20). Its filters change with `set_filter`.
+    pub fn subscribe_memories(
+        &self,
+        filter: MemoryFilter,
+        listener: Arc<dyn MemoryListener>,
+    ) -> Arc<MemoryScreenSubscription> {
+        let _guard = self.runtime.enter();
+        Arc::new(MemoryScreenSubscription {
+            inner: Mutex::new(Some(self.core.subscribe_memories(filter, listener))),
+            runtime: self.runtime.clone(),
+        })
+    }
+
+    /// One memory's history, newest first.
+    pub async fn memory_history(
+        &self,
+        memory_id: String,
+    ) -> Result<Vec<MemoryChangeRow>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.memory_history(&memory_id).await })
+            .await
+    }
+
+    /// Adds a memory the user wrote; returns its ID.
+    pub async fn add_memory(&self, input: NewMemoryInput) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_memory(input).await }).await
+    }
+
+    /// Changes the fields that are set in `input`.
+    pub async fn edit_memory(
+        &self,
+        memory_id: String,
+        input: MemoryEditInput,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.edit_memory(&memory_id, input).await })
+            .await
+    }
+
+    pub async fn trash_memory(&self, memory_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.trash_memory(&memory_id).await })
+            .await
+    }
+
+    /// Brings a trashed or archived memory back into use.
+    pub async fn restore_memory(&self, memory_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.restore_memory(&memory_id).await })
+            .await
+    }
+
+    /// "Delete Now": erases the memory on every device. Can't be undone.
+    pub async fn erase_memory(&self, memory_id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.erase_memory(&memory_id).await })
+            .await
+    }
+
+    /// Takes back a change while it is the memory's latest.
+    pub async fn undo_memory_change(
+        &self,
+        memory_id: String,
+        change_id: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.undo_memory_change(&memory_id, &change_id).await })
+            .await
+    }
+
+    /// How many memories deleting this project moves to the trash.
+    pub async fn memories_in_project(&self, project_id: String) -> Result<u32, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.memories_in_project(&project_id).await })
+            .await
+    }
+
     /// Switches a server on or off in one project.
     pub async fn set_mcp_server_on(
         &self,
@@ -1330,6 +1409,35 @@ impl ScreenSubscription {
 impl ScreenSubscription {
     /// Stops it. When this returns, the listener won't be called again.
     /// Closing twice is fine.
+    pub async fn close(&self) {
+        let mut inner = self.inner.lock().await;
+        if let Some(subscription) = inner.take() {
+            let _ = self.runtime.spawn(subscription.close()).await;
+        }
+    }
+}
+
+/// The Memory page's subscription; its filters can change.
+#[derive(Debug, uniffi::Object)]
+pub struct MemoryScreenSubscription {
+    inner: Mutex<Option<MemorySubscription>>,
+    runtime: Arc<CoreRuntime>,
+}
+
+#[uniffi::export]
+impl MemoryScreenSubscription {
+    /// Shows other memories: answered with patches; never blocks.
+    pub fn set_filter(&self, filter: MemoryFilter) {
+        // Only `close` holds the lock for long; a filter set while it
+        // closes is moot.
+        if let Ok(inner) = self.inner.try_lock()
+            && let Some(subscription) = inner.as_ref()
+        {
+            subscription.set_filter(filter);
+        }
+    }
+
+    /// Stops it. When this returns, the listener won't be called again.
     pub async fn close(&self) {
         let mut inner = self.inner.lock().await;
         if let Some(subscription) = inner.take() {

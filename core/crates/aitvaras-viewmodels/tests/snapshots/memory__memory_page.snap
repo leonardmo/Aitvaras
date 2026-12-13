@@ -1,0 +1,192 @@
+---
+source: crates/aitvaras-viewmodels/tests/memory.rs
+expression: rows
+---
+[
+  {
+    "key": "change:00000000-0000-0000-0000-000000000038",
+    "section": "recentChanges",
+    "item": {
+      "type": "change",
+      "change": {
+        "id": "00000000-0000-0000-0000-000000000038",
+        "memoryId": "00000000-0000-0000-0000-00000000002b",
+        "kind": "trashed",
+        "title": "The trip starts on May 3",
+        "by": {
+          "type": "you"
+        },
+        "atMs": 1796083200000,
+        "fields": [
+          "state"
+        ],
+        "textBefore": null,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "key": "change:00000000-0000-0000-0000-000000000035",
+    "section": "recentChanges",
+    "item": {
+      "type": "change",
+      "change": {
+        "id": "00000000-0000-0000-0000-000000000035",
+        "memoryId": "00000000-0000-0000-0000-00000000002b",
+        "kind": "saved",
+        "title": "The trip starts on May 3",
+        "by": {
+          "type": "you"
+        },
+        "atMs": 1796083200000,
+        "fields": [],
+        "textBefore": null,
+        "canUndo": false
+      }
+    }
+  },
+  {
+    "key": "change:00000000-0000-0000-0000-000000000029",
+    "section": "recentChanges",
+    "item": {
+      "type": "change",
+      "change": {
+        "id": "00000000-0000-0000-0000-000000000029",
+        "memoryId": "00000000-0000-0000-0000-00000000001f",
+        "kind": "saved",
+        "title": "Tomatoes are sown in April",
+        "by": {
+          "type": "agent",
+          "agent": "claude",
+          "chatId": "00000000-0000-0000-0000-0000000000c1",
+          "chatTitle": null
+        },
+        "atMs": 1796083200000,
+        "fields": [],
+        "textBefore": null,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "key": "change:00000000-0000-0000-0000-00000000001d",
+    "section": "recentChanges",
+    "item": {
+      "type": "change",
+      "change": {
+        "id": "00000000-0000-0000-0000-00000000001d",
+        "memoryId": "00000000-0000-0000-0000-000000000013",
+        "kind": "saved",
+        "title": "Is allergic to peanuts",
+        "by": {
+          "type": "you"
+        },
+        "atMs": 1796083200000,
+        "fields": [],
+        "textBefore": null,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "key": "change:00000000-0000-0000-0000-000000000011",
+    "section": "recentChanges",
+    "item": {
+      "type": "change",
+      "change": {
+        "id": "00000000-0000-0000-0000-000000000011",
+        "memoryId": "00000000-0000-0000-0000-000000000007",
+        "kind": "saved",
+        "title": "Prefers short answers",
+        "by": {
+          "type": "you"
+        },
+        "atMs": 1796083200000,
+        "fields": [],
+        "textBefore": null,
+        "canUndo": true
+      }
+    }
+  },
+  {
+    "key": "memory:00000000-0000-0000-0000-000000000007",
+    "section": "alwaysKnown",
+    "item": {
+      "type": "memory",
+      "memory": {
+        "id": "00000000-0000-0000-0000-000000000007",
+        "title": "Prefers short answers",
+        "text": "Prefers short answers, and why it matters.",
+        "projectId": null,
+        "projectName": null,
+        "source": {
+          "type": "you"
+        },
+        "createdMs": 1796083200000,
+        "changedMs": 1796083200000,
+        "usedMs": null,
+        "endMs": null,
+        "state": {
+          "type": "active"
+        },
+        "alwaysKnown": true,
+        "sensitive": false
+      }
+    }
+  },
+  {
+    "key": "memory:00000000-0000-0000-0000-00000000001f",
+    "section": "memories",
+    "item": {
+      "type": "memory",
+      "memory": {
+        "id": "00000000-0000-0000-0000-00000000001f",
+        "title": "Tomatoes are sown in April",
+        "text": "Tomatoes are sown in April, as the agent learned it.",
+        "projectId": "00000000-0000-0000-0000-000000000004",
+        "projectName": "Garden planner",
+        "source": {
+          "type": "agent",
+          "agent": "claude",
+          "chatId": "00000000-0000-0000-0000-0000000000c1",
+          "chatTitle": null
+        },
+        "createdMs": 1796083200000,
+        "changedMs": 1796083200000,
+        "usedMs": null,
+        "endMs": null,
+        "state": {
+          "type": "active"
+        },
+        "alwaysKnown": false,
+        "sensitive": false
+      }
+    }
+  },
+  {
+    "key": "memory:00000000-0000-0000-0000-000000000013",
+    "section": "memories",
+    "item": {
+      "type": "memory",
+      "memory": {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "title": "Is allergic to peanuts",
+        "text": "Is allergic to peanuts, and why it matters.",
+        "projectId": null,
+        "projectName": null,
+        "source": {
+          "type": "you"
+        },
+        "createdMs": 1796083200000,
+        "changedMs": 1796083200000,
+        "usedMs": null,
+        "endMs": null,
+        "state": {
+          "type": "active"
+        },
+        "alwaysKnown": false,
+        "sensitive": true
+      }
+    }
+  }
+]
