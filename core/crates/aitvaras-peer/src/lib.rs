@@ -17,7 +17,7 @@ pub mod server;
 pub use book::{Peers, write_atomic};
 pub use client::{PeerClient, SyncSummary};
 pub use protocol::{
-    Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolModel, ToolProbe, UpdateStatus,
-    compatibility,
+    Compatibility, PROTOCOL, ProtocolError, ProtocolVersion, StatusReport, ToolModel, ToolProbe,
+    UpdateStatus, compatibility,
 };
 pub use server::{AppHandler, PeerHost, PeerServer, UPDATE_TOOL};

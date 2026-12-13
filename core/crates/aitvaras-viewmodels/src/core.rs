@@ -558,14 +558,13 @@ impl Core {
                     inner: setup.info.clone(),
                     store: self.store.clone(),
                 }),
-            ).with_app(
-                Arc::new(AppRouter {
-                    host: host.clone(),
-                    client: client.clone(),
-                    mover: mover.clone(),
-                    mirrorer: mirrorer.clone(),
-                }),
-            ),
+            )
+            .with_app(Arc::new(AppRouter {
+                host: host.clone(),
+                client: client.clone(),
+                mover: mover.clone(),
+                mirrorer: mirrorer.clone(),
+            })),
         );
         let mut inbox = setup.inbox;
         let (network, store) = (setup.network.clone(), self.store.clone());

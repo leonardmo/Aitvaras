@@ -193,12 +193,22 @@ mod tests {
             "codex",
             true,
             vec![
-                wire("--dangerously-bypass-approvals-and-sandbox", &[], None, true),
+                wire(
+                    "--dangerously-bypass-approvals-and-sandbox",
+                    &[],
+                    None,
+                    true,
+                ),
                 wire("-c", &[], None, false),
                 wire("a b", &[], None, false),
                 wire("ok\nnext", &[], None, false),
                 wire(&"x".repeat(MAX_VALUE + 1), &[], None, false),
-                wire("gpt-x", &["high", "--yolo", "low", "high"], Some("--yolo"), false),
+                wire(
+                    "gpt-x",
+                    &["high", "--yolo", "low", "high"],
+                    Some("--yolo"),
+                    false,
+                ),
             ],
         )];
         let models = received(&tools, AgentKind::Codex);

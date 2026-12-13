@@ -133,7 +133,10 @@ async fn peer_with(
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
-        let stored = core.refresh_agent_models(ChatAgent::ClaudeCode).await.unwrap();
+        let stored = core
+            .refresh_agent_models(ChatAgent::ClaudeCode)
+            .await
+            .unwrap();
         assert!(!stored.is_empty());
     }
     let (mesh, inbox) = net.join(device(n));
