@@ -490,6 +490,15 @@ public final class AppSession {
         }
     }
 
+    /// The models each agent offers on `place`: this Mac's lists, or the
+    /// ones a paired device last reported.
+    func agentModels(on place: Place) -> [ChatAgent: [ChatModel]] {
+        switch place {
+        case .mac: agentModels
+        case .device(let id): device(id)?.agentModels ?? [:]
+        }
+    }
+
     /// The model and effort new chats in the project start with, from
     /// this Mac's settings: the project's own, else its last choice.
     func newChatModel(in project: String?) async -> (agent: ChatAgent, model: String, effort: String)? {
@@ -503,9 +512,8 @@ public final class AppSession {
     /// Changes the open chat's model and effort; they apply from its next
     /// turn.
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
-        guard case .mac(let core) = chat.target else { return }
         do {
-            try await core.setChatModel(chatId: chat.id, model: choice.model, effort: choice.effort)
+            try await chat.target.setModel(chat: chat.id, model: choice.model, effort: choice.effort)
         } catch {
             lastError = Self.describe(error)
         }

@@ -3626,6 +3626,12 @@ public func FfiConverterTypeNotificationSink_lift(_ handle: UInt64) throws -> No
  */
 public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
+    /**
+     * The models an agent offers on that device, from its last status
+     * report (#282).
+     */
+    func agentModels(agent: ChatAgent)  -> [ChatModel]
+    
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
@@ -3693,6 +3699,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func setChatMode(chatId: String, mode: ChatMode) async throws 
     
     /**
+     * Sets a chat's model and effort there, from its next turn.
+     */
+    func setChatModel(chatId: String, model: String, effort: String) async throws 
+    
+    /**
      * Sets the project's folder on that device.
      */
     func setProjectFolder(projectId: String, folder: String?) async throws 
@@ -3706,6 +3717,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func startChat(projectId: String, agent: ChatAgent, text: String) async throws  -> String
     
     func startChatInMode(projectId: String, agent: ChatAgent, text: String, mode: ChatMode) async throws  -> String
+    
+    /**
+     * Starts a chat there with a model and effort from
+     * [`Self::agent_models`]; `None` takes that device's own choice.
+     */
+    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?) async throws  -> String
     
     /**
      * Asks that device to sign `cli` in; its approval card waits there.
@@ -3794,6 +3811,20 @@ open class RemoteCore: RemoteCoreProtocol, @unchecked Sendable {
 
     
 
+    
+    /**
+     * The models an agent offers on that device, from its last status
+     * report (#282).
+     */
+open func agentModels(agent: ChatAgent) -> [ChatModel]  {
+    return try!  FfiConverterSequenceTypeChatModel.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeChatAgent_lower(agent),uniffiCallStatus
+    )
+})
+}
     
 open func allowProposalAgain(id: String, revision: UInt32)async throws   {
     return
@@ -4177,6 +4208,25 @@ open func setChatMode(chatId: String, mode: ChatMode)async throws   {
 }
     
     /**
+     * Sets a chat's model and effort there, from its next turn.
+     */
+open func setChatModel(chatId: String, model: String, effort: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_model(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(model),FfiConverterString.lower(effort)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Sets the project's folder on that device.
      */
 open func setProjectFolder(projectId: String, folder: String?)async throws   {
@@ -4237,6 +4287,26 @@ open func startChatInMode(projectId: String, agent: ChatAgent, text: String, mod
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(
                         self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterTypeChatMode_lower(mode)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Starts a chat there with a model and effort from
+     * [`Self::agent_models`]; `None` takes that device's own choice.
+     */
+open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, model: String?, effort: String?)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -5551,6 +5621,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again() != 50972) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5620,6 +5693,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_mode() != 29499) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_model() != 44448) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder() != 49248) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5630,6 +5706,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_in_mode() != 9516) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with() != 15352) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_start_login() != 8326) {
