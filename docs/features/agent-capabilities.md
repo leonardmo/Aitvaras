@@ -31,6 +31,26 @@ A test keeps this file in sync with the code. After changing a table, run
 | Tool lockdown | native: --tools WebSearch, --restricted, --strict-mcp-config | native: shell tools off, read-only sandbox, edits and permissions declined by the adapter | the dispatcher runs on the built-in agent |
 <!-- capability-table:end -->
 
+## Models
+
+What the Model chip offers comes from each CLI, never from a list in
+Aitvaras (#282). A run with no tools in an empty folder starts the CLI,
+reads the list and ends without a turn; it runs again at start when the
+CLI's `--version` changed.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Where | the `initialize` control answer's `models` | `model/list` on the app server (every page, `hidden` ones skipped) |
+| Model id | `resolvedModel` (aliases such as `opus` and the `default` entry are pinned to it) | `model` |
+| Default | the model the `default` entry resolves to | `isDefault` |
+| Effort levels | `supportedEffortLevels` per model; none for some older models | `supportedReasoningEfforts[].reasoningEffort` |
+| Default effort | not reported: the CLI picks | `defaultReasoningEffort` |
+| Older models | `overflow: true`, shown under "More" | — |
+| Signed out | listed anyway | not listed (the start stops at `account/read`) |
+
+Values that start with `-` or contain anything but letters, digits and
+`-_.:/[]` are dropped. With no list, a chat runs the CLI's own default.
+
 ## Strict MCP
 
 Every launch loads only the gateway (`aitvaras`), plus whatever the profile

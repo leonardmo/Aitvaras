@@ -1,3 +1,4 @@
+import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
@@ -22,6 +23,18 @@ struct ComposerSection: View {
                 MiniUsageCapsule(readings: busy, context: 0.35)
                 MiniUsageCapsule(readings: calm)
                 MiniUsageCapsule(readings: [], context: 0.72)
+            }
+        }
+        sample("Model chip: chosen model and effort, a change waiting for the next turn, a retired model, a CLI that lists none") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                          models: Self.models, agents: ChatAgent.all) { _ in }
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "haiku", effort: "low"),
+                          models: Self.models, agents: [.claudeCode], pending: true) { _ in }
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "opus-old", effort: ""),
+                          models: Self.models, agents: [.claudeCode]) { _ in }
+                ModelChip(choice: ModelChoice(agent: .codex, model: "", effort: ""),
+                          models: Self.models, agents: [.codex]) { _ in }
             }
         }
         sample("The row with room, less room and little room") {
@@ -49,7 +62,8 @@ struct ComposerSection: View {
     private var row: some View {
         ComposerControls {
             Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            Chip(text: "Claude · Sonnet 5.5 · High", symbol: "cloud", opensMenu: true)
+            ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                      models: Self.models, agents: ChatAgent.all) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
             if fold == .full {
@@ -65,6 +79,16 @@ struct ComposerSection: View {
             AitvarasTokens.Color.Surface.card,
             in: .rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
     }
+
+    /// A Claude Code list as its CLI reports one; Codex lists none here.
+    private static let models: [ChatAgent: [ChatModel]] = [
+        .claudeCode: [
+            ChatModel(id: "sonnet", name: "Sonnet", description: "Everyday work", efforts: ["low", "medium", "high"],
+                      defaultEffort: nil, isDefault: true, more: false),
+            ChatModel(id: "haiku", name: "Haiku", description: "Fastest", efforts: ["low", "medium", "high"],
+                      defaultEffort: nil, isDefault: false, more: false),
+        ],
+    ]
 
     private static func reading(_ short: String, _ name: String, _ percent: Int?) -> UsageReading {
         UsageReading(short: short, name: name, percent: percent, resets: nil)
