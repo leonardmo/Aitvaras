@@ -60,13 +60,6 @@ async fn live_models(kind: AgentKind, cheapest: &str) {
     service.recover().await.unwrap();
 
     let models = service.refresh_models(kind, true).await.unwrap();
-    eprintln!(
-        "{kind:?} lists: {:?}",
-        models
-            .iter()
-            .map(|m| (&m.id, &m.efforts))
-            .collect::<Vec<_>>()
-    );
     assert!(!models.is_empty(), "the CLI lists its models");
     assert!(models.iter().all(|m| safe_value(&m.id)));
     assert_eq!(

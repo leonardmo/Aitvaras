@@ -426,6 +426,7 @@ impl AitvarasCore {
     /// Starts a chat, in a worktree of its own when `worktree` is set (git
     /// projects only), with staged attachments. `mode` `None` takes the
     /// project's.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project_id: String,

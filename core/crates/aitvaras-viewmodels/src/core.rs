@@ -1767,7 +1767,9 @@ impl Core {
     }
 
     /// Starts a chat, in a worktree of its own when `worktree` is set
-    /// (git projects only). `mode` `None` takes the project's.
+    /// (git projects only). `mode` `None` takes the project's; `model` and
+    /// `effort` `None` take the project's last choice (#282).
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project: &str,
