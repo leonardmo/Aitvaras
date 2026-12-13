@@ -126,8 +126,14 @@ issues from that app that are still wanted.
     a warning chip, and Send waits until another model is picked. Values
     that start with `-` or aren't in the list are refused. Not built yet:
     switching the agent in a running chat (with the catch-up handover,
-    #282), accounts and local models, and the lists of other devices' CLIs
-    (a chat started on another device uses that device's defaults).
+    #282), and accounts and local models.
+  - For a chat on another device, the chip offers that device's lists:
+    each device's status report carries the models its CLIs listed, and
+    this device checks them on receipt (only values a chat could pass on,
+    at most 64 models and 12 efforts each, names shortened). The device
+    that runs the chat checks every choice against its own list again. A
+    device on an older version reports no lists; there the chip offers
+    only the CLI's default, and a running chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is
