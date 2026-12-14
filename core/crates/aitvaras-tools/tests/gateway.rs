@@ -1805,7 +1805,10 @@ async fn an_ended_launchs_token_and_socket_are_gone() {
         .await
     {
         Err(_) => {}
-        Ok(refused) => assert_eq!(refused.is_error, Some(true), "{refused:?}"),
+        Ok(refused) => {
+            assert_eq!(refused.is_error, Some(true), "{refused:?}");
+            assert_eq!(text(&refused), "Stopped before it ran.");
+        }
     }
     assert!(pids(s.workdir.path()).is_empty(), "no server started");
     tokio::time::timeout(Duration::from_secs(10), client.waiting())

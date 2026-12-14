@@ -264,7 +264,9 @@ impl ServerHandler for Session {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         // An ended launch's session closes on its own, but a call can arrive
-        // first. It gets nothing, not even an MCP server started for it.
+        // first. Arriving after the launch ended, it gets nothing, not even an
+        // MCP server started for it. (A launch that ends while a call is
+        // already past this point is refused by the policy step.)
         if self.launch.ended.is_cancelled() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 aitvaras_policy::CallResult::Cancelled.message_for_agent(),
