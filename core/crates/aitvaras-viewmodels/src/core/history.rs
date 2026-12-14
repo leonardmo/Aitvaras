@@ -385,7 +385,7 @@ impl Core {
                     for mut hit in hits {
                         if hit.owner.is_empty() {
                             hit.owner = owner.clone();
-                        } else if online.contains(&hit.owner) {
+                        } else if online.contains(&hit.owner) || results.contains_key(&hit.chat) {
                             continue;
                         } else {
                             incomplete = true;
@@ -401,7 +401,7 @@ impl Core {
                 let rows = hits
                     .into_iter()
                     .skip(s.offset)
-                    .take(15)
+                    .take(end - s.offset)
                     .map(|h| {
                         let mut value = json!(h);
                         value["score"] = json!(score(&h));
@@ -417,7 +417,7 @@ impl Core {
                     if let Answer::Page(Some(mut page)) = answer {
                         if page.owner.is_empty() {
                             page.owner = owner;
-                        } else if online.contains(&page.owner) {
+                        } else if online.contains(&page.owner) || found.is_some() {
                             continue;
                         } else {
                             incomplete = true;

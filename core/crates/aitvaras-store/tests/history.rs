@@ -148,3 +148,90 @@ fn history_pages_resume_inside_unicode_and_skip_hidden_entries() {
         })
         .unwrap();
 }
+
+#[test]
+fn history_legacy_archive_state_requires_explicit_access_until_refreshed() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let chat = ChatId::new(peer.ids.as_ref());
+    let project = peer
+        .store
+        .write_blocking(move |ctx| {
+            let project = ctx.create_project("Example")?.id;
+            // The columns and values a pre-upgrade mirror has, before migration 20.
+            ctx.conn().execute(
+            "INSERT INTO mirrors(id, owner, owner_name, hops, project, agent, title, status, mode,
+             created_ms, updated_ms, owner_rev, rows, cert, sig)
+             VALUES(?1,'owner','Laptop',0,?2,'claude','Legacy','idle','auto',0,1,1,1,x'',x'')",
+            rusqlite::params![chat.as_bytes().as_slice(), project.as_bytes().as_slice()],
+        )?;
+            let row = json!({"row":"user","accepted":true,"text":"older"}).to_string();
+            ctx.conn().execute(
+            "INSERT INTO mirror_rows(chat, seq, owner_rev, rev, row, sig) VALUES(?1,1,1,1,?2,x'')",
+            rusqlite::params![chat.as_bytes().as_slice(),row],
+        )?;
+            Ok(project)
+        })
+        .unwrap();
+    peer.store
+        .read(|conn| {
+            assert!(history::search(conn, project, true, false, "older", "")?.is_empty());
+            assert!(history::read(conn, project, true, false, chat, 1, 0)?.is_none());
+            assert!(history::read(conn, project, true, true, chat, 1, 0)?.is_some());
+            Ok(())
+        })
+        .unwrap();
+    peer.store
+        .write_blocking(move |ctx| {
+            let mut head = mirrors::get(ctx.conn(), chat)?.unwrap().head;
+            head.archived = Some(true);
+            assert!(matches!(
+                mirrors::plan(ctx.conn(), &head)?,
+                mirrors::Plan::Head
+            ));
+            assert!(mirrors::apply(ctx, &head, &[], true)?);
+            Ok(())
+        })
+        .unwrap();
+    peer.store
+        .read(|conn| {
+            assert!(history::read(conn, project, true, false, chat, 1, 0)?.is_none());
+            assert!(history::search(conn, project, true, true, "older", "")?[0].archived);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn history_excludes_attachment_reads_and_subsequent_shell_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = common::open(dir.path(), 1);
+    let chat = ChatId::new(peer.ids.as_ref());
+    let project = peer.store.write_blocking(move |ctx| {
+        let project = ctx.create_project("Example")?.id;
+        chats::create(ctx,&NewChat::by_user(chat,project,"claude","Example"))?;
+        let rows = [
+            json!({"row":"user","text":"read it","accepted":true,"attachments":[{"name":"example.txt"}]}),
+            json!({"row":"tool","name":"Read","input":{"file_path":"/state/attachments/chat/example.txt"},"output":"restricted","state":"succeeded"}),
+            json!({"row":"tool","name":"shell","input":{"command":"cat /state/attachments/chat/example.txt"},"output":"restricted","state":"succeeded"}),
+            json!({"row":"tool","name":"Bash","input":{"command":"cat $FILE"},"output":"restricted","state":"succeeded"}),
+        ];
+        for (i,row) in rows.iter().enumerate() {
+            chats::write_rows(ctx,chat,&[(i as u64+1,row.to_string())])?;
+        }
+        Ok(project)
+    }).unwrap();
+    peer.store
+        .read(|conn| {
+            assert!(history::search(conn, project, false, false, "restricted", "")?.is_empty());
+            assert_eq!(
+                history::read(conn, project, false, false, chat, 1, 0)?
+                    .unwrap()
+                    .entries
+                    .len(),
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+}

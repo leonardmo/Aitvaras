@@ -43,6 +43,8 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
         let seq: i64 = row.get(2)?;
         conn.prepare_cached("DELETE FROM history_docs WHERE mirror=? AND chat=? AND seq=?")?
             .execute(params![mirror, chat, seq])?;
+        conn.prepare_cached("DELETE FROM history_attachments WHERE mirror=? AND chat=? AND seq=?")?
+            .execute(params![mirror, chat, seq])?;
         let sql = match (mirror, seq == 0) {
             (false, true) => "SELECT title FROM chats WHERE id=?1 AND ?2=0",
             (true, true) => "SELECT title FROM mirrors WHERE id=?1 AND ?2=0",
@@ -58,10 +60,28 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
         };
         let (kind, body, files) = if seq == 0 {
             ("title", raw, String::new())
-        } else if let Some(fields) = project_row(&raw) {
-            fields
         } else {
-            continue;
+            let Ok(row) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
+            if row["row"] == "user" && row["attachments"].as_array().is_some_and(|a| !a.is_empty())
+            {
+                conn.prepare_cached("INSERT INTO history_attachments VALUES(?,?,?)")?
+                    .execute(params![mirror, chat, seq])?;
+                conn.prepare_cached(
+                    "DELETE FROM history_docs WHERE mirror=? AND chat=? AND seq>? AND kind='tool'",
+                )?
+                .execute(params![mirror, chat, seq])?;
+            }
+            if row["row"] == "tool" && (raw.contains("attachments/") ||
+                conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM history_attachments WHERE mirror=? AND chat=? AND seq<?)")?
+                    .query_row(params![mirror, chat, seq], |r| r.get::<_,bool>(0))?) {
+                continue;
+            }
+            let Some(fields) = project_row(&row) else {
+                continue;
+            };
+            fields
         };
         conn.prepare_cached(
             "INSERT INTO history_docs(mirror,chat,seq,kind,body,files) VALUES(?,?,?,?,?,?)",
@@ -74,8 +94,7 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn project_row(raw: &str) -> Option<(&'static str, String, String)> {
-    let row: Value = serde_json::from_str(raw).ok()?;
+fn project_row(row: &Value) -> Option<(&'static str, String, String)> {
     let text = || row["text"].as_str().map(str::to_owned);
     match row["row"].as_str()? {
         "user" if row["accepted"] == true => Some(("user", text()?, String::new())),
@@ -125,7 +144,7 @@ pub fn permitted(conn: &Connection, project: ProjectId) -> Result<bool, StoreErr
 const HEADS: &str = "WITH heads AS (
  SELECT id,0 mirror,'' owner,title,archived,updated_ms,rows,rev,status,agent FROM chats WHERE project=?1 AND arriving IS NULL
  UNION ALL
- SELECT id,1,owner,title,archived,updated_ms,rows,owner_rev,status,agent FROM mirrors
+ SELECT id,1,owner,title,coalesce(archived,1) archived,updated_ms,rows,owner_rev,status,agent FROM mirrors
  WHERE project=?1 AND ?2 AND NOT EXISTS(SELECT 1 FROM chats c WHERE c.id=mirrors.id)
 ), eligible AS NOT MATERIALIZED (
  SELECT h.*,d.seq,d.id doc FROM heads h JOIN history_docs d ON h.mirror=d.mirror AND h.id=d.chat

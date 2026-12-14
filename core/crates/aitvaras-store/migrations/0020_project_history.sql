@@ -1,5 +1,14 @@
 -- Derived entirely on this device. A head may arrive after its rows.
-ALTER TABLE mirrors ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+-- NULL means an older signed head with unknown archive status.
+ALTER TABLE mirrors ADD COLUMN archived INTEGER;
+ALTER TABLE mirrors ADD COLUMN archive_sig BLOB;
+
+-- A tool may read a chat-only attachment without spelling out its path.
+-- Also handle out-of-order mirror deliveries.
+CREATE TABLE history_attachments (
+    mirror INTEGER NOT NULL, chat BLOB NOT NULL, seq INTEGER NOT NULL,
+    PRIMARY KEY (mirror,chat,seq)
+) WITHOUT ROWID;
 
 CREATE TABLE history_docs (
     id INTEGER PRIMARY KEY,

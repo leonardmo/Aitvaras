@@ -483,14 +483,17 @@ path. Titles are shared as labels and can themselves contain paths.
 
 An agent can list chats in its project or search for keywords and edited
 files. This includes idle chats and eligible copies of offline chats.
-Archived chats require `includeArchived` on both search and read. In
+Archived chats and older mirrors with unknown archive status require
+`includeArchived` on both search and read. In
 General, access is off until the user enables it in Settings > Chats.
 
 Each device builds a SQLite FTS5 index from stored chat titles, accepted
 user messages, final assistant messages and selected native tool calls.
 It includes arguments and the last 16 KiB of output for those tools.
 Thinking, commentary, cards, memory and gateway calls stay out of the
-index and reads. No model generates summaries or embeddings. A search
+index and reads. Native tool rows that mention attachment paths or follow
+a message with attachments are excluded because they may contain files
+private to that chat. No model generates summaries or embeddings. A search
 matches word prefixes, ignoring case and diacritics. Title hits, successful
 file edits and matching rows contribute to the score. More recent activity
 breaks ties. Each hit reports the match counts and first matching row

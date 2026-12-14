@@ -1313,6 +1313,7 @@ fn shorten_value(value: &mut serde_json::Value) -> bool {
 fn to_wire(head: &Head) -> WireHead {
     WireHead {
         archived: head.archived,
+        archive_sig: head.archive_sig.as_deref().map(proof::encode),
         chat: head.chat.to_string(),
         owner: head.owner.clone(),
         owner_name: head.owner_name.clone(),
@@ -1400,6 +1401,11 @@ fn from_wire(wire: &WireHead) -> Result<Head, CoreError> {
     };
     Ok(Head {
         archived: wire.archived,
+        archive_sig: wire
+            .archive_sig
+            .as_deref()
+            .map(|s| proof::unb64(s).ok_or_else(|| bad("archive signature")))
+            .transpose()?,
         chat: wire.chat.parse().map_err(|_| bad("chat"))?,
         owner: wire.owner.to_ascii_lowercase(),
         owner_name: clean(&wire.owner_name, MAX_NAME),

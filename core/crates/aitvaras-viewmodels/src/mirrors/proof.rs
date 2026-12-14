@@ -51,13 +51,7 @@ fn message(kind: &str, fields: serde_json::Value) -> Vec<u8> {
 fn head_message(head: &Head) -> Vec<u8> {
     let mode = serde_json::to_value(ChatMode::from(head.mode)).unwrap_or_default();
     message(
-        // Preserve the signed form of ordinary heads. A relay cannot
-        // toggle archive membership by adding or stripping a wire field.
-        if head.archived {
-            "archived-head"
-        } else {
-            "head"
-        },
+        "head",
         serde_json::json!([
             head.chat.to_string(),
             head.owner,
@@ -114,12 +108,23 @@ fn verify(owner: &str, cert: &[u8], message: &[u8], sig: &[u8]) -> bool {
     DeviceId::from_hex(owner).is_some_and(|id| aitvaras_mesh::verify(cert, &id, message, sig))
 }
 
+// Bind archive status to this exact signed head. An older peer can
+// verify and relay the original signature. If it drops both extra fields,
+// the copy has unknown archive state and cannot enter default searches.
+fn archive_message(head: &Head, archived: bool) -> Vec<u8> {
+    message(
+        "archive",
+        serde_json::json!([b64(&head.proof.sig), archived]),
+    )
+}
+
 /// Signs a head of this device's own chat; its handovers are already in
 /// the proof. `None` when this mesh can't sign.
 pub(crate) fn sign_head(mesh: &dyn Mesh, head: &mut Head) -> Option<()> {
     let signed = mesh.sign(&head_message(head))?;
     head.proof.cert = signed.certificate;
     head.proof.sig = signed.signature;
+    head.archive_sig = Some(mesh.sign(&archive_message(head, head.archived?))?.signature);
     Some(())
 }
 
@@ -232,6 +237,17 @@ pub(crate) fn checked_head(head: &Head) -> Option<Vec<String>> {
         &head.proof.sig,
     ) {
         return None;
+    }
+    match (head.archived, &head.archive_sig) {
+        (None, None) => {}
+        (Some(state), Some(sig))
+            if verify(
+                &head.owner,
+                &head.proof.cert,
+                &archive_message(head, state),
+                sig,
+            ) => {}
+        _ => return None,
     }
     line(head.chat, &head.owner, head.hops, &head.proof.handovers)
 }

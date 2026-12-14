@@ -381,7 +381,8 @@ fn remote_messages_as_json() {
         },
     ];
     let head = WireHead {
-        archived: false,
+        archived: None,
+        archive_sig: None,
         chat: "c".into(),
         owner: "ab".repeat(32),
         owner_name: "Mac".into(),

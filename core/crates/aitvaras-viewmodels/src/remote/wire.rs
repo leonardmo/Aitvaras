@@ -155,8 +155,10 @@ impl MirrorEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireHead {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_sig: Option<String>,
     pub chat: String,
     /// The owner's mesh ID (hex).
     pub owner: String,

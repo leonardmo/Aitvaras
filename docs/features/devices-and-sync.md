@@ -134,10 +134,14 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - A mirror is the chat's own append-only stream, pulled from the owner or
     any device that holds a copy, not part of the replicated operation log. A device pulls
     when a peer hints that its chats changed, when project settings change
-    and every minute: first the heads (title, status, row count, owner),
+    and every minute: first the heads (title, status, archive state,
+    row count, owner),
     then only the rows it lacks, in pages. A head is applied only once all
     its rows are there, rows never go back to an older revision, and a head
-    from before a Move never replaces one from after it.
+    from before a Move never replaces one from after it. Protocol 1.6 signs
+    archive state. An older head with unknown state is refreshed even at
+    the same revision. A separate signature keeps
+    the original head verifiable by older apps.
   - Mirrors pass through any device: each one pulls from every device that
     talks to it and serves what it holds, so a phone reads a Mac's chats
     without ever meeting the Mac, through the server or, with no server or

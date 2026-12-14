@@ -484,7 +484,8 @@ async fn rows_out_of_order_and_twice_never_replace_newer_ones() {
     let chat = ChatId::new(server.store().ids().as_ref());
     let project: ProjectId = project.parse().unwrap();
     let head = move |rev: u64, rows: u64| Head {
-        archived: false,
+        archived: Some(false),
+        archive_sig: None,
         chat,
         owner: "ab".repeat(32),
         owner_name: "Laptop".into(),
@@ -588,7 +589,8 @@ async fn malformed_heads_are_skipped_and_the_rest_still_arrive() {
     mac.store()
         .write(move |ctx| {
             let head = Head {
-                archived: false,
+                archived: Some(false),
+                archive_sig: None,
                 chat: own_claim,
                 owner: server_id,
                 owner_name: "Server".into(),
@@ -1361,7 +1363,8 @@ async fn a_relay_can_pass_chats_on_but_never_change_forge_or_bury_them() {
             )?;
             // A chat in the Mac's name that the Mac never signed.
             let head = Head {
-                archived: false,
+                archived: Some(false),
+                archive_sig: None,
                 chat: fake,
                 owner: mac_id.clone(),
                 owner_name: "Mac".into(),
@@ -1495,6 +1498,26 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     set_row(original).await.unwrap();
     phone.core.pull_mirrors().await.unwrap();
     eventually(|| phone.mirror(chat).is_some()).await;
+    // A legacy relay stores only the original signed head. A new
+    // observer can fetch the archive proof without a revision change.
+    phone
+        .store()
+        .write(move |ctx| {
+            ctx.conn().execute(
+                "UPDATE mirrors SET archived=NULL, archive_sig=NULL WHERE id=?1",
+                [chat.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    phone.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        phone
+            .mirror(chat)
+            .is_some_and(|m| m.head.archived == Some(false))
+    })
+    .await;
     let mirror = phone.mirror(chat).unwrap();
     assert_eq!(mirror.head.owner, mac.id());
     assert!(phone.mirror_rows(chat)[1].contains("Day one"));
@@ -2782,7 +2805,12 @@ async fn history_uses_online_owner_with_mirroring_off_and_honors_archives() {
         .await
         .unwrap();
     server.core.pull_mirrors().await.unwrap();
-    eventually(|| server.mirror(target).is_some_and(|m| m.head.archived)).await;
+    eventually(|| {
+        server
+            .mirror(target)
+            .is_some_and(|m| m.head.archived == Some(true))
+    })
+    .await;
     assert!(
         history_call(&server, &search, p, caller, json!({})).await["hits"]
             .as_array()
@@ -2857,4 +2885,71 @@ async fn history_wire_checks_scope_pairing_and_protocol() {
     assert!(!String::from_utf8_lossy(&refused).contains("example history marker"));
     mac.core.unpair(&server.id()).await.unwrap();
     assert!(send(&server, body).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_merged_search_caps_the_final_page() {
+    use serde_json::json;
+    let (server, mac, _phone, _net, project) = three().await;
+    let p = project.parse().unwrap();
+    let caller = server.chat(&project, "Caller", vec![]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    for peer in [&server, &mac] {
+        let ids = (0..60)
+            .map(|_| ChatId::new(peer.store().ids().as_ref()))
+            .collect::<Vec<_>>();
+        peer.store()
+            .write(move |ctx| {
+                for id in ids {
+                    chats::create(ctx, &NewChat::by_user(id, p, "claude", "Example"))?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    let [search, _] = history_tools(&server, p, caller);
+    let last = history_call(&server, &search, p, caller, json!({"offset":90})).await;
+    assert_eq!(last["hits"].as_array().unwrap().len(), 10);
+    assert_eq!(last["incomplete"], true);
+    assert!(last["nextOffset"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_moved_chat_prefers_live_owner_over_an_old_offline_copy() {
+    use serde_json::json;
+    let (server, mac, phone, net, project) = three().await;
+    let p = project.parse().unwrap();
+    let caller = server.chat(&project, "Caller", vec![]).await;
+    server
+        .store()
+        .write(move |ctx| chats::set_status(ctx, caller, ChatStatus::Running, None))
+        .await
+        .unwrap();
+    let chat = mac.chat(&project, "Old", vec![user("before")]).await;
+    eventually(|| server.mirror(chat).is_some()).await;
+    net.set_online(mac.mesh.local_id(), false);
+    // The new owner answers directly before this observer receives the handover.
+    phone
+        .store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(chat, p, "claude", "New"))?;
+            chats::write_rows(
+                ctx,
+                chat,
+                &[(1, serde_json::to_string(&user("after")).unwrap())],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let [search, read] = history_tools(&server, p, caller);
+    let result = history_call(&server, &search, p, caller, json!({})).await;
+    assert_eq!(result["hits"][0]["owner"], phone.id());
+    let page = history_call(&server, &read, p, caller, json!({"chat":chat})).await;
+    assert_eq!(page["page"]["entries"][0]["text"], "after");
 }
