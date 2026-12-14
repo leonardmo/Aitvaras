@@ -79,7 +79,9 @@ marked `→ #n` moved into a new issue for the rewrite.
   fight auto-scroll while streaming.
 - [x] **Live project activity** (#85, #302): running chats and files changed
   this turn, including across paired devices.
-- → #205 **Project collaboration** (#85): earlier work (#303), same-file
+- [x] **Find earlier project work** (#85, #303): index chat history, search
+  across devices and read permitted entries in pages. Search UI stays in #206.
+- → #205 **Project collaboration** (#85): same-file
   warnings (#304), conversations and independent workers (#305–#307).
 - [ ] **Several chats visible at once** (#60; after M1): split view and/or pop-out
   compact windows. Explicitly not wanted: a second full main window, tabs

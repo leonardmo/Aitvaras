@@ -21,6 +21,11 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    ProjectHistory {
+        project: aitvaras_model::ProjectId,
+        caller: aitvaras_model::ChatId,
+        request: crate::core::history::Request,
+    },
     ProjectPresence {
         project: aitvaras_model::ProjectId,
     },
@@ -150,6 +155,8 @@ impl MirrorEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireHead {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     pub chat: String,
     /// The owner's mesh ID (hex).
     pub owner: String,
@@ -521,6 +528,10 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    ProjectHistory {
+        project: aitvaras_model::ProjectId,
+        answer: crate::core::history::Answer,
+    },
     ProjectPresence {
         project: aitvaras_model::ProjectId,
         rows: Vec<crate::ActiveChat>,

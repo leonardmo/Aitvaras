@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod history;
 pub mod presence;
 
 use crate::remote::client::run_subscription;
@@ -391,6 +392,9 @@ impl Core {
         if let Some(gateway) = &core.gateway {
             gateway.add_tool(Arc::new(DevicesTool::new(core.device_directory())));
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
+                gateway.add_tool(Arc::new(tool));
+            }
+            for tool in history::HistoryTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
             }
             for tool in MemoryTool::all(&core.store) {

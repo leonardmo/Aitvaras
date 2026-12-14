@@ -41,7 +41,7 @@ pub use record::{
 pub use risk::Risk;
 pub use tool::{
     CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, MEMORY_TOOLS, Tool, ToolDefinition, ToolError,
-    ToolOutput, is_configuration_proposal_call, is_memory_call,
+    ToolOutput, history_call, is_configuration_proposal_call, is_memory_call,
 };
 pub use usage::{LimitWindow, UsageLimits};
 pub use warning::CommandWarning;

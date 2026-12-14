@@ -246,11 +246,10 @@ title generation, routine review, drafting a proposal, and the like.
   name, online, OS, what they can run, and their models, cloud models left
   out in local-only mode. Agents use it to say where work could run; the
   per-turn fact line names the devices without it.
-- **Project collaboration tools (D34, planned).** `aitvaras_project_chats`
-  lists live activity and can discover idle workers. Search and paged reads
-  cover permitted history. A conversation grant covers messages between
-  the two chats or across their project. A new worker always needs a Start
-  card. See [chat.md](chat.md#chats-in-one-project-know-about-each-other).
+- **Project history (D34).** `aitvaras_search_project_chats` finds earlier
+  work and `aitvaras_read_project_chat` pages through permitted entries.
+  Live activity details, conversations and starting a worker are separate
+  follow-ups. See [chat.md](chat.md#finding-earlier-work-303).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is

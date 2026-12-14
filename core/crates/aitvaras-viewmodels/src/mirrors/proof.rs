@@ -51,7 +51,13 @@ fn message(kind: &str, fields: serde_json::Value) -> Vec<u8> {
 fn head_message(head: &Head) -> Vec<u8> {
     let mode = serde_json::to_value(ChatMode::from(head.mode)).unwrap_or_default();
     message(
-        "head",
+        // Preserve the signed form of ordinary heads. A relay cannot
+        // toggle archive membership by adding or stripping a wire field.
+        if head.archived {
+            "archived-head"
+        } else {
+            "head"
+        },
         serde_json::json!([
             head.chat.to_string(),
             head.owner,
