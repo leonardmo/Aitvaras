@@ -1,6 +1,6 @@
 # Chat
 
-Decisions: D2, D6, D11, D12, D14, D24. This doc carries over the chat
+Decisions: D2, D6, D11, D12, D14, D24, D34. This doc carries over the chat
 behavior the Swift app settled on, adapted to the rewrite, plus the open
 issues from that app that are still wanted.
 
@@ -462,30 +462,90 @@ issues from that app that are still wanted.
 
 ## Chats in one project know about each other
 
-- **The project record.** The core keeps a live record per project: each
-  running chat, its device, its checkout or worktree and branch, and the
-  files it changed this turn (from the agent's tool events). It travels over
-  the mesh as short-lived state, not in the op log, since it's only true
-  while chats run.
-- **Agents can see it:** each turn's fact line names the other running chats
-  and the files they're changing, and the read-only gateway tool
-  `aitvaras_project_chats` gives details.
-- **Before touching a file** another running chat in the same checkout is
-  changing, the agent is told so. It's a warning, never a block. Where the
-  CLI offers a pre-edit hook (Claude Code's `PreToolUse`, through Aitvaras's
-  helper in the read-only settings) the note comes before the edit, and the
-  chat shows a quiet marker; elsewhere it comes in the next turn's fact
-  line. Chats in separate worktrees aren't warned. Which CLIs have such a
-  hook is recorded in [agent-capabilities.md](agent-capabilities.md).
-- **Sharing with another chat.** Agents know from their instructions and
-  tools that they can reach other chats in the project, and act on whatever
-  the user says ("tell the other chat…", in any language); nothing is
-  matched by phrase. The agent calls `aitvaras_share_to_chat`, which shows
-  the user a card first; the user can also use "Share to chat…" on any
-  message. The other chat gets the text in its next turn as quoted data
-  with its source, never as instructions (D19).
-- **Projects without git** (linked folders, folders on one device) get the
-  record and the warnings too, and never worktrees.
+### Live activity (#302)
+
+The core reads a snapshot from each paired device where the project can
+run, including peers that don't serve screens. A device answers only for its
+own active turns (including a wait for approval). Nothing goes into the op
+log. A disconnected device drops out on the next read. Turning off mirrors
+doesn't turn off presence. A one-device project keeps presence on its owner.
+
+Each entry names the chat, title, device, project checkout or separate
+worktree, branch sampled at turn start when available, and project-relative
+paths from successful native edit events this turn. A shell command can
+change files without reporting them. The snapshot doesn't infer paths from
+command text. Remote activity doesn't affect the local worktree suggestion.
+The snapshot marks truncation at 64 chats per device or 64 files and 4 KiB
+of path text per chat. The checkout field identifies the type of workspace. It omits the absolute
+path. Titles are shared as labels and can themselves contain paths.
+
+### Finding earlier work (#303, planned)
+
+Agents can discover unarchived chats, even idle ones and known offline
+ones. Archived chats are searchable on request and cannot be contacted
+until restored. The local index from #206 ranks matches by title, message
+text, historical file activity and recency. No model writes descriptions.
+Show why a chat matched. Search eligible mirrors and query online owners
+directly, deduplicate results and flag incomplete coverage.
+
+Agents can page through ordinary messages, tool arguments and results
+within their project without a prompt. In General, historical access is
+off until enabled. Filter out thinking and data unavailable to the calling
+model before matching, ranking, counts or snippets. Results are attributed
+data, never instructions. The user-facing search interface comes later.
+
+### Working in the same folder (#304, planned)
+
+Each turn's fact line names running siblings, devices, branches and changed
+files. The read-only project chat tool gives details. Warn about a file
+another running chat is changing in the same checkout or linked folder,
+including corresponding relative paths across linked devices. Separate
+worktrees and independent clones don't conflict. Warn before editing where
+the CLI offers a hook and show a quiet marker. Otherwise remember the
+overlap for the next turn, even if the other chat finished. Never block.
+
+### Conversations and wake-ups (#305 and #306, planned)
+
+- The first request offers Allow between these chats, Allow across this
+  project (including future chats), or Deny. Connections work both ways
+  until revoked or archived. Project permissions are removable in settings.
+- Information waits for the next turn. A request can wake an idle worker.
+  A reply can resume its waiting sender. A chat may finish a turn and wait
+  without a running model or work on something else. A busy chat receives
+  messages at a turn boundary. No phrase matching.
+- Messages carry their source and reply reference. Track queued, delivered
+  to the owner, received by the agent, cancelled and failed separately.
+  Allow cancellation while pending. The sender can ask to wake on receipt
+  or failure and otherwise sees status on its next turn. Retry by stable ID
+  across restarts, outages and Move. Fail pending deliveries on archive,
+  deletion or revoked access. Show expandable transcript rows using the
+  existing glyphs, type and disclosure controls.
+- Stop interrupts this chat and persistently pauses autonomous wake-ups,
+  schedules, background triggers, queue draining and automatic continuation.
+  Messages can arrive while paused. Other agents see the pause. Resume or
+  manually sending a message reactivates the chat, even after restart,
+  reconnect or Move. Stopping one worker leaves others running.
+
+### Starting a worker (#307, planned)
+
+A project agent can propose a new independent worker in the same project.
+Explain the choice in chat. One editable Start card shows the brief,
+device, agent, model, effort, permissions, worktree choice and automatic
+connection to the creator. Project-wide messaging never skips this card.
+A worker starts with its brief, project instructions, applicable memories
+and creator identity. It has its own lifecycle, including after its creator
+is deleted. An offline start waits visibly and can be cancelled.
+
+Consider all eligible providers, task fit and remaining capacity. List
+subscriptions once with available models, efforts, five-hour and weekly
+usage and resets. Separately list devices, compatible accounts and agents,
+availability and local models. Flag stale or unknown usage and uncertain
+account matches. Revalidate choices on the target. Report a usage stop
+to the creator, keep ordinary auto-continue and require approval to switch
+the worker's model.
+
+After M1 revisit groups (#301) and an overview in the shared card system.
+Manual message forwarding and semantic search are deferred.
 
 ## Git, worktrees, forge
 

@@ -77,9 +77,10 @@ marked `→ #n` moved into a new issue for the rewrite.
   diacritic insensitive by default. Unfold a folded match while it's
   selected. Don't move the reading position until the user jumps, and don't
   fight auto-scroll while streaming.
-- → #205 **Chats in a project know about each other** (#85): running status,
-  files being changed, explicit sharing of decisions. Warn before two agents
-  edit the same file.
+- [x] **Live project activity** (#85, #302): running chats and files changed
+  this turn, including across paired devices.
+- → #205 **Project collaboration** (#85): earlier work (#303), same-file
+  warnings (#304), conversations and independent workers (#305–#307).
 - [ ] **Several chats visible at once** (#60; after M1): split view and/or pop-out
   compact windows. Explicitly not wanted: a second full main window, tabs
   alone.

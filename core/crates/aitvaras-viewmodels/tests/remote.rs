@@ -1513,3 +1513,149 @@ async fn an_offline_proposal_decision_requires_a_fresh_click() {
         .unwrap();
     assert_eq!(status(), Status::Approved);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_presence_is_mutual_without_mirrors_and_expires() {
+    use aitvaras_agents::{AgentEvent, ToolStatus};
+    use aitvaras_model::ProjectId;
+    use aitvaras_viewmodels::ProjectMirrors;
+    let project = ProjectId::GENERAL;
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    mac.core
+        .set_project_mirrors(&general(), ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let local = mac
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Update docs")
+        .await
+        .unwrap();
+    let remote = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Update tests")
+        .await
+        .unwrap();
+    let agent = mac.launcher.latest().await;
+    let transcript = TranscriptMirror::new();
+    let _sub = mac
+        .core
+        .subscribe_transcript(&local, TAIL, transcript.clone())
+        .unwrap();
+    for (call, file, status) in [
+        ("ok", "src/main.rs", ToolStatus::Succeeded),
+        ("again", "./src/main.rs", ToolStatus::Succeeded),
+        ("outside", "/etc/example", ToolStatus::Succeeded),
+        ("parent", "../escape", ToolStatus::Succeeded),
+        ("failed", "failed", ToolStatus::Failed),
+        (
+            "denied",
+            "refused",
+            ToolStatus::Denied {
+                reason: "no".into(),
+            },
+        ),
+    ] {
+        agent.emit(AgentEvent::ToolStarted {
+            call: call.into(),
+            name: "Edit".into(),
+            input: serde_json::json!({"file_path": file}),
+        });
+        agent.emit(AgentEvent::ToolFinished {
+            call: call.into(),
+            status,
+            output: serde_json::Value::Null,
+        });
+    }
+    agent.emit(message("done", "Done editing"));
+    transcript
+        .deliveries
+        .until(|| transcript.window().total >= 8)
+        .await;
+    let seen = server.core.project_presence(project).await.unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].rows[0].chat.to_string(), remote);
+    assert_eq!(seen[1].device, device(2).to_hex());
+    assert_eq!(seen[1].rows[0].chat.to_string(), local);
+    assert_eq!(seen[1].rows[0].files, ["src/main.rs"]);
+    assert!(!seen[1].rows[0].worktree);
+    let seen = mac.core.project_presence(project).await.unwrap();
+    assert_eq!(seen[1].rows[0].chat.to_string(), remote);
+    let chats = ChatsMirror::new();
+    let _chats = mac.core.subscribe_chats(chats.clone());
+    mac.core.stop_chat(&local).await.unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&local)
+                .is_some_and(|chat| chat.state == aitvaras_viewmodels::ChatState::Stopped)
+        })
+        .await;
+    assert!(
+        server.core.project_presence(project).await.unwrap()[1]
+            .rows
+            .is_empty()
+    );
+    mac.core.send_message(&local, "Next").await.unwrap();
+    assert!(
+        server.core.project_presence(project).await.unwrap()[1].rows[0]
+            .files
+            .is_empty()
+    );
+    net.set_online(device(2), false);
+    assert_eq!(
+        server.core.project_presence(project).await.unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_reads() {
+    use aitvaras_model::{ProjectId, StorageMode};
+    use aitvaras_peer::PeerClient;
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let (other, _inbox) = net.join(device(8));
+    let client =
+        |mesh: MemoryMesh| PeerClient::new(Arc::new(mesh), device(1), Duration::from_secs(2));
+    let request =
+        |project: ProjectId| serde_json::json!({"type":"projectPresence", "project":project});
+    let body = request(ProjectId::GENERAL);
+    assert!(client(other).app(body.clone()).await.is_err());
+    let paired = client(mac.mesh.clone());
+    assert!(paired.app(body.clone()).await.is_ok());
+    let project = server
+        .core
+        .store()
+        .write(|ctx| {
+            let id = ctx.create_project("Local")?.id;
+            ctx.set_project_storage(
+                id,
+                &StorageMode::OneDevice {
+                    device: device(1).to_hex(),
+                },
+            )?;
+            Ok(id)
+        })
+        .await
+        .unwrap();
+    server
+        .core
+        .start_chat(&project.to_string(), ChatAgent::ClaudeCode, "Private")
+        .await
+        .unwrap();
+    assert_eq!(
+        server.core.project_presence(project).await.unwrap()[0]
+            .rows
+            .len(),
+        1
+    );
+    assert!(paired.app(request(project)).await.is_err());
+    assert!(
+        paired
+            .app(request(ProjectId::new(&aitvaras_model::RandomIds)))
+            .await
+            .is_err()
+    );
+    server.core.unpair(&device(2).to_hex()).await.unwrap();
+    assert!(paired.app(body).await.is_err());
+}
