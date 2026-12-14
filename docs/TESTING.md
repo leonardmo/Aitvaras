@@ -62,7 +62,8 @@ Jobs run in parallel and each is required:
    schema, and fail if anything differs from what's checked in.
 4. **Apps**, only when their paths or the core they link changed:
    - Mac (macOS runner), on changes to `apps/macos`, any of `core/`, the
-     generated Swift tokens or the bindings script: binding drift (`scripts/core-bindings.sh --check`),
+     generated Swift tokens or the bindings script: binding drift (the bindings regenerated from a debug
+     build of the core, which the tests and app build then link),
      package tests (`make test-mac`: screen adapters, the follow rule
      pixel-exact in an offscreen window, the session against the real core
      with 100,000 entries), the gallery against its

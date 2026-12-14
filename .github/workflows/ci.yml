@@ -319,7 +319,8 @@ jobs:
         if: env.MAC == 'true'
         with:
           workspaces: core
-          key: mac
+          # Debug dependencies, for the debug core library below.
+          key: mac-debug
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Tools
         if: env.MAC == 'true'
@@ -330,10 +331,14 @@ jobs:
       # Builds the core library once; the steps below reuse it (`-o bindings`)
       # instead of rebuilding it each time. Regenerating the bindings in
       # place and asking git is the same check as `make bindings-check`.
+      # A debug library: the workspace crates compile from scratch in every
+      # run (the cache keeps only dependencies), and a release build of them
+      # took about 5 of the job's 11 minutes. The bindings are the same in
+      # both profiles; release builds of the app come from release.yml.
       - name: Bindings match the core
         if: env.MAC == 'true'
         run: |
-          make bindings
+          scripts/core-bindings.sh --debug
           if [[ -n "$(git status --porcelain -- apps/macos/AitvarasMac/Sources)" ]]; then
             git status --short -- apps/macos/AitvarasMac/Sources
             git diff --stat -- apps/macos/AitvarasMac/Sources
