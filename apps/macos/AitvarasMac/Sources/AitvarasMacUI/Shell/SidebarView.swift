@@ -21,7 +21,8 @@ struct SidebarView: View {
                 selection: session.selection,
                 waiting: session.allApprovals.count,
                 outdatedDevices: session.devices.filter { $0.row.link == .updateNeeded }.count,
-                marks: marks),
+                marks: marks,
+                unfiledChats: unfiledChats),
             actions: SidebarActions(
                 select: { session.select($0) },
                 createProject: { session.createProject(named: $0) },
@@ -31,12 +32,25 @@ struct SidebarView: View {
                 continueHere: { mirror in Task { await session.continueHere(mirror) } }),
             appearance: appearance
         ) { project in
-            ProjectMenu(project: project, session: session)
+            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
             session.refreshUnownedWorktrees()
         }
+    }
+
+    /// A peer can report a chat after its project was removed while the
+    /// peer was offline. Keep the chat readable under its original scope.
+    private var unfiledChats: [PlacedChat] {
+        guard session.projects.hasLoaded else { return [] }
+        let known = Set(session.projects.rows.map(\.id))
+        let seen = session.chats.rows.map(\.projectId)
+            + session.devices.flatMap { $0.chats.rows.map(\.projectId) }
+            + session.mirrors.rows.map { $0.chat.projectId }
+        return Set(seen).subtracting(known)
+            .flatMap { session.chats(in: $0) }
+            .sorted { ($0.chat.updatedMs, $0.id) > ($1.chat.updatedMs, $1.id) }
     }
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
@@ -80,6 +94,7 @@ struct SidebarModel {
     var outdatedDevices = 0
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
+    var unfiledChats: [PlacedChat] = []
 }
 
 struct SidebarActions {
@@ -130,6 +145,14 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             ScrollView {
                 LazyVStack(spacing: AitvarasTokens.Space.xxs) {
                     ForEach(model.projects, content: folder)
+                    if !model.unfiledChats.isEmpty {
+                        Text("Chats without a project")
+                            .font(.system(size: AitvarasTokens.Text.footnote))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 22)
+                        ForEach(model.unfiledChats, content: chatRow)
+                    }
                     if naming {
                         InlineName("Project name") {
                             naming = false
@@ -282,6 +305,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         let chat = placed.chat
         if let mirror = placed.mirror {
             Button("Continue Here") { actions.continueHere(mirror) }
+                .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
             Button("Rename") { renaming = placed.id }
@@ -340,6 +364,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 private struct ProjectMenu: View {
     let project: ProjectRow
     let session: AppSession
+    let delete: () -> Void
 
     var body: some View {
         Group {
@@ -375,6 +400,10 @@ private struct ProjectMenu: View {
                 if storage == .git { worktreesMenu }
             }
             mirrorsMenu
+            if !project.isGeneral {
+                Divider()
+                Button("Delete Project…", role: .destructive, action: delete)
+            }
         }
     }
 

@@ -345,6 +345,17 @@ pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreErr
     }
 }
 
+/// A project still referenced by a local chat (including an incoming
+/// Move) or a held copy should keep its project definition.
+pub fn project_has_chats(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE project = ?1)
+             OR EXISTS(SELECT 1 FROM mirrors WHERE project = ?1)",
+        [project.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
 /// Every chat, most recently active first.
 pub fn list(conn: &Connection) -> Result<Vec<ChatRecord>, StoreError> {
     let mut statement = conn.prepare_cached(&format!(

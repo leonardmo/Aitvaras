@@ -338,12 +338,44 @@ impl Inner {
         cancelled: CancellationToken,
     ) -> CallToolResult {
         let input = Value::Object(arguments.unwrap_or_default());
+        let id = InvocationId::new(self.store.ids().as_ref());
         match self
-            .invoke(launch, launch.calls(), tool, input, cancelled)
+            .invoke_with_id(id, launch, launch.calls(), tool.clone(), input, cancelled)
             .await
         {
             Ok(CallResult::Succeeded(output)) => {
-                CallToolResult::success(vec![ContentBlock::text(output.summary)])
+                let effects = tool.take_memory_effects();
+                let mut summary = output.summary;
+                if !effects.is_empty()
+                    && let Ok(Value::Object(mut answer)) = serde_json::from_str(&summary)
+                {
+                    let approved = self
+                        .read(move |store| {
+                            store.read(|conn| {
+                                aitvaras_store::approvals::by_invocation(conn, id).map(|card| {
+                                    card.is_some_and(|card| {
+                                        matches!(
+                                            card.state,
+                                            aitvaras_model::CardState::Approved { .. }
+                                        )
+                                    })
+                                })
+                            })
+                        })
+                        .await
+                        .unwrap_or(false);
+                    launch.keep_memory_receipt(
+                        id,
+                        aitvaras_model::MemoryReceipt {
+                            tool: tool.definition().name.clone(),
+                            effects,
+                            approved,
+                        },
+                    );
+                    answer.insert("receipt".into(), Value::String(id.to_string()));
+                    summary = Value::Object(answer).to_string();
+                }
+                CallToolResult::success(vec![ContentBlock::text(summary)])
             }
             Ok(other) => CallToolResult::error(vec![ContentBlock::text(other.message_for_agent())]),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
@@ -654,6 +686,20 @@ impl Inner {
         input: Value,
         cancelled: CancellationToken,
     ) -> Result<CallResult, aitvaras_policy::PolicyError> {
+        let id = InvocationId::new(self.store.ids().as_ref());
+        self.invoke_with_id(id, launch, calls, tool, input, cancelled)
+            .await
+    }
+
+    async fn invoke_with_id(
+        &self,
+        id: InvocationId,
+        launch: &Launch,
+        calls: CancellationToken,
+        tool: Arc<dyn Tool>,
+        input: Value,
+        cancelled: CancellationToken,
+    ) -> Result<CallResult, aitvaras_policy::PolicyError> {
         if calls.is_cancelled() || cancelled.is_cancelled() || launch.ended.is_cancelled() {
             return Ok(CallResult::Cancelled);
         }
@@ -671,7 +717,6 @@ impl Inner {
             },
             mode: state.mode,
         };
-        let id = InvocationId::new(self.store.ids().as_ref());
         let invoke = async {
             if tool.stages_proposal() {
                 return self.engine.invoke_scoped_write(id, tool, call).await;

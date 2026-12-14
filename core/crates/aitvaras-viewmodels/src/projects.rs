@@ -243,3 +243,165 @@ impl Screen for ProjectsScreen {
         self.listener.on_patches(patches);
     }
 }
+
+/// Snapshot shown for confirmation. Its set of memory IDs is rechecked in
+/// the same writer transaction as the tombstone.
+#[derive(Debug, PartialEq, Eq)]
+struct ProjectDeletion {
+    project: ProjectId,
+    name: String,
+    memories: Vec<uuid::Uuid>,
+}
+
+impl ProjectDeletion {
+    fn load(conn: &rusqlite::Connection, project: ProjectId) -> Result<Self, StoreError> {
+        if project == ProjectId::GENERAL {
+            return Err(StoreError::Refused("General can't be deleted."));
+        }
+        let row = ops::get_project(conn, project)?.ok_or(StoreError::NotFound("project"))?;
+        if chats::project_has_chats(conn, project)? {
+            return Err(StoreError::Refused("This project still has chats."));
+        }
+        Ok(Self {
+            project,
+            name: row.name,
+            memories: aitvaras_store::memory::project_trash_targets(conn, project)?,
+        })
+    }
+
+    fn summary(&self) -> String {
+        match self.memories.len() {
+            0 => format!(
+                "Delete project “{}”. No memories will move to Trash.",
+                self.name
+            ),
+            1 => format!("Delete project “{}” and move 1 memory to Trash.", self.name),
+            count => format!(
+                "Delete project “{}” and move {count} memories to Trash.",
+                self.name
+            ),
+        }
+    }
+}
+
+/// A local, one-use policy invocation. The gateway never exposes it.
+#[derive(Debug)]
+struct DeleteProject {
+    store: Store,
+    preview: Arc<ProjectDeletion>,
+    definition: aitvaras_model::ToolDefinition,
+}
+
+#[async_trait::async_trait]
+impl aitvaras_model::Tool for DeleteProject {
+    fn definition(&self) -> &aitvaras_model::ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _: &serde_json::Value) -> String {
+        self.preview.summary()
+    }
+
+    async fn run(
+        &self,
+        _: serde_json::Value,
+    ) -> Result<aitvaras_model::ToolOutput, aitvaras_model::ToolError> {
+        let preview = Arc::clone(&self.preview);
+        self.store
+            .write(move |ctx| {
+                let current = ProjectDeletion::load(ctx.conn(), preview.project)?;
+                if current != *preview {
+                    return Err(StoreError::Refused(
+                        "The project or its memory list changed. Reopen Delete Project to check the new count.",
+                    ));
+                }
+                ctx.delete_project(preview.project)
+            })
+            .await
+            .map_err(|error| {
+                let message = match error {
+                    StoreError::NotFound(_) => "This project is already gone.",
+                    StoreError::Refused(message) => message,
+                    _ => "The project couldn't be deleted.",
+                };
+                aitvaras_model::ToolError::Failed(message.into())
+            })?;
+        Ok(aitvaras_model::ToolOutput {
+            summary: self.preview.summary(),
+            detail: None,
+        })
+    }
+}
+
+impl crate::Core {
+    /// Requests a one-time project deletion. The approval includes the number
+    /// of memories moved to Trash and leaves the project's files in place.
+    pub async fn delete_project(
+        &self,
+        project: &str,
+        confirm: impl FnOnce(String, String, u32) + Send + 'static,
+    ) -> Result<bool, crate::CoreError> {
+        use aitvaras_model::{InvocationId, Mode, Provenance, Risk, ToolDefinition, Trigger};
+        use aitvaras_policy::{CallResult, ToolCall};
+
+        let project = project
+            .parse::<ProjectId>()
+            .map_err(|_| crate::CoreError::not_found("project"))?;
+        let store = self.store().clone();
+        let preview = Arc::new(
+            tokio::task::spawn_blocking({
+                let store = store.clone();
+                move || store.read(|conn| ProjectDeletion::load(conn, project))
+            })
+            .await
+            .map_err(|_| crate::CoreError::Storage {
+                message: "Reading the project was cancelled.".into(),
+            })??,
+        );
+        let name = preview.name.clone();
+        let count = u32::try_from(preview.memories.len()).unwrap_or(u32::MAX);
+        let invocation = InvocationId::new(store.ids().as_ref());
+        let tool = Arc::new(DeleteProject {
+            store,
+            preview,
+            definition: ToolDefinition {
+                name: "project.delete".into(),
+                title: "Delete project".into(),
+                description: "Remove the project and move its memories to Trash.".into(),
+                risk: Risk::Confirmable,
+                input_schema: serde_json::json!({"type": "object"}),
+                annotations: None,
+                always_asks: true,
+            },
+        });
+        let result = self
+            .engine()
+            .invoke_tool_with_approval(
+                invocation,
+                tool,
+                ToolCall {
+                    tool: "project.delete".into(),
+                    input: serde_json::Value::Null,
+                    // No project grant can be issued for this one-time action.
+                    project: None,
+                    provenance: Provenance {
+                        input: Some(project.to_string()),
+                        trigger: Trigger::User,
+                        ..Provenance::default()
+                    },
+                    mode: Mode::Ask,
+                },
+                Some(Box::new(move |card, _| {
+                    confirm(card.to_string(), name, count)
+                })),
+            )
+            .await?;
+        match result {
+            CallResult::Succeeded(_) => Ok(true),
+            CallResult::Denied { .. } | CallResult::Cancelled => Ok(false),
+            other => Err(crate::CoreError::Invalid {
+                message: other.message_for_agent(),
+            }),
+        }
+    }
+}
