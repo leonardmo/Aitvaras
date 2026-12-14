@@ -145,6 +145,103 @@ fn two_devices_change_the_same_memory_offline_and_converge() {
 }
 
 #[test]
+fn the_keyword_migration_rebuilds_an_existing_database() {
+    let source = tempfile::tempdir().unwrap();
+    let peer = open(source.path(), 1);
+    let id = save(&peer, new("Café", "Coffee and tea."), By::user());
+    let latest = source.path().join("aitvaras.db");
+
+    let upgraded = tempfile::tempdir().unwrap();
+    {
+        let path = upgraded.path().join("aitvaras.db");
+        let mut old = rusqlite::Connection::open(path).unwrap();
+        aitvaras_store::migrate_to(&mut old, 19).unwrap();
+        old.execute("ATTACH DATABASE ?1 AS fixture", [latest.to_str().unwrap()])
+            .unwrap();
+        old.execute_batch(
+            "INSERT INTO registers (kind, entity, field, value, wall, counter, device)
+               SELECT kind, entity, field, value, wall, counter, device FROM fixture.registers;
+             INSERT INTO ops (id, kind, entity, field, value, wall, counter, device)
+               SELECT id, kind, entity, field, value, wall, counter, device FROM fixture.ops;
+             DETACH DATABASE fixture;",
+        )
+        .unwrap();
+    }
+
+    let upgrade = open(upgraded.path(), 2);
+    upgrade
+        .store
+        .read(|conn| {
+            let ranked = memory::search(conn, cloud(ProjectId::GENERAL), "caf", 10)?;
+            assert_eq!(
+                ranked.iter().map(|memory| memory.id).collect::<Vec<_>>(),
+                [id]
+            );
+            assert_eq!(memory::keyword_candidates(conn, "coffee")?[0].id, id);
+            // Fewer than three bytes only match the whole word.
+            assert!(memory::search(conn, cloud(ProjectId::GENERAL), "ca", 10)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn keyword_replicas_follow_winning_text_and_remove_erased_terms() {
+    let (a_dir, a, b_dir, b) = pair();
+    let token = "rivuletmurmur";
+    let id = save(&a, new("Notes", "Fálconrhyme."), By::user());
+    sync(&a, &b);
+    a.clock.advance_ms(1);
+    b.clock.advance_ms(5);
+    for (peer, text) in [(&a, "Trailmarker."), (&b, "Rivuletmurmur!")] {
+        run(&peer.store, move |ctx| {
+            memory::edit(
+                ctx,
+                id,
+                &Edit {
+                    text: Some(text.into()),
+                    ..Edit::default()
+                },
+                &By::user(),
+            )
+        });
+    }
+    sync(&a, &b);
+    let search = |peer: &Peer, query| {
+        peer.store
+            .read(|conn| memory::search(conn, cloud(ProjectId::GENERAL), query, 10))
+            .unwrap()
+    };
+    for peer in [&a, &b] {
+        assert!(search(peer, "falcon").is_empty());
+        assert!(search(peer, "trail").is_empty());
+        assert_eq!(search(peer, "rivulet")[0].id, id);
+    }
+    assert!(in_files(a_dir.path(), token) && in_files(b_dir.path(), token));
+
+    run(&a.store, move |ctx| memory::erase(ctx, id));
+    pull(&b, &a);
+    for (peer, dir) in [(&a, &a_dir), (&b, &b_dir)] {
+        assert!(search(peer, token).is_empty());
+        assert!(
+            !in_files(dir.path(), token),
+            "keyword survived erasure in the SQLite database"
+        );
+        peer.store
+            .read(|conn| {
+                let count: u32 = conn.query_row(
+                    "SELECT COUNT(*) FROM memory_keywords WHERE memory = ?1",
+                    [id.as_bytes().as_slice()],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(count, 0);
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn an_erased_memorys_text_is_gone_everywhere_also_where_it_was_offline() {
     let (da, a, db, b) = pair();
     let secret = "zebra-crossing-4711";
@@ -183,6 +280,46 @@ fn an_erased_memorys_text_is_gone_everywhere_also_where_it_was_offline() {
     // A late copy of the edit changes nothing.
     sync(&b, &a);
     assert!(!in_files(da.path(), secret));
+}
+
+#[test]
+fn an_excluded_active_keyword_does_not_hide_an_archived_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let archived = save(
+        &peer,
+        new("Old form", "Templates for a ledger."),
+        By::user(),
+    );
+    run(&peer.store, move |ctx| {
+        ctx.local_op(
+            aitvaras_store::ops::EntityKind::Memory,
+            archived,
+            "state",
+            serde_json::to_value(State::Archived)?,
+        )
+        .map(drop)
+    });
+    let hidden = save(
+        &peer,
+        NewMemory {
+            sensitive: true,
+            ..new("Ledger", "Current form")
+        },
+        By::user(),
+    );
+    peer.store
+        .read(|conn| {
+            let cloud = cloud(ProjectId::GENERAL);
+            let local = Access {
+                local: true,
+                ..cloud
+            };
+            assert_eq!(memory::search(conn, cloud, "ledger", 10)?[0].id, archived);
+            assert_eq!(memory::search(conn, local, "ledger", 10)?[0].id, hidden);
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]
@@ -253,6 +390,7 @@ fn a_sensitive_memory_does_not_exist_for_cloud_models() {
         .read(|conn| {
             assert_eq!(memory::search(conn, access, "peanuts", 10)?.len(), 1);
             assert!(memory::similar(conn, access, twin)?.is_empty());
+            assert!(memory::similar(conn, access, id)?.is_empty());
             assert!(memory::always_known(conn, access)?.is_empty());
             let local = Access {
                 local: true,
@@ -531,6 +669,15 @@ fn a_restore_the_erasing_device_never_saw_survives() {
         };
         assert_eq!(kept.text, "still needed");
         assert_eq!(kept.state, State::Active);
+        peer.store
+            .read(|conn| {
+                assert_eq!(
+                    memory::search(conn, cloud(ProjectId::GENERAL), "need", 10)?[0].id,
+                    id
+                );
+                Ok(())
+            })
+            .unwrap();
     }
 }
 

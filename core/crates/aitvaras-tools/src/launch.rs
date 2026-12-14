@@ -2,7 +2,7 @@
 //! environment; the helper presents it, and the gateway serves that launch
 //! only while its [`LaunchRegistration`] lives.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -146,12 +146,28 @@ pub(crate) struct Launch {
     /// Stops the calls of the current turn
     /// ([`LaunchRegistration::stop_calls`]).
     calls: Mutex<CancellationToken>,
+    memory_receipts: Mutex<VecDeque<(aitvaras_model::InvocationId, aitvaras_model::MemoryReceipt)>>,
 }
 
 impl Launch {
     /// The token that stops a call made now.
     pub(crate) fn calls(&self) -> CancellationToken {
         self.lock_calls().clone()
+    }
+
+    pub(crate) fn keep_memory_receipt(
+        &self,
+        id: aitvaras_model::InvocationId,
+        receipt: aitvaras_model::MemoryReceipt,
+    ) {
+        let mut receipts = self
+            .memory_receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if receipts.len() == 128 {
+            receipts.pop_front();
+        }
+        receipts.push_back((id, receipt));
     }
 
     fn lock_calls(&self) -> std::sync::MutexGuard<'_, CancellationToken> {
@@ -180,6 +196,7 @@ impl Launches {
             context,
             ended: CancellationToken::new(),
             calls: Mutex::default(),
+            memory_receipts: Mutex::default(),
         });
         self.lock().insert(key, launch.clone());
         Ok(LaunchRegistration {
@@ -220,6 +237,17 @@ pub struct LaunchRegistration {
 impl LaunchRegistration {
     pub fn token(&self) -> &GatewayToken {
         &self.token
+    }
+
+    /// Consumed once and only from this launch. The receipt string itself
+    /// does not identify a memory or authorize any action.
+    pub fn take_memory_receipt(
+        &self,
+        id: aitvaras_model::InvocationId,
+    ) -> Option<aitvaras_model::MemoryReceipt> {
+        let mut receipts = self.launch.memory_receipts.lock().ok()?;
+        let index = receipts.iter().position(|(key, _)| *key == id)?;
+        receipts.remove(index).map(|(_, receipt)| receipt)
     }
 
     /// The user stopped the turn: ends the launch's waiting and running

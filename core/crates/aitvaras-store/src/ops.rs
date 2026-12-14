@@ -223,6 +223,9 @@ pub fn apply_op(conn: &Connection, op: &Op) -> Result<bool, StoreError> {
         // write-ahead log.
         return Ok(true);
     }
+    if updated > 0 {
+        crate::memory::index_content_op(conn, op)?;
+    }
     Ok(updated > 0)
 }
 
@@ -486,7 +489,7 @@ pub fn has_grant(conn: &Connection, grant: &Grant) -> Result<bool, StoreError> {
 }
 
 /// Whether the project exists here (has a name) and isn't deleted.
-pub(crate) fn project_is_live(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+pub fn project_is_live(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT field, value FROM registers WHERE kind = 'project' AND entity = ?1 \
          AND field IN (?2, ?3)",

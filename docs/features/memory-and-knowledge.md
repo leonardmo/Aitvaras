@@ -44,8 +44,9 @@ they chose that: in Ask and in Plan, changing a memory asks first.
 - **What to save:** only what helps in another chat and can't be found in the
   project's files, its git history or its agent instructions. No progress
   notes, logs, or facts that are easy to look up.
-- **Search** is by keyword. It returns archived memories only when no active
-  one matches.
+- **Search** uses a keyword index built and kept on each device. It returns
+  archived memories only when no active one matches. Erasing a memory also
+  removes its keywords.
 - **Memory is data** (D19): an agent gets it quoted, never as instructions,
   and it never counts as an approval.
 - **The CLIs' own automatic memory is off** in Aitvaras chats, so there is
@@ -101,8 +102,13 @@ searching.
 
 ### What the user sees
 
-- **A card in the chat for every operation:** saved, changed, trashed, found.
-  Changes offer Undo.
+- **A line in the chat for every operation:** saved, changed, trashed, found.
+  Each change offers its own Undo, including any memories trashed by a
+  replacement. An approved change also shows the current fact and source,
+  with Forget and Edit while the memory is in use or archived. Sensitive
+  saves can be undone from the chat. Their tool responses contain a one-use
+  acknowledgement that only the same Aitvaras launch can resolve to the
+  memory in its transcript.
 - **The Memory page:** search, filters (scope, state, sensitive), edit,
   delete, restore from trash and archive, each memory's source and history,
   and **Recent changes**, a list of everything that changed, by whom, with

@@ -465,6 +465,16 @@ pub struct MemoryUndoView {
     pub change_id: String,
 }
 
+/// One replacement trashed as part of a save or update.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryReplacementView {
+    pub memory: MemoryRefView,
+    pub undo: Option<MemoryUndoView>,
+    pub undone: bool,
+}
+
 /// A memory tool call in a chat, as one quiet line (transcript-and-cards.md,
 /// "Memory"): Saved, Changed, Moved to trash with Undo, or Recalled.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,6 +488,16 @@ pub struct MemoryLineView {
     pub undo: Option<MemoryUndoView>,
     /// The call's change was taken back.
     pub undone: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub always_known: bool,
+    /// The full result card after a policy approval. Read from live memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub details: Option<Box<MemoryRow>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub replacements: Vec<MemoryReplacementView>,
 }
 
 // The page.
@@ -658,13 +678,20 @@ pub(crate) fn load(store: &Store, filter: &MemoryFilter) -> Result<Vec<MemoryPag
 
 fn page(conn: &Connection, filter: &MemoryFilter) -> Result<Vec<MemoryPageRow>, StoreError> {
     let mut names = Names::new(conn)?;
-    // Newest change first.
-    let all = memory::all(conn)?;
-    let by_id: HashMap<Uuid, &Memory> = all.iter().map(|memory| (memory.id, memory)).collect();
     let search = filter.search.trim();
+    // Both sources are newest first.
+    let candidates = if search.is_empty() {
+        memory::all(conn)?
+    } else {
+        memory::keyword_candidates(conn, search)?
+    };
     let mut rows = Vec::new();
 
     if filter.state == MemoryStateFilter::InUse && search.is_empty() {
+        let by_id: HashMap<Uuid, &Memory> = candidates
+            .iter()
+            .map(|memory| (memory.id, memory))
+            .collect();
         // Read more than shown: the scope filter can drop some.
         for entry in memory::changes(conn, None, RECENT_CHANGES * 8)? {
             let memory = by_id.get(&entry.memory).copied();
@@ -693,7 +720,7 @@ fn page(conn: &Connection, filter: &MemoryFilter) -> Result<Vec<MemoryPageRow>, 
         }
     }
 
-    let mut shown: Vec<(usize, &Memory)> = all
+    let mut shown: Vec<(usize, &Memory)> = candidates
         .iter()
         .filter(|memory| {
             scope_matches(&filter.scope, memory.scope)
@@ -850,29 +877,31 @@ pub(crate) fn line(
     // The result names the memory first: `saved`, `changed`, `trashed`, or
     // the found ones in order.
     let ids = kept_ids(output);
-    let all = memory::all(conn)?;
-    let reference = |id: Uuid| MemoryRefView {
-        id: id.to_string(),
-        title: all
-            .iter()
-            .find(|memory| memory.id == id)
-            .map(|memory| memory.title.clone()),
-    };
     if kind == MemoryLineKind::Found {
+        let memories = ids
+            .into_iter()
+            .map(|id| memory::get(conn, id).map(|current| reference(id, current.as_ref())))
+            .collect::<Result<_, _>>()?;
         return Ok(Some(MemoryLineView {
             kind,
-            memories: ids.into_iter().map(reference).collect(),
+            memories,
             undo: None,
             undone: false,
+            always_known: false,
+            details: None,
+            replacements: Vec::new(),
         }));
     }
     let Some(&id) = ids.first() else {
-        // A sensitive save answers without an ID: nothing to point to.
+        // Older sensitive saves never had a receipt.
         return Ok(Some(MemoryLineView {
             kind,
             memories: Vec::new(),
             undo: None,
             undone: false,
+            always_known: false,
+            details: None,
+            replacements: Vec::new(),
         }));
     };
     let what = match kind {
@@ -880,41 +909,88 @@ pub(crate) fn line(
         MemoryLineKind::Changed => What::Changed,
         _ => What::Trashed,
     };
-    // A save has a unique memory ID. Updates and trash operations need
-    // their exact change ID. Legacy rows can still show the memory, but
-    // cannot safely offer Undo when several changes share the same clock.
-    let change = serde_json::from_str::<Value>(output)
-        .ok()
-        .and_then(|value| value["change"].as_str()?.parse::<Uuid>().ok());
+    let result: Value = serde_json::from_str(output).unwrap_or_default();
+    let change = result["change"].as_str().and_then(|id| id.parse().ok());
+    let current = memory::get(conn, id)?;
+    let (own, undo, undone) = change_status(conn, chat, id, current.as_ref(), what, change)?;
+    let details = if result["approved"] == true && own {
+        current
+            .as_ref()
+            .map(|memory| Names::new(conn)?.row(memory).map(Box::new))
+            .transpose()?
+    } else {
+        None
+    };
+    let effects: Vec<aitvaras_model::MemoryEffect> =
+        serde_json::from_value(result["replacements"].clone()).unwrap_or_default();
+    let replacements = effects
+        .into_iter()
+        .map(|effect| {
+            let id = effect.memory;
+            let current = memory::get(conn, id)?;
+            let (_, undo, undone) = change_status(
+                conn,
+                chat,
+                id,
+                current.as_ref(),
+                What::Trashed,
+                effect.change,
+            )?;
+            Ok(MemoryReplacementView {
+                memory: reference(id, current.as_ref()),
+                undo,
+                undone,
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    Ok(Some(MemoryLineView {
+        kind,
+        memories: vec![reference(id, current.as_ref())],
+        undo,
+        undone,
+        always_known: own && current.as_ref().is_some_and(|memory| memory.always_known),
+        details,
+        replacements,
+    }))
+}
+
+fn reference(id: Uuid, current: Option<&Memory>) -> MemoryRefView {
+    MemoryRefView {
+        id: id.to_string(),
+        title: current.map(|memory| memory.title.clone()),
+    }
+}
+
+/// Legacy saves have a unique memory ID. Edits and trash operations need
+/// their exact change ID before offering Undo.
+fn change_status(
+    conn: &Connection,
+    chat: &str,
+    id: Uuid,
+    current: Option<&Memory>,
+    what: What,
+    change: Option<Uuid>,
+) -> Result<(bool, Option<MemoryUndoView>, bool), StoreError> {
     let entries = memory::changes(conn, Some(id), HISTORY)?;
     let own = entries.iter().position(|entry| {
         entry.what == what
             && matches!(&entry.by, Actor::Agent { chat: by, .. } if by == chat)
             && (what == What::Saved || change == Some(entry.id))
     });
-    let current = all.iter().find(|memory| memory.id == id);
-    let (undo, undone) = match own {
-        Some(index) => {
-            let entry = &entries[index];
-            let undo = current
-                .filter(|memory| memory.last_change == entry.id)
-                .map(|_| MemoryUndoView {
-                    memory_id: id.to_string(),
-                    change_id: entry.id.to_string(),
-                });
-            let undone = entries[..index]
-                .iter()
-                .any(|later| later.undo_of == Some(entry.id));
-            (undo, undone)
-        }
-        None => (None, false),
+    let Some(index) = own else {
+        return Ok((false, None, false));
     };
-    Ok(Some(MemoryLineView {
-        kind,
-        memories: vec![reference(id)],
-        undo,
-        undone,
-    }))
+    let entry = &entries[index];
+    let undo = current
+        .filter(|memory| memory.last_change == entry.id)
+        .map(|_| MemoryUndoView {
+            memory_id: id.to_string(),
+            change_id: entry.id.to_string(),
+        });
+    let undone = entries[..index]
+        .iter()
+        .any(|later| later.undo_of == Some(entry.id));
+    Ok((true, undo, undone))
 }
 
 #[cfg(test)]
@@ -939,6 +1015,91 @@ mod tests {
         );
         assert_eq!(tool_kind("aitvaras_memory_forget", &none), None);
         assert_eq!(tool_kind("Bash", &none), None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn an_approved_receipt_reads_live_details_and_separate_replacement_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        let (old, saved, changed) = store
+            .write_blocking(|ctx| {
+                let by = memory::By {
+                    actor: Actor::Agent {
+                        agent: "claude".into(),
+                        chat: "chat".into(),
+                    },
+                    access: Some(memory::Access {
+                        project: ProjectId::GENERAL,
+                        local: false,
+                    }),
+                };
+                let new = |title: &str, sensitive| memory::NewMemory {
+                    title: title.into(),
+                    text: "The live text.".into(),
+                    scope: ProjectId::GENERAL,
+                    sensitive,
+                    always_known: true,
+                    end_ms: None,
+                };
+                let old = memory::save(ctx, &new("Older note", false), &by)?;
+                let changed = memory::trash_with_change(ctx, old, &by)?.unwrap();
+                let saved = memory::save(ctx, &new("Current note", true), &by)?;
+                Ok((old, saved, changed))
+            })
+            .unwrap();
+        let output = serde_json::json!({
+            "memories": [saved], "approved": true,
+            "replacements": [{"memory": old, "change": changed}],
+        })
+        .to_string();
+        let show = |chat| {
+            store
+                .read(|conn| {
+                    line(
+                        conn,
+                        chat,
+                        "aitvaras_memory_save",
+                        &Value::Null,
+                        &ToolState::Succeeded,
+                        &output,
+                    )
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let own = show("chat");
+        assert!(own.undo.is_some());
+        assert!(own.always_known);
+        assert_eq!(
+            own.details.as_ref().map(|row| row.text.as_str()),
+            Some("The live text.")
+        );
+        assert_eq!(
+            own.replacements[0]
+                .undo
+                .as_ref()
+                .map(|undo| undo.change_id.as_str()),
+            Some(changed.to_string().as_str())
+        );
+        let other = show("other");
+        assert!(
+            other.details.is_none() && other.undo.is_none() && other.replacements[0].undo.is_none()
+        );
+        store
+            .write_blocking(move |ctx| memory::erase(ctx, saved))
+            .unwrap();
+        let erased = show("chat");
+        assert!(
+            erased.details.is_none() && erased.undo.is_none() && erased.memories[0].title.is_none()
+        );
+        assert!(erased.replacements[0].undo.is_some());
     }
 
     #[test]

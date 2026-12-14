@@ -276,6 +276,45 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     assert!(!s.service.live(chat).compact_queued);
 }
 
+#[tokio::test]
+async fn busy_compaction_refuses_a_project_deleted_elsewhere() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let path = s.dir.path().to_str().unwrap().to_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Example")?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&path))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    let chat = s.service.start_chat(project, CODEX, "Hello").await.unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+
+    // This device was offline when another one removed the project.
+    // Apply the tombstone while its existing turn is still running.
+    s.store
+        .write(move |ctx| ctx.delete_project(project))
+        .await
+        .unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    assert!(matches!(
+        s.service.send(chat, "/compact").await,
+        Err(ChatError::NotFound("project"))
+    ));
+    assert!(!s.service.live(chat).compact_queued);
+
+    let agent = launcher.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(agent.sent(), ["Hello"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_cancels_compaction_during_the_idle_handoff() {
     stop_during_idle_handoff(false).await;

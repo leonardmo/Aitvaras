@@ -28,6 +28,12 @@ Decisions: D2, D11, D22.
 - **Folders can be added and removed at any time.** Running chats keep their
   working folder, and changes apply to the next turn or new chats. The page
   says so.
+- **Delete Project** is in the sidebar's project menu. The one-time
+  confirmation gives the number of memories moved to Trash. Project
+  folders and their files stay on their devices. A project with known
+  chats can't be deleted. If a chat arrives later from an offline device,
+  it stays readable under **Chats without a project** and keeps its
+  original project scope.
 
 ## Storage modes
 
