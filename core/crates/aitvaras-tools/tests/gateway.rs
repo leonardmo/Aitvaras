@@ -1797,15 +1797,22 @@ async fn an_ended_launchs_token_and_socket_are_gone() {
     let client = helper_client(&socket, &token).await.unwrap();
 
     drop(ended);
-    // The open session closes, the socket is gone, and the token opens no
-    // other launch's socket.
-    assert!(
-        client
-            .peer()
-            .call_tool(CallToolRequestParams::new("fake__echo"))
-            .await
-            .is_err()
-    );
+    // The open session closes. A call that reaches it before it does is
+    // refused without running or starting anything.
+    match client
+        .peer()
+        .call_tool(CallToolRequestParams::new("fake__echo"))
+        .await
+    {
+        Err(_) => {}
+        Ok(refused) => assert_eq!(refused.is_error, Some(true), "{refused:?}"),
+    }
+    assert!(pids(s.workdir.path()).is_empty(), "no server started");
+    tokio::time::timeout(Duration::from_secs(10), client.waiting())
+        .await
+        .expect("the session closes")
+        .unwrap();
+    // The socket is gone, and the token opens no other launch's socket.
     assert!(!socket.exists());
     assert!(knock(&socket, &token).await.is_err());
     let back = knock(running.socket(), &token).await.unwrap();
