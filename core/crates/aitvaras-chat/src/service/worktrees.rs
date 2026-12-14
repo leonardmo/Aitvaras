@@ -8,7 +8,7 @@ use aitvaras_model::{ChatId, ProjectId, StorageMode};
 use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{StoreError, chats, ops};
 
-use super::{ChatError, ChatService};
+use super::{ChatError, ChatService, lock};
 use crate::git::{GitError, Included, Repo, canonical};
 
 /// Branches of chat worktrees: `aitvaras/chat-<short id>`.
@@ -20,11 +20,13 @@ impl From<GitError> for ChatError {
     }
 }
 
-/// A chat running in a project, for the project record (#205 adds the
-/// files each one changes).
+/// Local activity. Absolute worktree paths never travel with presence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunningChat {
     pub chat: ChatId,
+    pub title: String,
+    pub files: Vec<String>,
+    pub truncated: bool,
     /// Its worktree, or `None` when it works in the project's checkout.
     pub worktree: Option<String>,
     pub branch: Option<String>,
@@ -139,6 +141,25 @@ impl ChatService {
     /// The running part of the project record: every chat with a turn in
     /// progress, and where it works.
     pub async fn running_chats(&self, project: ProjectId) -> Result<Vec<RunningChat>, ChatError> {
+        let mut rows = self.active_locations(project).await?;
+        for row in &mut rows {
+            let session = lock(&self.sessions).get(&row.chat).cloned();
+            let Some(session) = session else { continue };
+            let state = session.state.lock().await;
+            row.branch = lock(&session.turn_branch).clone();
+            if let Some(turn) = &state.edit_turn {
+                let first = (turn.first_seq - state.base - 1) as usize;
+                let cwd = lock(&session.launch_root);
+                if let Some(root) = cwd.as_deref() {
+                    (row.files, row.truncated) =
+                        turn_files(session.kind, root, &state.transcript.rows()[first..]);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    async fn active_locations(&self, project: ProjectId) -> Result<Vec<RunningChat>, ChatError> {
         Ok(self
             .read(move |store| {
                 store.read(|conn| {
@@ -150,6 +171,9 @@ impl ChatService {
                         let worktree = worktrees::get(conn, chat.id)?;
                         out.push(RunningChat {
                             chat: chat.id,
+                            title: chat.title,
+                            files: Vec::new(),
+                            truncated: false,
                             branch: worktree.as_ref().map(|w| w.branch.clone()),
                             worktree: worktree.map(|w| w.path),
                         });
@@ -168,7 +192,7 @@ impl ChatService {
             return Ok(false);
         }
         Ok(self
-            .running_chats(project)
+            .active_locations(project)
             .await?
             .iter()
             .any(|c| c.worktree.is_none()))
@@ -711,9 +735,104 @@ fn capitalize(text: &str) -> String {
     }
 }
 
+/// Reuse the turn's own rows so retries, failed edits and a new turn on
+/// the same CLI session cannot leave behind a stale set of changed files.
+fn turn_files(
+    kind: aitvaras_agents::AgentKind,
+    root: &Path,
+    rows: &[aitvaras_agents::transcript::Row],
+) -> (Vec<String>, bool) {
+    use aitvaras_agents::transcript::{Row, ToolState};
+    let mut files = std::collections::BTreeSet::new();
+    let mut bytes = 0;
+    let mut truncated = false;
+    for row in rows {
+        let Row::Tool {
+            name,
+            input,
+            state: ToolState::Succeeded,
+            ..
+        } = row
+        else {
+            continue;
+        };
+        let paths = if kind == aitvaras_agents::AgentKind::Codex && name == "edit" {
+            // Keep each rename together even when the file budget runs out.
+            let mut paths = Vec::new();
+            for change in input["changes"].as_array().into_iter().flatten() {
+                paths.extend(change["path"].as_str());
+                for key in ["movePath", "move_path"] {
+                    paths.extend(change[key].as_str());
+                    paths.extend(change["kind"][key].as_str());
+                }
+            }
+            paths
+        } else {
+            crate::bridge::edited_paths(kind, name, input)
+        };
+        for path in paths {
+            let path = Path::new(path);
+            let relative = if path.is_absolute() {
+                let Ok(p) = path.strip_prefix(root) else {
+                    continue;
+                };
+                p
+            } else {
+                path
+            };
+            if relative
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                continue;
+            }
+            let clean: PathBuf = relative
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .collect();
+            let Some(file) = clean.to_str() else { continue };
+            if file.is_empty() || file.chars().any(char::is_control) || files.contains(file) {
+                continue;
+            }
+            if files.len() == 64 || file.len() > 1024 || bytes + file.len() > 4096 {
+                truncated = true;
+                continue;
+            }
+            bytes += file.len();
+            files.insert(file.to_owned());
+        }
+    }
+    (files.into_iter().collect(), truncated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_renames_and_bounded_turn_files() {
+        use aitvaras_agents::{
+            AgentKind,
+            transcript::{Row, ToolState},
+        };
+        let mut changes =
+            vec![serde_json::json!({"path":"/work/old", "kind":{"move_path":"/work/new"}})];
+        changes.extend((0..64).map(|i| serde_json::json!({"path": format!("file-{i}")})));
+        let row = Row::Tool {
+            call: "edit-1".into(),
+            name: "edit".into(),
+            input: serde_json::json!({"changes":changes}),
+            output: String::new(),
+            state: ToolState::Succeeded,
+            warnings: Vec::new(),
+            flagged: None,
+        };
+        let (files, truncated) = turn_files(AgentKind::Codex, Path::new("/work"), &[row]);
+        assert!(truncated);
+        assert_eq!(files.len(), 64);
+        assert!(files.iter().any(|p| p == "old"));
+        assert!(files.iter().any(|p| p == "new"));
+    }
 
     #[test]
     fn project_names_become_one_folder() {

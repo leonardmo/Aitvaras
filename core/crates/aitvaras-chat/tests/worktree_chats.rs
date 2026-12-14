@@ -162,6 +162,7 @@ async fn the_composer_suggests_a_worktree_while_a_chat_runs_in_the_checkout() {
     let running = s.service.running_chats(g.project).await.unwrap();
     assert_eq!(running.len(), 1);
     assert_eq!((running[0].chat, &running[0].worktree), (first, &None));
+    assert_eq!(running[0].branch.as_deref(), Some("main"));
     fake.latest().end_turn();
     s.wait_until("the turn to end", |s| {
         (!s.chat(first).status.is_active()).then_some(())
@@ -1022,4 +1023,76 @@ async fn a_hook_planted_between_turns_is_named_at_the_next_turns_end() {
     // Named once: the next quiet turn says nothing.
     turn_doing(&s, &fake, chat, false, || {}).await;
     assert_eq!(hook_notices(&s, chat).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_reports_a_detached_worktree_without_a_branch() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    sh(
+        Path::new(&worktree_of(&s, chat).path),
+        &["switch", "--detach"],
+    );
+    s.service.send(chat, "Next").await.unwrap();
+    let running = s.service.running_chats(g.project).await.unwrap();
+    assert_eq!(running[0].branch, None);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_resolves_the_launch_root_for_a_symlinked_folder() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        transcript::{Row, ToolState},
+    };
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let alias = s.dir.path().join("link");
+    let folder = s.dir.path().join("real");
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&folder, &alias).unwrap();
+    let project = ProjectId::GENERAL;
+    s.store
+        .write(move |ctx| chats::set_folder(ctx, project, alias.to_str()))
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat(project, AgentKind::Claude, "Fix")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let path = fake.cwds.lock().unwrap()[0].join("src/lib.rs");
+    fake.latest().emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Edit".into(),
+        input: serde_json::json!({"file_path":path}),
+    });
+    fake.latest().emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    s.wait_until("edit", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|r| {
+                matches!(
+                    r,
+                    Row::Tool {
+                        state: ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.service.running_chats(project).await.unwrap()[0].files,
+        ["src/lib.rs"]
+    );
 }

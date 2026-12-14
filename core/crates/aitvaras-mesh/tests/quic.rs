@@ -459,8 +459,13 @@ async fn replayed_datagrams_create_nothing() {
         reply.expect("request"),
         [b"echo:".as_slice(), attachment_chunk.as_slice()].concat()
     );
+    let presence = br#"{"type":"projectPresence","rows":[{"files":["src/example_presence.rs"]}]}"#;
+    phone
+        .request(server.local_id(), presence.to_vec(), DEADLINE)
+        .await
+        .expect("presence");
     let connections = server.stats().connections;
-    assert_eq!(count(&seen), 1);
+    assert_eq!(count(&seen), 2);
 
     // Replay the whole capture (handshake, pairing, request) from another
     // address.
@@ -491,7 +496,11 @@ async fn replayed_datagrams_create_nothing() {
         .collect();
     assert_eq!(
         bodies,
-        vec![attachment_chunk.to_vec(), b"twice".to_vec()],
+        vec![
+            attachment_chunk.to_vec(),
+            presence.to_vec(),
+            b"twice".to_vec()
+        ],
         "replay was delivered"
     );
     assert!(!server.trust().is_pinned(&DeviceId::from_bytes([0; 32])));
@@ -501,6 +510,8 @@ async fn replayed_datagrams_create_nothing() {
     let server_fp = server.local_id();
     for needle in [
         &b"ZXhhbXBsZSBhdHRhY2htZW50IGNodW5r"[..],
+        b"projectPresence",
+        b"src/example_presence.rs",
         b"echo:",
         b"aitvaras",
         b"Aitvaras",

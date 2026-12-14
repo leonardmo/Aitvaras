@@ -195,6 +195,9 @@ struct Session {
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    /// Canonical folder passed to the CLI, even for a symlinked project.
+    launch_root: Mutex<Option<PathBuf>>,
+    turn_branch: Mutex<Option<String>>,
     shell: Mutex<Shell>,
     /// The fact line's note when the chat works in a worktree.
     worktree_note: Mutex<Option<String>>,
@@ -943,7 +946,8 @@ impl ChatService {
                 .map_err(ChatError::GitState);
         }
         if can_run.is_ok() {
-            self.note_hooks(&session, record.id, record.project).await;
+            self.note_repository(&session, record.id, record.project)
+                .await;
         }
         let input = InputId(self.input_ids.new_uuid());
         let turn = {
@@ -1563,10 +1567,12 @@ impl ChatService {
     /// Watches the hooks the chat worktree and checkout use when those
     /// hooks are in agent-writable folders (#227, #242). Existing baselines
     /// come from the previous turn's end, including for autonomous turns.
-    async fn note_hooks(&self, session: &Session, chat: ChatId, project: ProjectId) {
+    async fn note_repository(&self, session: &Session, chat: ChatId, project: ProjectId) {
+        *lock(&session.turn_branch) = None;
         let mut folders = Vec::new();
-        if let Ok(folder) = self.chat_folder(chat, project).await {
-            folders.push(folder);
+        let working = self.chat_folder(chat, project).await.ok();
+        if let Some(folder) = &working {
+            folders.push(folder.clone());
         }
         if let Ok(checkout) = self.folder(project).await
             && !folders.contains(&checkout)
@@ -1583,6 +1589,12 @@ impl ChatService {
             let Ok(repo) = self.git.open(&folder).await else {
                 continue;
             };
+            // Sample once while we already hold the repository lock. A
+            // presence request from a peer must never start git commands.
+            if Some(&folder) == working.as_ref() {
+                let branch = repo.branch(&folder).await;
+                *lock(&session.turn_branch) = branch;
+            }
             match repo.hooks_policy(Some(&roots)).await {
                 crate::git::HookPolicy::Skip(dir) if !dirs.contains(&dir) => dirs.push(dir),
                 crate::git::HookPolicy::Unknown => unverified = true,
@@ -1764,6 +1776,7 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
         *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
@@ -2039,7 +2052,7 @@ impl ChatService {
                 }
                 // The previous turn's end left a baseline; this adds one for
                 // a hooks folder git uses now (core.hooksPath changed).
-                self.note_hooks(session, session.chat, session.project)
+                self.note_repository(session, session.chat, session.project)
                     .await;
                 // In a stopped or failed chat the queue stays paused after
                 // this turn completes (chat.md, "Queue"). The turn had no
@@ -2946,6 +2959,8 @@ impl ChatService {
                     launched: Mutex::new(None),
                     tools: Mutex::new(None),
                     cwd: Mutex::new(None),
+                    launch_root: Mutex::new(None),
+                    turn_branch: Mutex::new(None),
                     shell: Mutex::default(),
                     worktree_note: Mutex::new(None),
                     hooks: Mutex::new(Vec::new()),

@@ -21,6 +21,9 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    ProjectPresence {
+        project: aitvaras_model::ProjectId,
+    },
     // Subscriber → host.
     Subscribe {
         sub: u64,
@@ -518,6 +521,11 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    ProjectPresence {
+        project: aitvaras_model::ProjectId,
+        rows: Vec<crate::ActiveChat>,
+        truncated: bool,
+    },
     Done,
     /// A new chat, card or login.
     Created {

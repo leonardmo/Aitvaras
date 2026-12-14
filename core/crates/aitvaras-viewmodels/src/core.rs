@@ -1,5 +1,7 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod presence;
+
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
 use std::fmt;
