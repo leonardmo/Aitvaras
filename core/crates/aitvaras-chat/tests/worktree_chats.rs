@@ -1173,7 +1173,10 @@ async fn overlap_survives_the_other_turn_but_skips_separate_worktrees() {
             .then_some(())
     })
     .await;
-    s.service.send(second, "Continue").await.unwrap();
+    s.service
+        .send(second, "/src/main.rs needs a fix")
+        .await
+        .unwrap();
     common::wait_sent(&b, 2).await;
     assert!(b.catch_ups()[1].as_deref().is_some_and(|text| {
         text.contains("Concurrent edits last turn") && text.contains("src/lib.rs")
@@ -1214,4 +1217,62 @@ async fn overlap_survives_the_other_turn_but_skips_separate_worktrees() {
     let current = fake.edit_hooks.lock().unwrap()[3].clone();
     assert!(current.warning("again").await.is_some());
     assert!(hooks[0].warning("again").await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlap_uses_the_folder_each_chat_actually_launched_in() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        transcript::{Row, ToolState},
+    };
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let project = ProjectId::GENERAL;
+    let a = s
+        .service
+        .start_chat(project, AgentKind::Claude, "Edit")
+        .await
+        .unwrap();
+    common::poll("launch", || fake.launched() == 1).await;
+    let agent = fake.latest();
+    common::wait_sent(&agent, 1).await;
+    agent.emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Write".into(),
+        input: serde_json::json!({"file_path":"file.txt"}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    s.wait_until("edit", |s| {
+        s.rows(a)
+            .iter()
+            .any(|r| {
+                matches!(
+                    r,
+                    Row::Tool {
+                        state: ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    let next = s.dir.path().join("elsewhere");
+    std::fs::create_dir(&next).unwrap();
+    s.service
+        .set_folder(project, Some(next.to_string_lossy().into()))
+        .await
+        .unwrap();
+    s.service
+        .start_chat(project, AgentKind::Claude, "Edit again")
+        .await
+        .unwrap();
+    common::poll("second launch", || fake.launched() == 2).await;
+    common::wait_sent(&fake.latest(), 1).await;
+    let hook = fake.edit_hooks.lock().unwrap()[1].clone();
+    assert!(hook.warning("file.txt").await.is_none());
 }

@@ -245,6 +245,10 @@ async fn the_fact_line_leaves_slash_commands_alone() {
         agent.start(SessionStart::New).await.expect("start");
         let mut input = TurnInput::text(input_id(1), text);
         input.facts = Some(FACTS.into());
+        assert_eq!(
+            agent.takes_facts(&input),
+            matches!(text, "hi" | "/src/main.rs needs a fix")
+        );
         let catch_up = agent.send(input).await.expect("send");
         agent.shutdown().await;
         (catch_up, sent_texts(&sink))
@@ -255,6 +259,11 @@ async fn the_fact_line_leaves_slash_commands_alone() {
             (CatchUp::None, vec![command.to_owned()])
         );
     }
+    let path = "/src/main.rs needs a fix";
+    assert_eq!(
+        send(path).await,
+        (CatchUp::None, vec![format!("{FACTS}\n\n{path}")])
+    );
     assert_eq!(
         send("hi").await,
         (CatchUp::None, vec![format!("{FACTS}\n\nhi")])

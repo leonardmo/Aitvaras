@@ -29,11 +29,19 @@ fn quoted(value: impl Serialize) -> String {
 
 #[derive(Default)]
 pub(super) struct Overlaps {
-    seen: BTreeSet<String>,
+    pub(super) seen: BTreeSet<String>,
     pub(super) pending: BTreeSet<String>,
 }
 
 impl ChatService {
+    /// A folder can change while a process is running. Compare canonical
+    /// roots from the launches, keeping both paths on the local device.
+    pub fn same_launch_folder(&self, first: ChatId, second: ChatId) -> bool {
+        let sessions = lock(&self.sessions);
+        let root = |id| sessions.get(&id).and_then(|s| lock(&s.launch_root).clone());
+        matches!((root(first),root(second)),(Some(a),Some(b)) if a==b)
+    }
+
     async fn siblings(&self, session: &Session) -> Vec<Sibling> {
         tokio::time::timeout(Duration::from_millis(500), self.load_siblings(session))
             .await
@@ -59,7 +67,9 @@ impl ChatService {
                 title: r.title,
                 device: "this device".into(),
                 branch: r.branch,
-                shared_folder: shared && r.worktree.is_none(),
+                shared_folder: shared
+                    && r.worktree.is_none()
+                    && self.same_launch_folder(session.chat, r.chat),
                 worktree: r.worktree.is_some(),
                 files: r.files,
                 truncated: r.truncated,
@@ -72,17 +82,8 @@ impl ChatService {
         session: &Session,
         input: &mut TurnInput,
     ) -> BTreeSet<String> {
-        // Native slash commands can omit all facts. Preserve the reminder
-        // until a normal message rather than consuming it on /compact.
-        if input.text.starts_with('/') && !input.literal {
-            return BTreeSet::new();
-        }
         let siblings = self.siblings(session).await;
-        let pending = {
-            let mut overlaps = lock(&session.overlaps);
-            overlaps.seen.clear();
-            overlaps.pending.clone()
-        };
+        let pending = lock(&session.overlaps).pending.clone();
         if siblings.is_empty() && pending.is_empty() {
             return pending;
         }

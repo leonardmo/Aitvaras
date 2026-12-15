@@ -1549,7 +1549,11 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
-        let pending = self.activity_facts(&session, &mut turn_input).await;
+        let pending = if agent.takes_facts(&turn_input) {
+            self.activity_facts(&session, &mut turn_input).await
+        } else {
+            BTreeSet::new()
+        };
         if !session.is_current(turn) {
             return;
         }
@@ -2838,6 +2842,7 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
+        lock(&session.overlaps).seen.clear();
         state.edit_turn = Some(audit);
         Ok(())
     }

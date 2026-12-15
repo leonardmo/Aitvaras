@@ -247,7 +247,10 @@ impl Core {
                     device: name.clone(),
                     branch: row.branch,
                     worktree: row.worktree,
-                    shared_folder: shared && !row.worktree && linked,
+                    shared_folder: shared
+                        && !row.worktree
+                        && linked
+                        && (!device.local || self.chats().same_launch_folder(caller, row.chat)),
                     files: row.files,
                     truncated: row.truncated || device.truncated,
                 });

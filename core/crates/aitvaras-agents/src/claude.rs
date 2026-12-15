@@ -506,6 +506,17 @@ impl Agent for ClaudeAdapter {
         Ok(())
     }
 
+    fn takes_facts(&self, input: &TurnInput) -> bool {
+        self.link.with(|p| {
+            input
+                .command(&MentionContext {
+                    commands: &p.commands,
+                    project: &self.cwd,
+                })
+                .is_none()
+        })
+    }
+
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
         let commands = self.commands_with_paths();
         let context = MentionContext {

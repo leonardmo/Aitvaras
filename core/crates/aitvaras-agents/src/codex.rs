@@ -534,6 +534,18 @@ impl Agent for CodexAdapter {
         Ok(())
     }
 
+    fn takes_facts(&self, input: &TurnInput) -> bool {
+        self.link.with(|p| {
+            input
+                .command(&MentionContext {
+                    commands: &p.commands,
+                    project: &self.spec.cwd,
+                })
+                .as_deref()
+                != Some("compact")
+        })
+    }
+
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
         let (thread, commands, running) = self.link.with(|p| {
             (
