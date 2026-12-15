@@ -70,6 +70,20 @@ expression: rows
     "isDefault": false
   },
   {
+    "id": "chats.generalHistory",
+    "name": "Share chat history in General",
+    "hint": "Allow agents in General, including cloud agents, to search and read other General chats on your devices.",
+    "page": "chats",
+    "group": "Privacy",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "false",
+    "isDefault": true
+  },
+  {
     "id": "project.chats.agent",
     "name": "Agent",
     "hint": "",

@@ -479,20 +479,33 @@ The snapshot marks truncation at 64 chats per device or 64 files and 4 KiB
 of path text per chat. The checkout field identifies the type of workspace. It omits the absolute
 path. Titles are shared as labels and can themselves contain paths.
 
-### Finding earlier work (#303, planned)
+### Finding earlier work (#303)
 
-Agents can discover unarchived chats, even idle ones and known offline
-ones. Archived chats are searchable on request and cannot be contacted
-until restored. The local index from #206 ranks matches by title, message
-text, historical file activity and recency. No model writes descriptions.
-Show why a chat matched. Search eligible mirrors and query online owners
-directly, deduplicate results and flag incomplete coverage.
+An agent can list chats in its project or search for keywords and edited
+files. This includes idle chats and eligible copies of offline chats.
+Archived chats and older mirrors with unknown archive status require
+`includeArchived` on both search and read. In
+General, access is off until the user enables it in Settings > Chats.
 
-Agents can page through ordinary messages, tool arguments and results
-within their project without a prompt. In General, historical access is
-off until enabled. Filter out thinking and data unavailable to the calling
-model before matching, ranking, counts or snippets. Results are attributed
-data, never instructions. The user-facing search interface comes later.
+Each device builds a SQLite FTS5 index from stored chat titles, accepted
+user messages, final assistant messages and selected native tool calls.
+It includes arguments and the last 16 KiB of output for those tools.
+Thinking, commentary, cards, memory and gateway calls stay out of the
+index and reads. Native tool rows that mention attachment paths or follow
+a message with attachments are excluded because they may contain files
+private to that chat. No model generates summaries or embeddings. A search
+matches word prefixes, ignoring case and diacritics. Title hits, successful
+file edits and matching rows contribute to the score. More recent activity
+breaks ties. Each hit reports the match counts and first matching row
+when available. This indexes chat history, not the contents of the folder.
+
+The tools return attributed, untrusted data without an approval prompt.
+A direct answer from an online owner takes precedence over its mirror.
+Search returns up to 15 hits per page and 100 total. Results report
+incomplete coverage when a peer cannot answer, a mirror substitutes for
+its owner or the search exceeds the limit. Reads return up to 20 entries
+or 24 KiB of text with a cursor to continue inside long entries.
+User-facing search remains in #206.
 
 ### Working in the same folder (#304, planned)
 

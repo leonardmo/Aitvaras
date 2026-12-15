@@ -31,6 +31,7 @@ pub mod backup;
 pub mod chats;
 pub mod devices;
 mod error;
+pub mod history;
 pub mod mcp;
 pub mod memory;
 mod migrate;

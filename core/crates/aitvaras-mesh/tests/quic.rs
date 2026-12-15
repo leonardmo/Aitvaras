@@ -464,8 +464,13 @@ async fn replayed_datagrams_create_nothing() {
         .request(server.local_id(), presence.to_vec(), DEADLINE)
         .await
         .expect("presence");
+    let history = br#"{"type":"projectHistory","answer":{"page":{"entries":[{"text":"example history marker"}]}}}"#;
+    phone
+        .request(server.local_id(), history.to_vec(), DEADLINE)
+        .await
+        .expect("history");
     let connections = server.stats().connections;
-    assert_eq!(count(&seen), 2);
+    assert_eq!(count(&seen), 3);
 
     // Replay the whole capture (handshake, pairing, request) from another
     // address.
@@ -499,6 +504,7 @@ async fn replayed_datagrams_create_nothing() {
         vec![
             attachment_chunk.to_vec(),
             presence.to_vec(),
+            history.to_vec(),
             b"twice".to_vec()
         ],
         "replay was delivered"
@@ -511,6 +517,8 @@ async fn replayed_datagrams_create_nothing() {
     for needle in [
         &b"ZXhhbXBsZSBhdHRhY2htZW50IGNodW5r"[..],
         b"projectPresence",
+        b"projectHistory",
+        b"example history marker",
         b"src/example_presence.rs",
         b"echo:",
         b"aitvaras",

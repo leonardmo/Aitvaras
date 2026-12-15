@@ -144,12 +144,15 @@ impl Writer {
             }
         }
 
-        let committed = self.persist_clock(clock_used).and_then(|()| {
-            self.state
-                .conn
-                .execute_batch("COMMIT")
-                .map_err(StoreError::from)
-        });
+        let committed = self
+            .persist_clock(clock_used)
+            .and_then(|()| crate::history::refresh(&self.state.conn))
+            .and_then(|()| {
+                self.state
+                    .conn
+                    .execute_batch("COMMIT")
+                    .map_err(StoreError::from)
+            });
         match committed {
             Ok(()) => {
                 let quarantine_changed = changes.contains(&Change::SyncClock);
