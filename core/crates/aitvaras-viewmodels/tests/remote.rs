@@ -1650,8 +1650,9 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
         })
         .await
         .unwrap();
-    // Without a folder the chat's turn fails, and it isn't running any more.
-    let folder = server.dir.path().join("local");
+    // Without a folder the launch fails, and the chat soon stops counting
+    // as running.
+    let folder = server.dir.path().join("folder");
     std::fs::create_dir(&folder).unwrap();
     server
         .core
@@ -1663,6 +1664,7 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
         .start_chat(&project.to_string(), ChatAgent::ClaudeCode, "Private")
         .await
         .unwrap();
+    server.launcher.latest().await;
     assert_eq!(
         server.core.project_presence(project).await.unwrap()[0]
             .rows
