@@ -677,6 +677,14 @@ async fn a_thief_with_the_old_key_gets_nothing() {
         matches!(guessed, Err(MeshError::Pairing(PairingError::WrongSecret))),
         "{guessed:?}"
     );
+    // Every device learned the Mac's key from the list (#159), so the phone
+    // answers it until it hears of the removal from the server.
+    let gone = DeviceId::from_hex(&old).unwrap();
+    eventually(async || {
+        phone.catch_up().await;
+        phone.standing(&old) == Standing::Removed && !phone.mesh.trust().is_pinned(&gone)
+    })
+    .await;
     // Nor can it talk: the trust it claims itself counts for nothing.
     for victim in [&server, &mac, &phone] {
         thief.trust().pin(victim.mesh.local_id());
@@ -853,4 +861,105 @@ async fn copies_kept_by_name_survive_the_new_key() {
         .unwrap();
     mac.core.pull_mirrors().await.unwrap();
     assert!(mac.mirror(chat).is_some(), "removed once more");
+}
+
+/// Attack: a removed device reaches one that hasn't heard of the removal
+/// and plants records there to undo it: paired again, with an address, and
+/// a newer name on its own record that hides which key was removed. Once
+/// the two meet, every device refuses it anyway, also after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_cant_undo_it_through_one_that_hasnt_heard() {
+    let (server, mac, phone, net, _project) = three().await;
+    let (old, old_mesh) = (mac.id(), mac.mesh.local_id());
+    // The two learn of each other from the list, through the server.
+    eventually(async || {
+        mac.catch_up().await;
+        phone.catch_up().await;
+        phone.mesh.trust().is_pinned(&old_mesh)
+            && mac.mesh.trust().is_pinned(&phone.mesh.local_id())
+    })
+    .await;
+
+    // The phone can't hear of it yet.
+    net.set_online(server.mesh.local_id(), false);
+    server.core.unpair(&old).await.unwrap();
+    // Pushed as the attacker would: its own core wouldn't write this.
+    let ops = mac.store().read(ops::all_ops).unwrap();
+    // From here on only the key acts, without the core that would call in.
+    let key = mac.keys.key();
+    mac.core.shutdown().await;
+    drop(mac);
+    let (attacker, _inbox) = net.join_identity(key);
+    attacker.trust().pin(phone.mesh.local_id());
+    attacker.trust().pin(server.mesh.local_id());
+    let find = |field: &str| {
+        let about = ops.iter().find(|op| op.value == old.as_str()).unwrap();
+        let mut op = ops
+            .iter()
+            .rfind(|op| op.entity == about.entity && op.field == field)
+            .unwrap()
+            .clone();
+        op.id = uuid::Uuid::new_v4();
+        op.ts.wall_ms += 30_000;
+        op
+    };
+    let (again, mut addrs, mut name) = (find("pairedMs"), find("pairedMs"), find("meshId"));
+    addrs.field = "addrs".into();
+    addrs.value = serde_json::json!(["192.0.2.66:4000"]);
+    addrs.ts.counter += 1;
+    name.value = "nobody".into();
+    name.ts.counter += 2;
+    let planted = Envelope::new(Request::SyncPush {
+        ops: [again, addrs, name].iter().map(Into::into).collect(),
+    });
+    attacker
+        .request(
+            phone.mesh.local_id(),
+            planted.encode(),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(phone.standing(&old), Standing::Paired, "not heard yet");
+    let hidden = |peer: &Peer| {
+        peer.store()
+            .read(ops::all_ops)
+            .unwrap()
+            .iter()
+            .any(|op| op.field == "meshId" && op.value == "nobody")
+    };
+    assert!(hidden(&phone), "the planted name arrived");
+
+    net.bring_back(server.mesh.local_id());
+    // The removed device stays silent: calling would get it cut off, but the
+    // phone must stop syncing to it by itself.
+    for victim in [&phone, &server] {
+        eventually(async || {
+            phone.catch_up().await;
+            victim.standing(&old) == Standing::Removed && hidden(victim)
+        })
+        .await;
+        eventually(async || !victim.mesh.trust().is_pinned(&old_mesh)).await;
+    }
+    for victim in [&phone, &server] {
+        let refused = attacker
+            .request(
+                victim.mesh.local_id(),
+                planted.encode(),
+                Duration::from_secs(2),
+            )
+            .await;
+        assert!(
+            matches!(refused, Err(MeshError::NotPaired(_))),
+            "{refused:?}"
+        );
+    }
+    // Broken off before the saved pairing went, it isn't trusted at the
+    // next start either.
+    let mut saved = aitvaras_peer::Peers::load(&phone.peers_file());
+    assert!(!saved.pinned.contains(&old));
+    saved.pinned.push(old.clone());
+    saved.save(&phone.peers_file()).unwrap();
+    let phone = phone.restart(&net).await;
+    assert!(!phone.mesh.trust().is_pinned(&old_mesh));
 }

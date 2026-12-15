@@ -778,3 +778,76 @@ async fn a_device_that_connects_in_during_a_dial_is_online() {
     a.close().await;
     b.close().await;
 }
+
+/// Attack: someone on the network records two devices that learned each
+/// other's keys and addresses from the replicated list (#159) and never
+/// paired directly. Nothing they say is readable, and replaying it opens
+/// nothing and delivers nothing, before and after the key is removed.
+#[tokio::test]
+async fn devices_that_never_paired_directly_leak_nothing_and_cant_be_replayed() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    let (relay, recorded, both_ways) = recording_relay(server.local_addr().expect("addr")).await;
+    server.trust().pin(phone.local_id());
+    phone.trust().pin(server.local_id());
+    phone.set_peer_addrs(server.local_id(), vec![relay]);
+    let record = format!(
+        r#"{{"field":"addrs","meshId":"{}","value":["192.0.2.7:4000"]}}"#,
+        phone.local_id().to_hex()
+    );
+    phone
+        .request(server.local_id(), record.clone().into_bytes(), DEADLINE)
+        .await
+        .expect("a learned device is reached");
+
+    let replay = async || {
+        let replayer = UdpSocket::bind(loopback()).await.expect("replayer");
+        let capture = recorded.lock().expect("lock").clone();
+        assert!(!capture.is_empty());
+        for datagram in &capture {
+            replayer
+                .send_to(datagram, server.local_addr().expect("addr"))
+                .await
+                .expect("send");
+        }
+    };
+    let connections = server.stats().connections;
+    replay().await;
+    // A real request afterwards: anything the replay did shows up first.
+    phone
+        .request(server.local_id(), b"next".to_vec(), DEADLINE)
+        .await
+        .expect("still works");
+    assert_eq!(server.stats().connections, connections);
+    assert_eq!(count(&seen), 2, "only the two real requests");
+
+    server.remove(&phone.local_id());
+    replay().await;
+    phone
+        .request(server.local_id(), b"removed".to_vec(), DEADLINE)
+        .await
+        .expect_err("a removed key gets no answer");
+    assert_eq!(server.stats().connections, connections);
+    assert_eq!(count(&seen), 2, "nothing more was delivered");
+
+    let wire = both_ways.lock().expect("lock").concat();
+    let hex = phone.local_id().to_hex();
+    for needle in [
+        record.as_bytes(),
+        b"addrs",
+        b"meshId",
+        b"192.0.2.7",
+        hex.as_bytes(),
+        phone.local_id().as_bytes(),
+        server.local_id().as_bytes(),
+    ] {
+        assert!(
+            !wire.windows(needle.len()).any(|w| w == needle),
+            "plaintext on the wire: {:?}",
+            String::from_utf8_lossy(needle)
+        );
+    }
+    server.close().await;
+    phone.close().await;
+}

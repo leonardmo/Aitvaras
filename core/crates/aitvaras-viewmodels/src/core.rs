@@ -521,7 +521,11 @@ impl Core {
             setup.peers_file,
         );
         // Removed keys never pair again, from before the first connection.
-        for id in self.store.read(devices::removed)? {
+        let trusted = trusted_ids(setup.network.as_ref(), &client);
+        for id in self
+            .store
+            .read(move |conn| devices::removed_with(conn, &trusted))?
+        {
             if let Some(id) = DeviceId::from_hex(&id) {
                 setup.network.remove(&id);
             }
@@ -706,13 +710,11 @@ impl Core {
     /// devices (D11), as if it was unpaired here.
     async fn drop_removed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        let mut trusted = mesh.network.pinned();
-        trusted.extend(mesh.client.paired());
-        trusted.sort();
-        trusted.dedup();
+        let trusted = trusted_ids(mesh.network.as_ref(), &mesh.client);
+        let known = trusted.clone();
         let removed: Vec<DeviceId> = self
             .store
-            .read(devices::removed)?
+            .read(move |conn| devices::removed_with(conn, &known))?
             .iter()
             .filter_map(|id| DeviceId::from_hex(id))
             .collect();
@@ -721,7 +723,7 @@ impl Core {
         }
         let removed: Vec<DeviceId> = removed
             .into_iter()
-            .filter(|id| trusted.contains(id))
+            .filter(|id| trusted.contains(&id.to_hex()))
             .collect();
         let mut result = Ok(());
         for id in removed {
@@ -3068,6 +3070,19 @@ impl RemoteDevice {
         })
         .await
     }
+}
+
+/// Every key this device trusts now or saved as paired, by mesh ID (hex).
+fn trusted_ids(network: &dyn crate::remote::Network, client: &RemoteClient) -> Vec<String> {
+    let mut ids: Vec<String> = network
+        .pinned()
+        .into_iter()
+        .chain(client.paired())
+        .map(|id| id.to_hex())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
 }
 
 /// Trusts every device of the user's that wasn't removed, whichever device

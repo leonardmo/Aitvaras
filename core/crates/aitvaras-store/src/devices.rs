@@ -108,6 +108,22 @@ pub fn removed(conn: &Connection) -> Result<Vec<String>, StoreError> {
     Ok(out)
 }
 
+/// Every removed device, by mesh ID, with those of `trusted` (mesh IDs,
+/// hex) that were removed. A record's name can be overwritten by any
+/// device that syncs, also by the removed one through a device that
+/// hasn't heard of it, and then [`removed`] can't tell whose it is. The
+/// record's ID can't be changed, so the keys a device trusts are looked
+/// up by it. Whoever decides what to trust uses this one.
+pub fn removed_with(conn: &Connection, trusted: &[String]) -> Result<Vec<String>, StoreError> {
+    let mut out = removed(conn)?;
+    for mesh_id in trusted {
+        if !out.contains(mesh_id) && standing(conn, mesh_id)? == Standing::Removed {
+            out.push(mesh_id.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// Every device that counts, by mesh ID (hex, lowercase): recorded as
 /// paired or known at startup, and never removed. This device too.
 pub fn paired(conn: &Connection) -> Result<Vec<String>, StoreError> {
@@ -149,7 +165,8 @@ pub const MAX_ADDRS: usize = 16;
 /// that names one host. Loopback counts: a device that listens only there
 /// is reached from its own host (another profile, a test).
 fn usable(addr: &SocketAddr) -> bool {
-    let ip = addr.ip();
+    // An IPv4 address inside an IPv6 one is judged as what it is.
+    let ip = addr.ip().to_canonical();
     let link_local = match ip {
         IpAddr::V4(v4) => v4.is_link_local() || v4.is_broadcast(),
         IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,

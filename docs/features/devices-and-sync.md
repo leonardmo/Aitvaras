@@ -37,6 +37,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - Every device trusts every device on the list that wasn't removed, and
     syncs with it whenever it can reach it. Any paired device can add a
     device to the list, as it could pair one; the Devices page shows each.
+    That includes a removed device, through one that hasn't heard of the
+    removal: it can't undo its own, but a second key it adds there counts
+    everywhere until that key is removed too. So after removing a stolen
+    device, check the list for devices you don't know.
 - **Coming back.** A removed device can be paired again; it gets a new
   device key when it is, with a fresh link as for any device.
   - On a Mac nothing more is needed: it makes the key itself, because its

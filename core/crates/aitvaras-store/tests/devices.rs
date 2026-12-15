@@ -385,3 +385,26 @@ fn malformed_address_records_read_as_none() {
         assert!(x.store.read(|c| addresses(c, Y)).unwrap().is_empty());
     }
 }
+
+/// Attack: addresses written so a plain check misses what they are (an
+/// IPv4 address inside an IPv6 one) count like the plain form.
+#[test]
+fn disguised_addresses_dont_count() {
+    use aitvaras_store::devices::addresses;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 14);
+    let given = [
+        addr("[::ffff:0.0.0.0]:4000"),
+        addr("[::ffff:224.0.0.1]:4000"),
+        addr("[::ffff:169.254.1.1]:4000"),
+        addr("[::ffff:255.255.255.255]:4000"),
+        addr("[::ffff:192.0.2.7]:4000"),
+    ];
+    peer.store
+        .write_blocking(move |ctx| ctx.record_addrs(Y, &given))
+        .unwrap();
+    assert_eq!(
+        peer.store.read(|c| addresses(c, Y)).unwrap(),
+        vec![addr("[::ffff:192.0.2.7]:4000")]
+    );
+}
