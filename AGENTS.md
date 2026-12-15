@@ -262,7 +262,7 @@ CI-Build: skip-package (make check passed on a rebase onto current origin/main)
 Use it when the package tests can't catch anything new: the change is
 outside `Sources/`, `Tests/`, `Package.*` and the Node helpers, or you ran
 `make check` on a branch rebased onto current `origin/main` and nothing
-changed since. Rebase again and drop the trailer if `main` moved in a way
+changed since. Update again and drop the trailer if `main` moved in a way
 that touches your code.
 
 Both trailers cover only the commit they are on: a later commit without one
@@ -332,8 +332,8 @@ grade, and review ends when nothing graded Must fix is left:
   description. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
   fails without it, and when commits came after that SHA. Clean merges of
   `main` and accepted screenshots (PNG only) don't need a new round, a
-  conflict resolved by hand does. Dependabot's PRs are exempt. Never write the
-  line without the review.
+  conflict resolved by hand does. Dependabot's PRs are exempt while all
+  commits are its own. Never write the line without the review.
 
 ## Definition of done
 

@@ -23,8 +23,31 @@ fail() {
 head=$(git rev-parse --verify --quiet --end-of-options "${PR_HEAD:?}^{commit}") || fail "the PR's head commit isn't in this checkout"
 base=$(git rev-parse --verify --quiet --end-of-options "${PR_BASE:?}^{commit}") || fail "the base branch isn't in this checkout"
 
+# Commits after $1 that need a review, one per line. $2 = "dependabot" also
+# lets Dependabot's own commits through (GitHub commits them for it; an
+# amended one has another committer).
+unreviewed() {
+    local commits commit parents changed who
+    commits=$(git rev-list --parents "$head" "^$1" "^$base")
+    while read -r commit parents; do
+        [[ -n "$commit" ]] || continue
+        if [[ "$parents" == *" "* ]]; then
+            # What the merge holds beyond git's own result: resolved conflicts
+            # and anything slipped into the merge commit.
+            changed=$(git show --remerge-diff --format= --name-only "$commit")
+        else
+            changed=$(git diff-tree --root --no-commit-id --no-renames --name-only -r "$commit" | grep -v '\.png$' || true)
+            who=$(git log -1 --format='%ae %ce' "$commit")
+            if [[ "${2:-}" == dependabot && "$who" == "49699333+dependabot[bot]@users.noreply.github.com noreply@github.com" ]]; then
+                changed=""
+            fi
+        fi
+        if [[ -n "$changed" ]]; then git log -1 --format='%h %s' "$commit"; fi
+    done <<< "$commits"
+}
+
 if [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
-    others=$(git log --format='%ae' "$base..$head" | grep -vxF '49699333+dependabot[bot]@users.noreply.github.com' || true)
+    others=$(unreviewed "$base" dependabot)
     if [[ -z "$others" ]]; then
         echo "✓ dependency update by Dependabot, no review-pr record needed"
         exit 0
@@ -46,22 +69,9 @@ if git merge-base --is-ancestor "$sha" "$base"; then
     fail "the reviewed commit $reviewed is already on the base branch, so it covers nothing of this PR"
 fi
 
-commits=$(git rev-list --parents "$head" "^$sha" "^$base")
-open=()
-while read -r commit parents; do
-    [[ -n "$commit" ]] || continue
-    if [[ "$parents" == *" "* ]]; then
-        # What the merge holds beyond git's own result: resolved conflicts
-        # and anything slipped into the merge commit.
-        changed=$(git show --remerge-diff --format= --name-only "$commit")
-    else
-        changed=$(git diff-tree --root --no-commit-id --no-renames --name-only -r "$commit" | grep -v '\.png$' || true)
-    fi
-    [[ -z "$changed" ]] || open+=("$(git log -1 --format='%h %s' "$commit")")
-done <<< "$commits"
-
-if [[ ${#open[@]} -gt 0 ]]; then
-    printf '    %s\n' "${open[@]}" >&2
-    fail "${#open[@]} commit(s) came after the review of ${sha:0:9}: run review-pr <n> since ${sha:0:9}"
+open=$(unreviewed "$sha")
+if [[ -n "$open" ]]; then
+    sed 's/^/    /' <<< "$open" >&2
+    fail "commits came after the review of ${sha:0:9}: run review-pr <n> since ${sha:0:9}"
 fi
 echo "✓ review-pr covers this PR up to ${head:0:9}"

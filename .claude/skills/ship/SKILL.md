@@ -23,8 +23,9 @@ Follow `AGENTS.md` → "How work flows". Steps:
    build, end the message with `CI-Build: skip (<reason>)`; if only the
    package tests can't catch anything new, use
    `CI-Build: skip-package (<reason>)` (`AGENTS.md`, "Skipping the builds").
-6. **Rebase and push.**
-   `git fetch origin && git rebase origin/main`. On conflicts in migrations
+6. **Update and push.** `git fetch origin`, then `git rebase origin/main`
+   before the PR exists, or `git merge origin/main` once it is open (a rebase
+   would drop the commit its review is recorded for). On conflicts in migrations
    or `D<n>` numbers, follow the collision rules. Then
    `git push -u origin HEAD`.
 7. **PR.** Run `gh pr create --fill` (edit the body: what changed, how it was

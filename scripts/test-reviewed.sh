@@ -59,7 +59,6 @@ expect fail "an older record below a newer one" "Reviewed up to $second
 Reviewed up to $first"
 
 commit shot.png image > /dev/null
-expect fail "a base commit recorded, with only screenshots after it" "Reviewed up to $start"
 expect pass "accepted screenshots after the review" "Reviewed up to $second"
 
 git switch -q main
@@ -93,13 +92,30 @@ expect fail "an unrelated history merged after the review" "Reviewed up to $revi
 git switch -q side
 outside=$(commit other.txt more)
 git switch -q pr
+later=$(commit feature.txt later)
+git reset -q --hard HEAD~1
+expect fail "a commit that comes after the PR's head" "Reviewed up to $later"
 expect fail "a commit that isn't in the PR" "Reviewed up to $outside"
 
 git switch -qC pr main
+commit shot.png image > /dev/null
+expect fail "a base commit recorded for a PR of only screenshots" "Reviewed up to $(git rev-parse main)"
+
+git switch -qC pr main
 GIT_AUTHOR_NAME='dependabot[bot]' GIT_AUTHOR_EMAIL='49699333+dependabot[bot]@users.noreply.github.com' \
+    GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com \
     commit lock.txt bump > /dev/null
 expect pass "Dependabot" "Bumps a crate" "dependabot[bot]"
 expect fail "Dependabot's commit in someone else's PR" "Bumps a crate"
+git switch -q main
+commit code.txt again > /dev/null
+git switch -q pr
+git merge -q --no-edit main
+expect pass "the base merged into Dependabot's PR" "Bumps a crate" "dependabot[bot]"
+git reset -q --hard HEAD^1
+printf 'x\n' > extra.txt
+git add -A && git commit -q --amend --no-edit
+expect fail "Dependabot's commit amended by someone else" "Bumps a crate" "dependabot[bot]"
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ review check tests passed"
 exit "$FAILED"
