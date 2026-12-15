@@ -889,7 +889,8 @@ async fn a_removed_device_cant_undo_it_through_one_that_hasnt_heard() {
     let key = mac.keys.key();
     mac.core.shutdown().await;
     drop(mac);
-    let (attacker, _inbox) = net.join_identity(key);
+    let (attacker, inbox) = net.join_identity(key);
+    drop(inbox);
     attacker.trust().pin(phone.mesh.local_id());
     attacker.trust().pin(server.mesh.local_id());
     let find = |field: &str| {
