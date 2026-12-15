@@ -767,7 +767,8 @@ struct Composer: View {
         // The project's agent and model for new chats (settings, #232),
         // from this Mac's settings for a chat that runs here, unless the
         // user picked.
-        .task(id: AgentDefaultKey(project: newChatProject, place: runOn)) {
+        // Again when a model list arrives: an alias is looked up in it.
+        .task(id: AgentDefaultKey(project: newChatProject, place: runOn, models: session.agentModels)) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
             defaultChoice = ModelChoice(agent: chosen.agent, model: chosen.model, effort: chosen.effort)
             if !agentPicked { agent = chosen.agent }
@@ -900,7 +901,7 @@ struct Composer: View {
                 sent = await session.startChat(
                     in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
                     worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice.map(\.model), effort: choice.map(\.effort))
+                    model: choice?.sentModel, effort: choice?.sentEffort)
             } else {
                 sent = await session.send(message, attachments: attachments)
             }
@@ -908,7 +909,7 @@ struct Composer: View {
             if sent {
                 if session.draft == message { session.draft = "" }
                 // The project remembers it now.
-                if startsChat { draftChoice = nil }
+                if startsChat { draftChoice = nil; agentPicked = false }
                 // The sent ones and the refused ones; any still being added stay.
                 session.staged.removeAll { item in
                     switch item.state {
@@ -963,4 +964,5 @@ extension ChatMode {
 private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
+    let models: [ChatAgent: [ChatModel]]
 }

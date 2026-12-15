@@ -127,7 +127,7 @@ issues from that app that are still wanted.
     that start with `-` or aren't in the list are refused. A message from
     another device, which can't pick a model there yet, replaces a missing
     model with the CLI's default instead of waiting. Retry, Continue and
-    messages already queued don't wait either: the CLI itself refuses a
+    messages already queued here don't wait either: the CLI itself refuses a
     model it no longer runs, and the chat shows that. "Continue with…"
     starts the other agent on its own model. The Model setting also takes
     the CLI's aliases (`opus`), pinned when a chat starts. Not built yet:

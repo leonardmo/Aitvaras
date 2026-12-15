@@ -40,6 +40,8 @@ final class ModelChoiceTests: XCTestCase {
         XCTAssertEqual(choice, ModelChoice(agent: .codex, model: "", effort: ""))
         XCTAssertEqual(choice.title(in: []), "Codex · Default model")
         XCTAssertFalse(choice.isRetired(in: []))
+        XCTAssertNil(choice.sentModel, "the core takes the project's setting")
+        XCTAssertNil(choice.sentEffort)
     }
 
     func testARetiredModel() {

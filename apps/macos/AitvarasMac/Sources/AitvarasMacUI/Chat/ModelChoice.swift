@@ -26,6 +26,11 @@ struct ModelChoice: Equatable {
         return model.defaultEffort ?? ""
     }
 
+    /// What a new chat is started with: with no list to choose from, `nil`
+    /// leaves the model to the core, which knows the project's setting.
+    var sentModel: String? { model.isEmpty ? nil : model }
+    var sentEffort: String? { model.isEmpty ? nil : effort }
+
     /// This choice with another model, keeping the effort where it can.
     func with(model info: ChatModel) -> ModelChoice {
         ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info))
