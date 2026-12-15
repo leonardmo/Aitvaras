@@ -75,13 +75,15 @@ rather than repeating the prompt.
    skipped in the sandbox, the Node tests and the app build.
 3. For anything the app shows, run it in an isolated profile (`docs/TESTING.md`,
    `AITVARAS_STATE_DIR`, `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1`).
-4. Run the `reviewer` subagent, and the `privacy-auditor` subagent if fixtures,
-   docs, logs or screenshots changed.
+4. Run the `privacy-auditor` subagent if fixtures, docs, logs or screenshots
+   changed.
 5. Push the branch and open **one PR**, without auto-merge: the maintainer merges.
    The body says what changed, how it was verified, decisions you made, and what
    only the maintainer can check (voice by ear, microphone, real accounts, macOS
    permission prompts).
-6. Report the PR, the CI state and that list. `remove <branch>` after the merge.
+6. Run the `review-pr` skill on the PR, fix every Must fix, and record
+   `Reviewed up to <sha>` in the description (`AGENTS.md`, "Review grades").
+7. Report the PR, the CI state and that list. `remove <branch>` after the merge.
 
 ## What the sandbox guarantees
 

@@ -51,7 +51,9 @@ RULESET=$(cat <<'JSON'
       "required_status_checks": [
         {"context": "Privacy & commit hygiene"},
         {"context": "Package tests"},
-        {"context": "App build"}]}}
+        {"context": "App build"},
+        {"context": "Core (Rust)"},
+        {"context": "Deep review recorded"}]}}
   ]
 }
 JSON
