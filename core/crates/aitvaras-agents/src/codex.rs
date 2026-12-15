@@ -62,6 +62,7 @@ fn support(feature: Feature) -> Support {
             Support::Native("$skill and @file as skill and mention input items")
         }
         Feature::Steering => Support::Native("turn/steer"),
+        Feature::EditOverlap => Support::Generic,
         Feature::ToolLockdown => Support::Native(
             "shell tools off, read-only sandbox, edits and permissions declined by the adapter",
         ),

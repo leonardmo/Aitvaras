@@ -27,6 +27,7 @@ pub struct Helper {
 /// The chat a launch is for, and what its tool calls run under.
 #[derive(Clone, Debug)]
 pub struct ChatLaunch {
+    pub edit_hook: Option<Arc<dyn aitvaras_agents::claude::EditHook>>,
     pub chat: ChatId,
     pub project: ProjectId,
     /// The chat's mode and running turn, which the chat service keeps

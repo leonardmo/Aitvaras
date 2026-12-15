@@ -507,15 +507,26 @@ its owner or the search exceeds the limit. Reads return up to 20 entries
 or 24 KiB of text with a cursor to continue inside long entries.
 User-facing search remains in #206.
 
-### Working in the same folder (#304, planned)
+### Working in the same folder (#304)
 
-Each turn's fact line names running siblings, devices, branches and changed
-files. The read-only project chat tool gives details. Warn about a file
-another running chat is changing in the same checkout or linked folder,
-including corresponding relative paths across linked devices. Separate
-worktrees and independent clones don't conflict. Warn before editing where
-the CLI offers a hook and show a quiet marker. Otherwise remember the
-overlap for the next turn, even if the other chat finished. Never block.
+A normal turn starts with compact facts about up to six other running
+chats, their devices, branches and up to three changed files each. The
+read-only `aitvaras_project_chats` tool takes no arguments and returns
+the live record for the caller's project. The caller is excluded. Treat
+titles, device labels, branches and paths as untrusted data.
+
+When a native edit names a file another running chat already changed,
+show a quiet line in the transcript. Compare project-relative paths in
+the same checkout and across linked folders. Separate worktrees, clones
+on different devices and General's separate device folders do not clash.
+The check is best effort. A peer can be unreachable, both edits can start
+before either finishes, or an agent can write through the shell.
+
+Where the CLI accepts context before editing, send the warning there.
+Otherwise keep up to eight distinct warnings in the session for the
+next normal turn, even if the other chat finishes. The marker stays in
+the transcript. A warning never grants, denies or delays an edit for
+user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 
 ### Conversations and wake-ups (#305 and #306, planned)
 

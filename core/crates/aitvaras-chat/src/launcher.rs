@@ -337,7 +337,7 @@ impl CliLauncher {
             deny: self.denied.clone(),
             read: Vec::new(),
         };
-        self.spawn(kind, program, &spec, &SessionStart::New, &host)
+        self.spawn(kind, program, &spec, &SessionStart::New, &host, None)
     }
 
     /// Aitvaras's own folder for the CLI (`launch::CLAUDE_HOME`,
@@ -392,6 +392,7 @@ impl CliLauncher {
         spec: &LaunchSpec,
         start: &SessionStart,
         host: &Host,
+        hook: Option<Arc<dyn claude::EditHook>>,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
         let args = match kind {
             AgentKind::Claude => claude::arguments(spec, start),
@@ -419,6 +420,7 @@ impl CliLauncher {
         Ok(match kind {
             AgentKind::Claude => Arc::new(
                 claude::ClaudeAdapter::new(transport, &spec.cwd, spec.profile.home.clone())
+                    .with_edit_hook(hook)
                     .with_policy(spec.policy)
                     .with_instructions(spec.instructions.as_deref())
                     .with_mcp_reach(spec.mcp_reach()),
@@ -476,7 +478,14 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
-        let agent = self.spawn(kind, program, &spec, &start, &host)?;
+        let agent = self.spawn(
+            kind,
+            program,
+            &spec,
+            &start,
+            &host,
+            chat.and_then(|c| c.edit_hook.clone()),
+        )?;
         if let Err(error) = agent.start(start).await {
             agent.shutdown().await;
             return Err(LaunchError::Failed(format!(
@@ -720,6 +729,7 @@ mod mode_tests {
             turn: None,
         });
         let chat = ChatLaunch {
+            edit_hook: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
             project,
             state: state.1,

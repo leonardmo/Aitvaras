@@ -735,6 +735,57 @@ fn capitalize(text: &str) -> String {
     }
 }
 
+pub(super) fn edit_files(
+    kind: aitvaras_agents::AgentKind,
+    root: &Path,
+    name: &str,
+    input: &serde_json::Value,
+) -> Vec<String> {
+    let paths = if kind == aitvaras_agents::AgentKind::Codex && name == "edit" {
+        // Keep each rename together even when the file budget runs out.
+        let mut paths = Vec::new();
+        for change in input["changes"].as_array().into_iter().flatten() {
+            paths.extend(change["path"].as_str());
+            for key in ["movePath", "move_path"] {
+                paths.extend(change[key].as_str());
+                paths.extend(change["kind"][key].as_str());
+            }
+        }
+        paths
+    } else {
+        crate::bridge::edited_paths(kind, name, input)
+    };
+    paths
+        .into_iter()
+        .filter_map(|path| relative_file(root, path))
+        .collect()
+}
+
+pub(super) fn relative_file(root: &Path, path: &str) -> Option<String> {
+    let path = Path::new(path);
+    let relative = if path.is_absolute() {
+        let Ok(p) = path.strip_prefix(root) else {
+            return None;
+        };
+        p
+    } else {
+        path
+    };
+    if relative
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let clean: PathBuf = relative
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .collect();
+    let file = clean.to_str()?;
+
+    (!file.is_empty() && !file.chars().any(char::is_control)).then(|| file.to_owned())
+}
+
 /// Reuse the turn's own rows so retries, failed edits and a new turn on
 /// the same CLI session cannot leave behind a stale set of changed files.
 fn turn_files(
@@ -756,42 +807,8 @@ fn turn_files(
         else {
             continue;
         };
-        let paths = if kind == aitvaras_agents::AgentKind::Codex && name == "edit" {
-            // Keep each rename together even when the file budget runs out.
-            let mut paths = Vec::new();
-            for change in input["changes"].as_array().into_iter().flatten() {
-                paths.extend(change["path"].as_str());
-                for key in ["movePath", "move_path"] {
-                    paths.extend(change[key].as_str());
-                    paths.extend(change["kind"][key].as_str());
-                }
-            }
-            paths
-        } else {
-            crate::bridge::edited_paths(kind, name, input)
-        };
-        for path in paths {
-            let path = Path::new(path);
-            let relative = if path.is_absolute() {
-                let Ok(p) = path.strip_prefix(root) else {
-                    continue;
-                };
-                p
-            } else {
-                path
-            };
-            if relative
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-            {
-                continue;
-            }
-            let clean: PathBuf = relative
-                .components()
-                .filter(|c| matches!(c, std::path::Component::Normal(_)))
-                .collect();
-            let Some(file) = clean.to_str() else { continue };
-            if file.is_empty() || file.chars().any(char::is_control) || files.contains(file) {
+        for file in edit_files(kind, root, name, input) {
+            if files.contains(&file) {
                 continue;
             }
             if files.len() == 64 || file.len() > 1024 || bytes + file.len() > 4096 {

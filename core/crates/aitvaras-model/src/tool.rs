@@ -78,13 +78,14 @@ fn own_tool_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// A history read must not leave a second copy in the caller's transcript.
+/// Project activity and history reads must not leave a second copy in the caller’s transcript.
 pub fn history_call(tool: &str, input: &serde_json::Value) -> Option<&'static str> {
     let name = match own_tool_name(tool) {
         "call_tool" => input["name"].as_str().or_else(|| input["tool"].as_str())?,
         name => name,
     };
     match own_tool_name(name) {
+        "aitvaras_project_chats" => Some("aitvaras_project_chats"),
         "aitvaras_search_project_chats" => Some("aitvaras_search_project_chats"),
         "aitvaras_read_project_chat" => Some("aitvaras_read_project_chat"),
         _ => None,
