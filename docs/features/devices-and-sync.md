@@ -40,7 +40,12 @@ Decisions: D1, D5, D7, D8, D9, D11.
     That includes a removed device, through one that hasn't heard of the
     removal: it can't undo its own, but a second key it adds there counts
     everywhere until that key is removed too. So after removing a stolen
-    device, check the list for devices you don't know.
+    device, and again once every device has synced, check the list for
+    devices you don't know.
+  - A pairing that waits because its clock is ahead ("Clock is off") is
+    dropped when a removal arrives, so a removed device can't plant a key
+    that only counts days later. If that drops a real one, correct that
+    device's clock and pair it again.
 - **Coming back.** A removed device can be paired again; it gets a new
   device key when it is, with a fresh link as for any device.
   - On a Mac nothing more is needed: it makes the key itself, because its

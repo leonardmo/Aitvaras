@@ -408,3 +408,109 @@ fn disguised_addresses_dont_count() {
         vec![addr("[::ffff:192.0.2.7]:4000")]
     );
 }
+
+/// Attack: a removed device plants a second key through one that hasn't
+/// heard of the removal, dated a day ahead, so it waits where no list
+/// shows it. Hearing of the removal drops it: it never starts to count
+/// after the user checked the list. Whether the removal is recorded here,
+/// arrives, or waited for the clock too.
+#[test]
+fn a_key_planted_for_later_never_counts_after_a_removal() {
+    use aitvaras_store::devices::paired;
+    const DAY: u64 = 86_400_000;
+    for heard in ["recorded here", "arrives", "waited too"] {
+        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let [thief, b, other] = [15, 16, 17].map(|n| open(dirs[n as usize - 15].path(), n));
+        b.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+        if heard == "waited too" {
+            // From a device whose clock runs ahead too, a little less.
+            other.clock.advance_ms(DAY - 1_000);
+            other
+                .store
+                .write_blocking(|ctx| ctx.record_removed(Y))
+                .unwrap();
+            sync(&other, &b);
+        }
+        thief.clock.advance_ms(DAY);
+        thief
+            .store
+            .write_blocking(|ctx| {
+                ctx.record_paired(W)?;
+                ctx.record_known(Z)?;
+                ctx.create_project("Kept").map(drop)
+            })
+            .unwrap();
+        sync(&thief, &b);
+        assert_eq!(b.store.read(paired).unwrap(), vec![Y.to_owned()], "{heard}");
+        match heard {
+            "recorded here" => b.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap(),
+            "arrives" => {
+                other
+                    .store
+                    .write_blocking(|ctx| ctx.record_removed(Y))
+                    .unwrap();
+                sync(&other, &b);
+            }
+            _ => {}
+        }
+        b.clock.advance_ms(DAY + 1_000);
+        b.store
+            .write_blocking(|ctx| ctx.retry_quarantined())
+            .unwrap();
+        assert!(b.store.read(paired).unwrap().is_empty(), "{heard}");
+        // Nothing but pairings is dropped.
+        let projects = b.store.read(aitvaras_store::ops::list_projects).unwrap();
+        assert!(projects.iter().any(|p| p.name == "Kept"), "{heard}");
+    }
+}
+
+/// The documented limit (devices-and-sync.md, "The list of devices"): a
+/// second key planted before the removal was heard counts, shows in the
+/// list, and is removed like any device.
+#[test]
+fn a_second_key_planted_in_time_shows_in_the_list_until_removed() {
+    use aitvaras_store::devices::paired;
+    let (dt, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (thief, b) = (open(dt.path(), 18), open(db.path(), 19));
+    b.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+    thief
+        .store
+        .write_blocking(|ctx| ctx.record_paired(W))
+        .unwrap();
+    sync(&thief, &b);
+    b.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
+    assert_eq!(b.store.read(paired).unwrap(), vec![W.to_owned()]);
+    b.store.write_blocking(|ctx| ctx.record_removed(W)).unwrap();
+    sync(&thief, &b);
+    assert!(b.store.read(paired).unwrap().is_empty());
+}
+
+/// Attack: another device's record names addresses its own app would never
+/// record. They are dropped when read, not only when written.
+#[test]
+fn unusable_addresses_from_another_device_dont_count() {
+    use aitvaras_store::devices::addresses;
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 20), open(dx.path(), 21));
+    z.store
+        .write_blocking(|ctx| ctx.record_addrs(Y, &[addr("192.0.2.7:4000")]))
+        .unwrap();
+    let mut ops = z.store.read(all_ops).unwrap();
+    for op in ops.iter_mut().filter(|op| op.field == "addrs") {
+        op.value = serde_json::json!([
+            "0.0.0.0:4000",
+            "192.0.2.8:0",
+            "224.0.0.1:4000",
+            "169.254.1.1:4000",
+            "[::ffff:0.0.0.0]:4000",
+            "192.0.2.9:4000",
+        ]);
+    }
+    x.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    assert_eq!(
+        x.store.read(|c| addresses(c, Y)).unwrap(),
+        vec![addr("192.0.2.9:4000")]
+    );
+}

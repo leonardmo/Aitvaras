@@ -263,7 +263,9 @@ format (UUIDv7) and ownership and version fields from the start.
   its key: every other device also stops trusting it as soon as it hears of
   the removal, and it can come back only with a new device key, which it
   gets when it's paired again. Its chats and settings then follow the new key;
-  the old one stays removed.
+  the old one stays removed. Until a device hears of the removal, the removed
+  one can still act there as a paired device, which includes adding another
+  key; that key shows in the list and is removed like any device.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat

@@ -452,7 +452,7 @@ async fn open_pairing(
         .await
         .map_err(|e| e.to_string())?;
     if new_key {
-        tracing::info!(device = %mesh_id(mesh), "new device key; pair every device with it again");
+        tracing::info!(device = %mesh_id(mesh), "new device key; pair one device with it again, the others learn the key from that one");
     }
     let addrs = mesh.reachable_addrs().map_err(|e| e.to_string())?;
     let link = mesh.open_pairing(addrs).encode();

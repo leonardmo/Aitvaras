@@ -116,6 +116,9 @@ comes from the paired apps.
 The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant
 to be public (D9). The server tells your other devices where it listens,
 so they also reach it directly when they paired through another device.
+In a container on a bridge network it only knows the container's own
+address, so pair each device with the server itself there, or run it with
+`--network host`.
 
 ## Commands
 

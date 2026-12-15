@@ -245,9 +245,7 @@ impl WriteCtx<'_> {
             field: field.to_owned(),
             value,
         };
-        if apply_op(self.conn(), &op)? {
-            self.changed(op.change());
-        }
+        self.apply_received(&op)?;
         Ok(op)
     }
 
@@ -281,11 +279,14 @@ impl WriteCtx<'_> {
         for op in &ops {
             match self.observe_timestamp(op.ts) {
                 Ok(()) => {
-                    self.apply_received(op)?;
-                    self.conn().execute(
+                    let waiting = self.conn().execute(
                         "DELETE FROM quarantined_ops WHERE id = ?1",
                         [op.id.as_bytes().as_slice()],
                     )?;
+                    // A removal earlier in this round can have dropped it.
+                    if waiting > 0 {
+                        self.apply_received(op)?;
+                    }
                     self.changed(Change::SyncClock);
                 }
                 // The system clock may have moved back since the SELECT.
@@ -332,7 +333,30 @@ impl WriteCtx<'_> {
         if changed {
             self.changed(op.change());
         }
+        if changed && op.kind == EntityKind::ToolMark && op.field == field::REVOKED_MS {
+            self.drop_waiting_pairings()?;
+        }
         Ok(changed)
+    }
+
+    /// Once a device is removed, no pairing that waits for this clock is
+    /// taken any more: the removed device could have planted another key
+    /// that way, dated ahead so that it only counts after the user checked
+    /// the list. Ops don't prove who wrote them, so all of them go; after a
+    /// real one the user pairs again.
+    fn drop_waiting_pairings(&mut self) -> Result<(), StoreError> {
+        let dropped = self.conn().execute(
+            "DELETE FROM quarantined_ops WHERE kind = ?1 AND field IN (?2, ?3)",
+            params![
+                EntityKind::ToolMark.as_str(),
+                field::PAIRED_MS,
+                field::KNOWN
+            ],
+        )?;
+        if dropped > 0 {
+            self.changed(Change::SyncClock);
+        }
+        Ok(())
     }
 
     pub fn create_project(&mut self, name: &str) -> Result<Project, StoreError> {
