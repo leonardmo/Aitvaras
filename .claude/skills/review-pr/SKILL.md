@@ -1,10 +1,10 @@
 ---
 name: review-pr
-description: Deep review of an important Aitvaras PR or branch by a fresh agent, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", or before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch, pairing, transport, keys, the MCP gateway or the hard rules (required for security-relevant PRs, AGENTS.md). Not for posting comments; the output is a local report.
+description: Deep review of an Aitvaras PR or branch by a fresh agent, required for every PR before it merges, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", and for every PR you open, before turning on auto-merge (AGENTS.md "Review grades"; CI checks it). Not for posting comments; the output is a local report.
 context: fork
 agent: general-purpose
 background: false
-model: claude-fable-5-2
+model: fable
 effort: high
 ---
 
@@ -21,8 +21,8 @@ specific inputs or state", and it doesn't know the invariants in
 [dangers.md](dangers.md). Here the dangerous bugs are exactly guards that
 fail open on an input the recorded sessions never contain.
 
-In Claude Code this skill runs as a subagent of its own, always on Fable 5.2
-at high effort, whatever the session that started it runs on (set in the
+In Claude Code this skill runs as a subagent of its own, always on the newest
+Fable model at high effort, whatever the session that started it runs on (set in the
 frontmatter above). It doesn't see that session's conversation, so anything it
 needs goes into the arguments. "You" below is that subagent.
 
@@ -40,6 +40,10 @@ Extra agents only where they pay for themselves:
   snapshots excluded), a second whole-diff reviewer with a different
   starting point: it reads the diff in reverse file order and starts from
   the tests. Still the whole diff, never a slice.
+
+The size follows the diff. For a change to docs or a few lines, the same
+steps take minutes: skip what has nothing to check (step 2 without guards or
+behavior, `privacy-auditor` without the files it is for).
 
 ## 0. Target
 
@@ -121,7 +125,9 @@ Fixing these: follow section 5 of .claude/skills/review-pr/SKILL.md
 ```
 
 Every Must fix carries a **Reproduce** line: the failing test someone
-writes first when fixing it. If nothing survived, say so in one line. Don't
+writes first when fixing it. If nothing survived, say so in one line. Whoever
+owns the PR puts the `Reviewed up to` line into its description, on a line of
+its own, once no Must fix is open. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 
