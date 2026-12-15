@@ -2993,12 +2993,103 @@ async fn conversation_send(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn conversation_checks_signed_owner_before_dispatch() {
-    use aitvaras_store::conversation as mail;
     let (server, mac, phone, net, project) = three().await;
-    let p = project.parse().unwrap();
     let a = server.chat(&project, "Source", vec![user("Work")]).await;
     let b = mac.chat(&project, "Target", vec![user("Tests")]).await;
     eventually(|| server.mirror(b).is_some()).await;
+    check_conversation_owner(server, mac, phone, net, project, a, b).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_remembers_move_with_mirrors_off() {
+    check_unmirrored_move(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_follows_two_moves_without_mirrors() {
+    check_unmirrored_move(true).await;
+}
+
+async fn check_unmirrored_move(again: bool) {
+    let (server, mac, phone, net, project) = three().await;
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let p = project.parse().unwrap();
+    for peer in [&mac, &phone] {
+        peer.sync(&server).await;
+        eventually(|| {
+            peer.store()
+                .read(|c| aitvaras_store::ops::project_settings(c, p))
+                .unwrap()
+                .mirrors
+                == aitvaras_model::MirrorSetting::Off
+        })
+        .await;
+    }
+    for peer in [&mac, &server, &phone] {
+        let dir = peer.dir.path().join("site");
+        std::fs::create_dir_all(&dir).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let a = server.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    server
+        .core
+        .move_chat(&b.to_string(), &mac.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| mac.store().read(|c| chats::get(c, b)).unwrap().is_some()).await;
+    assert!(server.mirror(b).is_none());
+    assert_eq!(
+        server
+            .store()
+            .read(|c| aitvaras_store::moves::moved_to(c, b))
+            .unwrap(),
+        Some(mac.id())
+    );
+    if again {
+        mac.core
+            .pair(&phone.mesh.open_pairing().encode())
+            .await
+            .unwrap();
+        mac.core
+            .move_chat(&b.to_string(), &phone.id(), MoveOptions::default())
+            .await
+            .unwrap();
+        eventually(|| phone.store().read(|c| chats::get(c, b)).unwrap().is_some()).await;
+        net.set_online(mac.mesh.local_id(), false);
+        let m = conversation_send(&server, a, b, p).await;
+        phone.sync(&server).await;
+        eventually(|| {
+            phone
+                .store()
+                .read(|c| aitvaras_store::conversation::find(c, b, m.id))
+                .unwrap()
+                .is_some()
+        })
+        .await;
+        return;
+    }
+    check_conversation_owner(server, mac, phone, net, project, a, b).await;
+}
+
+async fn check_conversation_owner(
+    server: Peer,
+    mac: Peer,
+    phone: Peer,
+    net: MemoryNetwork,
+    project: String,
+    a: ChatId,
+    b: ChatId,
+) {
+    use aitvaras_store::conversation as mail;
+    let p = project.parse().unwrap();
     net.set_online(mac.mesh.local_id(), false);
     phone
         .store()

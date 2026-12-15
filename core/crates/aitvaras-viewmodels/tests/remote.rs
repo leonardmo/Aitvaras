@@ -2171,4 +2171,62 @@ mod conversations {
             );
         }
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn conversation_archive_while_approval_is_pending() {
+        let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let a = chat(&mac).await;
+        let b = mac
+            .core
+            .store()
+            .write(|ctx| {
+                let id = ChatId::new(ctx.ids());
+                aitvaras_store::chats::create(
+                    ctx,
+                    &aitvaras_store::chats::NewChat::by_user(
+                        id,
+                        ProjectId::GENERAL,
+                        "claude",
+                        "Target",
+                    ),
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        let cards = ApprovalsMirror::new();
+        let _sub = mac.core.subscribe_approvals(cards.clone());
+        let (result, ()) = tokio::join!(
+            call(
+                &mac,
+                a,
+                json!({"chat":b,"kind":"info","text":"First"}),
+                None
+            ),
+            async {
+                cards.deliveries.until(|| !cards.cards().is_empty()).await;
+                let id = cards.cards()[0].id.clone();
+                mac.core
+                    .set_chat_archived(&b.to_string(), true)
+                    .await
+                    .unwrap();
+                mac.core.approve_pair(&id).await.unwrap();
+            }
+        );
+        assert!(matches!(
+            result,
+            CallResult::Failed(_) | CallResult::Denied { .. }
+        ));
+        mac.core
+            .set_chat_archived(&b.to_string(), false)
+            .await
+            .unwrap();
+        assert!(
+            mac.core
+                .store()
+                .read(|c| mail::permission(c, ProjectId::GENERAL, a, b, None))
+                .unwrap()
+                .is_none()
+        );
+    }
 }

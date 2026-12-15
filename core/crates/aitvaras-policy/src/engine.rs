@@ -426,7 +426,11 @@ impl Engine {
 
                 match receiver.await {
                     Ok(Decision::Approved(scope)) => {
-                        if let (ApprovalScope::Pair, Some(grant)) = (scope, pair) {
+                        // A recipient can be archived while this card is
+                        // open. Never persist an obsolete connection.
+                        if let (ApprovalScope::Pair, Some(grant)) = (scope, pair)
+                            && matches!(tool.conversation_pair(&call.input).await, Ok(Some((ref current,_))) if *current==grant)
+                        {
                             self.store
                                 .write(move |ctx| {
                                     if !has_grant(ctx.conn(), &grant)? {

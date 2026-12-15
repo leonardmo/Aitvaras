@@ -557,6 +557,8 @@ pub enum Reply {
     ChatAddress {
         chat: aitvaras_model::ChatId,
         title: String,
+        hops: u32,
+        handovers: String,
     },
     MailBody {
         message: aitvaras_model::conversation::Message,

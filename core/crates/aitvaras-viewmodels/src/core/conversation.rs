@@ -233,8 +233,10 @@ impl Core {
 
     async fn resolve_chat(&self, project: ProjectId, chat: ChatId) -> Option<String> {
         for peer in self.link.get()?.network.pinned() {
-            if self.peer_allowed(peer, project).await
-                && let Some(Reply::ChatAddress { chat: id, title }) = self
+            if self.possible_owner(peer, project, chat).await
+                && let Some(Reply::ChatAddress {
+                    chat: id, title, ..
+                }) = self
                     .exchange(peer, AppMessage::ChatAddress { project, chat })
                     .await
                 && id == chat
@@ -267,6 +269,10 @@ impl Core {
             Ok(Reply::ChatAddress {
                 chat,
                 title: row.title,
+                hops: mirrors::own_links(c, chat)?
+                    .ok_or(StoreError::NotFound("chat"))?
+                    .0,
+                handovers: mirrors::own_handovers(c, chat)?,
             })
         })
         .await
@@ -300,18 +306,51 @@ impl Core {
         if !self.peer_allowed(peer, project).await {
             return false;
         }
-        self.read_blocking(move |c| {
-            if mirrors::owns(c, chat)? || mirrors::is_deleted(c, chat)? {
-                return Ok(false);
-            }
-            if let Some(copy) = mirrors::get(c, chat)? {
-                return Ok(copy.head.project == project
-                    && devices::successor(c, &copy.head.owner)? == peer.to_hex());
-            }
-            Ok(true)
-        })
-        .await
-        .unwrap_or(false)
+        let known = self
+            .read_blocking(move |c| {
+                if mirrors::owns(c, chat)? || mirrors::is_deleted(c, chat)? {
+                    return Err(StoreError::Refused("Unavailable"));
+                }
+                let mut last = aitvaras_store::moves::last_handover(c, chat)?;
+                if let Some(copy) = mirrors::get(c, chat)? {
+                    if copy.head.project != project {
+                        return Err(StoreError::Refused("Wrong project"));
+                    }
+                    if last.as_ref().is_none_or(|(_, hops)| copy.head.hops > *hops) {
+                        last = Some((copy.head.owner, copy.head.hops));
+                    }
+                }
+                if let Some((owner, hop)) = last {
+                    return Ok(Some((devices::successor(c, &owner)?, hop)));
+                }
+                Ok(None)
+            })
+            .await;
+        let (owner, hop) = match known {
+            Ok(Some(known)) => known,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
+        if peer.to_hex() == owner {
+            return true;
+        }
+        // With mirroring disabled an intervening Move may only be known
+        // on the next owner. Require the signed chain through our last hop.
+        let Some(Reply::ChatAddress {
+            chat: returned,
+            hops,
+            handovers,
+            ..
+        }) = self
+            .exchange(peer, AppMessage::ChatAddress { project, chat })
+            .await
+        else {
+            return false;
+        };
+        returned == chat
+            && hops > hop
+            && crate::mirrors::proof::line(chat, &peer.to_hex(), hops, &handovers)
+                .is_some_and(|line| line.get(hop as usize) == Some(&owner))
     }
 
     /// The nonce is issued to a single peer for this attempt only.
@@ -558,7 +597,11 @@ impl Core {
             }
             let check = m.clone();
             let Ok(Some(valid)) = self
-                .read_blocking(move |c| mail::delivery_allowed(c, &check))
+                .read_blocking(move |c| {
+                    // Grant membership and its clock must describe one snapshot.
+                    let tx = c.unchecked_transaction()?;
+                    mail::delivery_allowed(&tx, &check)
+                })
                 .await
             else {
                 continue;
