@@ -1674,6 +1674,49 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
     assert!(paired.app(body).await.is_err());
 }
 
+/// Another device has no Model chip for the chat yet, so a model its CLI
+/// dropped must not block the chat for good (#282).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_from_another_device_replaces_a_retired_model() {
+    async fn lists(server: &Peer, id: &'static str) {
+        let models = serde_json::to_string(&[aitvaras_agents::ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: true,
+            more: false,
+        }])
+        .unwrap();
+        let agent = aitvaras_chat::agent_name(aitvaras_agents::AgentKind::Claude);
+        server
+            .core
+            .store()
+            .write(move |ctx| aitvaras_store::agent_models::save(ctx, agent, "1", &models))
+            .await
+            .unwrap();
+    }
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    lists(&server, "old-1").await;
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    server.launcher.latest().await;
+    lists(&server, "new-1").await;
+    remote.send_message(&chat, "Still there?").await.unwrap();
+    let id = chat.parse().unwrap();
+    let stored = server
+        .core
+        .store()
+        .read(|conn| aitvaras_store::chats::get(conn, id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.model, "new-1");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
     use aitvaras_agents::{

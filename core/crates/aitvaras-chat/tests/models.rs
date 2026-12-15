@@ -231,3 +231,47 @@ async fn a_retired_model_holds_send_until_another_is_picked() {
     assert_eq!(s.service.model_state(chat).await.unwrap(), ModelState::Ok);
     s.service.send(chat, "Still there?").await.unwrap();
 }
+
+#[tokio::test]
+async fn continue_with_another_agent_takes_that_agents_model() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    *launcher.models.lock().unwrap() = vec![model("gpt-big", true, &["medium"])];
+    s.service
+        .refresh_models(AgentKind::Codex, false)
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hello", with("small-1", ""))
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (launcher.launched() > 0).then_some(()))
+        .await;
+    launcher
+        .latest()
+        .emit(aitvaras_agents::AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: aitvaras_agents::TurnOutcome::UsageLimit { resets_at: None },
+            without_answer: false,
+            fork_point: None,
+        });
+    s.finish_turn(chat, None).await;
+
+    let seq = s.chat(chat).rows;
+    s.service
+        .continue_with(chat, seq, AgentKind::Codex)
+        .await
+        .unwrap();
+    s.wait_until("Codex", |_| (launcher.launched() == 2).then_some(()))
+        .await;
+    assert_eq!(
+        launcher.chat_models.lock().unwrap().last().cloned(),
+        Some(("gpt-big".to_owned(), "medium".to_owned())),
+        "Codex never gets Claude's model"
+    );
+    launcher.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.send(chat, "And now?").await.unwrap();
+}
