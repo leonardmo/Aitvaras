@@ -766,3 +766,95 @@ async fn watch_settings(inner: Weak<Inner>, mut changes: broadcast::Receiver<Cha
         inner.refresh().await;
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use aitvaras_agents::launch::{LaunchSpec, Profile};
+    use aitvaras_model::{McpServerDefinition, McpTransport, Mode};
+    use aitvaras_policy::ToolRegistry;
+    use aitvaras_store::StoreConfig;
+    use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+    use rmcp::ServiceExt;
+    use rmcp::model::CallToolRequestParams;
+    use tokio::sync::watch;
+
+    use super::*;
+    use crate::{CallState, FIND_TOOLS, MemorySecrets};
+
+    /// A launch's session is closed a moment after the launch ends. Here
+    /// nothing closes it, so every request arrives in that moment.
+    #[tokio::test]
+    async fn an_ended_launchs_open_session_starts_no_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let workdir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("aitvaras.db"),
+            clock: ManualClock::new(),
+            ids: SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        let project = store.write(|ctx| ctx.create_project("P")).await.unwrap().id;
+        // Leaves a file in the launch's folder when it starts, then exits.
+        let server = McpServerDefinition {
+            name: "marker".into(),
+            transport: McpTransport::Stdio {
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), "echo > started".into()],
+                env: vec![],
+            },
+            runs_locally_only: false,
+        };
+        store
+            .write(move |ctx| ctx.put_mcp_server(None, &server, true))
+            .await
+            .unwrap();
+        let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+        let gateway = Gateway::new(store, engine, Arc::new(MemorySecrets::new()));
+        let started = workdir.path().join("started");
+
+        let connect = async || {
+            let (_, state) = watch::channel(CallState {
+                mode: Mode::FullAccess,
+                turn: Some("turn-1".into()),
+            });
+            let spec = LaunchSpec::new(workdir.path(), Profile::default_home("default"));
+            let registration = gateway
+                .register_launch(LaunchContext::new(
+                    &spec,
+                    "claude",
+                    None,
+                    Some(project),
+                    state,
+                ))
+                .unwrap();
+            let launch = gateway
+                .inner
+                .launches
+                .resolve(registration.token().expose())
+                .unwrap();
+            let (ours, theirs) = tokio::io::duplex(1 << 16);
+            let session = Session::new(gateway.inner.clone(), launch);
+            let (client, server) = tokio::join!(().serve(ours), serve_server(session, theirs));
+            (registration, client.unwrap(), server.unwrap())
+        };
+
+        let (registration, client, _server) = connect().await;
+        drop(registration);
+        assert!(client.list_tools(None).await.is_err());
+        for tool in [FIND_TOOLS, "marker__any"] {
+            let refused = client
+                .call_tool(CallToolRequestParams::new(tool))
+                .await
+                .unwrap();
+            assert_eq!(refused.is_error, Some(true), "{tool}");
+        }
+        assert!(!started.exists(), "a server started for an ended launch");
+
+        // The same listing for a running launch does start it.
+        let (_registration, client, _server) = connect().await;
+        assert!(client.list_tools(None).await.is_ok());
+        assert!(started.exists());
+    }
+}
