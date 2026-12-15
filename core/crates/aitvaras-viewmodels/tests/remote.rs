@@ -206,9 +206,6 @@ async fn the_servers_chats_show_on_the_mac_like_local_ones() {
     assert_eq!(server.launcher.launched(), 1);
     assert_eq!(mac.launcher.launched(), 0, "nothing runs on the Mac");
 
-    for n in 1..=20 {
-        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
-    }
     let over_mesh = TranscriptMirror::new();
     let _remote = remote.subscribe_transcript(&chat, TAIL, over_mesh.clone());
     let local = TranscriptMirror::new();
@@ -216,6 +213,20 @@ async fn the_servers_chats_show_on_the_mac_like_local_ones() {
         .core
         .subscribe_transcript(&chat, TAIL, local.clone())
         .unwrap();
+    // Launch precedes the live activity lookup. The fake must wait for
+    // its input before responding, just like a CLI.
+    over_mesh
+        .deliveries
+        .until(|| {
+            matches!(
+                over_mesh.window().rows.first().map(|r| &r.item),
+                Some(aitvaras_viewmodels::TranscriptItem::User { accepted: true, .. })
+            )
+        })
+        .await;
+    for n in 1..=20 {
+        agent.emit(message(&format!("m{n}"), &format!("line {n}")));
+    }
     over_mesh
         .deliveries
         .until(|| over_mesh.window().total >= 21)
@@ -224,7 +235,8 @@ async fn the_servers_chats_show_on_the_mac_like_local_ones() {
     // The mirror built from patches over the mesh equals a local load.
     assert_eq!(over_mesh.window().rows, local.window().rows);
 
-    // A window move crosses too.
+    // A window move crosses too. Each subscription owns its own window.
+    let over_mesh = TranscriptMirror::new();
     let moved = remote.subscribe_transcript(
         &chat,
         WindowRequest::Around {
@@ -1658,4 +1670,133 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
     );
     server.core.unpair(&device(2).to_hex()).await.unwrap();
     assert!(paired.app(body).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        launch::{LaunchSpec, Profile},
+    };
+    use aitvaras_model::{Mode, StorageMode};
+    use aitvaras_tools::{AitvarasTool, CallState, LaunchContext};
+    use aitvaras_viewmodels::{ProjectChats, TranscriptItem};
+    use serde_json::{Value, json};
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let projects = ProjectsMirror::new();
+    let _sub = server.core.subscribe_projects(projects.clone());
+    let project = mac.core.create_project("Example").await.unwrap().id;
+    projects
+        .deliveries
+        .until(|| projects.names().contains(&"Example".to_owned()))
+        .await;
+    for peer in [&mac, &server] {
+        let folder = peer.dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(folder.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let edit = |call: &str, file: &str| AgentEvent::ToolStarted {
+        call: call.to_owned(),
+        name: "Edit".into(),
+        input: json!({"file_path":file}),
+    };
+    let a = mac
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Change header")
+        .await
+        .unwrap();
+    let source = mac.launcher.latest().await;
+    let transcript = TranscriptMirror::new();
+    let _a = mac
+        .core
+        .subscribe_transcript(&a, TAIL, transcript.clone())
+        .unwrap();
+    for file in ["src/main.rs", "src/other.rs"] {
+        source.emit(edit(file, file));
+        source.emit(AgentEvent::ToolFinished {
+            call: file.into(),
+            status: ToolStatus::Succeeded,
+            output: Value::Null,
+        });
+    }
+    source.emit(message("m", "Changed"));
+    transcript
+        .deliveries
+        .until(|| transcript.window().total >= 4)
+        .await;
+    let b = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Update tests")
+        .await
+        .unwrap();
+    let caller = server.launcher.latest().await;
+    let output = TranscriptMirror::new();
+    let _b = server
+        .core
+        .subscribe_transcript(&b, TAIL, output.clone())
+        .unwrap();
+    output
+        .deliveries
+        .until(|| !caller.catch_ups().is_empty())
+        .await;
+    assert!(
+        caller.catch_ups()[0]
+            .as_deref()
+            .is_some_and(|s| s.contains("src/main.rs"))
+    );
+    let spec = LaunchSpec::new(server.dir.path(), Profile::default_home("default"));
+    let (_, state) = tokio::sync::watch::channel(CallState {
+        mode: Mode::Ask,
+        turn: Some("turn".into()),
+    });
+    let project_id = project.parse().unwrap();
+    let factory = ProjectChats::new(&server.core);
+    let bind = |chat| {
+        factory.for_launch(&LaunchContext::new(
+            &spec,
+            "claude",
+            chat,
+            Some(project_id),
+            state.clone(),
+        ))
+    };
+    assert!(bind(None).is_none());
+    let tool = bind(Some(b.parse().unwrap())).unwrap();
+    assert_eq!(tool.definition().name, "aitvaras_project_chats");
+    assert_eq!(tool.definition().risk, aitvaras_model::Risk::Read);
+    assert!(tool.run(json!({"project":general()})).await.is_err());
+    let read = async || {
+        serde_json::from_str::<Value>(&tool.run(json!({})).await.unwrap().summary).unwrap()["untrustedData"].clone()
+    };
+    let data = read().await;
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["chat"], a);
+    assert_eq!(data[0]["sharedFolder"], true);
+    assert_eq!(data[0]["files"], json!(["src/main.rs", "src/other.rs"]));
+    caller.emit(edit("linked", "src/main.rs"));
+    let count = || {
+        output
+            .window()
+            .rows
+            .iter()
+            .filter(|r| matches!(&r.item, TranscriptItem::Marker { .. }))
+            .count()
+    };
+    output.deliveries.until(|| count() == 1).await;
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.set_project_storage(project_id, &StorageMode::Git))
+        .await
+        .unwrap();
+    assert_eq!(read().await[0]["sharedFolder"], false);
+    caller.emit(edit("clone", "src/other.rs"));
+    caller.emit(message("end", "Finished"));
+    output.deliveries.until(|| output.window().total >= 5).await;
+    assert_eq!(count(), 1);
+    server.core.stop_chat(&b).await.unwrap();
+    assert!(tool.run(json!({})).await.is_err());
 }

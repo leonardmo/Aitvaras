@@ -394,6 +394,7 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
             }
@@ -2365,7 +2366,17 @@ fn live_scope(
 /// runs").
 struct DeviceFacts(std::sync::Weak<Core>);
 
+#[async_trait::async_trait]
 impl aitvaras_chat::TurnContext for DeviceFacts {
+    async fn siblings(&self, project: ProjectId, chat: ChatId) -> Vec<aitvaras_chat::Sibling> {
+        let Some(core) = self.0.upgrade() else {
+            return Vec::new();
+        };
+        core.siblings(project, chat, std::time::Duration::from_millis(300))
+            .await
+            .unwrap_or_default()
+    }
+
     fn device(&self) -> Option<String> {
         self.0.upgrade()?.device_id()
     }

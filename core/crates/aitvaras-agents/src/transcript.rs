@@ -44,6 +44,8 @@ pub enum Marker {
     /// A message from Aitvaras itself, such as a setup problem ("Claude Code
     /// isn't installed").
     Notice(String),
+    /// A concurrent native edit in a shared folder.
+    Overlap(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -644,6 +646,7 @@ mod tests {
     #[test]
     fn history_reads_never_copy_the_other_chats_text_into_transcripts() {
         for name in [
+            "mcp__aitvaras__aitvaras_project_chats",
             "mcp__aitvaras__aitvaras_read_project_chat",
             "mcp__aitvaras__call_tool",
         ] {

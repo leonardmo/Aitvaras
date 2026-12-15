@@ -58,6 +58,9 @@ fn support(feature: Feature) -> Support {
         Feature::SlashCommands => Support::Native("commands and skills from init, sent as typed"),
         Feature::InTextMentions => Support::Generic,
         Feature::Steering => Support::Native("user frames during a turn join the session queue"),
+        Feature::EditOverlap => {
+            Support::Native("PreToolUse callback with advisory context for native edits")
+        }
         Feature::ToolLockdown => {
             Support::Native("--tools WebSearch, --restricted, --strict-mcp-config")
         }
@@ -271,6 +274,11 @@ impl ClaudeAdapter {
         }
     }
 
+    pub fn with_edit_hook(self, hook: Option<Arc<dyn EditHook>>) -> Self {
+        self.link.with(|p| p.edit_hook = hook);
+        self
+    }
+
     /// The MCP servers this launch may load besides the gateway
     /// ([`LaunchSpec::mcp_reach`]). Others are switched off at start.
     pub fn with_mcp_reach(mut self, reach: McpReach) -> Self {
@@ -464,9 +472,14 @@ impl Agent for ClaudeAdapter {
 
     async fn start(&self, _start: SessionStart) -> Result<(), AgentError> {
         // Resume and fork are launch arguments; the handshake is the same.
-        let response = self
-            .control(json!({ "subtype": "initialize" }), Duration::from_secs(30))
-            .await?;
+        let mut init = json!({"subtype":"initialize"});
+        if self.link.with(|p| p.edit_hook.is_some() && !p.lockdown) {
+            init["hooks"] = json!({"PreToolUse":[{
+                "matcher":"^(Edit|Write|MultiEdit|NotebookEdit)$",
+                "hookCallbackIds":[EDIT_HOOK], "timeout":2
+            }]});
+        }
+        let response = self.control(init, Duration::from_secs(30)).await?;
         let commands: Vec<CommandInfo> = response["commands"]
             .as_array()
             .into_iter()
@@ -491,6 +504,17 @@ impl Agent for ClaudeAdapter {
             }]);
         }
         Ok(())
+    }
+
+    fn takes_facts(&self, input: &TurnInput) -> bool {
+        self.link.with(|p| {
+            input
+                .command(&MentionContext {
+                    commands: &p.commands,
+                    project: &self.cwd,
+                })
+                .is_none()
+        })
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
@@ -712,6 +736,7 @@ struct LocalCommand {
 
 #[derive(Debug, Default)]
 struct ClaudeProtocol {
+    edit_hook: Option<Arc<dyn EditHook>>,
     session: Option<String>,
     commands: Vec<CommandInfo>,
     turn: Option<Turn>,
@@ -1357,7 +1382,48 @@ fn usage_limits(info: &Value) -> UsageLimits {
     }
 }
 
+const EDIT_HOOK: &str = "aitvaras-edit";
+
+/// Owned by one launch. Only the native path is passed through. This hook
+/// supplies context and has no access to the permission response protocol.
+#[async_trait]
+pub trait EditHook: Send + Sync + std::fmt::Debug {
+    async fn warning(&self, path: &str) -> Option<String>;
+}
+
 impl Protocol for ClaudeProtocol {
+    fn advisory(&self, frame: &Value) -> Option<crate::link::ReplyFuture> {
+        let request = &frame["request"];
+        if self.refused
+            || self.lockdown
+            || frame["type"] != "control_request"
+            || request["subtype"] != "hook_callback"
+            || request["callback_id"] != EDIT_HOOK
+        {
+            return None;
+        }
+        let hook = self.edit_hook.clone()?;
+        let id = frame["request_id"].as_str()?.to_owned();
+        let event = &request["input"];
+        let path = match event["tool_name"].as_str() {
+            Some("Edit" | "Write" | "MultiEdit") => event["tool_input"]["file_path"].as_str(),
+            Some("NotebookEdit") => event["tool_input"]["notebook_path"].as_str(),
+            _ => None,
+        }
+        .filter(|p| event["hook_event_name"] == "PreToolUse" && p.len() <= 4096)
+        .map(str::to_owned);
+        Some(Box::pin(async move {
+            let mut response = json!({});
+            if let Some(path) = path
+                && let Ok(Some(note)) =
+                    tokio::time::timeout(Duration::from_millis(650), hook.warning(&path)).await
+            {
+                response = json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":note}});
+            }
+            json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}})
+        }))
+    }
+
     fn on_frame(&mut self, frame: Value, out: &mut Out) {
         if self.refused {
             return;
@@ -1702,5 +1768,66 @@ mod tests {
             local_output_text("<local-command-stdout>unterminated"),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod edit_checks {
+    use super::*;
+    #[derive(Debug)]
+    struct Check(&'static str);
+
+    #[async_trait]
+    impl EditHook for Check {
+        async fn warning(&self, path: &str) -> Option<String> {
+            if self.0 == "stalled" {
+                return std::future::pending().await;
+            }
+            (path == "file").then(|| self.0.to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn overlap_callbacks_are_launch_local_and_cannot_approve_or_block() {
+        let mut frame = json!({"type":"control_request","request_id":"same","request":{
+            "subtype":"hook_callback","callback_id":EDIT_HOOK,"input":{
+                "hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"file"}
+            }
+        }});
+        let mut protocol = ClaudeProtocol::default();
+        assert!(protocol.advisory(&frame).is_none());
+        for label in ["first", "second", "stalled"] {
+            let other = ClaudeProtocol {
+                edit_hook: Some(Arc::new(Check(label))),
+                ..Default::default()
+            };
+            let Some(reply) = other.advisory(&frame) else {
+                panic!("missing hook")
+            };
+            let reply = reply.await;
+            let response = if label == "stalled" {
+                json!({})
+            } else {
+                json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":label}})
+            };
+            assert_eq!(
+                reply,
+                json!({"type":"control_response","response":{"request_id":"same","subtype":"success","response":response}})
+            );
+        }
+        protocol.edit_hook = Some(Arc::new(Check("local")));
+        protocol.lockdown = true;
+        assert!(protocol.advisory(&frame).is_none());
+        protocol.lockdown = false;
+        frame["request"]["input"]["tool_name"] = json!("Bash");
+        let Some(reply) = protocol.advisory(&frame) else {
+            panic!("missing response")
+        };
+        assert_eq!(reply.await["response"]["response"], json!({}));
+        frame["request"]["callback_id"] = json!("unknown");
+        assert!(protocol.advisory(&frame).is_none());
+        frame["request"]["callback_id"] = json!(EDIT_HOOK);
+        frame["request"]["subtype"] = json!("can_use_tool");
+        assert!(protocol.advisory(&frame).is_none());
     }
 }

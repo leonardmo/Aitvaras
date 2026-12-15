@@ -81,8 +81,10 @@ marked `→ #n` moved into a new issue for the rewrite.
   this turn, including across paired devices.
 - [x] **Find earlier project work** (#85, #303): index chat history, search
   across devices and read permitted entries in pages. Search UI stays in #206.
-- → #205 **Project collaboration** (#85): same-file
-  warnings (#304), conversations and independent workers (#305–#307).
+- [x] **Concurrent edits** (#85, #304) include live project facts, the
+  running chats tool and advisory same-file warnings.
+- → #205 **Project collaboration** (#85) covers conversations and independent
+  workers (#305–#307).
 - [ ] **Several chats visible at once** (#60; after M1): split view and/or pop-out
   compact windows. Explicitly not wanted: a second full main window, tabs
   alone.

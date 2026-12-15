@@ -36,7 +36,9 @@ use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
 
 mod changes;
+mod overlap;
 mod worktrees;
+pub use overlap::Sibling;
 
 pub use changes::{
     COMMIT_TOOL, Changes, DISCARD_TOOL, PULL_REQUEST_TOOL, PUSH_TOOL, ordered as ordered_files,
@@ -170,7 +172,11 @@ impl Live {
 }
 
 /// What the chat service needs to know about the device it runs on.
+#[async_trait::async_trait]
 pub trait TurnContext: Send + Sync {
+    async fn siblings(&self, _project: ProjectId, _chat: ChatId) -> Vec<Sibling> {
+        Vec::new()
+    }
     /// This device's mesh ID (hex), once it has one.
     fn device(&self) -> Option<String>;
     /// The fact line every turn starts with (agents.md, "Where the agent
@@ -198,6 +204,8 @@ struct Session {
     /// Canonical folder passed to the CLI, even for a symlinked project.
     launch_root: Mutex<Option<PathBuf>>,
     turn_branch: Mutex<Option<String>>,
+    overlaps: Mutex<overlap::Overlaps>,
+    hook_token: Mutex<Option<Arc<()>>>,
     shell: Mutex<Shell>,
     /// The fact line's note when the chat works in a worktree.
     worktree_note: Mutex<Option<String>>,
@@ -1450,6 +1458,7 @@ impl ChatService {
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for session in sessions {
+            lock(&session.hook_token).take();
             session.flag_reviews.close();
             let events = lock(&session.events).take();
             if let Some(events) = events {
@@ -1540,8 +1549,21 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
+        let pending = if agent.takes_facts(&turn_input) {
+            self.activity_facts(&session, &mut turn_input).await
+        } else {
+            BTreeSet::new()
+        };
+        if !session.is_current(turn) {
+            return;
+        }
         let has_note = turn_input.catch_up.is_some();
         let sent = agent.send(turn_input).await;
+        if sent.is_ok() && session.is_current(turn) {
+            lock(&session.overlaps)
+                .pending
+                .retain(|n| !pending.contains(n));
+        }
         if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
             let chat = session.chat;
             let _ = self
@@ -1684,6 +1706,7 @@ impl ChatService {
     /// Ends the chat's agent and its event loop between turns; the next turn
     /// starts it again and resumes its session.
     async fn detach(&self, session: &Session) {
+        lock(&session.hook_token).take();
         let events = lock(&session.events).take();
         if let Some(events) = events {
             events.abort();
@@ -1729,6 +1752,7 @@ impl ChatService {
             turn,
         });
         let launch = ChatLaunch {
+            edit_hook: Some(self.edit_hook(session)),
             chat: session.chat,
             project: session.project,
             state,
@@ -2267,6 +2291,7 @@ impl ChatService {
                     // Judged before the call moves the shell, as a request is.
                     self.review_after(session, call, name, input, &warnings);
                 }
+                self.observe_edit(session, name, input).await;
                 session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
@@ -2817,6 +2842,7 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
+        lock(&session.overlaps).seen.clear();
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -2961,6 +2987,8 @@ impl ChatService {
                     cwd: Mutex::new(None),
                     launch_root: Mutex::new(None),
                     turn_branch: Mutex::new(None),
+                    overlaps: Mutex::default(),
+                    hook_token: Mutex::default(),
                     shell: Mutex::default(),
                     worktree_note: Mutex::new(None),
                     hooks: Mutex::new(Vec::new()),

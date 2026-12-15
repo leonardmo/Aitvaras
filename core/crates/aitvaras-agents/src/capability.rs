@@ -34,13 +34,14 @@ pub enum Feature {
     InTextMentions,
     /// Sending a message into a running turn.
     Steering,
+    EditOverlap,
     /// Restricting the agent to Aitvaras's MCP tools plus its own web search,
     /// with no shell and no file edits outside its folder (dispatcher, D2).
     ToolLockdown,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 17] = [
+    pub const ALL: [Feature; 18] = [
         Feature::Attachments,
         Feature::NativeResume,
         Feature::NativeFork,
@@ -57,6 +58,7 @@ impl Feature {
         Feature::SlashCommands,
         Feature::InTextMentions,
         Feature::Steering,
+        Feature::EditOverlap,
         Feature::ToolLockdown,
     ];
 
@@ -78,6 +80,7 @@ impl Feature {
             Feature::SlashCommands => "Slash commands",
             Feature::InTextMentions => "In-text commands and mentions",
             Feature::Steering => "Message into a running turn",
+            Feature::EditOverlap => "Concurrent file edits",
             Feature::ToolLockdown => "Tool lockdown",
         }
     }
@@ -126,6 +129,9 @@ impl Feature {
                 Generic::Version("mentions are replaced by the full path of the file or skill")
             }
             Feature::Steering => Generic::Version("queued and sent as the next turn"),
+            Feature::EditOverlap => {
+                Generic::Version("transcript marker and a reminder on the next turn")
+            }
             Feature::ToolLockdown => Generic::Version("the dispatcher runs on the built-in agent"),
         }
     }

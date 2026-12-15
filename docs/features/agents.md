@@ -248,8 +248,9 @@ title generation, routine review, drafting a proposal, and the like.
   per-turn fact line names the devices without it.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
-  Live activity details, conversations and starting a worker are separate
-  follow-ups. See [chat.md](chat.md#finding-earlier-work-303).
+  `aitvaras_project_chats` lists the other running chats and the files
+  they changed. Conversations and starting a worker are separate follow-ups.
+  See [chat.md](chat.md#working-in-the-same-folder-304).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
