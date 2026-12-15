@@ -105,6 +105,18 @@ impl TurnInput {
         }
     }
 
+    /// Recognize a leading slash command with the normal tokenizer. This
+    /// does not resolve files or consult the disk.
+    pub(crate) fn command(&self, context: &MentionContext<'_>) -> Option<String> {
+        if self.literal || !self.text.starts_with('/') {
+            return None;
+        }
+        match token(&self.text, context, &|_| false)? {
+            (Segment::Command { name, .. }, _) => Some(name),
+            _ => None,
+        }
+    }
+
     /// The text's commands, mentions and plain parts, as an adapter sends
     /// them: one plain part when the input is literal.
     pub fn segments(

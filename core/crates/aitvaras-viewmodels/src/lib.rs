@@ -48,6 +48,8 @@ pub mod turn_flow;
 pub mod usage;
 mod window;
 
+pub use crate::core::history::HistoryTool;
+pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
     QuestionAnswer, RemoteDevice,

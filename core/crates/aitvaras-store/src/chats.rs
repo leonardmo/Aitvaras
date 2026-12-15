@@ -281,7 +281,7 @@ pub fn rename(ctx: &mut WriteCtx<'_>, id: ChatId, title: &str) -> Result<(), Sto
 
 pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Result<(), StoreError> {
     let count = ctx.conn().execute(
-        "UPDATE chats SET archived = ?2, title_input = NULL
+        "UPDATE chats SET archived = ?2, title_input = NULL, rev = rev + 1
          WHERE id = ?1 AND arriving IS NULL AND status NOT IN ('moving', 'running', 'needs_you')",
         params![id.as_bytes().as_slice(), archived],
     )?;

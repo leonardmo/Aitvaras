@@ -583,6 +583,35 @@ pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, 
     Ok(list_projects(conn)?.into_iter().find(|p| p.id == id))
 }
 
+/// Live presence is only exchanged between devices where the project
+/// can run. Unknown storage modes must not inherit the linked-folder default.
+pub fn presence_storage(
+    conn: &Connection,
+    id: ProjectId,
+) -> Result<Option<StorageMode>, StoreError> {
+    if get_project(conn, id)?.is_none() {
+        return Ok(None);
+    }
+    if id == ProjectId::GENERAL {
+        return Ok(Some(StorageMode::LinkedFolder));
+    }
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'project' AND entity = ?1 AND field = ?2",
+            params![id.0.as_bytes().as_slice(), field::STORAGE],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(Some(StorageMode::default()));
+    };
+    let mut storage = serde_json::from_str(&raw).ok();
+    if let Some(StorageMode::OneDevice { device }) = &mut storage {
+        *device = devices::successor(conn, device)?;
+    }
+    Ok(storage)
+}
+
 /// A project's settings. A value this build can't read (written by a newer
 /// one) counts as the default, so it never hides the project.
 pub fn project_settings(conn: &Connection, id: ProjectId) -> Result<ProjectSettings, StoreError> {

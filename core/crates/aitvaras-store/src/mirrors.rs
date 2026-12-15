@@ -44,6 +44,8 @@ pub struct Head {
     pub project: ProjectId,
     pub agent: String,
     pub title: String,
+    pub archived: Option<bool>,
+    pub archive_sig: Option<Vec<u8>>,
     pub status: ChatStatus,
     pub mode: Mode,
     pub created_ms: u64,
@@ -83,8 +85,15 @@ pub struct Tombstone {
 }
 
 impl Head {
-    fn key(&self) -> (u32, u64, u64) {
-        (self.hops, self.rev, self.updated_ms)
+    // An archive-aware signature upgrades a legacy head even if the
+    // owner has not written to this chat since upgrading.
+    fn key(&self) -> (u32, u64, u64, bool) {
+        (
+            self.hops,
+            self.rev,
+            self.updated_ms,
+            self.archived.is_some(),
+        )
     }
 }
 
@@ -107,7 +116,7 @@ impl Mirror {
             agent: head.agent.clone(),
             title: head.title.clone(),
             glyph: "chat".into(),
-            archived: false,
+            archived: head.archived.unwrap_or(false),
             title_pending: false,
             title_rev: 0,
             session: None,
@@ -150,7 +159,7 @@ pub struct MirrorRow {
 
 const MIRROR_COLUMNS: &str = "id, owner, owner_name, hops, project, agent, title, status, mode, \
      created_ms, updated_ms, owner_rev, rows, rev, branch, continued_from, continued_owner, \
-     cert, sig, handovers";
+     cert, sig, handovers, archived, archive_sig";
 
 fn chat_id(bytes: &[u8]) -> Result<ChatId, StoreError> {
     ChatId::from_slice(bytes).ok_or_else(|| StoreError::Corrupt("chat id".into()))
@@ -175,6 +184,8 @@ fn mirror(row: &rusqlite::Row<'_>) -> Result<Mirror, StoreError> {
                 .ok_or_else(|| StoreError::Corrupt("mirror project".into()))?,
             agent: row.get(5)?,
             title: row.get(6)?,
+            archived: row.get(20)?,
+            archive_sig: row.get(21)?,
             status: ChatStatus::parse(&status)?,
             mode: Mode::parse(&mode)
                 .ok_or_else(|| StoreError::Corrupt(format!("mirror mode {mode:?}")))?,
@@ -244,6 +255,8 @@ pub fn own_heads(
             project: record.project,
             agent: record.agent,
             title: record.title,
+            archived: Some(record.archived),
+            archive_sig: None,
             status: record.status,
             mode: record.mode,
             created_ms: record.created_ms,
@@ -435,7 +448,7 @@ pub fn apply(
             &format!(
                 "INSERT OR REPLACE INTO mirrors ({MIRROR_COLUMNS}) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20)"
+                 ?18, ?19, ?20, ?21, ?22)"
             ),
             params![
                 key,
@@ -458,6 +471,8 @@ pub fn apply(
                 head.proof.cert,
                 head.proof.sig,
                 head.proof.handovers,
+                head.archived,
+                head.archive_sig,
             ],
         )?;
         changed = true;

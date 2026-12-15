@@ -52,7 +52,7 @@ sidebar shows where a setting applies:
 
 | Group | Page | Contains |
 |---|---|---|
-| All devices | Chats | defaults for new chats |
+| All devices | Chats | defaults for new chats and user-only access switch for General history (off by default) |
 | | MCP servers | servers, on or off |
 | | Permissions | what the user always allowed, per project, with Remove |
 | Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |

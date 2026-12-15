@@ -57,7 +57,14 @@ final class SettingsTests: XCTestCase {
     func testAChangeGoesThroughTheCoreAndComesBack() async throws {
         let settings = session.settings
         XCTAssertEqual(settings.row("chats.mode")?.valueJson, "\"auto\"")
-        XCTAssertEqual(settings.rows(on: .chats).map(\.id), ["chats.agent", "chats.model", "chats.effort", "chats.mode"])
+        XCTAssertEqual(settings.rows(on: .chats).map(\.id), [
+            "chats.agent", "chats.model", "chats.effort", "chats.mode", "chats.generalHistory"
+        ])
+        XCTAssertEqual(settings.row("chats.generalHistory")?.valueJson, "false")
+        settings.set("chats.generalHistory", "true")
+        try await until("General history enabled") { settings.row("chats.generalHistory")?.valueJson == "true" }
+        settings.set("chats.generalHistory", nil)
+        try await until("General history off again") { settings.row("chats.generalHistory")?.valueJson == "false" }
         settings.set("chats.mode", SettingJSON.quoted("ask"))
         try await until("the new mode") { settings.row("chats.mode")?.valueJson == "\"ask\"" }
         XCTAssertEqual(settings.row("chats.mode")?.isDefault, false)

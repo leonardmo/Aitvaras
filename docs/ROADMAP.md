@@ -25,8 +25,8 @@ scope:
   then the chat. Screens for git (#235), attachments (#245), memory (#224) and
   settings (#232) are built in the final design. Their core work doesn't wait.
 - **Chats with Claude Code and Codex:** turn flow (#202), readable answers
-  and attachments (#203), git and worktrees (#204), chats in a project
-  knowing about each other (#205), titles and archiving (#208), context
+  and attachments (#203), git and worktrees (#204), project collaboration
+  (#205, D34) including the index from #206 and independent workers, titles and archiving (#208), context
   gauge, 5-hour and weekly usage limits in the composer, command warnings
   (#126, the fixed rules).
   ([features/chat.md](features/chat.md), [features/agents.md](features/agents.md))
