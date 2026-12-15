@@ -544,6 +544,8 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 - Each owner checks the synced permission. A message carries the original
   grant version, so removing access and granting it again cannot revive it.
   Archiving or deleting a chat ends pair access and fails pending messages.
+  If a pending message may already be on another device, sync a closure
+  marker containing its ID so it stays failed even with mirroring off.
   Offline devices see changes when they reconnect and sync.
 - A stable ID follows the chat through retries, restart and Move. Only the
   receiving owner fetches the body. The two transcripts follow ordinary

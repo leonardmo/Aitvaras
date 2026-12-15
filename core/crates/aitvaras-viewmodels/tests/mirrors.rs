@@ -3143,3 +3143,53 @@ async fn conversation_rechecks_remote_archive_before_agent_receipt() {
         "archived sender still allowed"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_archive_invalidates_delivered_mail_without_mirrors() {
+    use aitvaras_model::conversation::Status;
+    use aitvaras_store::conversation as mail;
+    let (server, mac, _phone, _net, project) = three().await;
+    let p = project.parse().unwrap();
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    server.sync(&mac).await;
+    eventually(|| {
+        server
+            .store()
+            .read(|c| aitvaras_store::ops::project_settings(c, p))
+            .unwrap()
+            .mirrors
+            == aitvaras_model::MirrorSetting::Off
+    })
+    .await;
+    let a = mac.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    let msg = conversation_send(mac.store(), a, b, p).await;
+    server.sync(&mac).await;
+    eventually(|| {
+        mac.store()
+            .read(|c| mail::find(c, a, msg.id))
+            .unwrap()
+            .is_some_and(|(_, m)| m.status == Status::Delivered)
+    })
+    .await;
+    mac.core
+        .set_chat_archived(&a.to_string(), true)
+        .await
+        .unwrap();
+    eventually_async(async || {
+        server.sync(&mac).await;
+        !server.store().read(|c| mail::allowed(c, &msg)).unwrap()
+    })
+    .await;
+    assert!(server.mirror(a).is_none());
+    assert!(
+        server
+            .store()
+            .read(|c| mail::permission(c, p, a, b, None))
+            .unwrap()
+            .is_some()
+    );
+}

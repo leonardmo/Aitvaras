@@ -2123,6 +2123,17 @@ mod conversations {
             .await
             .unwrap();
         assert_eq!(status(&server, a, id), Some(Status::Cancelled));
+        let entry = server
+            .core
+            .store()
+            .read(|c| aitvaras_store::activity::range(c, 1, 100))
+            .unwrap()
+            .into_iter()
+            .find(|e| e.tool == "chat.cancel_message")
+            .unwrap();
+        assert_eq!(entry.provenance.chat, Some(a));
+        assert_eq!(entry.provenance.trigger, Trigger::User);
+        assert!(entry.provenance.input.unwrap().contains(&id.to_string()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

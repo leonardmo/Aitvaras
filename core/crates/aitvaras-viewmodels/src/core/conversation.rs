@@ -717,11 +717,16 @@ impl Core {
         message: &str,
         peer: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
-        self.user_call(
+        let chat = super::chat_id(chat)?;
+        let message = message
+            .parse::<Uuid>()
+            .map_err(|_| CoreError::not_found("message"))?;
+        self.user_call_with_context(
             "chat.cancel_message",
             json!({"chat":chat,"message":message}),
             None,
             peer,
+            Some((chat, message)),
         )
         .await
     }

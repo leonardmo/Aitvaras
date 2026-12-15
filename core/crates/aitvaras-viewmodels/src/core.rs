@@ -997,18 +997,38 @@ impl Core {
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
+        self.user_call_with_context(tool, input, project, requested_by, None)
+            .await
+    }
+
+    async fn user_call_with_context(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: Option<aitvaras_model::ProjectId>,
+        requested_by: Option<&DeviceId>,
+        message: Option<(ChatId, uuid::Uuid)>,
+    ) -> Result<(), CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
+        let mut reference = requested_by.map(|device| {
+            format!(
+                "request from device {}",
+                device.to_hex().chars().take(12).collect::<String>()
+            )
+        });
+        if let Some((_, id)) = message {
+            reference = Some(match reference {
+                Some(peer) => format!("{peer}, message {id}"),
+                None => format!("message {id}"),
+            });
+        }
         let call = ToolCall {
             tool: tool.to_owned(),
             input,
             project,
             provenance: Provenance {
-                input: requested_by.map(|device| {
-                    format!(
-                        "request from device {}",
-                        device.to_hex().chars().take(12).collect::<String>()
-                    )
-                }),
+                chat: message.map(|(chat, _)| chat),
+                input: reference,
                 trigger: Trigger::User,
                 ..Provenance::default()
             },

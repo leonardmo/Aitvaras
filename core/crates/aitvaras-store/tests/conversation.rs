@@ -154,3 +154,27 @@ fn conversation_move_waits_for_a_newer_grant() {
         })
         .unwrap();
 }
+
+#[test]
+fn conversation_archive_preserves_a_local_agent_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let mut m = setup(&store);
+    store
+        .write_blocking(move |ctx| {
+            let (a, b) = (m.source, m.draft.chat);
+            assert!(mail::dispatch(ctx, &m)?);
+            m.dispatched = true;
+            assert!(mail::advance(ctx, a, &m, Status::Delivered, false)?);
+            m.status = Status::Delivered;
+            mail::insert(ctx, b, 0, &m)?;
+            assert!(mail::advance(ctx, b, &m, Status::Received, true)?);
+            chats::set_archived(ctx, b, true)?;
+            assert_eq!(
+                mail::find(ctx.conn(), a, m.id)?.unwrap().1.status,
+                Status::Received
+            );
+            Ok(())
+        })
+        .unwrap();
+}

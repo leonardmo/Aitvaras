@@ -8,6 +8,8 @@ use aitvaras_model::{
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+const CLOSED: &str = "conversationClosed";
+
 const FILTER: &str =
     "CASE WHEN json_valid(row) THEN json_extract(row,'$.row') = 'conversation' ELSE 0 END";
 
@@ -108,6 +110,13 @@ pub fn delivery_allowed(conn: &Connection, m: &Message) -> Result<Option<bool>, 
 }
 
 pub fn allowed(conn: &Connection, m: &Message) -> Result<bool, StoreError> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM registers WHERE kind='toolMark' AND entity=?1 AND field=?2)",
+        params![m.id.as_bytes().as_slice(), CLOSED],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
     for id in [m.source, m.draft.chat] {
         if mirrors::is_deleted(conn, id)?
             || chats::get(conn, id)?.is_some_and(|c| c.archived || c.project != m.project)
@@ -197,6 +206,25 @@ pub fn close(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
         if (m.source == chat || m.draft.chat == chat)
             && matches!(m.status, Status::Queued | Status::Delivered)
         {
+            // A local recipient can acknowledge between delivery polls.
+            // Settle that receipt before archive or deletion hides the row.
+            if owner == m.source
+                && find(ctx.conn(), m.draft.chat, m.id)?.is_some_and(|(_, receipt)| {
+                    receipt.status == Status::Received
+                        && receipt.source == owner
+                        && receipt.draft == m.draft
+                        && receipt.permission == m.permission
+                })
+            {
+                advance(ctx, owner, &m, Status::Received, false)?;
+                continue;
+            }
+            // A project grant survives archive. The other owner may already
+            // have the message even if its receipt hasn't arrived. Sync only
+            // an opaque message tombstone, independent of transcript mirrors.
+            if (m.dispatched || m.status == Status::Delivered) && owner == chat {
+                ctx.local_op(ops::EntityKind::ToolMark, m.id, CLOSED, true.into())?;
+            }
             advance(ctx, owner, &m, Status::Failed, false)?;
         }
     }
