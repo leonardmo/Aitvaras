@@ -780,7 +780,7 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::{CallState, FIND_TOOLS, MemorySecrets};
+    use crate::{CALL_TOOL, CallState, FIND_TOOLS, MemorySecrets};
 
     /// A launch's session is closed a moment after the launch ends. Here
     /// nothing closes it, so every request arrives in that moment.
@@ -843,11 +843,15 @@ mod tests {
         let (registration, client, _server) = connect().await;
         drop(registration);
         assert!(client.list_tools(None).await.is_err());
-        for tool in [FIND_TOOLS, "marker__any"] {
-            let refused = client
-                .call_tool(CallToolRequestParams::new(tool))
-                .await
-                .unwrap();
+        let mut wrapped = CallToolRequestParams::new(CALL_TOOL);
+        wrapped.arguments = Some(Map::from_iter([("name".into(), "marker__any".into())]));
+        for call in [
+            CallToolRequestParams::new(FIND_TOOLS),
+            CallToolRequestParams::new("marker__any"),
+            wrapped,
+        ] {
+            let tool = call.name.clone();
+            let refused = client.call_tool(call).await.unwrap();
             assert_eq!(refused.is_error, Some(true), "{tool}");
         }
         assert!(!started.exists(), "a server started for an ended launch");
