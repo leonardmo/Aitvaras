@@ -1,6 +1,6 @@
 # Agents and models
 
-Decisions: D4, D12, D13, D14, D15, D17.
+Decisions: D4, D12, D13, D14, D15, D17, D34.
 
 ## The agent list
 
@@ -246,13 +246,11 @@ title generation, routine review, drafting a proposal, and the like.
   name, online, OS, what they can run, and their models, cloud models left
   out in local-only mode. Agents use it to say where work could run; the
   per-turn fact line names the devices without it.
-- **`aitvaras_project_chats`** (read-only) lists the other running chats in
-  the project: title, device, checkout or worktree, branch and the files
-  they're changing ([chat.md](chat.md), "Chats in one project know about
-  each other").
-- **`aitvaras_share_to_chat`** sends text to another chat in the project.
-  It shows the user a card first; the other chat gets the text as quoted
-  data with its source (D19).
+- **Project history (D34).** `aitvaras_search_project_chats` finds earlier
+  work and `aitvaras_read_project_chat` pages through permitted entries.
+  `aitvaras_project_chats` lists the other running chats and the files
+  they changed. Conversations and starting a worker are separate follow-ups.
+  See [chat.md](chat.md#working-in-the-same-folder-304).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is

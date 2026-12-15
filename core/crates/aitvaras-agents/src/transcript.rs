@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use aitvaras_model::{
-    CONFIGURATION_PROPOSAL_TOOL, CommandWarning, is_configuration_proposal_call, is_memory_call,
+    CONFIGURATION_PROPOSAL_TOOL, CommandWarning, history_call, is_configuration_proposal_call,
+    is_memory_call,
 };
 use uuid::Uuid;
 
@@ -43,6 +44,8 @@ pub enum Marker {
     /// A message from Aitvaras itself, such as a setup problem ("Claude Code
     /// isn't installed").
     Notice(String),
+    /// A concurrent native edit in a shared folder.
+    Overlap(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,6 +150,9 @@ impl RowTimes {
 /// The input a row keeps. A memory tool's row names the memories only, so a
 /// memory's text is gone once it is erased (D20).
 fn kept_input(tool: &str, input: &Value) -> Value {
+    if let Some(name) = history_call(tool, input) {
+        return serde_json::json!({"name":name});
+    }
     if is_configuration_proposal_call(tool, input) {
         return serde_json::json!({"name": CONFIGURATION_PROPOSAL_TOOL});
     }
@@ -395,6 +401,7 @@ impl Transcript {
                         output,
                         ..
                     } = &mut self.rows[index]
+                    && history_call(name, input).is_none()
                     && !is_memory_call(name, input)
                     && !is_configuration_proposal_call(name, input)
                 {
@@ -429,7 +436,9 @@ impl Transcript {
                     if let Some(text) = output_text(output) {
                         *shown = if is_memory_call(name, input) {
                             memory_result(&text).to_string()
-                        } else if is_configuration_proposal_call(name, input) {
+                        } else if is_configuration_proposal_call(name, input)
+                            || history_call(name, input).is_some()
+                        {
                             String::new()
                         } else {
                             text
@@ -633,6 +642,34 @@ fn output_text(output: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::event::{InputId, ToolStatus};
+
+    #[test]
+    fn history_reads_never_copy_the_other_chats_text_into_transcripts() {
+        for name in [
+            "mcp__aitvaras__aitvaras_project_chats",
+            "mcp__aitvaras__aitvaras_read_project_chat",
+            "mcp__aitvaras__call_tool",
+        ] {
+            let mut t = Transcript::default();
+            let input =
+                serde_json::json!({"name":"aitvaras_search_project_chats","query":"needle"});
+            t.apply(&AgentEvent::ToolStarted {
+                call: "read".into(),
+                name: name.into(),
+                input,
+            });
+            t.apply(&AgentEvent::ToolOutput {
+                call: "read".into(),
+                text: "needle".into(),
+            });
+            t.apply(&AgentEvent::ToolFinished {
+                call: "read".into(),
+                status: ToolStatus::Succeeded,
+                output: Value::from("needle"),
+            });
+            assert!(!format!("{:?}", t.rows()).contains("needle"));
+        }
+    }
 
     #[test]
     fn a_rejected_configuration_arguments_value_isnt_kept() {

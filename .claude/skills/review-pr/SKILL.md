@@ -1,6 +1,11 @@
 ---
 name: review-pr
 description: Deep review of an important Aitvaras PR or branch by a fresh agent, to find the mistakes CI can't see (lockdown leaks, fail-open guards, credentials reaching a CLI, blessed snapshot regressions, hangs, sync ordering, changes that only break in combination). Use when asked to "review PR <n>", "deep review", or before merging anything that touches core/crates/aitvaras-agents, testkit fixtures, sync, policy, launch, pairing, transport, keys, the MCP gateway or the hard rules (required for security-relevant PRs, AGENTS.md). Not for posting comments; the output is a local report.
+context: fork
+agent: general-purpose
+background: false
+model: claude-fable-5-2
+effort: high
 ---
 
 # Deep review of one PR
@@ -15,6 +20,11 @@ Why not just `/code-review`: it deliberately drops issues that "depend on
 specific inputs or state", and it doesn't know the invariants in
 [dangers.md](dangers.md). Here the dangerous bugs are exactly guards that
 fail open on an input the recorded sessions never contain.
+
+In Claude Code this skill runs as a subagent of its own, always on Fable 5.2
+at high effort, whatever the session that started it runs on (set in the
+frontmatter above). It doesn't see that session's conversation, so anything it
+needs goes into the arguments. "You" below is that subagent.
 
 ## Shape: one reviewer, the whole diff
 
@@ -50,7 +60,8 @@ Look at `git diff --stat $BASE..HEAD` only to pick the agent count above.
 on**: PR text that frames a change as safe measurably makes reviewers miss
 the bug it hides.
 
-Spawn the `reviewer` agent with only this:
+Spawn the `reviewer` agent with `model: fable` and `effort: high` (a second
+whole-diff reviewer too), and wait for its report. Give it only this:
 
 - the target (`git diff $BASE..HEAD` in the worktree path);
 - "Read `.claude/skills/review-pr/dangers.md` in full, then the diff.";
@@ -106,6 +117,7 @@ Questions (≤3)
 Untested changes (from step 2)
 Candidate issues outside the diff (one line each)
 Reviewed up to <HEAD_SHA>
+Fixing these: follow section 5 of .claude/skills/review-pr/SKILL.md
 ```
 
 Every Must fix carries a **Reproduce** line: the failing test someone

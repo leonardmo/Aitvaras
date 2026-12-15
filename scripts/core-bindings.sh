@@ -33,7 +33,7 @@ cargo_profile=()
 cd "$core"
 # The app's deployment target, so the linker sees matching objects.
 export MACOSX_DEPLOYMENT_TARGET=27.0
-cargo build --quiet -p aitvaras-ffi --target "$target" "${cargo_profile[@]}"
+cargo build --quiet -p aitvaras-ffi --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
 library="$core/target/$target/$profile/libaitvaras_ffi.dylib"
 
 out="$(mktemp -d)"
@@ -80,6 +80,6 @@ done
 
 mkdir -p "$root/apps/macos/.build-rust"
 cp "$core/target/$target/$profile/libaitvaras_ffi.a" "$root/apps/macos/.build-rust/libaitvaras_ffi.a"
-cargo build --quiet -p aitvaras-tools --bin aitvaras-mcp --target "$target" "${cargo_profile[@]}"
+cargo build --quiet -p aitvaras-tools --bin aitvaras-mcp --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
 cp "$core/target/$target/$profile/aitvaras-mcp" "$root/apps/macos/.build-rust/aitvaras-mcp"
 echo "Bindings written; library ($profile) in apps/macos/.build-rust/."

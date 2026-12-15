@@ -337,6 +337,7 @@ pub const BLOCK_REASON: &str = "The user didn't ask for this.";
 /// Hands out scripted agents; the test drives their events.
 #[derive(Debug, Default)]
 pub struct FakeLauncher {
+    pub edit_hooks: Mutex<Vec<Arc<dyn aitvaras_agents::claude::EditHook>>>,
     pub agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub starts: Mutex<Vec<SessionStart>>,
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
@@ -391,6 +392,28 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        if let Some(hook) = &chat.edit_hook {
+            self.edit_hooks.lock().unwrap().push(hook.clone());
+        }
+        self.chat_models
+            .lock()
+            .unwrap()
+            .push((chat.model.clone(), chat.effort.clone()));
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+        })
+    }
+
     async fn launch(
         &self,
         _kind: AgentKind,
@@ -404,25 +427,6 @@ impl Launcher for FakeLauncher {
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
-    }
-
-    async fn launch_chat(
-        &self,
-        kind: AgentKind,
-        cwd: &Path,
-        start: SessionStart,
-        mode: aitvaras_chat::LaunchMode,
-        chat: &aitvaras_chat::ChatLaunch,
-    ) -> Result<aitvaras_chat::Launched, LaunchError> {
-        self.chat_models
-            .lock()
-            .unwrap()
-            .push((chat.model.clone(), chat.effort.clone()));
-        Ok(aitvaras_chat::Launched {
-            agent: self.launch(kind, cwd, start, mode).await?,
-            connection: None,
-            missing_tools: None,
-        })
     }
 
     async fn cli_version(&self, _kind: AgentKind) -> Option<String> {

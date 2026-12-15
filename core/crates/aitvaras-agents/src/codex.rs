@@ -62,6 +62,7 @@ fn support(feature: Feature) -> Support {
             Support::Native("$skill and @file as skill and mention input items")
         }
         Feature::Steering => Support::Native("turn/steer"),
+        Feature::EditOverlap => Support::Generic,
         Feature::ToolLockdown => Support::Native(
             "shell tools off, read-only sandbox, edits and permissions declined by the adapter",
         ),
@@ -559,6 +560,18 @@ impl Agent for CodexAdapter {
             }]);
         }
         Ok(())
+    }
+
+    fn takes_facts(&self, input: &TurnInput) -> bool {
+        self.link.with(|p| {
+            input
+                .command(&MentionContext {
+                    commands: &p.commands,
+                    project: &self.spec.cwd,
+                })
+                .as_deref()
+                != Some("compact")
+        })
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {

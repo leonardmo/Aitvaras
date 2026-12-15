@@ -117,6 +117,20 @@ impl AppHandler for AppRouter {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
         let reply = match message {
+            AppMessage::ProjectHistory {
+                project,
+                caller,
+                request,
+            } => {
+                let core = self.client.core.upgrade().ok_or("device shutting down")?;
+                core.serve_history(from, project, caller, request).await?
+            }
+            AppMessage::ProjectPresence { project } => {
+                let core = self.client.core.upgrade().ok_or("device shutting down")?;
+                core.serve_presence(from, project)
+                    .await
+                    .map_err(|_| "presence unavailable".to_owned())?
+            }
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?
             }
