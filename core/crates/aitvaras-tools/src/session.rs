@@ -263,6 +263,16 @@ impl ServerHandler for Session {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        // An ended launch's session closes on its own, but a call can arrive
+        // first. Arriving after the launch ended, it gets nothing, not even an
+        // MCP server started for it. (A launch that ends while a call is
+        // already past this point is refused by the policy step.)
+        if self.launch.ended.is_cancelled() {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                aitvaras_policy::CallResult::Cancelled.message_for_agent(),
+            )])
+            .into());
+        }
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
             SET_TITLE => {
