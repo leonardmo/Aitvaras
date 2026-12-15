@@ -172,8 +172,8 @@ Enforcement (don't work around it):
 ## How work flows (several agents at once)
 
 `main` is always releasable and protected: changes land through a PR whose CI
-is green. There are no required reviews, so a PR is mostly a CI gate plus a
-record.
+is green. No person has to approve a PR, but every PR needs a `review-pr` run
+recorded in its description.
 
 1. **Claim.** Work comes from a GitHub issue where possible. Several agents
    of the same kind can run without knowing each other, and all of them
@@ -214,8 +214,10 @@ record.
    if it falls behind. Never force-push `main`; force-push your own branch
    only with `--force-with-lease`.
 5. **Ship.** `make check` (plus `make app` for UI work), then
-   `gh pr create --fill` and `gh pr merge --auto --squash`. The PR merges
-   itself when CI passes. Fix red CI yourself; don't disable checks.
+   `gh pr create --fill`. Run `review-pr` on it ("Review grades" below), fix
+   what it finds, record it in the description, then
+   `gh pr merge --auto --squash`. The PR merges itself when CI passes. Fix red
+   CI yourself; don't disable checks.
 6. **Clean up.** Every worktree builds its own copy of everything (the
    Rust `core/target` alone passes 10 GB and only grows), so leftovers fill
    the disk within days. When your PR has merged, or you stop working in a
@@ -322,11 +324,21 @@ grade, and review ends when nothing graded Must fix is left:
   gets the `later` label and doesn't hold up the current milestone.
 - A review ends with `Reviewed up to <sha>`. The next round reviews only
   `git diff <sha>..HEAD`; from round three, Must fix only.
+- **Every PR gets a `review-pr` run** (`.claude/skills/review-pr`) before it
+  merges, docs and small fixes included. Agents without Claude Code's skills
+  follow its steps with a fresh agent on their strongest model. When no Must
+  fix is open, put `Reviewed up to <sha>` on its own line in the PR
+  description. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
+  fails without it, and when commits came after that SHA. Clean merges of
+  `main` and accepted screenshots (PNG only) don't need a new round, a
+  conflict resolved by hand does. Dependabot's PRs are exempt. Never write the
+  line without the review.
 
 ## Definition of done
 
 - `make check` passes locally and CI is green.
-- No review finding graded Must fix is open.
+- `review-pr` covers the PR's current code, and no finding graded Must fix is
+  open.
 - New behavior has tests, including the failure path (engine down, garbage
   output, duplicate input, bogus IDs). A pipeline test that covers only the
   happy path is incomplete.
@@ -348,7 +360,7 @@ grade, and review ends when nothing graded Must fix is left:
     what the device or launch was granted, and a traffic capture checked for
     plaintext. Each attack tried becomes a regression test, and the PR lists
     them. Only what the PR touches, but when unsure, test more.
-  - Run `review-pr` (`.claude/skills/review-pr`), which covers this area.
+  - Its `review-pr` run covers the security area.
 
 ### Supervised Codex runs
 

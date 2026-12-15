@@ -1,0 +1,36 @@
+name: Review
+
+# Every pull request records a `review-pr` run that covers its current code
+# (AGENTS.md, "Review grades"). Its own workflow, so that editing the
+# description reruns only this check and not the whole CI.
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  recorded:
+    name: Deep review recorded
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review check regression tests
+        run: scripts/test-reviewed.sh
+      - name: The review covers this PR
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: origin/${{ github.base_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: scripts/check-reviewed.sh

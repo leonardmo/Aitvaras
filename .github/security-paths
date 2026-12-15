@@ -24,3 +24,5 @@
 ^\.github/workflows/security-label\.yml$
 ^scripts/security-paths\.sh$
 ^scripts/(check|test)-workflows\.sh$
+^\.github/workflows/review\.yml$
+^scripts/(check|test)-reviewed\.sh$
