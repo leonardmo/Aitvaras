@@ -244,6 +244,12 @@ pub enum TranscriptItem {
         #[cfg_attr(feature = "ffi", uniffi(default))]
         memory: Option<MemoryLineView>,
     },
+    Conversation {
+        id: String,
+        summary: String,
+        detail: String,
+        cancellable: bool,
+    },
     /// A local command and its output.
     Command { command: String, output: String },
     /// The agent asks to run a tool. Answer with `Core::approve` / `deny`
@@ -630,6 +636,51 @@ impl Context<'_> {
                     warnings: labels(warnings),
                     flagged: flagged.clone(),
                     memory,
+                }
+            }
+            Row::Conversation { message: m } => {
+                use aitvaras_model::conversation::{Kind, Status};
+                let outgoing = self.chat == m.source.to_string();
+                let (direction, other) = if outgoing {
+                    ("to", m.draft.chat)
+                } else {
+                    ("from", m.source)
+                };
+                let title = chats::get(self.conn, other)?
+                    .map(|c| c.title)
+                    .or_else(|| {
+                        mirrors::get(self.conn, other)
+                            .ok()
+                            .flatten()
+                            .map(|m| m.head.title)
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| other.to_string());
+                let kind = match m.draft.kind {
+                    Kind::Info => "Message",
+                    Kind::Request => "Request",
+                    Kind::Reply => "Reply",
+                };
+                let status = match m.status {
+                    Status::Queued => "Queued",
+                    Status::Delivered => "Delivered",
+                    Status::Received => "Received by agent",
+                    Status::Cancelled => "Cancelled",
+                    Status::Failed => "Failed",
+                };
+                let reference = m
+                    .draft
+                    .reply_to
+                    .map(|id| format!("In reply to {id}\n"))
+                    .unwrap_or_default();
+                TranscriptItem::Conversation {
+                    id: m.id.to_string(),
+                    summary: format!("{status} · {kind} {direction} {title}"),
+                    detail: format!("{reference}{}", m.draft.text),
+                    cancellable: outgoing
+                        && !m.dispatched
+                        && m.status == Status::Queued
+                        && self.attachments.is_some(),
                 }
             }
             Row::Command {

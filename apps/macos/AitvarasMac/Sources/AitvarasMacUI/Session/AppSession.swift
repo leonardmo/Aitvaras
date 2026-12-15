@@ -798,6 +798,10 @@ public final class AppSession {
             approve: { [weak self] card, forProject in
                 self?.run(target) { try await $0.approve(card: card, forProject: forProject) }
             },
+            cancelMessage: { [weak self] message in
+                guard let self, let id = openChat?.id else { return }
+                run(target) { try await $0.cancelMessage(chat: id, message: message) }
+            },
             deny: { [weak self] card in
                 self?.run(target) { try await $0.deny(card: card) }
             },

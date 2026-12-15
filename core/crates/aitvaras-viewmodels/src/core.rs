@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod conversation;
 pub mod history;
 pub mod presence;
 
@@ -178,6 +179,8 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    mail_ready: Arc<tokio::sync::Notify>,
+    offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
     mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
@@ -377,6 +380,8 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            mail_ready: Default::default(),
+            offers: Default::default(),
             link: OnceLock::new(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
@@ -394,6 +399,7 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
@@ -402,6 +408,8 @@ impl Core {
                 gateway.add_tool(Arc::new(tool));
             }
         }
+        core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
+        core.start_mail();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -2825,6 +2833,14 @@ impl RemoteDevice {
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
         self.done(Action::StopChat {
             chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn cancel_message(&self, chat: &str, message: &str) -> Result<(), CoreError> {
+        self.done(Action::CancelMessage {
+            chat: chat.into(),
+            message: message.into(),
         })
         .await
     }

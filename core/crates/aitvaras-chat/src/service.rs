@@ -36,6 +36,7 @@ use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
 
 mod changes;
+mod mail;
 mod overlap;
 mod worktrees;
 pub use overlap::Sibling;
@@ -204,6 +205,7 @@ struct Session {
     /// Canonical folder passed to the CLI, even for a symlinked project.
     launch_root: Mutex<Option<PathBuf>>,
     turn_branch: Mutex<Option<String>>,
+    mail: Mutex<Option<(InputId, Vec<aitvaras_model::conversation::Message>)>>,
     overlaps: Mutex<overlap::Overlaps>,
     hook_token: Mutex<Option<Arc<()>>>,
     shell: Mutex<Shell>,
@@ -1550,6 +1552,7 @@ impl ChatService {
             return;
         }
         let pending = if agent.takes_facts(&turn_input) {
+            self.message_facts(&session, &mut turn_input).await;
             self.activity_facts(&session, &mut turn_input).await
         } else {
             BTreeSet::new()
@@ -1972,6 +1975,15 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        if let AgentEvent::InputAccepted { input }
+        | AgentEvent::Message {
+            role: aitvaras_agents::Role::User,
+            input: Some(input),
+            ..
+        } = &event
+        {
+            self.acknowledge(session, *input).await;
+        }
         // The next action, or the turn's end, replaces the thinking.
         if matches!(
             event,
@@ -2987,6 +2999,7 @@ impl ChatService {
                     cwd: Mutex::new(None),
                     launch_root: Mutex::new(None),
                     turn_branch: Mutex::new(None),
+                    mail: Mutex::default(),
                     overlaps: Mutex::default(),
                     hook_token: Mutex::default(),
                     shell: Mutex::default(),

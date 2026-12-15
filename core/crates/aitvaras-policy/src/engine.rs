@@ -240,7 +240,19 @@ impl Engine {
         let definition = tool.definition().clone();
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());
-        let summary = tool.describe(&call.input);
+        let (pair, summary) = match tool.conversation_pair(&call.input).await {
+            Ok(Some((grant, summary)))
+                if Some(grant.project) == call.project && definition.always_asks =>
+            {
+                (Some(grant), summary)
+            }
+            Ok(None) => (None, tool.describe(&call.input)),
+            _ => {
+                return Ok(CallResult::Failed(
+                    "Invalid or unavailable conversation".into(),
+                ));
+            }
+        };
         // Only shown and logged; no decision below reads them (D30).
         let warnings = tool.warnings(&call.input);
 
@@ -310,6 +322,22 @@ impl Engine {
                 _ => false,
             };
 
+        // D34: only the trusted launch-bound tool can supply a pair.
+        // Neither Full access nor a generic tool grant creates a connection.
+        let connected = if let Some(grant) = pair.clone() {
+            let all = Grant {
+                project: grant.project,
+                tool: definition.name.clone(),
+                definition_hash: hash.clone(),
+            };
+            self.read(move |store| {
+                store.read(|conn| Ok(has_grant(conn, &grant)? || has_grant(conn, &all)?))
+            })
+            .await?
+        } else {
+            false
+        };
+
         // Stopped while the grant was read.
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
             return Ok(self.finish_stopped(guard).await);
@@ -337,8 +365,8 @@ impl Engine {
         let decided_by = match decide(
             call.mode,
             definition.risk,
-            granted,
-            definition.always_asks,
+            granted || connected,
+            definition.always_asks && !connected,
             review,
         ) {
             Verdict::Run(by) => {
@@ -395,7 +423,14 @@ impl Engine {
                 }
 
                 match receiver.await {
-                    Ok(Decision::Approved(scope)) => DecidedBy::User { scope },
+                    Ok(Decision::Approved(scope)) => {
+                        if let (ApprovalScope::Once, Some(grant)) = (scope, pair) {
+                            self.store
+                                .write(move |ctx| ctx.set_grant(&grant, true))
+                                .await?;
+                        }
+                        DecidedBy::User { scope }
+                    }
                     Ok(Decision::Denied(reason)) => {
                         guard.disarm();
                         return Ok(CallResult::Denied { reason });

@@ -354,6 +354,11 @@ impl ScreenHost {
                 .await?;
                 Reply::Done
             }
+            Action::CancelMessage { chat, message } => {
+                core.cancel_message_for(&chat, &message, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::StopChat { chat } => {
                 core.stop_chat(&chat).await?;
                 Reply::Done

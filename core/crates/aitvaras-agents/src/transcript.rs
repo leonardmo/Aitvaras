@@ -51,6 +51,9 @@ pub enum Marker {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "row")]
 pub enum Row {
+    Conversation {
+        message: aitvaras_model::conversation::Message,
+    },
     User {
         input: InputId,
         text: String,
@@ -560,6 +563,11 @@ impl Transcript {
                 self.push(row);
             }
         }
+    }
+
+    /// Reserve a slot for a conversation row already committed by the writer.
+    pub fn stored_message(&mut self, message: aitvaras_model::conversation::Message) {
+        self.rows.push(Row::Conversation { message });
     }
 
     fn push(&mut self, row: Row) {

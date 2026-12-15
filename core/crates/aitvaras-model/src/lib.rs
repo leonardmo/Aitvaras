@@ -18,6 +18,7 @@
 
 pub mod attachment;
 pub mod capability;
+pub mod conversation;
 pub mod id;
 pub mod mcp;
 pub mod mode;

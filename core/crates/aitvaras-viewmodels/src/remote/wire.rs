@@ -21,6 +21,18 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    ChatAddress {
+        project: aitvaras_model::ProjectId,
+        chat: aitvaras_model::ChatId,
+    },
+    OfferMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
+    FetchMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         caller: aitvaras_model::ChatId,
@@ -424,6 +436,10 @@ pub enum Action {
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
     },
+    CancelMessage {
+        chat: String,
+        message: String,
+    },
     StopChat {
         chat: String,
     },
@@ -530,6 +546,20 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    ChatClosed {
+        chat: aitvaras_model::ChatId,
+    },
+    ChatAddress {
+        chat: aitvaras_model::ChatId,
+        title: String,
+    },
+    MailBody {
+        message: aitvaras_model::conversation::Message,
+    },
+    MailReceipt {
+        id: uuid::Uuid,
+        status: aitvaras_model::conversation::Status,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         answer: crate::core::history::Answer,

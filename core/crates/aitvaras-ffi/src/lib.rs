@@ -560,6 +560,12 @@ impl AitvarasCore {
     }
 
     /// Stops the running turn.
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
+            .await
+    }
+
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.stop_chat(&chat_id).await })
@@ -1228,6 +1234,12 @@ impl RemoteCore {
     ) -> Result<String, CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.open_attachment(&chat_id, seq, &attachment_id).await })
+            .await
+    }
+
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
             .await
     }
 
