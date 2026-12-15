@@ -2953,3 +2953,135 @@ async fn history_moved_chat_prefers_live_owner_over_an_old_offline_copy() {
     let page = history_call(&server, &read, p, caller, json!({"chat":chat})).await;
     assert_eq!(page["page"]["entries"][0]["text"], "after");
 }
+
+async fn conversation_send(
+    owner: &Peer,
+    a: ChatId,
+    b: ChatId,
+    p: ProjectId,
+) -> aitvaras_model::conversation::Message {
+    use aitvaras_model::conversation::{Draft, Kind, Message, Status, grants};
+    use aitvaras_store::conversation as mail;
+    owner
+        .store()
+        .write(move |ctx| {
+            ctx.set_grant(&grants(p, a, b)[1], true)?;
+            chats::set_status(ctx, a, ChatStatus::Running, None)?;
+            let m = Message {
+                id: ctx.ids().new_uuid(),
+                project: p,
+                source: a,
+                draft: Draft {
+                    chat: b,
+                    text: "Report".into(),
+                    kind: Kind::Info,
+                    reply_to: None,
+                },
+                status: Status::Queued,
+                permission: mail::permission(ctx.conn(), p, a, b, None)?.unwrap(),
+                reported: false,
+                dispatched: false,
+            };
+            let length = chats::get(ctx.conn(), a)?.unwrap().rows;
+            mail::insert(ctx, a, length, &m)?;
+            chats::set_status(ctx, a, ChatStatus::Idle, None)?;
+            Ok(m)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_checks_signed_owner_before_dispatch() {
+    use aitvaras_store::conversation as mail;
+    let (server, mac, phone, net, project) = three().await;
+    let p = project.parse().unwrap();
+    let a = server.chat(&project, "Source", vec![user("Work")]).await;
+    let b = mac.chat(&project, "Target", vec![user("Tests")]).await;
+    eventually(|| server.mirror(b).is_some()).await;
+    net.set_online(mac.mesh.local_id(), false);
+    phone
+        .store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(b, p, "claude", "Duplicate"))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let msg = conversation_send(&server, a, b, p).await;
+    phone.sync(&server).await;
+    // A real delivery to the third peer proves a whole retry pass ran.
+    let other = phone.chat(&project, "Another", vec![user("Check")]).await;
+    let sent = server
+        .store()
+        .write(move |ctx| {
+            let mut next = msg.clone();
+            next.id = ctx.ids().new_uuid();
+            next.draft.chat = other;
+            chats::set_status(ctx, a, ChatStatus::Running, None)?;
+            let length = chats::get(ctx.conn(), a)?.unwrap().rows;
+            mail::insert(ctx, a, length, &next)?;
+            chats::set_status(ctx, a, ChatStatus::Idle, None)?;
+            Ok((msg, next))
+        })
+        .await
+        .unwrap();
+    eventually(|| {
+        phone
+            .store()
+            .read(|c| mail::find(c, other, sent.1.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert!(
+        phone
+            .store()
+            .read(|c| mail::find(c, b, sent.0.id))
+            .unwrap()
+            .is_none(),
+        "wrong owner got body"
+    );
+    assert!(
+        !server
+            .store()
+            .read(|c| mail::find(c, a, sent.0.id))
+            .unwrap()
+            .unwrap()
+            .1
+            .dispatched
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_rechecks_remote_archive_before_agent_receipt() {
+    use aitvaras_store::conversation as mail;
+    let (server, mac, _phone, _net, project) = three().await;
+    let a = mac.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    let msg = conversation_send(&mac, a, b, project.parse().unwrap()).await;
+    server.sync(&mac).await;
+    eventually(|| {
+        server
+            .store()
+            .read(|c| mail::find(c, b, msg.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    mac.core
+        .set_chat_archived(&a.to_string(), true)
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        server
+            .mirror(a)
+            .is_some_and(|m| m.head.archived == Some(true))
+    })
+    .await;
+    assert!(
+        !server.store().read(|c| mail::allowed(c, &msg)).unwrap(),
+        "archived sender still allowed"
+    );
+}

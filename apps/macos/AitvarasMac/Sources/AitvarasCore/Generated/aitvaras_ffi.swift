@@ -863,10 +863,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
     
+    func approve(cardId: String, forProject: Bool) async throws 
+    
     /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
-    func approve(cardId: String, forProject: Bool) async throws 
+    func approvePair(cardId: String) async throws 
     
     /**
      * Stops the running turn.
@@ -1396,15 +1398,31 @@ open func answerQuestions(chatId: String, request: String, answers: [QuestionAns
         )
 }
     
-    /**
-     * "Allow once" (`for_project` false) or "Always allow in this project".
-     */
 open func approve(cardId: String, forProject: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterBool.lower(forProject)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Allow once" (`for_project` false) or "Always allow in this project".
+     */
+open func approvePair(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3578,6 +3596,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func approve(cardId: String, forProject: Bool) async throws 
     
+    func approvePair(cardId: String) async throws 
+    
     func cancelLogin(login: String) async throws 
     
     func cancelMessage(chatId: String, message: String) async throws 
@@ -3795,6 +3815,22 @@ open func approve(cardId: String, forProject: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_approve(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterBool.lower(forProject)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func approvePair(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5221,7 +5257,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() != 52298) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 2409) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() != 60721) {
@@ -5492,6 +5531,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve() != 24522) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login() != 38792) {

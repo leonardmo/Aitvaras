@@ -1009,7 +1009,11 @@ public final class AppSession {
     public func approve(_ card: PlacedCard, forProject: Bool) {
         guard let target = target(card.place) else { return }
         let id = card.card.id
-        run(target) { try await $0.approve(card: id, forProject: forProject) }
+        if card.card.conversation && !forProject {
+            run(target) { try await $0.approvePair(card: id) }
+        } else {
+            run(target) { try await $0.approve(card: id, forProject: forProject) }
+        }
     }
 
     public func deny(_ card: PlacedCard) {

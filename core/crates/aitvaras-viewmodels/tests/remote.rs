@@ -1853,7 +1853,17 @@ mod conversations {
             cards.deliveries.until(|| !cards.cards().is_empty()).await;
             let card = cards.cards().remove(0);
             assert!(card.conversation);
-            peer.core.approve(&card.id, project).await.unwrap();
+            if !project {
+                assert!(
+                    peer.core.approve(&card.id, false).await.is_err(),
+                    "legacy Once gave persistent access"
+                );
+            }
+            if project {
+                peer.core.approve(&card.id, true).await.unwrap()
+            } else {
+                peer.core.approve_pair(&card.id).await.unwrap()
+            }
         }
         tokio::time::timeout(Duration::from_secs(3), task)
             .await
@@ -2060,5 +2070,95 @@ mod conversations {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn conversation_remote_can_cancel_a_queued_delivery() {
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let a = chat(&server).await;
+        let b = ChatId(Uuid::new_v4());
+        server
+            .core
+            .store()
+            .write(move |ctx| {
+                ctx.set_grant(
+                    &aitvaras_model::conversation::grants(ProjectId::GENERAL, a, b)[0],
+                    true,
+                )
+            })
+            .await
+            .unwrap();
+        let id = queued(
+            call(
+                &server,
+                a,
+                json!({"chat":b,"kind":"info","text":"Pending"}),
+                None,
+            )
+            .await,
+        );
+        let remote = mac.core.on(&device(1).to_hex()).unwrap();
+        let mirror = TranscriptMirror::new();
+        let _sub = remote.subscribe_transcript(&a.to_string(), TAIL, mirror.clone());
+        mirror.deliveries.until(|| mirror.window().total >= 2).await;
+        assert!(mirror.window().rows.iter().any(|r| matches!(
+            r.item,
+            aitvaras_viewmodels::TranscriptItem::Conversation {
+                cancellable: true,
+                ..
+            }
+        )));
+        remote
+            .cancel_message(&a.to_string(), &id.to_string())
+            .await
+            .unwrap();
+        assert_eq!(status(&server, a, id), Some(Status::Cancelled));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn conversation_two_project_approvals_keep_the_first_message_valid() {
+        let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let a = chat(&mac).await;
+        let b = chat(&mac).await;
+        let c = chat(&mac).await;
+        let cards = ApprovalsMirror::new();
+        let _sub = mac.core.subscribe_approvals(cards.clone());
+        let (one, two, ()) = tokio::join!(
+            call(
+                &mac,
+                a,
+                json!({"chat":b,"kind":"info","text":"First"}),
+                None
+            ),
+            call(
+                &mac,
+                a,
+                json!({"chat":c,"kind":"info","text":"Second"}),
+                None
+            ),
+            async {
+                cards.deliveries.until(|| cards.cards().len() == 2).await;
+                let pending = cards.cards();
+                mac.core.approve(&pending[0].id, true).await.unwrap();
+                eventually("first delivery", || {
+                    mac.core
+                        .store()
+                        .read(|c| mail::pending(c, Some(a)))
+                        .unwrap()
+                        .iter()
+                        .any(|(_, m)| m.status == Status::Delivered)
+                })
+                .await;
+                mac.core.approve(&pending[1].id, true).await.unwrap();
+            }
+        );
+        for id in [queued(one), queued(two)] {
+            assert!(
+                mac.core
+                    .store()
+                    .read(|conn| mail::allowed(conn, &mail::find(conn, a, id)?.unwrap().1))
+                    .unwrap()
+            );
+        }
     }
 }

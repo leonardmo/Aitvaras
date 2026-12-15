@@ -386,6 +386,8 @@ pub enum ScreenSpec {
     Chats,
     Approvals,
     Transcript {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        conversations: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -468,6 +470,9 @@ pub enum Action {
     },
     MarkChatSeen {
         chat: String,
+    },
+    ApprovePair {
+        card: String,
     },
     Approve {
         card: String,

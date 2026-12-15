@@ -132,3 +132,25 @@ fn conversation_archive_and_deletion_end_a_pair() {
             .unwrap();
     }
 }
+
+#[test]
+fn conversation_move_waits_for_a_newer_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let mut m = setup(&store);
+    store
+        .write_blocking(move |ctx| {
+            let pair = &grants(PROJECT, m.source, m.draft.chat)[0];
+            ctx.set_grant(pair, false)?;
+            let mut version = m
+                .permission
+                .split('/')
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            version[1] = (version[1].parse::<u64>().unwrap() + 1000).to_string();
+            m.permission = version.join("/");
+            assert_eq!(mail::delivery_allowed(ctx.conn(), &m)?, None);
+            Ok(())
+        })
+        .unwrap();
+}

@@ -294,6 +294,26 @@ impl Core {
         .unwrap_or(false)
     }
 
+    /// A peer cannot contradict an authenticated owner already known to
+    /// this device. A Move updates the signed mirror and delivery retries.
+    async fn possible_owner(&self, peer: DeviceId, project: ProjectId, chat: ChatId) -> bool {
+        if !self.peer_allowed(peer, project).await {
+            return false;
+        }
+        self.read_blocking(move |c| {
+            if mirrors::owns(c, chat)? || mirrors::is_deleted(c, chat)? {
+                return Ok(false);
+            }
+            if let Some(copy) = mirrors::get(c, chat)? {
+                return Ok(copy.head.project == project
+                    && devices::successor(c, &copy.head.owner)? == peer.to_hex());
+            }
+            Ok(true)
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     /// The nonce is issued to a single peer for this attempt only.
     pub(crate) async fn fetch_mail(
         &self,
@@ -301,7 +321,7 @@ impl Core {
         offer: Offer,
         nonce: Uuid,
     ) -> Result<Reply, String> {
-        if !self.peer_allowed(from, offer.project).await
+        if !self.possible_owner(from, offer.project, offer.target).await
             || self.offers.lock().await.remove(&nonce) != Some((from, offer.clone()))
         {
             return Err("Unknown offer".into());
@@ -342,7 +362,7 @@ impl Core {
         nonce: Uuid,
     ) -> Result<Reply, String> {
         if let Some(peer) = from
-            && !self.peer_allowed(peer, offer.project).await
+            && !self.possible_owner(peer, offer.project, offer.source).await
         {
             return Err("Unavailable".into());
         }
@@ -405,7 +425,7 @@ impl Core {
             else {
                 return Err("No message".into());
             };
-            if !self.peer_allowed(peer, offer.project).await {
+            if !self.possible_owner(peer, offer.project, offer.source).await {
                 return Err("Unavailable".into());
             }
             message
@@ -480,7 +500,7 @@ impl Core {
         }
         let peers = self.link.get()?.network.pinned();
         for peer in peers {
-            if !self.peer_allowed(peer, m.project).await {
+            if !self.possible_owner(peer, m.project, m.draft.chat).await {
                 continue;
             }
             // An offer authorizes fetching the body. Only issue one to a
@@ -515,6 +535,7 @@ impl Core {
                 .await;
             self.offers.lock().await.remove(&nonce);
             if let Some(Reply::MailReceipt { id, status }) = result
+                && self.possible_owner(peer, m.project, m.draft.chat).await
                 && id == m.id
                 && matches!(
                     status,

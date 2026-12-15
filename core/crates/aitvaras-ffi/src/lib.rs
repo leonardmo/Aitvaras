@@ -936,6 +936,12 @@ impl AitvarasCore {
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.approve(&card_id, for_project).await })
@@ -1315,6 +1321,12 @@ impl RemoteCore {
                 .await
         })
         .await
+    }
+
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
     }
 
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {

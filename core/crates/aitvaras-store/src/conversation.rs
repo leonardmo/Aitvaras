@@ -87,17 +87,34 @@ pub fn delivery_allowed(conn: &Connection, m: &Message) -> Result<Option<bool>, 
     if allowed(conn, m)? {
         return Ok(Some(true));
     }
-    let Some((entity, _)) = m.permission.split_once('/') else {
+    let mut parts = m.permission.split('/');
+    let (Some(entity), Some(wall), Some(counter), Some(device)) = (
+        parts.next(),
+        parts.next().and_then(|v| v.parse::<i64>().ok()),
+        parts.next().and_then(|v| v.parse::<i64>().ok()),
+        parts.next(),
+    ) else {
         return Ok(Some(false));
     };
-    let exists:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM registers WHERE kind='grant' AND hex(entity)=?1 AND field='active')",[entity],|r|r.get(0))?;
-    Ok(exists.then_some(false))
+    let current: Option<bool> = conn
+        .query_row(
+            "SELECT (wall,counter,hex(device)) >= (?2,?3,?4) FROM registers
+         WHERE kind='grant' AND hex(entity)=?1 AND field='active'",
+            params![entity, wall, counter, device],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(current.unwrap_or(false).then_some(false))
 }
 
 pub fn allowed(conn: &Connection, m: &Message) -> Result<bool, StoreError> {
     for id in [m.source, m.draft.chat] {
         if mirrors::is_deleted(conn, id)?
             || chats::get(conn, id)?.is_some_and(|c| c.archived || c.project != m.project)
+            || (!mirrors::owns(conn, id)?
+                && mirrors::get(conn, id)?.is_some_and(|copy| {
+                    copy.head.archived == Some(true) || copy.head.project != m.project
+                }))
         {
             return Ok(false);
         }

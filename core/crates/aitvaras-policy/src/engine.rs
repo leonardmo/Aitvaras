@@ -78,6 +78,8 @@ pub enum DecisionError {
     /// never creates a grant (D33).
     #[error("the reviewer stopped this call, so it can only be allowed once")]
     NoGrantForBlock,
+    #[error("Choose an explicit conversation permission on an updated device")]
+    WrongScope,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -424,9 +426,14 @@ impl Engine {
 
                 match receiver.await {
                     Ok(Decision::Approved(scope)) => {
-                        if let (ApprovalScope::Once, Some(grant)) = (scope, pair) {
+                        if let (ApprovalScope::Pair, Some(grant)) = (scope, pair) {
                             self.store
-                                .write(move |ctx| ctx.set_grant(&grant, true))
+                                .write(move |ctx| {
+                                    if !has_grant(ctx.conn(), &grant)? {
+                                        ctx.set_grant(&grant, true)?;
+                                    }
+                                    Ok(())
+                                })
                                 .await?;
                         }
                         DecidedBy::User { scope }
@@ -522,6 +529,15 @@ impl Engine {
                 let Some(current) = approvals::get(ctx.conn(), card)? else {
                     return Ok(Err(DecisionError::NotFound));
                 };
+                // Older clients send Once even when they cannot display the
+                // connection choices. That click never creates a grant.
+                let conversation =
+                    current.definition_hash == aitvaras_model::conversation::definition().hash();
+                if (scope == ApprovalScope::Once && conversation)
+                    || (scope == ApprovalScope::Pair && !conversation)
+                {
+                    return Ok(Err(DecisionError::WrongScope));
+                }
                 if scope == ApprovalScope::Project && current.project.is_none() {
                     return Ok(Err(DecisionError::NoProjectForGrant));
                 }
@@ -531,14 +547,14 @@ impl Engine {
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {
                         if let (ApprovalScope::Project, Some(project)) = (scope, card.project) {
-                            ctx.set_grant(
-                                &Grant {
-                                    project,
-                                    tool: card.tool.clone(),
-                                    definition_hash: card.definition_hash.clone(),
-                                },
-                                true,
-                            )?;
+                            let grant = Grant {
+                                project,
+                                tool: card.tool.clone(),
+                                definition_hash: card.definition_hash.clone(),
+                            };
+                            if !conversation || !has_grant(ctx.conn(), &grant)? {
+                                ctx.set_grant(&grant, true)?;
+                            }
                         }
                         Ok(Ok(card.invocation))
                     }

@@ -2174,6 +2174,13 @@ impl Core {
         }
     }
 
+    pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
+        Ok(self
+            .engine
+            .approve(card_id(card)?, ApprovalScope::Pair)
+            .await?)
+    }
+
     /// "Allow once" (`for_project` false) or "Always allow in this project".
     pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
         let scope = if for_project {
@@ -2636,6 +2643,7 @@ impl RemoteDevice {
     ) -> WindowSubscription {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
+            conversations: true,
             chat: chat.to_owned(),
             window,
         };
@@ -2906,6 +2914,13 @@ impl RemoteDevice {
     pub async fn mark_chat_seen(&self, chat: &str) -> Result<(), CoreError> {
         self.done(Action::MarkChatSeen {
             chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
+        self.done(Action::ApprovePair {
+            card: card.to_owned(),
         })
         .await
     }

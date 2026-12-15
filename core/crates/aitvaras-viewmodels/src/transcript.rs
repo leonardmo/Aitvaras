@@ -551,6 +551,7 @@ type Card = (Row, TranscriptItem);
 
 /// What a row's view depends on besides the row.
 struct Context<'a> {
+    mirror: bool,
     conn: &'a Connection,
     /// The chat's ID, as memory changes name it.
     chat: String,
@@ -680,7 +681,7 @@ impl Context<'_> {
                     cancellable: outgoing
                         && !m.dispatched
                         && m.status == Status::Queued
-                        && self.attachments.is_some(),
+                        && !self.mirror,
                 }
             }
             Row::Command {
@@ -1047,6 +1048,7 @@ impl Screen for TranscriptScreen {
             let held_back = self.turns.holds_back(&now);
             let context = Context {
                 conn,
+                mirror: self.mirror,
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,
