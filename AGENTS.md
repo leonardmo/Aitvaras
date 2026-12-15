@@ -210,8 +210,9 @@ recorded in its description.
 3. **Commit small.** Focused, descriptive commits (imperative subject ≤ 72
    characters, body says *why*). Stage only your own work. Never sweep in
    unrelated pending changes or another agent's untracked files.
-4. **Stay current.** Rebase on `origin/main` before opening the PR and again
-   if it falls behind. Never force-push `main`; force-push your own branch
+4. **Stay current.** Rebase on `origin/main` before opening the PR. Once it
+   is open, merge `origin/main` into it when it falls behind: a rebase would
+   drop the commit its review is recorded for. Never force-push `main`; force-push your own branch
    only with `--force-with-lease`.
 5. **Ship.** `make check` (plus `make app` for UI work), then
    `gh pr create --fill`. Run `review-pr` on it ("Review grades" below), fix

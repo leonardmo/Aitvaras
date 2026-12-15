@@ -9,8 +9,8 @@
 # one counts. After that commit only these are allowed without a new round:
 #   - merges of the base branch that git resolved by itself;
 #   - commits that change nothing but PNG files (accepted screenshots).
-# Dependabot's PRs are exempt. This trusts whoever wrote the line; it stops
-# forgotten and outdated reviews, not a false record.
+# Dependabot's PRs are exempt while every commit is its own. This trusts whoever wrote the line; it stops
+# forgotten and outdated reviews, not a false record or a faked author.
 set -euo pipefail
 
 fail() {
@@ -20,13 +20,16 @@ fail() {
     exit 1
 }
 
-if [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
-    echo "✓ dependency update by Dependabot, no review-pr record needed"
-    exit 0
-fi
-
 head=$(git rev-parse --verify --quiet --end-of-options "${PR_HEAD:?}^{commit}") || fail "the PR's head commit isn't in this checkout"
 base=$(git rev-parse --verify --quiet --end-of-options "${PR_BASE:?}^{commit}") || fail "the base branch isn't in this checkout"
+
+if [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
+    others=$(git log --format='%ae' "$base..$head" | grep -vxF '49699333+dependabot[bot]@users.noreply.github.com' || true)
+    if [[ -z "$others" ]]; then
+        echo "✓ dependency update by Dependabot, no review-pr record needed"
+        exit 0
+    fi
+fi
 
 line='^[[:space:]]*Reviewed up to `?([0-9a-f]{7,40})`?[.]?[[:space:]]*$'
 reviewed=""
@@ -37,7 +40,7 @@ done <<< "${PR_BODY:-}"
 [[ -n "$reviewed" ]] || fail "the PR description has no 'Reviewed up to <sha>' line"
 
 sha=$(git rev-parse --verify --quiet --end-of-options "$reviewed^{commit}") || fail "the reviewed commit $reviewed isn't in this PR"
-git merge-base --is-ancestor "$sha" "$head" || fail "the reviewed commit $reviewed isn't in this PR"
+git merge-base --is-ancestor "$sha" "$head" || fail "the reviewed commit $reviewed isn't in this PR (a rebase after the review? merge the base branch instead)"
 # A commit of the base branch would count as "reviewed nothing of this PR".
 if git merge-base --is-ancestor "$sha" "$base"; then
     fail "the reviewed commit $reviewed is already on the base branch, so it covers nothing of this PR"
@@ -52,7 +55,7 @@ while read -r commit parents; do
         # and anything slipped into the merge commit.
         changed=$(git show --remerge-diff --format= --name-only "$commit")
     else
-        changed=$(git diff-tree --no-commit-id --no-renames --name-only -r "$commit" | grep -v '\.png$' || true)
+        changed=$(git diff-tree --root --no-commit-id --no-renames --name-only -r "$commit" | grep -v '\.png$' || true)
     fi
     [[ -z "$changed" ]] || open+=("$(git log -1 --format='%h %s' "$commit")")
 done <<< "$commits"

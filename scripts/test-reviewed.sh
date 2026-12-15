@@ -48,7 +48,7 @@ expect fail "the template's placeholder" "Reviewed up to <sha>"
 expect fail "the line inside a sentence" "Not Reviewed up to $first yet"
 expect fail "a commit that doesn't exist" "Reviewed up to 0123456789abcdef"
 expect fail "a commit of the base branch" "Reviewed up to $start"
-expect pass "Dependabot" "Bumps a crate" "dependabot[bot]"
+expect fail "someone else's commit in Dependabot's PR" "Bumps a crate" "dependabot[bot]"
 expect fail "someone named like Dependabot" "Bumps a crate" "dependabot"
 
 second=$(commit feature.txt two)
@@ -59,6 +59,7 @@ expect fail "an older record below a newer one" "Reviewed up to $second
 Reviewed up to $first"
 
 commit shot.png image > /dev/null
+expect fail "a base commit recorded, with only screenshots after it" "Reviewed up to $start"
 expect pass "accepted screenshots after the review" "Reviewed up to $second"
 
 git switch -q main
@@ -82,6 +83,23 @@ git rm -q --cached shot.png && rm shot.png
 printf 'x\n' > notes.txt
 git add -A && git commit -qm "Drop the image, add notes"
 expect fail "code next to a screenshot" "Reviewed up to $(git rev-parse pr~1)"
+
+reviewed=$(git rev-parse pr)
+git switch -q --orphan side
+commit other.txt code > /dev/null
+git switch -q pr
+git merge -q --no-edit --allow-unrelated-histories side
+expect fail "an unrelated history merged after the review" "Reviewed up to $reviewed"
+git switch -q side
+outside=$(commit other.txt more)
+git switch -q pr
+expect fail "a commit that isn't in the PR" "Reviewed up to $outside"
+
+git switch -qC pr main
+GIT_AUTHOR_NAME='dependabot[bot]' GIT_AUTHOR_EMAIL='49699333+dependabot[bot]@users.noreply.github.com' \
+    commit lock.txt bump > /dev/null
+expect pass "Dependabot" "Bumps a crate" "dependabot[bot]"
+expect fail "Dependabot's commit in someone else's PR" "Bumps a crate"
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ review check tests passed"
 exit "$FAILED"
