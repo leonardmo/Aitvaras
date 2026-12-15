@@ -235,6 +235,11 @@ impl ServerHandler for Session {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        // As in `call_tool`: listing starts every MCP server of the project,
+        // so an ended launch gets an error instead.
+        if self.launch.ended.is_cancelled() {
+            return Err(McpError::invalid_request("This launch has ended.", None));
+        }
         let mut tools: Vec<McpTool> = self
             .gateway
             .catalog(&self.launch)

@@ -223,8 +223,8 @@ title generation, routine review, drafting a proposal, and the like.
     token, so another chat's token is refused there, and it is removed with
     the launch. A launch ends when its CLI does, when the chat's mode
     changes and when the app quits. Its open sessions then close; a call
-    that arrives after the launch ended but before its session closed is
-    refused without starting any MCP server.
+    or a tool listing that arrives after the launch ended but before its
+    session closed is refused without starting any MCP server.
   - **The helper ships with the app and the server:** `aitvaras-mcp` in the
     Mac app's bundle, and `aitvarasd mcp` on the server.
   - **Without the gateway a chat still runs.** If the gateway or its helper
