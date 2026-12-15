@@ -851,3 +851,134 @@ async fn copies_kept_by_name_survive_the_new_key() {
     mac.core.pull_mirrors().await.unwrap();
     assert!(mac.mirror(chat).is_some(), "removed once more");
 }
+
+#[path = "common/conversation.rs"]
+mod conversation;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_after_repair_and_move() {
+    check_later_owner(Change::ReplaceBeforeMove).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_archived_on_later_owner() {
+    check_later_owner(Change::Archive).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_after_move_and_repair() {
+    check_later_owner(Change::ReplaceAfterMove).await;
+}
+
+enum Change {
+    Archive,
+    ReplaceBeforeMove,
+    ReplaceAfterMove,
+}
+
+async fn check_later_owner(change: Change) {
+    let archive = matches!(change, Change::Archive);
+    use aitvaras_store::conversation as mail;
+    let (server, mac, phone, net, project) = three().await;
+    let p = project.parse().unwrap();
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    for device in [&server, &mac, &phone] {
+        device.has_chat_folder(&project).await;
+        eventually(async || {
+            device.caught_up().await.settings(&project).mirrors
+                == aitvaras_model::MirrorSetting::Off
+        })
+        .await;
+    }
+    let a = server.chat(&project, "Source").await;
+    let b = server.chat(&project, "Target").await;
+    let first = conversation::conversation_send(server.store(), a, b, p).await;
+    eventually(async || {
+        server
+            .store()
+            .read(|c| mail::find(c, b, first.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let old = mac.id();
+    server
+        .core
+        .move_chat(&b.to_string(), &old, MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(async || mac.owns(b)).await;
+    let replace = async || {
+        server.core.unpair(&old).await.unwrap();
+        eventually(async || phone.caught_up().await.standing(&old) == Standing::Removed).await;
+        mac.core.pair(&server.link()).await.unwrap();
+        assert_ne!(mac.id(), old);
+        eventually(async || {
+            server
+                .caught_up()
+                .await
+                .store()
+                .read(|c| devices::successor(c, &old))
+                .unwrap()
+                == mac.id()
+        })
+        .await;
+    };
+    if matches!(change, Change::ReplaceBeforeMove) {
+        replace().await;
+    }
+    mac.core.pair(&phone.link()).await.unwrap();
+    mac.core
+        .move_chat(&b.to_string(), &phone.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(async || phone.owns(b)).await;
+    if matches!(change, Change::ReplaceAfterMove) {
+        replace().await;
+    }
+    assert!(server.mirror(b).is_none());
+    net.set_online(mac.mesh.local_id(), false);
+    net.set_online(phone.mesh.local_id(), false);
+    let next = conversation::conversation_send(server.store(), a, b, p).await;
+    if archive {
+        phone
+            .core
+            .set_chat_archived(&b.to_string(), true)
+            .await
+            .unwrap();
+    }
+    net.set_online(phone.mesh.local_id(), true);
+    phone.catch_up().await;
+    let received = || {
+        phone
+            .store()
+            .read(|c| mail::find(c, b, next.id))
+            .unwrap()
+            .is_some()
+    };
+    if archive {
+        eventually(async || {
+            server
+                .store()
+                .read(|c| mail::find(c, a, next.id))
+                .unwrap()
+                .unwrap()
+                .1
+                .status
+                == aitvaras_model::conversation::Status::Failed
+        })
+        .await;
+        phone
+            .core
+            .set_chat_archived(&b.to_string(), false)
+            .await
+            .unwrap();
+        assert!(!received());
+    } else {
+        eventually(async || received()).await;
+    }
+}

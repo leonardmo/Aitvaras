@@ -553,6 +553,8 @@ pub enum Action {
 pub enum Reply {
     ChatClosed {
         chat: aitvaras_model::ChatId,
+        hops: u32,
+        handovers: String,
     },
     ChatAddress {
         chat: aitvaras_model::ChatId,

@@ -258,21 +258,36 @@ impl Core {
             return Err("Unavailable".into());
         }
         self.read_blocking(move |c| {
-            if mirrors::is_deleted(c, chat)?
-                || chats::get(c, chat)?.is_some_and(|r| r.project == project && r.archived)
+            if let Some(tomb) = mirrors::tombstones_of(c, chat)?
+                .into_iter()
+                .filter(|t| t.owner.is_none())
+                .max_by_key(|t| t.hops)
             {
-                return Ok(Reply::ChatClosed { chat });
+                return Ok(Reply::ChatClosed {
+                    chat,
+                    hops: tomb.hops,
+                    handovers: tomb.proof.handovers,
+                });
             }
             let row = chats::get(c, chat)?
-                .filter(|r| r.project == project && !r.archived)
+                .filter(|r| r.project == project)
                 .ok_or(StoreError::NotFound("chat"))?;
+            let hops = mirrors::own_links(c, chat)?
+                .ok_or(StoreError::NotFound("chat"))?
+                .0;
+            let handovers = mirrors::own_handovers(c, chat)?;
+            if row.archived {
+                return Ok(Reply::ChatClosed {
+                    chat,
+                    hops,
+                    handovers,
+                });
+            }
             Ok(Reply::ChatAddress {
                 chat,
                 title: row.title,
-                hops: mirrors::own_links(c, chat)?
-                    .ok_or(StoreError::NotFound("chat"))?
-                    .0,
-                handovers: mirrors::own_handovers(c, chat)?,
+                hops,
+                handovers,
             })
         })
         .await
@@ -321,32 +336,43 @@ impl Core {
                     }
                 }
                 if let Some((owner, hop)) = last {
-                    return Ok(Some((devices::successor(c, &owner)?, hop)));
+                    return Ok(Some((devices::successor(c, &owner)?, owner, hop)));
                 }
                 Ok(None)
             })
             .await;
-        let (owner, hop) = match known {
+        let (current, owner, hop) = match known {
             Ok(Some(known)) => known,
             Ok(None) => return true,
             Err(_) => return false,
         };
-        if peer.to_hex() == owner {
+        if peer.to_hex() == current {
             return true;
         }
         // With mirroring disabled an intervening Move may only be known
         // on the next owner. Require the signed chain through our last hop.
-        let Some(Reply::ChatAddress {
-            chat: returned,
-            hops,
-            handovers,
-            ..
-        }) = self
+        let (returned, hops, handovers) = match self
             .exchange(peer, AppMessage::ChatAddress { project, chat })
             .await
-        else {
-            return false;
+        {
+            Some(
+                Reply::ChatAddress {
+                    chat,
+                    hops,
+                    handovers,
+                    ..
+                }
+                | Reply::ChatClosed {
+                    chat,
+                    hops,
+                    handovers,
+                },
+            ) => (chat, hops, handovers),
+            _ => return false,
         };
+        // A replacement key is a later hop only if the device still
+        // owned this chat when it re-paired. Check the original key at
+        // the recorded hop in either order.
         returned == chat
             && hops > hop
             && crate::mirrors::proof::line(chat, &peer.to_hex(), hops, &handovers)
@@ -555,7 +581,9 @@ impl Core {
                 .await
             {
                 Some(Reply::ChatAddress { chat, .. }) if chat == target => {}
-                Some(Reply::ChatClosed { chat }) if chat == target => return Some(Status::Failed),
+                Some(Reply::ChatClosed { chat, .. }) if chat == target => {
+                    return Some(Status::Failed);
+                }
                 _ => continue,
             }
             let nonce = Uuid::new_v4();

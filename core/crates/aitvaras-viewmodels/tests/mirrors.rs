@@ -2954,42 +2954,9 @@ async fn history_moved_chat_prefers_live_owner_over_an_old_offline_copy() {
     assert_eq!(page["page"]["entries"][0]["text"], "after");
 }
 
-async fn conversation_send(
-    owner: &Peer,
-    a: ChatId,
-    b: ChatId,
-    p: ProjectId,
-) -> aitvaras_model::conversation::Message {
-    use aitvaras_model::conversation::{Draft, Kind, Message, Status, grants};
-    use aitvaras_store::conversation as mail;
-    owner
-        .store()
-        .write(move |ctx| {
-            ctx.set_grant(&grants(p, a, b)[1], true)?;
-            chats::set_status(ctx, a, ChatStatus::Running, None)?;
-            let m = Message {
-                id: ctx.ids().new_uuid(),
-                project: p,
-                source: a,
-                draft: Draft {
-                    chat: b,
-                    text: "Report".into(),
-                    kind: Kind::Info,
-                    reply_to: None,
-                },
-                status: Status::Queued,
-                permission: mail::permission(ctx.conn(), p, a, b, None)?.unwrap(),
-                reported: false,
-                dispatched: false,
-            };
-            let length = chats::get(ctx.conn(), a)?.unwrap().rows;
-            mail::insert(ctx, a, length, &m)?;
-            chats::set_status(ctx, a, ChatStatus::Idle, None)?;
-            Ok(m)
-        })
-        .await
-        .unwrap()
-}
+#[path = "common/conversation.rs"]
+mod conversation;
+use conversation::conversation_send;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn conversation_checks_signed_owner_before_dispatch() {
@@ -3064,7 +3031,7 @@ async fn check_unmirrored_move(again: bool) {
             .unwrap();
         eventually(|| phone.store().read(|c| chats::get(c, b)).unwrap().is_some()).await;
         net.set_online(mac.mesh.local_id(), false);
-        let m = conversation_send(&server, a, b, p).await;
+        let m = conversation_send(server.store(), a, b, p).await;
         phone.sync(&server).await;
         eventually(|| {
             phone
@@ -3099,7 +3066,7 @@ async fn check_conversation_owner(
         })
         .await
         .unwrap();
-    let msg = conversation_send(&server, a, b, p).await;
+    let msg = conversation_send(server.store(), a, b, p).await;
     phone.sync(&server).await;
     // A real delivery to the third peer proves a whole retry pass ran.
     let other = phone.chat(&project, "Another", vec![user("Check")]).await;
@@ -3150,7 +3117,7 @@ async fn conversation_rechecks_remote_archive_before_agent_receipt() {
     let (server, mac, _phone, _net, project) = three().await;
     let a = mac.chat(&project, "Source", vec![user("Work")]).await;
     let b = server.chat(&project, "Target", vec![user("Tests")]).await;
-    let msg = conversation_send(&mac, a, b, project.parse().unwrap()).await;
+    let msg = conversation_send(mac.store(), a, b, project.parse().unwrap()).await;
     server.sync(&mac).await;
     eventually(|| {
         server
