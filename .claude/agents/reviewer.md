@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. For important PRs, the review-pr skill runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
+description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. The review-pr skill, required for every PR, runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

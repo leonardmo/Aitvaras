@@ -23,14 +23,19 @@ Follow `AGENTS.md` → "How work flows". Steps:
    build, end the message with `CI-Build: skip (<reason>)`; if only the
    package tests can't catch anything new, use
    `CI-Build: skip-package (<reason>)` (`AGENTS.md`, "Skipping the builds").
-6. **Rebase and push.**
-   `git fetch origin && git rebase origin/main`. On conflicts in migrations
+6. **Update and push.** `git fetch origin`, then `git rebase origin/main`
+   before the PR exists, or `git merge origin/main` once it is open (a rebase
+   would drop the commit its review is recorded for). On conflicts in migrations
    or `D<n>` numbers, follow the collision rules. Then
    `git push -u origin HEAD`.
 7. **PR.** Run `gh pr create --fill` (edit the body: what changed, how it was
-   verified, what wasn't verified), then `gh pr merge --auto --squash`.
-8. **Report** the PR link and CI state. If CI goes red, read the failing
+   verified, what wasn't verified).
+8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`). Fix every
+   Must fix, push, and review the new commits (`review-pr <n> since <sha>`).
+   Then put `Reviewed up to <sha>` on its own line in the PR description and
+   run `gh pr merge --auto --squash`.
+9. **Report** the PR link and CI state. If CI goes red, read the failing
    job log (`gh run view --log-failed`) and fix it on the same branch.
-9. **Clean up** once the PR has merged: from another checkout, run
+10. **Clean up** once the PR has merged: from another checkout, run
    `scripts/clean-worktrees.sh done <this worktree>` (`AGENTS.md`, step 6).
    If you stop before it merges, run `make clean` in the worktree.

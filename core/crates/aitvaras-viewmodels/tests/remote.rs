@@ -1650,11 +1650,21 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
         })
         .await
         .unwrap();
+    // Without a folder the launch fails, and the chat soon stops counting
+    // as running.
+    let folder = server.dir.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    server
+        .core
+        .set_project_folder(&project.to_string(), Some(folder.to_string_lossy().into()))
+        .await
+        .unwrap();
     server
         .core
         .start_chat(&project.to_string(), ChatAgent::ClaudeCode, "Private")
         .await
         .unwrap();
+    server.launcher.latest().await;
     assert_eq!(
         server.core.project_presence(project).await.unwrap()[0]
             .rows
