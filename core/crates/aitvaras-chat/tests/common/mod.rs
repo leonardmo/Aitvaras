@@ -354,6 +354,8 @@ pub struct FakeLauncher {
     /// The models the fake CLI lists, and its version (#282).
     pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
     pub version: Mutex<Option<String>>,
+    /// Reading the list fails.
+    pub models_fail: std::sync::atomic::AtomicBool,
     /// How often the list was read.
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
@@ -439,6 +441,9 @@ impl Launcher for FakeLauncher {
     ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
         self.model_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.models_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(LaunchError::Failed("no answer".into()));
+        }
         Ok(self.models.lock().unwrap().clone())
     }
 

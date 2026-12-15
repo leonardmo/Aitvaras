@@ -268,7 +268,10 @@ impl Launcher for CliLauncher {
         )
         .await;
         let models = match started {
-            Ok(Ok(())) => Ok(agent.models().await),
+            Ok(Ok(())) => agent
+                .models()
+                .await
+                .map_err(|error| LaunchError::Failed(error.to_string())),
             Ok(Err(error)) => Err(LaunchError::Failed(error.to_string())),
             Err(_) => Err(LaunchError::Failed(format!(
                 "{} didn't answer in time.",

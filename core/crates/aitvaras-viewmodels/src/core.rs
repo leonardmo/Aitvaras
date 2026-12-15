@@ -1518,9 +1518,21 @@ impl Core {
         .map_err(|_| CoreError::Storage {
             message: "reading the defaults was cancelled".into(),
         })??;
+        // The setting may name an alias; the chip knows only concrete ids.
+        let mut model = defaults.model;
+        if let Ok(kind) = aitvaras_chat::parse_agent(&defaults.agent)
+            && let Some(info) = self
+                .chats
+                .agent_models(kind)
+                .await?
+                .into_iter()
+                .find(|info| info.is(&model))
+        {
+            model = info.id;
+        }
         Ok(crate::settings::NewChatDefaultsView {
             agent: defaults.agent,
-            model: defaults.model,
+            model,
             effort: defaults.effort,
             mode: defaults.mode.into(),
         })
@@ -2073,6 +2085,13 @@ impl Core {
             .into_iter()
             .map(ChatModel::from)
             .collect())
+    }
+
+    /// A message from another device, which can't pick a model there yet
+    /// (#282): one the CLI dropped becomes its default first.
+    pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        self.chats.replace_retired_model(chat_id(chat)?).await?;
+        self.send_message(chat, text).await
     }
 
     /// Stops the running turn. Does nothing when none runs.

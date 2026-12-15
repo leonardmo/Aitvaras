@@ -1691,6 +1691,7 @@ async fn a_message_from_another_device_replaces_a_retired_model() {
     async fn lists(server: &Peer, id: &'static str) {
         let models = serde_json::to_string(&[aitvaras_agents::ModelInfo {
             id: id.into(),
+            aliases: Vec::new(),
             name: id.into(),
             description: String::new(),
             efforts: Vec::new(),

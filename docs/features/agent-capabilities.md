@@ -51,6 +51,7 @@ CLI's `--version` changed.
 
 Values that start with `-` or contain anything but letters, digits and
 `-_.:/[]` are dropped. With no list, a chat runs the CLI's own default.
+A read that fails, even on a later page, keeps the last list.
 
 ## Concurrent edits
 

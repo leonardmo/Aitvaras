@@ -469,11 +469,12 @@ impl Agent for ClaudeAdapter {
         AgentKind::Claude
     }
 
-    async fn models(&self) -> Vec<crate::models::ModelInfo> {
-        self.models
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        Ok(self
+            .models
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .clone())
     }
 
     fn capabilities(&self) -> &'static CapabilityTable {

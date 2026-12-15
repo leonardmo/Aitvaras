@@ -275,9 +275,10 @@ impl CodexAdapter {
         }
     }
 
-    /// The models Codex offers (#282): every page of `model/list`. A failed
-    /// read reports none rather than failing the start.
-    async fn list_models(&self) -> Vec<crate::models::ModelInfo> {
+    /// The models Codex offers (#282): every page of `model/list`. A page
+    /// that fails fails the read: half a list would retire the models on
+    /// the rest.
+    async fn list_models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
         let mut models = Vec::new();
         let mut cursor: Option<String> = None;
         // A bound, so a CLI that keeps answering with a cursor can't hold
@@ -287,16 +288,14 @@ impl CodexAdapter {
             if let Some(cursor) = &cursor {
                 params["cursor"] = json!(cursor);
             }
-            let Ok(page) = self.rpc("model/list", params).await else {
-                break;
-            };
+            let page = self.rpc("model/list", params).await?;
             models.extend(crate::models::from_codex_page(&page));
             match page["nextCursor"].as_str() {
                 Some(next) if !next.is_empty() => cursor = Some(next.to_owned()),
-                _ => break,
+                _ => return Ok(models),
             }
         }
-        models
+        Ok(models)
     }
 
     /// What the thread actually loaded: every server that isn't off, with
@@ -439,7 +438,7 @@ impl Agent for CodexAdapter {
         AgentKind::Codex
     }
 
-    async fn models(&self) -> Vec<crate::models::ModelInfo> {
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
         self.list_models().await
     }
 

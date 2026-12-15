@@ -228,21 +228,28 @@ fn remember_model(
     Ok(())
 }
 
-/// Changes the model and effort a chat runs with, from its next turn on,
-/// and makes them the project's last choice (#282). The caller checked them
-/// against the CLI's list.
+/// Changes the model and effort a chat runs with, from its next turn on
+/// (#282). `chosen`: the user picked them, so they and the chat's agent
+/// become the project's last choice. The caller checked them against the
+/// CLI's list.
 pub fn set_model(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
     model: &str,
     effort: &str,
+    chosen: bool,
 ) -> Result<(), StoreError> {
     let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
     ctx.conn().execute(
         "UPDATE chats SET model = ?2, effort = ?3 WHERE id = ?1",
         params![id.as_bytes().as_slice(), model, effort],
     )?;
-    if chat.user_started {
+    if chosen && chat.user_started && !model.is_empty() {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_AGENT,
+            &chat.agent,
+        )?;
         remember_model(ctx, chat.project, model, effort)?;
     }
     ctx.changed(Change::Chats);
@@ -452,17 +459,20 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
 }
 
 /// "Continue with…" another agent: the chat runs on `agent` from now on,
-/// with a fresh native session and `catch_up` for its first turn.
+/// with a fresh native session, `catch_up` for its first turn, and a
+/// model and effort of its own.
 pub fn switch_agent(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
     agent: &str,
+    (model, effort): (&str, &str),
     catch_up: &str,
 ) -> Result<(), StoreError> {
     require(ctx, id)?;
     ctx.conn().execute(
-        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3 WHERE id = ?1",
-        params![id.as_bytes().as_slice(), agent, catch_up],
+        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3, model = ?4, effort = ?5 \
+         WHERE id = ?1",
+        params![id.as_bytes().as_slice(), agent, catch_up, model, effort],
     )?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(id));

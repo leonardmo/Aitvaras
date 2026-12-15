@@ -613,10 +613,12 @@ struct Composer: View {
         .onAppear { focusRequest += 1 }
         .onChange(of: session.selection) {
             draftMode = nil
+            clearAppliedModel()
             focusRequest += 1
         }
         .onChange(of: runOn) { draftMode = nil }
-        .onChange(of: newChatProject) { place = nil; agentPicked = false }
+        .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
+        .onChange(of: isWorking) { clearAppliedModel() }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
             worktree = nil
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
@@ -811,6 +813,11 @@ struct Composer: View {
         return open.choice.isRetired(in: open.models)
     }
 
+    /// The turn the change waited for is over: the next one has the model.
+    private func clearAppliedModel() {
+        if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
+    }
+
     private func openModelChip(_ chat: OpenChat) -> some View {
         Group {
             if let open = openChoice(chat) {
@@ -884,6 +891,7 @@ struct Composer: View {
         let mode = selectedMode
         let message = session.draft
         let attachments = session.staged.compactMap(\.core?.id)
+        let startsChat = session.openChat == nil
         sending = true
         Task {
             let sent: Bool
@@ -899,6 +907,8 @@ struct Composer: View {
             // A refused message stays in the field, with its files.
             if sent {
                 if session.draft == message { session.draft = "" }
+                // The project remembers it now.
+                if startsChat { draftChoice = nil }
                 // The sent ones and the refused ones; any still being added stay.
                 session.staged.removeAll { item in
                     switch item.state {

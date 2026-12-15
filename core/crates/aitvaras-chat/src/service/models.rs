@@ -48,7 +48,7 @@ pub fn pin_choice(
             .find(|info| info.default)
             .or_else(|| models.first())
     } else {
-        models.iter().find(|info| info.id == model)
+        models.iter().find(|info| info.is(model))
     };
     let Some(info) = info else {
         return Err(ChatError::Invalid(format!(
@@ -154,7 +154,24 @@ impl ChatService {
         let models = self.agent_models(kind).await?;
         let (model, effort) = pin_choice(kind, &models, model, effort)?;
         self.store
-            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort))
+            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, true))
+            .await?;
+        Ok(())
+    }
+
+    /// Gives a chat whose model is retired the CLI's default model, for a
+    /// message from a device that can't pick one. Not the user's choice, so
+    /// the project doesn't remember it.
+    pub async fn replace_retired_model(&self, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let kind = parse_agent(&record.agent)?;
+        let models = self.agent_models(kind).await?;
+        if model_state(&record, &models) == ModelState::Ok {
+            return Ok(());
+        }
+        let (model, effort) = pin_default(kind, &models, "", &record.effort);
+        self.store
+            .write(move |ctx| chats::set_model(ctx, chat, &model, &effort, false))
             .await?;
         Ok(())
     }
@@ -211,6 +228,7 @@ mod tests {
     fn model(id: &str, default: bool, efforts: &[&str], default_effort: Option<&str>) -> ModelInfo {
         ModelInfo {
             id: id.into(),
+            aliases: Vec::new(),
             name: id.into(),
             description: String::new(),
             efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),

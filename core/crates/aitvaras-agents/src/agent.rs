@@ -100,7 +100,7 @@ pub trait Agent: Send + Sync {
     async fn shutdown(&self);
     /// The models and effort levels the CLI offers (#282), after
     /// [`Agent::start`]. Empty when the CLI reports none.
-    async fn models(&self) -> Vec<crate::models::ModelInfo> {
-        Vec::new()
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        Ok(Vec::new())
     }
 }
