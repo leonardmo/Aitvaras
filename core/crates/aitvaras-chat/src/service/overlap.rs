@@ -18,7 +18,7 @@ pub struct Sibling {
     pub truncated: bool,
 }
 
-fn quoted(value: impl Serialize) -> String {
+pub(super) fn quoted(value: impl Serialize) -> String {
     // Keep file mentions and skill names inert even in a CLI that expands
     // them after the adapter has constructed the final input.
     serde_json::json!(value)

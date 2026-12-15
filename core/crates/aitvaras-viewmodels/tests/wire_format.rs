@@ -282,6 +282,7 @@ fn remote_messages_as_json() {
         AppMessage::Subscribe {
             sub: 1,
             screen: ScreenSpec::Transcript {
+                conversations: false,
                 chat: "c".into(),
                 window: WindowRequest::Tail { rows: 50 },
             },

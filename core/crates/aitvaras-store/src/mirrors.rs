@@ -649,6 +649,7 @@ pub fn drop_mirror(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<bool, StoreEr
 /// Deletes this device's own chat and leaves a tombstone. The caller
 /// checks that no turn runs.
 pub fn delete_own(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    crate::conversation::close(ctx, chat)?;
     let Some((hops, _)) = own_links(ctx.conn(), chat)? else {
         return Err(StoreError::NotFound("chat"));
     };

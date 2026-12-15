@@ -27,6 +27,21 @@ async fn a_change_in_a_long_chat_reads_only_that_row() {
         .await
         .unwrap();
     let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 600 }, mirror.clone())
+        .unwrap();
+    // A real agent accepts the input before acting. Otherwise a late
+    // acknowledgement can land inside the single-row measurement.
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(
+                mirror.window().rows.first().map(|r| &r.item),
+                Some(TranscriptItem::User { accepted: true, .. })
+            )
+        })
+        .await;
     agent.emit(AgentEvent::ToolStarted {
         call: "c1".into(),
         name: "Bash".into(),
@@ -35,10 +50,6 @@ async fn a_change_in_a_long_chat_reads_only_that_row() {
     for n in 1..=500 {
         agent.emit(message(&format!("m{n}"), &format!("line {n}")));
     }
-    let mirror = TranscriptMirror::new();
-    let _sub = core
-        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 600 }, mirror.clone())
-        .unwrap();
     mirror
         .deliveries
         .until(|| mirror.window().total == 502)

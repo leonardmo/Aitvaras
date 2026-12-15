@@ -29,6 +29,7 @@ pub mod activity;
 pub mod approvals;
 pub mod backup;
 pub mod chats;
+pub mod conversation;
 pub mod devices;
 mod error;
 pub mod history;

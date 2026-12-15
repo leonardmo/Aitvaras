@@ -85,6 +85,7 @@ pub fn history_call(tool: &str, input: &serde_json::Value) -> Option<&'static st
         name => name,
     };
     match own_tool_name(name) {
+        crate::conversation::SEND => Some(crate::conversation::SEND),
         "aitvaras_project_chats" => Some("aitvaras_project_chats"),
         "aitvaras_search_project_chats" => Some("aitvaras_search_project_chats"),
         "aitvaras_read_project_chat" => Some("aitvaras_read_project_chat"),
@@ -176,6 +177,14 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// review. Its scope never includes applying the draft.
     fn stages_proposal(&self) -> bool {
         false
+    }
+
+    /// Only a trusted, launch-bound conversation tool supplies this scope.
+    async fn conversation_pair(
+        &self,
+        _input: &serde_json::Value,
+    ) -> Result<Option<(crate::Grant, String)>, ToolError> {
+        Ok(None)
     }
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;

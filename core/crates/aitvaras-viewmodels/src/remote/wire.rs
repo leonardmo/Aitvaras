@@ -21,6 +21,18 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    ChatAddress {
+        project: aitvaras_model::ProjectId,
+        chat: aitvaras_model::ChatId,
+    },
+    OfferMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
+    FetchMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         caller: aitvaras_model::ChatId,
@@ -374,6 +386,8 @@ pub enum ScreenSpec {
     Chats,
     Approvals,
     Transcript {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        conversations: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -424,6 +438,10 @@ pub enum Action {
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
     },
+    CancelMessage {
+        chat: String,
+        message: String,
+    },
     StopChat {
         chat: String,
     },
@@ -452,6 +470,9 @@ pub enum Action {
     },
     MarkChatSeen {
         chat: String,
+    },
+    ApprovePair {
+        card: String,
     },
     Approve {
         card: String,
@@ -530,6 +551,24 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    ChatClosed {
+        chat: aitvaras_model::ChatId,
+        hops: u32,
+        handovers: String,
+    },
+    ChatAddress {
+        chat: aitvaras_model::ChatId,
+        title: String,
+        hops: u32,
+        handovers: String,
+    },
+    MailBody {
+        message: aitvaras_model::conversation::Message,
+    },
+    MailReceipt {
+        id: uuid::Uuid,
+        status: aitvaras_model::conversation::Status,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         answer: crate::core::history::Answer,

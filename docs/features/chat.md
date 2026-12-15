@@ -528,22 +528,37 @@ next normal turn, even if the other chat finishes. The marker stays in
 the transcript. A warning never grants, denies or delays an edit for
 user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
 
-### Conversations and wake-ups (#305 and #306, planned)
+### Conversations (#305)
 
-- The first request offers Allow between these chats, Allow across this
-  project (including future chats), or Deny. Connections work both ways
-  until revoked or archived. Project permissions are removable in settings.
-- Information waits for the next turn. A request can wake an idle worker.
-  A reply can resume its waiting sender. A chat may finish a turn and wait
-  without a running model or work on something else. A busy chat receives
-  messages at a turn boundary. No phrase matching.
-- Messages carry their source and reply reference. Track queued, delivered
-  to the owner, received by the agent, cancelled and failed separately.
-  Allow cancellation while pending. The sender can ask to wake on receipt
-  or failure and otherwise sees status on its next turn. Retry by stable ID
-  across restarts, outages and Move. Fail pending deliveries on archive,
-  deletion or revoked access. Show expandable transcript rows using the
-  existing glyphs, type and disclosure controls.
+- A running agent can use `aitvaras_message_chat` to send information, a
+  request or a reply. The gateway supplies the sender and project. A reply
+  references a received message from the other chat. The first call asks
+  even in Full access. Allow between chats connects the pair in both
+  directions. Allow across project includes future chats. Deny sends
+  nothing. Remove connections in Settings → Permissions.
+- The transcript is the queue. Open a message with Show for the text and
+  reply reference. Cancel a queued message before its owner starts fetching
+  it. Delivered means the owning device stored it. Received by agent means
+  the CLI acknowledged the input carrying it. The sender gets status changes
+  on subsequent ordinary turns. Failed and cancelled messages stay visible.
+- Each owner checks the synced permission. A message carries the original
+  grant version, so removing access and granting it again cannot revive it.
+  Archiving or deleting a chat ends pair access and fails pending messages.
+  If a pending message may already be on another device, sync a closure
+  marker containing its ID so it stays failed even with mirroring off.
+  Offline devices see changes when they reconnect and sync.
+- A stable ID follows the chat through retries, restart and Move. Only the
+  receiving owner fetches the body. The two transcripts follow ordinary
+  mirroring preferences. The agent gets up to eight messages and status
+  changes on an ordinary turn as quoted data. Commands that omit turn facts
+  leave messages pending. No automatic turn starts for delivery alone.
+
+### Wake-ups (#306, planned)
+
+- A request can wake an idle worker and a reply can resume its waiting
+  sender. A chat may finish a turn and wait without a running model or work
+  on something else. The sender can ask to wake on receipt or failure.
+  No phrase matching.
 - Stop interrupts this chat and persistently pauses autonomous wake-ups,
   schedules, background triggers, queue draining and automatic continuation.
   Messages can arrive while paused. Other agents see the pause. Resume or

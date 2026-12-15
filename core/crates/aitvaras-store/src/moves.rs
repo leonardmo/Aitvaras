@@ -610,3 +610,17 @@ pub fn clear_catch_up(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreE
     )?;
     Ok(())
 }
+
+/// Last owner this device handed the chat to. Keep the hop number so a
+/// later owner can prove continuation even when no mirror is retained.
+pub fn last_handover(conn: &Connection, chat: ChatId) -> Result<Option<(String, u32)>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT peer,coalesce(json_array_length(handovers),1) AS hop FROM chat_moves
+         WHERE chat=?1 AND role='source' AND state='committed'
+         ORDER BY hop DESC,updated_ms DESC LIMIT 1",
+            [chat.as_bytes().as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}

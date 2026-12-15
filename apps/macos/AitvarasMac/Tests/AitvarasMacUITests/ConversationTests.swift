@@ -1,0 +1,37 @@
+import AitvarasCore
+import AitvarasTokens
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+@MainActor
+final class ConversationTests: XCTestCase {
+    func testDisclosureAndCancel() throws {
+        var cancelled: String?
+        var opened = false
+        let item = TranscriptItem.conversation(
+            id: "sample", summary: "Queued · Request to Tests", detail: "Check the results.",
+            cancellable: true)
+        let actions = TranscriptActions(cancelMessage: { cancelled = $0 })
+        let folded = TranscriptLayouts.layout(item, actions: actions) { opened = true }
+        XCTAssertEqual(folded.parts.count, 1)
+        guard case .line(let line) = folded.parts.first else { return XCTFail("Missing header") }
+        line.button?.action()
+        XCTAssertTrue(opened)
+        let expanded = TranscriptLayouts.layout(item, actions: actions, expanded: opened)
+        XCTAssertGreaterThan(expanded.height(width: 420), folded.height(width: 420))
+        guard case .buttons(let buttons) = expanded.parts.last else { return XCTFail("Missing cancel") }
+        buttons.first?.action()
+        XCTAssertEqual(cancelled, "sample")
+        let received = TranscriptItem.conversation(
+            id: "reply", summary: "Received by agent · Reply from Tests", detail: "Both checks passed.",
+            cancellable: false)
+        XCTAssertEqual(TranscriptLayouts.layout(received, actions: actions, expanded: true).parts.count, 2)
+        for dark in [false, true] {
+            let view = TranscriptSample(items: [item, received], width: 420)
+                .background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 420, dark: dark)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+        }
+    }
+}

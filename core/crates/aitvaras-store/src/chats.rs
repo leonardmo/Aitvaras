@@ -289,6 +289,7 @@ pub fn set_archived(ctx: &mut WriteCtx<'_>, id: ChatId, archived: bool) -> Resul
         return Err(StoreError::NotFound("editable chat"));
     }
     if archived {
+        crate::conversation::close(ctx, id)?;
         crate::turns::clear_triggers(ctx, id)?;
         crate::turns::set_queue_paused(ctx, id, true)?;
     }
