@@ -84,6 +84,7 @@ impl std::fmt::Debug for ScreenHost {
 
 /// Forwards a screen's batches to the forwarding task.
 struct Forward {
+    conversations: bool,
     tx: mpsc::Sender<serde_json::Value>,
     overflow: Arc<AtomicBool>,
 }
@@ -121,7 +122,27 @@ impl crate::settings::SettingsListener for Forward {
     }
 }
 impl TranscriptListener for Forward {
-    fn on_patches(&self, patches: Vec<TranscriptPatch>) {
+    fn on_patches(&self, mut patches: Vec<TranscriptPatch>) {
+        use crate::transcript::{MarkerTone, TranscriptItem};
+        if !self.conversations {
+            for patch in &mut patches {
+                let rows = match patch {
+                    TranscriptPatch::Reset { rows, .. }
+                    | TranscriptPatch::Append { rows }
+                    | TranscriptPatch::Update { rows }
+                    | TranscriptPatch::Prepend { rows } => rows,
+                    _ => continue,
+                };
+                for row in rows {
+                    if let TranscriptItem::Conversation { summary, .. } = &row.item {
+                        row.item = TranscriptItem::Marker {
+                            text: summary.clone(),
+                            tone: MarkerTone::Info,
+                        };
+                    }
+                }
+            }
+        }
         self.push(patches);
     }
 }
@@ -255,6 +276,13 @@ impl ScreenHost {
         let (tx, rx) = mpsc::channel(QUEUE);
         let overflow = Arc::new(AtomicBool::new(false));
         let forward = Arc::new(Forward {
+            conversations: matches!(
+                &screen,
+                ScreenSpec::Transcript {
+                    conversations: true,
+                    ..
+                }
+            ),
             tx,
             overflow: overflow.clone(),
         });
@@ -262,7 +290,7 @@ impl ScreenHost {
             ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
             ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
             ScreenSpec::Approvals => Handle::Plain(core.subscribe_approvals(forward)),
-            ScreenSpec::Transcript { chat, window } => {
+            ScreenSpec::Transcript { chat, window, .. } => {
                 match core.subscribe_served_transcript(&chat, window, forward) {
                     Ok(w) => Handle::Window(w),
                     Err(error) => return failed(error),
@@ -357,6 +385,7 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::SendMessageWithAttachments {
+                live_send,
                 chat,
                 text,
                 transfer,
@@ -366,12 +395,20 @@ impl ScreenHost {
                     &core,
                     self.mesh.clone(),
                     from,
-                    chat,
-                    text,
-                    transfer,
-                    attachments,
+                    super::attachments::IncomingSend {
+                        chat,
+                        text,
+                        transfer,
+                        attachments,
+                        live_send,
+                    },
                 )
                 .await?;
+                Reply::Done
+            }
+            Action::CancelMessage { chat, message } => {
+                core.cancel_message_for(&chat, &message, Some(&from))
+                    .await?;
                 Reply::Done
             }
             Action::StopChat { chat } => {
@@ -405,6 +442,10 @@ impl ScreenHost {
             }
             Action::MarkChatSeen { chat } => {
                 core.mark_chat_seen(&chat).await?;
+                Reply::Done
+            }
+            Action::ApprovePair { card } => {
+                core.approve_pair(&card).await?;
                 Reply::Done
             }
             Action::Approve { card, for_project } => {
@@ -720,5 +761,34 @@ async fn notify_ops(host: Weak<ScreenHost>, mut changes: broadcast::Receiver<Cha
         for device in devices {
             let _ = send(&mesh, device, &AppMessage::OpsChanged).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+    use crate::{TranscriptItem, TranscriptRow};
+    #[test]
+    fn conversation_legacy_subscribers_can_decode_the_batch() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let forward = Forward {
+            conversations: false,
+            tx,
+            overflow: Arc::new(AtomicBool::new(false)),
+        };
+        let row = TranscriptRow {
+            seq: 1,
+            grouped: false,
+            activity: None,
+            item: TranscriptItem::Conversation {
+                id: "example".into(),
+                summary: "Delivered".into(),
+                detail: "Body".into(),
+                cancellable: false,
+            },
+        };
+        TranscriptListener::on_patches(&forward, vec![TranscriptPatch::Append { rows: vec![row] }]);
+        let batch = rx.try_recv().expect("batch");
+        assert_eq!(batch[0]["rows"][0]["item"]["type"], "marker");
     }
 }

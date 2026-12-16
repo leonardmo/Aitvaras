@@ -335,6 +335,7 @@ fn an_arriving_chat_carries_its_hops_and_link_into_ownership() {
         agent: "claude".into(),
         title: "Moved".into(),
         glyph: "chat".into(),
+        automation_paused: false,
         archived: false,
         title_pending: false,
         mode: Mode::Auto,

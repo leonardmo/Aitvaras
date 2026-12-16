@@ -868,10 +868,17 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
     
+    func approve(cardId: String, forProject: Bool) async throws 
+    
     /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
-    func approve(cardId: String, forProject: Bool) async throws 
+    func approvePair(cardId: String) async throws 
+    
+    /**
+     * Stops the running turn.
+     */
+    func cancelMessage(chatId: String, message: String) async throws 
     
     /**
      * The Changes view of a chat. Ask again when a turn ends.
@@ -1150,9 +1157,6 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?) async throws  -> String
     
-    /**
-     * Stops the running turn.
-     */
     func stopChat(chatId: String) async throws 
     
     func subscribeActivity(window: WindowRequest, listener: ActivityListener)  -> WindowScreenSubscription
@@ -1429,15 +1433,50 @@ open func answerQuestions(chatId: String, request: String, answers: [QuestionAns
         )
 }
     
-    /**
-     * "Allow once" (`for_project` false) or "Always allow in this project".
-     */
 open func approve(cardId: String, forProject: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterBool.lower(forProject)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * "Allow once" (`for_project` false) or "Always allow in this project".
+     */
+open func approvePair(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stops the running turn.
+     */
+open func cancelMessage(chatId: String, message: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_message(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(message)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2563,9 +2602,6 @@ open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode:
         )
 }
     
-    /**
-     * Stops the running turn.
-     */
 open func stopChat(chatId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3640,7 +3676,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func approve(cardId: String, forProject: Bool) async throws 
     
+    func approvePair(cardId: String) async throws 
+    
     func cancelLogin(login: String) async throws 
+    
+    func cancelMessage(chatId: String, message: String) async throws 
     
     /**
      * Creates `~/Aitvaras/Projects/<name>` there and uses it.
@@ -3890,12 +3930,44 @@ open func approve(cardId: String, forProject: Bool)async throws   {
         )
 }
     
+open func approvePair(cardId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func cancelLogin(login: String)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_cancel_login(
                         self.uniffiCloneHandle(),FfiConverterString.lower(login)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func cancelMessage(chatId: String, message: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(message)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5357,7 +5429,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() != 52298) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 2409) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() != 60721) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_changes() != 60243) {
@@ -5546,7 +5624,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 39493) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 61515) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity() != 7) {
@@ -5636,7 +5714,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve() != 24522) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login() != 38792) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message() != 6567) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder() != 37196) {

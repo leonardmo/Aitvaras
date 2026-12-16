@@ -21,6 +21,18 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    ChatAddress {
+        project: aitvaras_model::ProjectId,
+        chat: aitvaras_model::ChatId,
+    },
+    OfferMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
+    FetchMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         caller: aitvaras_model::ChatId,
@@ -68,6 +80,10 @@ pub enum AppMessage {
     },
     /// Source → target: the frozen chat is ready to be fetched.
     MoveOffer {
+        offer: Box<MoveOffer>,
+    },
+    /// A peer that cannot preserve Stop must refuse the Move.
+    PausedMoveOffer {
         offer: Box<MoveOffer>,
     },
     /// Target → source: a piece of one of the Move's parts.
@@ -325,6 +341,8 @@ pub struct MoveOffer {
     /// Wake-ups the agent set. Older peers send none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakeups: Vec<MovedWakeup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_paused: bool,
 }
 
 /// A wake-up that moves with its chat.
@@ -374,6 +392,8 @@ pub enum ScreenSpec {
     Chats,
     Approvals,
     Transcript {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        conversations: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -437,10 +457,16 @@ pub enum Action {
     },
     /// Distinct wire tag so an older owner cannot send just the text.
     SendMessageWithAttachments {
+        #[serde(default)]
+        live_send: bool,
         chat: String,
         text: String,
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
+    },
+    CancelMessage {
+        chat: String,
+        message: String,
     },
     StopChat {
         chat: String,
@@ -470,6 +496,9 @@ pub enum Action {
     },
     MarkChatSeen {
         chat: String,
+    },
+    ApprovePair {
+        card: String,
     },
     Approve {
         card: String,
@@ -548,6 +577,24 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    ChatClosed {
+        chat: aitvaras_model::ChatId,
+        hops: u32,
+        handovers: String,
+    },
+    ChatAddress {
+        chat: aitvaras_model::ChatId,
+        title: String,
+        hops: u32,
+        handovers: String,
+    },
+    MailBody {
+        message: aitvaras_model::conversation::Message,
+    },
+    MailReceipt {
+        id: uuid::Uuid,
+        status: aitvaras_model::conversation::Status,
+    },
     ProjectHistory {
         project: aitvaras_model::ProjectId,
         answer: crate::core::history::Answer,

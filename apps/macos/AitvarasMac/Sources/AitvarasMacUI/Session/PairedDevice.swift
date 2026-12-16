@@ -190,6 +190,13 @@ enum ChatTarget: @unchecked Sendable {
         return URL(filePath: path)
     }
 
+    func cancelMessage(chat: String, message: String) async throws {
+        switch self {
+        case .mac(let c): try await c.cancelMessage(chatId: chat, message: message)
+        case .device(let r): try await r.cancelMessage(chatId: chat, message: message)
+        }
+    }
+
     func stop(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.stopChat(chatId: chat)
@@ -210,6 +217,13 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.markChatSeen(chatId: chat)
         case .device(let r): try await r.markChatSeen(chatId: chat)
+        }
+    }
+
+    func approvePair(card: String) async throws {
+        switch self {
+        case .mac(let c): try await c.approvePair(cardId: card)
+        case .device(let r): try await r.approvePair(cardId: card)
         }
     }
 
