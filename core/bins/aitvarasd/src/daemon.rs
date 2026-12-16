@@ -224,18 +224,13 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     }
     let control = start_control(&state, mesh.clone(), host.clone(), core.clone()).await?;
 
-    let mut saved = Saved {
-        key: mesh_id(&mesh),
-        peers,
-        differed: false,
-    };
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
     let can_check = options.check_updates && options.key.is_some();
     let exit = loop {
         tokio::select! {
             _ = save_tick.tick() => {
-                save_peers(&state, &mesh, &mut saved);
+                save_peers(&state, &mesh, &core).await;
             }
             _ = tokio::time::sleep_until(check_at), if can_check => {
                 check_at = tokio::time::Instant::now() + CHECK_EVERY;
@@ -252,7 +247,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             _ = shutdown_signal() => break Exit::Stopped,
         }
     };
-    save_peers(&state, &mesh, &mut saved);
+    save_peers(&state, &mesh, &core).await;
     control.abort();
     let _ = std::fs::remove_file(state.control_socket());
     // Let replies in flight (the update's card answer) reach the device
@@ -280,46 +275,25 @@ async fn start_mesh(
     QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
 }
 
-/// What [`save_peers`] knows about the file of paired devices.
-struct Saved {
-    key: String,
-    peers: Peers,
-    /// The file held something else the last time it was looked at.
-    differed: bool,
-}
-
-/// Saves the paired devices when they changed since `saved`, or since this
-/// device's key did: a new key empties the file (D11), so a device that
-/// pairs again at once would look saved.
-///
-/// The core writes the file too, and the write that lands last can be an
-/// outdated one. A file that differs twice in a row is therefore written
-/// again; once can be a removal or a change of keys still under way.
-fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut Saved) {
-    if saved.key != mesh_id(mesh) {
-        saved.key = mesh_id(mesh);
-        saved.peers = Peers::default();
+/// Saves the paired devices when the file holds other ones. The core writes
+/// the file too, so it's the file that is compared: an outdated write that
+/// landed last is put right. During a change of keys, which empties the file
+/// before the old pairings are gone from memory (D11), nothing is saved.
+async fn save_peers(state: &StateDir, mesh: &QuicMesh, core: &Core) {
+    let Ok(_settled) = tokio::time::timeout(SAVE_PEERS_EVERY, core.pairing_settled()).await else {
+        return;
+    };
+    let on_file = state.load_peers();
+    let current = Peers::from_trust(mesh.trust(), on_file.addrs.clone());
+    if current.pinned == on_file.pinned {
+        return;
     }
-    let current = Peers::from_trust(mesh.trust(), saved.peers.addrs.clone());
-    let changed = current.pinned != saved.peers.pinned;
-    let differs = !changed && state.load_peers().pinned != current.pinned;
-    let outdated = differs && saved.differed;
-    saved.differed = differs;
-    if changed || outdated {
-        let added = current
-            .pinned
-            .len()
-            .saturating_sub(saved.peers.pinned.len());
-        match state.save_peers(&current) {
-            Ok(()) => {
-                if added > 0 {
-                    tracing::info!(paired = current.pinned.len(), "device paired");
-                }
-                saved.peers = current;
-                saved.differed = false;
-            }
-            Err(e) => tracing::error!(error = %e, "can't save paired devices"),
+    match state.save_peers(&current) {
+        Ok(()) if current.pinned.len() > on_file.pinned.len() => {
+            tracing::info!(paired = current.pinned.len(), "device paired");
         }
+        Ok(()) => {}
+        Err(e) => tracing::error!(error = %e, "can't save paired devices"),
     }
 }
 
