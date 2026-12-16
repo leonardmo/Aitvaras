@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs Codex CLI as a supervised worker on one branch. The supervisor (a Claude
-# Code session following .claude/skills/supervise) calls this script; Codex edits
+# Runs Codex CLI as a supervised worker on one branch. The supervisor (an agent
+# session following .claude/skills/supervise) calls this script; Codex edits
 # the worktree and this script alone commits.
 #
 #   limits                         Codex usage windows (spends no tokens)
@@ -54,7 +54,7 @@ effort_default="${AITVARAS_CODEX_EFFORT:-high}"
 
 # Codex may read these but never change them: they decide what gets published
 # and what this script runs on the host.
-guarded_paths=(.git .githooks .github .claude scripts/check-privacy.sh
+guarded_paths=(.git .githooks .github .claude .agents scripts/check-privacy.sh
     scripts/check-commits.sh scripts/install-hooks.sh scripts/codex-task.sh
     scripts/codex-limits.py scripts/codex-swift.sh)
 
@@ -125,8 +125,8 @@ Rules for this environment:
   this sandbox, and a handful of Swift tests are skipped. The supervisor runs
   those on the host and sends you any failures, so for App/ changes say what you
   could not compile.
-- Do not commit, push, or edit .git, .githooks, .github, .claude or the
-  check/harness scripts. Leave your changes uncommitted; the supervisor commits.
+- Do not commit, push, or edit .git, .githooks, .github, .claude, .agents or
+  the check/harness scripts. Leave your changes uncommitted; the supervisor commits.
 
 End your final message with exactly these sections:
 SUMMARY: what now works.
