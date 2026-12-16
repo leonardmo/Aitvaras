@@ -871,6 +871,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
+     * The user's OK for a waiting device, as the group screen showed it.
+     * Call it only after the system's user check (Touch ID or password).
+     * Whether the device is in now.
+     */
+    func approveDevice(device: String, hasScreen: Bool) async throws  -> Bool
+    
+    /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     func approvePair(cardId: String) async throws 
@@ -897,6 +904,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Requests a local approval and waits for the retention result.
      */
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
+    
+    /**
+     * The link this device shows stops working.
+     */
+    func closePairing() 
     
     /**
      * Commits (all changes when `paths` is empty). Returns the commit.
@@ -996,6 +1008,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func newChatDefaults(projectId: String) async throws  -> NewChatDefaultsView
     
     func openAttachment(chatId: String, seq: UInt64, attachmentId: String, mirror: Bool) async throws  -> String
+    
+    /**
+     * Opens a pairing window for ten minutes and one use, and returns the
+     * link to show. Call it after the system's user check, like `pair`.
+     */
+    func openPairing() async throws  -> PairingOffer
     
     /**
      * Opens the request after its card. Returns its URL.
@@ -1174,6 +1192,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeDevices(listener: DevicesListener)  -> ScreenSubscription
     
     /**
+     * Whether this device belongs to the user's others or waits, and which
+     * devices wait for the user's OK.
+     */
+    func subscribeGroup(listener: GroupListener)  -> ScreenSubscription
+    
+    /**
      * Settings → MCP servers.
      */
     func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
@@ -1236,7 +1260,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func unownedWorktrees(projectId: String) async throws  -> [String]
     
     /**
-     * Stops trusting a paired device on this one.
+     * Removes a device, or one that waits, from all the user's devices.
      */
     func unpair(device: String) async throws 
     
@@ -1450,6 +1474,27 @@ open func approve(cardId: String, forProject: Bool)async throws   {
 }
     
     /**
+     * The user's OK for a waiting device, as the group screen showed it.
+     * Call it only after the system's user check (Touch ID or password).
+     * Whether the device is in now.
+     */
+open func approveDevice(device: String, hasScreen: Bool)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(hasScreen)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
 open func approvePair(cardId: String)async throws   {
@@ -1559,6 +1604,17 @@ open func clearActivity(days: UInt32, listener: ActivityClearListener)async thro
             liftFunc: FfiConverterOptionUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * The link this device shows stops working.
+     */
+open func closePairing()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_close_pairing(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1944,6 +2000,26 @@ open func openAttachment(chatId: String, seq: UInt64, attachmentId: String, mirr
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Opens a pairing window for ten minutes and one use, and returns the
+     * link to show. Call it after the system's user check, like `pair`.
+     */
+open func openPairing()async throws  -> PairingOffer  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pairing(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypePairingOffer_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2666,6 +2742,20 @@ open func subscribeDevices(listener: DevicesListener) -> ScreenSubscription  {
 }
     
     /**
+     * Whether this device belongs to the user's others or waits, and which
+     * devices wait for the user's OK.
+     */
+open func subscribeGroup(listener: GroupListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_group(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeGroupListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Settings → MCP servers.
      */
 open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscription  {
@@ -2876,7 +2966,7 @@ open func unownedWorktrees(projectId: String)async throws  -> [String]  {
 }
     
     /**
-     * Stops trusting a paired device on this one.
+     * Removes a device, or one that waits, from all the user's devices.
      */
 open func unpair(device: String)async throws   {
     return
@@ -5362,6 +5452,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() != 16569) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5378,6 +5471,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() != 10686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_close_pairing() != 52300) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_commit_changes() != 23873) {
@@ -5444,6 +5540,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_attachment() != 47973) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pairing() != 36951) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request() != 22127) {
@@ -5569,6 +5668,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() != 46758) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() != 9130) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5611,7 +5713,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unowned_worktrees() != 16403) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 25489) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair() != 43038) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_markdownstream_update() != 15094) {
