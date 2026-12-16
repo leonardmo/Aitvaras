@@ -640,7 +640,7 @@ fn brief(row: Row) -> Brief {
         Row::Marker(Marker::Stopped(outcome)) => Brief::Stopped {
             failed: matches!(outcome, TurnOutcome::Failed(_)),
         },
-        Row::Marker(_) => Brief::Other,
+        Row::Marker(_) | Row::Conversation { .. } => Brief::Other,
     }
 }
 

@@ -78,6 +78,8 @@ pub enum DecisionError {
     /// never creates a grant (D33).
     #[error("the reviewer stopped this call, so it can only be allowed once")]
     NoGrantForBlock,
+    #[error("Choose an explicit conversation permission on an updated device")]
+    WrongScope,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -240,7 +242,19 @@ impl Engine {
         let definition = tool.definition().clone();
         let mut provenance = call.provenance;
         provenance.device = Some(self.store.device_hex());
-        let summary = tool.describe(&call.input);
+        let (pair, summary) = match tool.conversation_pair(&call.input).await {
+            Ok(Some((grant, summary)))
+                if Some(grant.project) == call.project && definition.always_asks =>
+            {
+                (Some(grant), summary)
+            }
+            Ok(None) => (None, tool.describe(&call.input)),
+            _ => {
+                return Ok(CallResult::Failed(
+                    "Invalid or unavailable conversation".into(),
+                ));
+            }
+        };
         // Only shown and logged; no decision below reads them (D30).
         let warnings = tool.warnings(&call.input);
 
@@ -310,6 +324,22 @@ impl Engine {
                 _ => false,
             };
 
+        // D34: only the trusted launch-bound tool can supply a pair.
+        // Neither Full access nor a generic tool grant creates a connection.
+        let connected = if let Some(grant) = pair.clone() {
+            let all = Grant {
+                project: grant.project,
+                tool: definition.name.clone(),
+                definition_hash: hash.clone(),
+            };
+            self.read(move |store| {
+                store.read(|conn| Ok(has_grant(conn, &grant)? || has_grant(conn, &all)?))
+            })
+            .await?
+        } else {
+            false
+        };
+
         // Stopped while the grant was read.
         if matches!(receiver.try_recv(), Ok(Decision::Cancelled)) {
             return Ok(self.finish_stopped(guard).await);
@@ -337,8 +367,8 @@ impl Engine {
         let decided_by = match decide(
             call.mode,
             definition.risk,
-            granted,
-            definition.always_asks,
+            granted || connected,
+            definition.always_asks && !connected,
             review,
         ) {
             Verdict::Run(by) => {
@@ -395,7 +425,23 @@ impl Engine {
                 }
 
                 match receiver.await {
-                    Ok(Decision::Approved(scope)) => DecidedBy::User { scope },
+                    Ok(Decision::Approved(scope)) => {
+                        // A recipient can be archived while this card is
+                        // open. Never persist an obsolete connection.
+                        if let (ApprovalScope::Pair, Some(grant)) = (scope, pair)
+                            && matches!(tool.conversation_pair(&call.input).await, Ok(Some((ref current,_))) if *current==grant)
+                        {
+                            self.store
+                                .write(move |ctx| {
+                                    if !has_grant(ctx.conn(), &grant)? {
+                                        ctx.set_grant(&grant, true)?;
+                                    }
+                                    Ok(())
+                                })
+                                .await?;
+                        }
+                        DecidedBy::User { scope }
+                    }
                     Ok(Decision::Denied(reason)) => {
                         guard.disarm();
                         return Ok(CallResult::Denied { reason });
@@ -487,6 +533,15 @@ impl Engine {
                 let Some(current) = approvals::get(ctx.conn(), card)? else {
                     return Ok(Err(DecisionError::NotFound));
                 };
+                // Older clients send Once even when they cannot display the
+                // connection choices. That click never creates a grant.
+                let conversation =
+                    current.definition_hash == aitvaras_model::conversation::definition().hash();
+                if (scope == ApprovalScope::Once && conversation)
+                    || (scope == ApprovalScope::Pair && !conversation)
+                {
+                    return Ok(Err(DecisionError::WrongScope));
+                }
                 if scope == ApprovalScope::Project && current.project.is_none() {
                     return Ok(Err(DecisionError::NoProjectForGrant));
                 }
@@ -496,14 +551,14 @@ impl Engine {
                 match approvals::decide(ctx, card, &CardState::Approved { scope })? {
                     Decide::Decided(card) => {
                         if let (ApprovalScope::Project, Some(project)) = (scope, card.project) {
-                            ctx.set_grant(
-                                &Grant {
-                                    project,
-                                    tool: card.tool.clone(),
-                                    definition_hash: card.definition_hash.clone(),
-                                },
-                                true,
-                            )?;
+                            let grant = Grant {
+                                project,
+                                tool: card.tool.clone(),
+                                definition_hash: card.definition_hash.clone(),
+                            };
+                            if !conversation || !has_grant(ctx.conn(), &grant)? {
+                                ctx.set_grant(&grant, true)?;
+                            }
                         }
                         Ok(Ok(card.invocation))
                     }

@@ -244,6 +244,12 @@ pub enum TranscriptItem {
         #[cfg_attr(feature = "ffi", uniffi(default))]
         memory: Option<MemoryLineView>,
     },
+    Conversation {
+        id: String,
+        summary: String,
+        detail: String,
+        cancellable: bool,
+    },
     /// A local command and its output.
     Command { command: String, output: String },
     /// The agent asks to run a tool. Answer with `Core::approve` / `deny`
@@ -363,6 +369,9 @@ pub struct TranscriptLive {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub queue_paused: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub automation_paused: bool,
     /// What the stopped row offers, while there is one.
     pub stop: Option<StopActions>,
     /// When the agent's next wake-up is due (Unix ms).
@@ -545,6 +554,7 @@ type Card = (Row, TranscriptItem);
 
 /// What a row's view depends on besides the row.
 struct Context<'a> {
+    mirror: bool,
     conn: &'a Connection,
     /// The chat's ID, as memory changes name it.
     chat: String,
@@ -630,6 +640,51 @@ impl Context<'_> {
                     warnings: labels(warnings),
                     flagged: flagged.clone(),
                     memory,
+                }
+            }
+            Row::Conversation { message: m } => {
+                use aitvaras_model::conversation::{Kind, Status};
+                let outgoing = self.chat == m.source.to_string();
+                let (direction, other) = if outgoing {
+                    ("to", m.draft.chat)
+                } else {
+                    ("from", m.source)
+                };
+                let title = chats::get(self.conn, other)?
+                    .map(|c| c.title)
+                    .or_else(|| {
+                        mirrors::get(self.conn, other)
+                            .ok()
+                            .flatten()
+                            .map(|m| m.head.title)
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| other.to_string());
+                let kind = match m.draft.kind {
+                    Kind::Info => "Message",
+                    Kind::Request => "Request",
+                    Kind::Reply => "Reply",
+                };
+                let status = match m.status {
+                    Status::Queued => "Queued",
+                    Status::Delivered => "Delivered",
+                    Status::Received => "Received by agent",
+                    Status::Cancelled => "Cancelled",
+                    Status::Failed => "Failed",
+                };
+                let reference = m
+                    .draft
+                    .reply_to
+                    .map(|id| format!("In reply to {id}\n"))
+                    .unwrap_or_default();
+                TranscriptItem::Conversation {
+                    id: m.id.to_string(),
+                    summary: format!("{status} · {kind} {direction} {title}"),
+                    detail: format!("{reference}{}", m.draft.text),
+                    cancellable: outgoing
+                        && !m.dispatched
+                        && m.status == Status::Queued
+                        && !self.mirror,
                 }
             }
             Row::Command {
@@ -783,6 +838,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
     match marker {
         Marker::Autonomous(reason) => {
             let why = match reason {
+                WakeReason::Conversation => "a project message",
                 WakeReason::Wakeup => "a wakeup it scheduled",
                 WakeReason::Scheduled => "a scheduled task",
                 WakeReason::Monitor => "something it watches",
@@ -996,6 +1052,7 @@ impl Screen for TranscriptScreen {
             let held_back = self.turns.holds_back(&now);
             let context = Context {
                 conn,
+                mirror: self.mirror,
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,
@@ -1021,6 +1078,7 @@ impl Screen for TranscriptScreen {
                         .map(Into::into)
                         .collect()
                 },
+                automation_paused: record.as_ref().is_some_and(|r| r.automation_paused),
                 queue_paused,
                 stop,
                 next_wakeup_ms,

@@ -27,6 +27,21 @@ async fn a_change_in_a_long_chat_reads_only_that_row() {
         .await
         .unwrap();
     let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 600 }, mirror.clone())
+        .unwrap();
+    // A real agent accepts the input before acting. Otherwise a late
+    // acknowledgement can land inside the single-row measurement.
+    mirror
+        .deliveries
+        .until(|| {
+            matches!(
+                mirror.window().rows.first().map(|r| &r.item),
+                Some(TranscriptItem::User { accepted: true, .. })
+            )
+        })
+        .await;
     agent.emit(AgentEvent::ToolStarted {
         call: "c1".into(),
         name: "Bash".into(),
@@ -35,10 +50,6 @@ async fn a_change_in_a_long_chat_reads_only_that_row() {
     for n in 1..=500 {
         agent.emit(message(&format!("m{n}"), &format!("line {n}")));
     }
-    let mirror = TranscriptMirror::new();
-    let _sub = core
-        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 600 }, mirror.clone())
-        .unwrap();
     mirror
         .deliveries
         .until(|| mirror.window().total == 502)
@@ -525,7 +536,15 @@ async fn a_scrolled_back_window_stays_put_while_the_agent_writes() {
     });
     mirror
         .deliveries
-        .until(|| mirror.window().seqs() == (1..=10).collect::<Vec<_>>())
+        // The initial acknowledgement can otherwise appear as a late
+        // change to the visible window during the counts-only check.
+        .until(|| {
+            mirror.window().seqs() == (1..=10).collect::<Vec<_>>()
+                && matches!(
+                    mirror.window().rows.first().map(|r| &r.item),
+                    Some(TranscriptItem::User { accepted: true, .. })
+                )
+        })
         .await;
     let seen = mirror.patches().len();
     for n in 31..=35 {
@@ -1159,6 +1178,16 @@ async fn the_queue_and_the_stopped_row_reach_the_screens() {
     );
 
     // Keep-awake shows in the sidebar until the user cancels.
+    let presence = core
+        .project_presence(aitvaras_model::ProjectId::GENERAL)
+        .await
+        .unwrap();
+    assert!(
+        presence[0]
+            .rows
+            .iter()
+            .any(|r| r.chat.to_string() == chat && r.state.as_deref() == Some("usageLimit"))
+    );
     core.turn_action(&chat, TurnAction::KeepAwake { on: true })
         .await
         .unwrap();
@@ -1262,6 +1291,22 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
         .until(|| mirror.window().live.is_some_and(|l| !l.queue_paused))
         .await;
     core.stop_chat(&chat).await.unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.automation_paused && l.stop.is_some())
+        })
+        .await;
+    core.turn_action(&chat, aitvaras_viewmodels::TurnAction::Resume)
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| !l.automation_paused))
+        .await;
     core.shutdown().await;
 }
 
@@ -1311,5 +1356,47 @@ async fn a_block_shows_the_reviewers_reason_on_both_cards() {
     let card = cards.cards()[0].clone();
     assert_eq!(card.blocked.as_deref(), Some(reason.as_str()));
     assert!(!card.can_allow_for_project);
+    core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_and_resume_preserve_retry_after_a_failed_launch() {
+    let c = open_chats().await;
+    c.launcher
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::Codex, "Work")
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.stop.is_some()))
+        .await;
+    core.stop_chat(&chat).await.unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| l.automation_paused))
+        .await;
+    core.turn_action(&chat, aitvaras_viewmodels::TurnAction::Resume)
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| mirror.window().live.is_some_and(|l| !l.automation_paused))
+        .await;
+    assert!(
+        mirror
+            .window()
+            .live
+            .unwrap()
+            .stop
+            .is_some_and(|s| s.can_retry)
+    );
     core.shutdown().await;
 }

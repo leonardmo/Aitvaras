@@ -81,6 +81,7 @@ public final class TranscriptListController: NSObject {
     /// Row measurements so far (cache misses), for the resize budget.
     private(set) var measurements = 0
     /// Answers being typed in question cards, by row.
+    private var expandedMessages: Set<UInt64> = []
     private var inputs: [UInt64: CardInputs] = [:]
     /// Activity panels, by the row they belong to.
     private(set) var panels: [UInt64: TurnPanelModel] = [:]
@@ -309,7 +310,15 @@ public final class TranscriptListController: NSObject {
             let entry = window.rows[row]
             var layout = entry.grouped
                 ? RowLayout(parts: [])
-                : TranscriptLayouts.layout(entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq)
+                : TranscriptLayouts.layout(
+                    entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
+                    expanded: expandedMessages.contains(entry.seq)
+                ) { [weak self] in
+                    guard let self, let index = window.index(of: entry.seq) else { return }
+                    expandedMessages.formSymmetricDifference([entry.seq])
+                    panelResized(entry.seq)
+                    tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
+                }
             layout.panel = panels[entry.seq]
             return layout
         }

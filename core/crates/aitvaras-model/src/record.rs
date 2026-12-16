@@ -147,6 +147,8 @@ impl CardState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApprovalScope {
+    /// Explicit bidirectional connection between two chats (D34).
+    Pair,
     /// Allow once.
     Once,
     /// Always allow this exact tool definition in this project.

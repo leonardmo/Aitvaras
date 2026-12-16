@@ -135,6 +135,9 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
         DecidedBy::Grant => "allowed for this project",
         DecidedBy::Reviewer => "after the reviewer checked it",
         DecidedBy::User {
+            scope: aitvaras_model::ApprovalScope::Pair,
+        } => "after you connected these chats",
+        DecidedBy::User {
             scope: aitvaras_model::ApprovalScope::Once,
         } => "after you allowed it once",
         DecidedBy::User {
