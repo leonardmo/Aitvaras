@@ -507,6 +507,11 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+            if live?.automationPaused == true, !isWorking, !isMoving {
+                AutomationPauseRow {
+                    Task { await session.turn(.resume) }
+                }
+            }
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
             }
@@ -574,8 +579,15 @@ struct Composer: View {
                     }
                     .buttonStyle(.aitvaras(.secondary, shape: .send))
                     .keyboardShortcut(".", modifiers: [.command])
-                    .help("Stop the agent (⌘.)")
+                    .help("Stop and pause automation in this chat (⌘.)")
                     .accessibilityLabel("Stop")
+                } else if live?.automationPaused == false, !isMoving, session.openChat != nil {
+                    Button(action: session.stopOpenChat) {
+                        Image(systemName: "pause.fill").font(.system(size: AitvarasTokens.Text.body))
+                    }
+                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                    .help("Pause automatic turns in this chat")
+                    .accessibilityLabel("Pause automation")
                 }
                 if !isWorking || canSend {
                     Button {

@@ -731,6 +731,11 @@ impl Mover {
         if let Some(reason) = self.refusal(&record, &settings.storage) {
             return Err(invalid(reason));
         }
+        if record.automation_paused {
+            return Err(invalid(
+                "Resume this chat before asking the agent to prepare a Move.",
+            ));
+        }
         let note = preparation_note(
             &self.my_name(),
             &core.device_name(&to),
@@ -1058,6 +1063,7 @@ impl Mover {
             folder: options.folder,
             queue,
             wakeups,
+            automation_paused: frozen.automation_paused,
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -1072,15 +1078,13 @@ impl Mover {
             },
         );
         let _remove = RemoveOutgoing(Arc::clone(self), id);
-        match self
-            .call(
-                to,
-                &AppMessage::MoveOffer {
-                    offer: Box::new(offer),
-                },
-            )
-            .await?
-        {
+        let offer = Box::new(offer);
+        let message = if offer.automation_paused {
+            AppMessage::PausedMoveOffer { offer }
+        } else {
+            AppMessage::MoveOffer { offer }
+        };
+        match self.call(to, &message).await? {
             Reply::Done => {}
             _ => return Err(invalid("The other device sent an unexpected answer.")),
         }
@@ -1546,6 +1550,7 @@ impl Mover {
             title: offer.title.chars().take(500).collect(),
             glyph: aitvaras_tools::title::glyph_name(&offer.glyph).to_owned(),
             archived: offer.archived,
+            automation_paused: offer.automation_paused,
             title_pending: offer.title_pending,
             mode: Mode::from(offer.mode),
             user_started: offer.user_started,
@@ -2093,7 +2098,7 @@ impl Mover {
             AppMessage::MoveCheck { check } => Reply::Checked {
                 checked: self.checked(from, check).await?,
             },
-            AppMessage::MoveOffer { offer } => {
+            AppMessage::MoveOffer { offer } | AppMessage::PausedMoveOffer { offer } => {
                 self.offered(from, *offer).await?;
                 Reply::Done
             }

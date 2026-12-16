@@ -222,7 +222,9 @@ title generation, routine review, drafting a proposal, and the like.
   - **Each launch has its own socket too.** It takes only that launch's
     token, so another chat's token is refused there, and it is removed with
     the launch. A launch ends when its CLI does, when the chat's mode
-    changes and when the app quits.
+    changes and when the app quits. Its open sessions then close; a call
+    or a tool listing that arrives after the launch ended but before its
+    session closed is refused without starting any MCP server.
   - **The helper ships with the app and the server:** `aitvaras-mcp` in the
     Mac app's bundle, and `aitvarasd mcp` on the server.
   - **Without the gateway a chat still runs.** If the gateway or its helper
@@ -249,8 +251,13 @@ title generation, routine review, drafting a proposal, and the like.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
   `aitvaras_project_chats` lists the other running chats and the files
-  they changed. Conversations and starting a worker are separate follow-ups.
+  they changed, plus chats paused by the user or stopped at a usage limit.
   See [chat.md](chat.md#working-in-the-same-folder-304).
+- **Project conversations (D34).** `aitvaras_message_chat` queues information,
+  requests and replies between connected chats. Each device checks access.
+  Messages arrive as quoted data. Requests and replies can start a turn.
+  Set `wakeOnReceipt` to wake on receipt or failure. See
+  [chat.md](chat.md#conversations-305).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is

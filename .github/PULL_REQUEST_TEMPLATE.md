@@ -8,6 +8,11 @@
 - [ ] `make app` (if `App/` or `project.yml` changed)
 - [ ] Isolated-profile run (if behavior is visible), see `docs/TESTING.md`, "Isolated profiles"
 
+## Review
+
+<!-- After the review-pr skill, with no Must fix open, fill in the full SHA. CI checks it. -->
+Reviewed up to <sha>
+
 ## Not verified / follow-ups
 
 <!-- Anything you could not check, or deliberately left out. -->

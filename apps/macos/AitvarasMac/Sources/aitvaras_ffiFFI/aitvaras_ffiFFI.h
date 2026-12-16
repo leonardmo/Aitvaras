@@ -361,6 +361,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_questions(uint64_t pt
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve(uint64_t ptr, RustBuffer card_id, int8_t for_project
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_APPROVE_PAIR
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CANCEL_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CANCEL_MESSAGE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_cancel_message(uint64_t ptr, RustBuffer chat_id, RustBuffer message
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHAT_CHANGES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHAT_CHANGES
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_changes(uint64_t ptr, RustBuffer chat_id
@@ -872,9 +882,19 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_questions(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve(uint64_t ptr, RustBuffer card_id, int8_t for_project
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_APPROVE_PAIR
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_approve_pair(uint64_t ptr, RustBuffer card_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CANCEL_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CANCEL_LOGIN
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_cancel_login(uint64_t ptr, RustBuffer login
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CANCEL_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CANCEL_MESSAGE
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(uint64_t ptr, RustBuffer chat_id, RustBuffer message
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CREATE_PROJECT_FOLDER
@@ -1394,6 +1414,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_APPROVE_PAIR
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CANCEL_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CANCEL_MESSAGE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message(void
     
 );
 #endif
@@ -1931,9 +1963,21 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_APPROVE_PAIR
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CANCEL_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CANCEL_LOGIN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CANCEL_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CANCEL_MESSAGE
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message(void
     
 );
 #endif

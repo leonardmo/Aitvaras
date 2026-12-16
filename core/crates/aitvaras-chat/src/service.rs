@@ -35,7 +35,9 @@ use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
 use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
 
+mod automation;
 mod changes;
+mod mail;
 mod overlap;
 mod worktrees;
 pub use overlap::Sibling;
@@ -204,6 +206,7 @@ struct Session {
     /// Canonical folder passed to the CLI, even for a symlinked project.
     launch_root: Mutex<Option<PathBuf>>,
     turn_branch: Mutex<Option<String>>,
+    mail: Mutex<Option<(InputId, Vec<aitvaras_model::conversation::Message>)>>,
     overlaps: Mutex<overlap::Overlaps>,
     hook_token: Mutex<Option<Arc<()>>>,
     shell: Mutex<Shell>,
@@ -836,11 +839,16 @@ impl ChatService {
             // Behind messages still waiting in a chat that isn't paused, so
             // the order holds.
             let behind = record.status == ChatStatus::Idle && !paused && !waiting.is_empty();
-            if record.status.is_active() || behind {
+            // A Stop can precede outbox replay or arrive during a live transfer.
+            if record.status.is_active()
+                || behind
+                || (record.automation_paused && !start.may_resume(&record))
+            {
                 let (attachments, committed_here) =
                     self.commit_attachments(chat, &mut start).await?;
                 let queued_text = text.clone();
                 let delivery = start.delivery;
+
                 let queued_attachments = attachments.clone();
                 let queued = self
                     .store
@@ -849,6 +857,11 @@ impl ChatService {
                             && !turns::mark_delivered(ctx, chat, id)?
                         {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
+                        }
+                        if chats::get(ctx.conn(), chat)?
+                            .is_some_and(|r| r.automation_paused && start.may_resume(&r))
+                        {
+                            turns::pause_automation(ctx, chat, false)?;
                         }
                         turns::enqueue_with(ctx, chat, &queued_text, &queued_attachments)
                     })
@@ -927,8 +940,9 @@ impl ChatService {
         };
         // A turn the agent starts in a stopped or failed chat keeps its queue
         // paused; the user's own turns resume it.
-        start.retryable =
-            opening != Opening::Note && (text != COMPACT_COMMAND || !attachments.is_empty());
+        start.retryable = start.mail.is_none()
+            && opening != Opening::Note
+            && (text != COMPACT_COMMAND || !attachments.is_empty());
         start.queue_paused = match opening {
             Opening::Autonomous(_) => {
                 matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed).then_some(true)
@@ -1070,15 +1084,58 @@ impl ChatService {
         });
     }
 
-    /// Cancels queued compaction and stops the running turn, including approvals.
-    pub async fn stop(&self, chat: ChatId) -> Result<(), ChatError> {
-        let session = lock(&self.sessions).get(&chat).cloned();
-        let Some(session) = session else {
-            if self.record(chat).await?.status.is_active() {
-                self.set_status(chat, ChatStatus::Stopped, None).await?;
-            }
-            return Ok(());
-        };
+    /// Resume pending work without manufacturing a user message.
+    async fn resume_automation(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        let _sending = session.sending.lock().await;
+        self.store
+            .write(move |ctx| {
+                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if !record.automation_paused {
+                    return Ok(());
+                }
+                if record.archived || record.status.is_active() {
+                    return Err(StoreError::Refused("Chat unavailable"));
+                }
+                turns::pause_automation(ctx, chat, false)?;
+                let seq = aitvaras_store::conversation::last_turn_row(ctx.conn(), chat)?;
+                let limited = record.status == ChatStatus::Stopped
+                    && chats::range(ctx.conn(), chat, seq, seq)?
+                        .first()
+                        .is_some_and(|row| {
+                            matches!(
+                                serde_json::from_str::<Row>(&row.json),
+                                Ok(Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { .. })))
+                            )
+                        });
+                // Keep the failure notice and Retry available when Resume
+                // has no work to release.
+                let retry_only = record.status == ChatStatus::Failed
+                    && turns::queue(ctx.conn(), chat)?.is_empty()
+                    && !aitvaras_store::conversation::pending(ctx.conn(), Some(chat))?
+                        .iter()
+                        .any(|(_, m)| aitvaras_store::conversation::wakes(chat, m));
+                if !limited
+                    && !retry_only
+                    && matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed)
+                {
+                    chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.kick_queue(chat);
+        Ok(())
+    }
+
+    /// Pause future automation even when there is no turn to interrupt.
+    async fn pause_automation(&self, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        self.store
+            .write(move |ctx| turns::pause_automation(ctx, chat, true))
+            .await?;
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
         if self.stop_compaction(&session) && !self.record(chat).await?.status.is_active() {
@@ -1550,6 +1607,7 @@ impl ChatService {
             return;
         }
         let pending = if agent.takes_facts(&turn_input) {
+            self.message_facts(&session, &mut turn_input).await;
             self.activity_facts(&session, &mut turn_input).await
         } else {
             BTreeSet::new()
@@ -1865,7 +1923,23 @@ impl ChatService {
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
-            if self.handle(&session, &agent, mode, event).await {
+            let native = matches!(
+                event,
+                AgentEvent::TurnStarted {
+                    origin: TurnOrigin::Autonomous(_)
+                }
+            );
+            let flush = self.handle(&session, &agent, mode, event).await;
+            if native
+                && session
+                    .agent()
+                    .is_none_or(|current| !Arc::ptr_eq(&current, &agent))
+            {
+                // A rejected native start retired this process. Its trailing
+                // events must not finish a turn on the replacement process.
+                return;
+            }
+            if flush {
                 self.flush_now(&session).await;
                 self.update_live(&session).await;
                 flush_at = None;
@@ -1972,6 +2046,15 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        if let AgentEvent::InputAccepted { input }
+        | AgentEvent::Message {
+            role: aitvaras_agents::Role::User,
+            input: Some(input),
+            ..
+        } = &event
+        {
+            self.acknowledge(session, *input).await;
+        }
         // The next action, or the turn's end, replaces the thinking.
         if matches!(
             event,
@@ -2066,10 +2149,23 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
-                if self.record(chat).await.is_ok_and(|record| record.archived) {
+                let record = self.record(chat).await.ok();
+                if record.as_ref().is_none_or(|r| {
+                    r.archived || r.automation_paused || r.status == ChatStatus::Moving
+                }) {
+                    // Background activity can be reported inside an explicit
+                    // Continue. Leave that user-initiated turn in control.
+                    if !record.is_some_and(|r| r.status.is_active()) {
+                        session.stop_tool_calls();
+                        lock(&session.hook_token).take();
+                        lock(&session.tools).take();
+                        lock(&session.agent).take();
+                        lock(&session.launched).take();
+                        lock(&session.own_wakeups).clear();
+                        agent.shutdown().await;
+                    }
                     return false;
                 }
-                let record = self.record(chat).await.ok();
                 // The mode may have changed during the turn before.
                 if let Some(record) = &record {
                     session.set_tool_mode(record.mode);
@@ -2987,6 +3083,7 @@ impl ChatService {
                     cwd: Mutex::new(None),
                     launch_root: Mutex::new(None),
                     turn_branch: Mutex::new(None),
+                    mail: Mutex::default(),
                     overlaps: Mutex::default(),
                     hook_token: Mutex::default(),
                     shell: Mutex::default(),
