@@ -20,6 +20,10 @@ pub struct UsageWindow {
     pub used_percent: u8,
     /// Unix ms. Once it has passed, `used_percent` is out of date.
     pub resets_ms: Option<u64>,
+    /// How long the window is; `None` when it isn't known (an agent that
+    /// didn't say, or a device on an older version).
+    #[serde(default)]
+    pub length_ms: Option<u64>,
 }
 
 impl From<LimitWindow> for UsageWindow {
@@ -27,6 +31,7 @@ impl From<LimitWindow> for UsageWindow {
         UsageWindow {
             used_percent: window.used_percent,
             resets_ms: window.resets_at.map(|s| s.saturating_mul(1000)),
+            length_ms: window.length.map(|s| s.saturating_mul(1000)),
         }
     }
 }
