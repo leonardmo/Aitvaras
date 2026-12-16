@@ -762,7 +762,10 @@ struct Composer: View {
         }
         // The lists of the device that runs the chat; another device's
         // come from its last status report.
-        ModelChip(choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all) { choice in
+        ModelChip(
+            choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
+            leavesToDevice: runOn != .mac
+        ) { choice in
             agent = choice.agent
             agentPicked = true
             draftChoice = choice

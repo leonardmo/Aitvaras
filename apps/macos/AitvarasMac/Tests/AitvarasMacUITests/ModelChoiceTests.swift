@@ -48,10 +48,10 @@ final class ModelChoiceTests: XCTestCase {
     /// which this Mac doesn't know, so the chip names no model.
     func testAnUnpickedChatOnAnotherDeviceNamesNoModel() {
         let choice = ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: nil, here: false, in: list)
-        XCTAssertEqual(choice.title(in: list), "Claude · Default model")
+        XCTAssertEqual(choice.title(in: list, unnamed: ModelChoice.deviceChoice), "Claude · Device's choice")
         XCTAssertNil(choice.sentModel)
         XCTAssertNil(choice.sentEffort)
-        // "Default model", picked before the device's list arrived.
+        // "Device's choice" picked again, after a model.
         let unnamed = ModelChoice(agent: .claudeCode, model: "", effort: "")
         XCTAssertEqual(
             ModelChoice.forNewChat(agent: .claudeCode, picked: unnamed, projectDefault: nil, here: false, in: list), unnamed)

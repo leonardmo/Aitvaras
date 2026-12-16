@@ -141,11 +141,12 @@ issues from that app that are still wanted.
     at most 64 models and 12 efforts each, names shortened). The device
     that runs the chat checks every choice against its own list again.
     Unless the user picks, a new chat there starts with that device's own
-    project default, and the chip says "Default model". While the device is
-    offline its chats' models can't be changed, and a model that is gone
-    doesn't hold Send. A device on an older version, or a Mac (whose report
-    lists no CLIs yet), reports no lists; there the chip offers only the
-    CLI's default, and a running chat's chip stays hidden.
+    choice (its project's model, or the last one picked there): the chip
+    says "Device's choice", and its menu has that row to go back to. While
+    the device is offline its chats' models can't be changed, and a model
+    that is gone doesn't hold Send. A device on an older version, or a Mac
+    (whose report lists no CLIs yet), reports no lists; there the chip
+    offers only "Device's choice", and a running chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is

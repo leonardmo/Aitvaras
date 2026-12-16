@@ -2002,6 +2002,50 @@ async fn a_message_from_another_device_replaces_only_a_retired_model() {
     assert_eq!(model_of(&server, &chat), "new-2");
 }
 
+/// Sent while the server was offline, where no other model can be picked
+/// (so the Mac doesn't hold Send): it waits, then runs once on the CLI's
+/// default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_kept_while_offline_replaces_a_retired_model() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    lists(&server, &["old-1"]).await;
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let first = server.launcher.latest().await;
+    eventually("the first message", || first.sent().len() == 1).await;
+    first.emit(turn_ended(TurnOutcome::Completed));
+
+    net.set_online(device(1), false);
+    lists(&server, &["new-1"]).await;
+    // This contact finds it gone; from now on messages wait.
+    let contact = remote.list_folder(None, false).await;
+    assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
+    remote.send_message(&chat, "Still there?").await.unwrap();
+    assert_eq!(model_of(&server, &chat), "old-1");
+
+    net.set_online(device(1), true);
+    // Past the mesh's back-off after the failed contact (10 s).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
+        assert!(tokio::time::Instant::now() < deadline, "the server is back");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eventually("the kept message launches", || {
+        server.launcher.launched() == 2
+    })
+    .await;
+    assert_eq!(model_of(&server, &chat), "new-1");
+    let second = server.launcher.latest().await;
+    eventually("it is sent", || second.sent().len() == 1).await;
+    assert_eq!(first.sent().len(), 1);
+}
+
 /// The chip knows only concrete ids; the setting may name an alias.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn new_chat_defaults_resolve_an_alias() {

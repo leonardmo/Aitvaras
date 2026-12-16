@@ -20,8 +20,8 @@ struct ModelChoice: Equatable {
 
     /// What a new chat starts with. `here`: it runs on this Mac, whose
     /// project default is known and pinned. Another device applies its own
-    /// when the user picks no model, so the chip names none then: what it
-    /// shows is what runs (#282).
+    /// when the user picks no model (its project's, or the last one picked
+    /// there), so the chip names none then (#282).
     static func forNewChat(
         agent: ChatAgent, picked: ModelChoice?, projectDefault: ModelChoice?, here: Bool, in models: [ChatModel]
     ) -> ModelChoice {
@@ -61,9 +61,15 @@ struct ModelChoice: Equatable {
         reachable && isRetired(in: models)
     }
 
+    /// No model named: the CLI's own default.
+    static let cliDefault = "Default model"
+    /// No model named for a new chat on another device, which picks it.
+    static let deviceChoice = "Device's choice"
+
     /// The chip's words: agent, model and effort, the parts that are set.
-    func title(in models: [ChatModel]) -> String {
-        let name = models.first { $0.id == model }?.name ?? (model.isEmpty ? "Default model" : model)
+    /// `unnamed` stands for no model.
+    func title(in models: [ChatModel], unnamed: String = Self.cliDefault) -> String {
+        let name = models.first { $0.id == model }?.name ?? (model.isEmpty ? unnamed : model)
         return [agent.shortTitle, name, effort.isEmpty ? nil : effort.capitalized]
             .compactMap { $0 }
             .joined(separator: " · ")
@@ -93,14 +99,19 @@ struct ModelChip: View {
     var pending = false
     /// The chat's device can take a change now.
     var reachable = true
+    /// A new chat on another device: no model picked leaves it to that one.
+    var leavesToDevice = false
     let choose: (ModelChoice) -> Void
 
     private var current: [ChatModel] { models[choice.agent] ?? [] }
+    private var title: String {
+        choice.title(in: current, unnamed: leavesToDevice ? ModelChoice.deviceChoice : ModelChoice.cliDefault)
+    }
     private var retired: Bool { choice.isRetired(in: current) }
 
     var body: some View {
         ChipMenu(
-            text: retired ? "\(choice.model) is retired" : choice.title(in: current),
+            text: retired ? "\(choice.model) is retired" : title,
             symbol: retired ? "exclamationmark.triangle" : pending ? "clock" : "cloud",
             tone: retired ? .risk : .neutral
         ) {
@@ -127,15 +138,12 @@ struct ModelChip: View {
     private func section(for agent: ChatAgent) -> some View {
         let list = models[agent] ?? []
         Section(agent == .codex ? "Codex" : "Claude Code") {
-            if list.isEmpty {
-                Toggle(isOn: Binding(
-                    get: { choice.agent == agent },
-                    set: { if $0 { choose(ModelChoice(agent: agent, model: "", effort: "")) } }
-                )) {
-                    Text("Default model")
-                    Text("The CLI didn't list its models")
-                }
-            } else {
+            if leavesToDevice {
+                unnamedRow(agent: agent, ModelChoice.deviceChoice, "Its project's model, or the last one picked there")
+            } else if list.isEmpty {
+                unnamedRow(agent: agent, ModelChoice.cliDefault, "The CLI didn't list its models")
+            }
+            if !list.isEmpty {
                 ForEach(list.filter { !$0.more }, id: \.id) { row(agent: agent, model: $0) }
                 let more = list.filter(\.more)
                 if !more.isEmpty {
@@ -144,6 +152,16 @@ struct ModelChip: View {
                     }
                 }
             }
+        }
+    }
+
+    private func unnamedRow(agent: ChatAgent, _ title: String, _ note: String) -> some View {
+        Toggle(isOn: Binding(
+            get: { choice.agent == agent && choice.model.isEmpty },
+            set: { if $0 { choose(ModelChoice(agent: agent, model: "", effort: "")) } }
+        )) {
+            Text(title)
+            Text(note)
         }
     }
 
@@ -168,7 +186,7 @@ struct ModelChip: View {
                 ? "\(gone) Pick another model to send."
                 : "\(gone) Its device is offline; your next message runs on the default model."
         }
-        if pending { return "\(choice.title(in: current)): applies from the next message" }
-        return "\(choice.title(in: current)): the agent, model and effort for this chat"
+        if pending { return "\(title): applies from the next message" }
+        return "\(title): the agent, model and effort for this chat"
     }
 }
