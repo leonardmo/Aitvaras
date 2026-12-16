@@ -762,7 +762,7 @@ impl Core {
             let joiner = mesh.joiner.clone();
             asking.spawn(async move {
                 // One that's offline or not ready is asked again later.
-                let _ = joiner.exchange(peer, false).await;
+                joiner.ask(peer).await;
             });
         }
         while asking.join_next().await.is_some() {}
@@ -791,7 +791,9 @@ impl Core {
     /// devices (D11), as if it was unpaired here.
     async fn drop_removed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        let trusted = trusted_ids(mesh.network.as_ref(), &mesh.client);
+        // A device that only waits is told too.
+        let mut trusted = trusted_ids(mesh.network.as_ref(), &mesh.client);
+        trusted.extend(mesh.network.waiting().iter().map(DeviceId::to_hex));
         let known = trusted.clone();
         let removed: Vec<DeviceId> = self
             .store
