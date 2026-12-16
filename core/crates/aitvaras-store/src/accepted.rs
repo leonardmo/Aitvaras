@@ -425,6 +425,8 @@ fn record_entity(record: &Signed) -> Uuid {
 const UPGRADED: &str = "deviceApprovals";
 const JOINING: &str = "deviceJoining";
 const REMOVED_BY: &str = "deviceRemovedBy";
+/// Local: what the user was told about their devices.
+const ANNOUNCED: &str = "devices_announced";
 
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     let value: Option<Vec<u8>> = conn
@@ -445,7 +447,17 @@ pub fn removed_by(conn: &Connection) -> Result<Option<String>, StoreError> {
     meta(conn, REMOVED_BY)
 }
 
+/// What the user was told about their devices, as the caller stored it.
+pub fn announced(conn: &Connection) -> Result<Option<String>, StoreError> {
+    meta(conn, ANNOUNCED)
+}
+
 impl WriteCtx<'_> {
+    /// Notes what the user was told about their devices.
+    pub fn set_announced(&mut self, text: &str) -> Result<(), StoreError> {
+        self.set_meta(ANNOUNCED, Some(text))
+    }
+
     fn set_meta(&mut self, key: &str, value: Option<&str>) -> Result<(), StoreError> {
         match value {
             Some(value) => self.conn().execute(

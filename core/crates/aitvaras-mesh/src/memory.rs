@@ -262,6 +262,20 @@ impl MemoryMesh {
         self.farewell.subscribe()
     }
 
+    /// Starts or stops answering devices that connect.
+    pub fn set_listening(&self, listen: bool) {
+        self.net.set_listening(self.id(), listen);
+    }
+
+    /// Like `QuicMesh::pairing_window`.
+    pub fn pairing_window(&self) -> watch::Receiver<Option<tokio::time::Instant>> {
+        self.pairing.window()
+    }
+
+    pub fn close_pairing(&self) {
+        self.pairing.close();
+    }
+
     /// Opens the pairing window and returns the link to show.
     pub fn open_pairing(&self) -> PairingLink {
         let addr: SocketAddr = ([192, 0, 2, 1], 1).into();

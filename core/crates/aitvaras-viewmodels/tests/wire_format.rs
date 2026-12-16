@@ -472,6 +472,8 @@ fn remote_messages_as_json() {
             link: DeviceLink::Online,
             app_version: Some("1.0.0".into()),
             newer: false,
+            has_screen: Some(false),
+            syncs_through: None,
         }],
     }];
     let device = vec![DevicePatch::Reset {

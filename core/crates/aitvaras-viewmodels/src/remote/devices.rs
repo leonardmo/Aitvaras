@@ -28,12 +28,37 @@ pub enum DeviceLink {
 pub struct DeviceRow {
     /// The device id (its key's fingerprint, hex).
     pub id: String,
-    /// Its name, once it said; a short id before.
+    /// Its name, once it said; [`UNNAMED`] before.
     pub name: String,
+    /// It has a screen (a Mac, a phone), unlike a server. `None` until a
+    /// device from before approvals said it.
+    pub has_screen: Option<bool>,
     pub link: DeviceLink,
     pub app_version: Option<String>,
     /// It runs a newer compatible version ("update available" here).
     pub newer: bool,
+    /// This device can't reach it, but both sync with the server of this
+    /// name.
+    pub syncs_through: Option<String>,
+}
+
+/// What a device is called that never said its name.
+pub const UNNAMED: &str = "Unnamed device";
+
+/// Says for every device that can't be reached directly which server it
+/// syncs through: one that's online if there is any.
+pub(crate) fn with_routes(mut rows: Vec<DeviceRow>) -> Vec<DeviceRow> {
+    let server = rows
+        .iter()
+        .filter(|r| r.has_screen == Some(false))
+        .max_by_key(|r| r.link == DeviceLink::Online)
+        .map(|r| r.name.clone());
+    for row in &mut rows {
+        row.syncs_through = server
+            .clone()
+            .filter(|_| row.link == DeviceLink::Offline && row.has_screen == Some(true));
+    }
+    rows
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -11,9 +11,11 @@
 pub(crate) mod attachments;
 pub mod client;
 pub mod devices;
+pub mod group;
 pub mod host;
 pub mod join;
 pub mod keys;
+pub(crate) mod news;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
 pub mod wire;
@@ -69,6 +71,20 @@ pub trait Network: Mesh {
     fn listen_addrs(&self) -> Vec<std::net::SocketAddr> {
         Vec::new()
     }
+    /// Whether this device listens only while it needs to (a Mac, D9);
+    /// then [`Network::set_listening`] decides.
+    fn listens_on_demand(&self) -> bool {
+        false
+    }
+    fn set_listening(&self, _listen: bool) -> Result<(), MeshError> {
+        Err(MeshError::Setup("listening is fixed for this mesh".into()))
+    }
+    /// Opens the pairing window (ten minutes, one use).
+    fn open_pairing(&self) -> Result<PairingLink, MeshError>;
+    fn close_pairing(&self);
+    /// When the open pairing window ends; `None` once it was used or
+    /// closed.
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>>;
     /// Remembers where `id` can be reached.
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
     /// Closes every connection and stops answering, so other devices see
@@ -118,6 +134,21 @@ impl Network for QuicMesh {
             Vec::new()
         }
     }
+    fn listens_on_demand(&self) -> bool {
+        QuicMesh::listens_on_demand(self)
+    }
+    fn set_listening(&self, listen: bool) -> Result<(), MeshError> {
+        QuicMesh::set_listening(self, listen)
+    }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Ok(QuicMesh::open_pairing(self, self.reachable_addrs()?))
+    }
+    fn close_pairing(&self) {
+        QuicMesh::close_pairing(self);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        QuicMesh::pairing_window(self)
+    }
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
         self.set_peer_addrs(id, addrs);
     }
@@ -161,6 +192,15 @@ impl Network for MemoryMesh {
     }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()
+    }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Ok(MemoryMesh::open_pairing(self))
+    }
+    fn close_pairing(&self) {
+        MemoryMesh::close_pairing(self);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        MemoryMesh::pairing_window(self)
     }
     fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
 }
