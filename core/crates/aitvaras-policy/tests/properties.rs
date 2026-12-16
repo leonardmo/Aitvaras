@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
 use aitvaras_model::{
     ApprovalScope, DecidedBy, IdSource, InvocationId, Mode, Outcome, Provenance, Risk,
@@ -61,16 +63,32 @@ proptest! {
     }
 }
 
+fn open(path: &Path, ids: Arc<SequentialIds>) -> Store {
+    Store::open(StoreConfig {
+        path: path.to_path_buf(),
+        clock: ManualClock::new(),
+        ids,
+        readers: 2,
+    })
+    .unwrap()
+}
+
+/// A new, migrated database. Each case starts from a copy: the migrations
+/// cost more than the case, and more with every one added. Closing the store
+/// leaves everything in the one file.
+static MIGRATED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aitvaras.db");
+    drop(open(&path, SequentialIds::new()));
+    std::fs::read(path).unwrap()
+});
+
 async fn run(steps: Vec<(Risk, Mode, Answer, bool)>) -> Result<(), TestCaseError> {
     let dir = tempfile::tempdir().unwrap();
     let ids = SequentialIds::new();
-    let store = Store::open(StoreConfig {
-        path: dir.path().join("aitvaras.db"),
-        clock: ManualClock::new(),
-        ids: ids.clone(),
-        readers: 2,
-    })
-    .unwrap();
+    let path = dir.path().join("aitvaras.db");
+    std::fs::write(&path, &*MIGRATED).unwrap();
+    let store = open(&path, ids.clone());
     let tools = [
         FakeTool::new("t.read", Risk::Read),
         FakeTool::new("t.write", Risk::ReversibleWrite),

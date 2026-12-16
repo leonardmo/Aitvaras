@@ -14,7 +14,8 @@ depends on them, directly or through others, by any dependency kind (a crate
 whose tests use another through a dev-dependency is tested too). `all` means
 a change that can affect every crate: the lockfile, the workspace manifest,
 toolchain or tool configuration under core/ outside a crate, the CI workflow,
-this script, or a path under core/ no crate claims (a deleted crate, say).
+this script, the sandbox helpers' AppArmor script, or a path under core/ no
+crate claims (a deleted crate, say).
 `mesh` says whether the multi-process mesh suite (`aitvarasd`'s
 `two_process` test) runs: on `all`, or when `aitvarasd`, mesh, sync or store
 changed themselves, not merely as dependents.
@@ -33,6 +34,7 @@ CORE = "core"
 WHOLE_WORKSPACE = {
     ".github/workflows/ci.yml",
     "scripts/ci-core-select.py",
+    "scripts/ci-sandbox-profile.sh",
 }
 # Files outside a crate's directory that a crate's tests read.
 EXTRA_INPUTS = {
