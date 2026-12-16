@@ -57,7 +57,8 @@ final class ServerPairingTests: XCTestCase {
     private func open(_ folder: String = "mac") async throws -> AppSession {
         let session = try await AppSession.open(
             database: directory.appendingPathComponent("\(folder)/core.sqlite"),
-            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+            notifier: MacNotifier(enabled: false), agentsEnabled: false,
+            userCheck: TestUserCheck())
         await session.firstContent(within: .seconds(10))
         return session
     }
@@ -127,7 +128,7 @@ final class ServerPairingTests: XCTestCase {
 
         // Pairing by the logged link.
         let paired = await session.pair(link: try await pairingLink())
-        XCTAssertTrue(paired, session.lastError ?? "")
+        XCTAssertEqual(paired, .paired, session.lastError ?? "")
         try await until("the server online") { session.devices.first?.isOnline == true }
         let server = try XCTUnwrap(session.devices.first)
 
@@ -181,16 +182,25 @@ final class ServerPairingTests: XCTestCase {
         session = first
         await connect(first, MemoryKeyStore())
         let firstPaired = await first.pair(link: try await pairingLink())
-        XCTAssertTrue(firstPaired, first.lastError ?? "")
+        XCTAssertEqual(firstPaired, .paired, first.lastError ?? "")
         let second = try await open("mac2")
         others.append(second)
         await connect(second, MemoryKeyStore(), folder: "mac2", name: "Second Mac")
         let secondPaired = await second.pair(link: try newPairingLink())
-        XCTAssertTrue(secondPaired, second.lastError ?? "")
-        try await until("both online") {
-            first.devices.first?.isOnline == true && second.devices.first?.isOnline == true
+        XCTAssertEqual(secondPaired, .paired, second.lastError ?? "")
+        // The server can't let it in; the first Mac can.
+        try await until("the question on the first Mac") { first.devicesToLetIn.count == 1 }
+        let waiting = try XCTUnwrap(first.devicesToLetIn.first)
+        XCTAssertEqual(waiting.name, "Second Mac")
+        await first.letIn(waiting)
+        XCTAssertNil(first.lastError)
+        try await until("both reach the server, and each other through it", timeout: .seconds(60)) {
+            [first, second].allSatisfy { session in
+                session.devices.count == 2
+                    && session.devices.contains { $0.row.hasScreen == false && $0.isOnline }
+                    && session.devices.contains { $0.row.hasScreen == true && $0.row.syncsThrough != nil }
+            }
         }
-        XCTAssertEqual(second.devices.count, 1, "the Macs aren't paired with each other")
 
         first.createProject(named: "Garden")
         try await until("the project on the first Mac") { first.projects.rows.count == 2 }

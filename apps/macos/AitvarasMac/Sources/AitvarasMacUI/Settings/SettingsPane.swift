@@ -35,8 +35,11 @@ struct SettingsPane: View {
     private func followSelection() {
         guard session.selection == .devices else { return }
         switch model.location {
-        case .device, .addDevice: break
-        default: model.location = session.devices.first.map { .device($0.id) } ?? .addDevice
+        case .device, .waitingDevice, .addDevice: break
+        default:
+            // What waits for the user comes first.
+            model.location = session.devicesToLetIn.first.map { .waitingDevice($0.id) }
+                ?? session.devices.first.map { .device($0.id) } ?? .addDevice
         }
     }
 
@@ -58,11 +61,20 @@ struct SettingsPane: View {
             } else {
                 EmptyPage(title: "Device", text: "This device is no longer paired.")
             }
-        case .addDevice:
-            VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
-                PageTitle("Add device")
-                PairBox(session: session)
+        case .waitingDevice(let id):
+            if let device = session.group.waiting.first(where: { $0.id == id }) {
+                VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
+                    PageTitle(device.name.isEmpty ? "New device" : device.name)
+                    JoinCard(session: session, device: device).id(device.id)
+                }
+            } else if let device = session.devices.first(where: { $0.id == id }) {
+                // It's in now.
+                DevicePage(session: session, device: device)
+            } else {
+                EmptyPage(title: "Device", text: "This device no longer waits.")
             }
+        case .addDevice:
+            AddDevicePage(session: session)
         }
     }
 }
@@ -100,7 +112,12 @@ private struct SettingsSidebar: View {
         entry(.thisMac, "This Mac", "laptopcomputer")
         entry(.appearance, "Appearance", "paintpalette", indent: true)
         ForEach(session.devices) { device in
-            entry(.device(device.id), device.name, "server.rack", dimmed: !device.isOnline)
+            entry(.device(device.id), device.name, device.symbol, dimmed: !device.isOnline)
+        }
+        ForEach(session.group.waiting, id: \.id) { device in
+            entry(
+                .waitingDevice(device.id), device.name.isEmpty ? "New device" : device.name,
+                device.canApprove ? "questionmark.circle" : "hourglass", dimmed: !device.canApprove)
         }
         entry(.addDevice, "Add device", "plus")
     }

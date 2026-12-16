@@ -10,6 +10,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     QR code and a link to copy, valid for ten minutes and one use.
   - On the new device, scan the code or paste the link. The two devices
     prove the one-time secret to each other and pin each other's keys.
+  - On a Mac, showing a link and pairing with one ask for Touch ID or the
+    password first, each time.
   - The user then says yes on another of their devices that has a screen,
     with Touch ID or the password. Any one is enough, except the device
     that ran the pairing. If there is no other one with a screen, the one
@@ -32,6 +34,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     screen comes first.
   - If a device is accepted on some devices and waits on another, it can be
     approved there again.
+- **Notifications.** Every device with a screen says once when a device
+  waits (with its code), when a new one was added and when one was removed.
+  A removed device says which device removed it. The notification of a
+  waiting device only opens the app: the answer is given on its card.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
@@ -99,7 +105,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   Nothing announces Aitvaras on the network, there's no discovery, no relay
   and no public exposure (D9).
 - **Listening.** Phones only connect outward. The server listens, and a Mac
-  listens only while other devices need to reach it.
+  listens only while other devices need to reach it: while the user's
+  devices are known to include no server, while its pairing window is open,
+  and while a device that paired there waits.
   - By default a listener is reachable on all networks, with no setup. Only
     paired keys get past the handshake.
   - **Reachable on** (device settings): all networks, or only chosen
@@ -116,7 +124,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **The Devices page** shows every device, its capabilities, online status,
   and the per-capability switch: always / ask / never for requests from other
   devices.
-  - It also pairs: paste the link a device or `aitvarasd pair` shows.
+  - It also pairs: paste the link a device or `aitvarasd pair` shows, or
+    show one from this Mac. Waiting devices are listed with their card.
+  - A device this one can't reach itself stays listed with its name and
+    "Syncs through" the server between them.
   - Each online device's own page: version and update, its agent CLIs
     and whether they're signed in, sign-ins in progress
     ([agents.md](agents.md), "Signing in from another device"), and its

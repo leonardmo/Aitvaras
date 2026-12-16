@@ -192,7 +192,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   pairing window is open, stream and size limits per connection.
 - **Listening.** Phones never listen; they connect outward, and the other
   side answers over that connection. The server listens. A Mac listens only
-  while other devices need to reach it (no server paired). By default a
+  while other devices need to reach it: no server among them, its own
+  pairing window is open, or a device that paired there waits. By default a
   listener is reachable on all networks with no setup (safe, see above).
   The user can restrict it to chosen addresses: the app lists the device's
   addresses with labels (local network, likely VPN, public), so no lookup is

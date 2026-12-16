@@ -1,0 +1,247 @@
+import AitvarasCore
+import AppKit
+import XCTest
+@testable import AitvarasMacUI
+
+/// Answers the system's user check for a test, and keeps what was asked.
+final class TestUserCheck: UserCheck, @unchecked Sendable {
+    private let lock = NSLock()
+    private var questions: [String] = []
+    private var next: UserCheckResult = .confirmed
+
+    var answer: UserCheckResult {
+        get { lock.withLock { next } }
+        set { lock.withLock { next = newValue } }
+    }
+    var asked: [String] { lock.withLock { questions } }
+
+    func confirm(_ reason: String) async -> UserCheckResult {
+        lock.withLock {
+            questions.append(reason)
+            return next
+        }
+    }
+}
+
+/// Adding a device on the Mac (devices-and-sync.md, "Adding a device")
+/// against the real core over loopback: three Macs, no server.
+@MainActor
+final class JoiningTests: XCTestCase {
+    private struct Mac {
+        let session: AppSession
+        let check: TestUserCheck
+    }
+
+    private var directory: URL!
+    private var macs: [Mac] = []
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aitvaras-joining-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() async throws {
+        for mac in macs { await mac.session.close() }
+        macs = []
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func mac(_ name: String) async throws -> Mac {
+        let folder = directory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let check = TestUserCheck()
+        let session = try await AppSession.open(
+            database: folder.appendingPathComponent("core.sqlite"),
+            notifier: MacNotifier(enabled: false), agentsEnabled: false, userCheck: check)
+        macs.append(Mac(session: session, check: check))
+        await session.connectDevices(
+            keys: MemoryKeyStore(), peersFile: folder.appendingPathComponent("peers.json"),
+            name: name, version: "0.0.0")
+        XCTAssertNil(session.devicesProblem)
+        return Mac(session: session, check: check)
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("timed out waiting for \(what)")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private func link(from mac: Mac) async throws -> String {
+        await mac.session.showPairingLink()
+        return try XCTUnwrap(mac.session.pairingOffer, mac.session.lastError ?? "no link").link
+    }
+
+    /// First and Second belong together; Third was paired on First and waits.
+    private func waiting() async throws -> (Mac, Mac, Mac) {
+        let first = try await mac("First")
+        let second = try await mac("Second")
+        let paired = await second.session.pair(link: try await link(from: first))
+        XCTAssertEqual(paired, .paired, second.session.lastError ?? "")
+        try await until("both online") {
+            first.session.devices.first?.isOnline == true && second.session.devices.first?.isOnline == true
+        }
+        let third = try await mac("Third")
+        let joined = await third.session.pair(link: try await link(from: first))
+        XCTAssertEqual(joined, .paired, third.session.lastError ?? "")
+        try await until("the question on the second Mac") { second.session.devicesToLetIn.count == 1 }
+        return (first, second, third)
+    }
+
+    /// Without the user's check nothing reaches the core: no link, no
+    /// pairing, no new key.
+    func testNothingIsPairedWithoutTheUserCheck() async throws {
+        let first = try await mac("First")
+        let second = try await mac("Second")
+        let good = try await link(from: first)
+        for answer in [UserCheckResult.cancelled, .failed("Not you.")] {
+            second.session.lastError = nil
+            second.check.answer = answer
+            let paired = await second.session.pair(link: good)
+            XCTAssertEqual(paired, .cancelled)
+            await second.session.showPairingLink()
+            XCTAssertNil(second.session.pairingOffer)
+            XCTAssertFalse(second.session.group.pairingOpen)
+            XCTAssertEqual(second.session.lastError, answer == .cancelled ? nil : "Not you.")
+        }
+        XCTAssertTrue(second.session.devices.isEmpty)
+        // The link wasn't used up.
+        second.check.answer = .confirmed
+        let paired = await second.session.pair(link: good)
+        XCTAssertEqual(paired, .paired, second.session.lastError ?? "")
+        // A used link goes away on the Mac that showed it.
+        try await until("the link gone") { first.session.pairingOffer == nil }
+    }
+
+    func testAThirdMacWaitsUntilTheUserLetsItInOnTheSecond() async throws {
+        let (first, second, third) = try await waiting()
+        let asked = try XCTUnwrap(second.session.devicesToLetIn.first)
+        XCTAssertEqual(asked.name, "Third")
+        XCTAssertEqual(asked.introducedBy, "First")
+
+        // The waiting Mac says where, with the same code.
+        try await until("the third Mac waiting") {
+            if case .waiting(let on, _) = third.session.group.state { return !on.isEmpty }
+            return false
+        }
+        guard case .waiting(let on, let code) = third.session.group.state else { return XCTFail() }
+        XCTAssertEqual(on, ["Second"])
+        XCTAssertEqual(code, asked.code)
+        XCTAssertFalse(code.isEmpty)
+        // The Mac that paired it can't say yes itself.
+        XCTAssertTrue(first.session.devicesToLetIn.isEmpty)
+        await first.session.letIn(asked)
+        XCTAssertNotNil(first.session.lastError)
+
+        // Closing Touch ID, or not passing it, lets nothing in.
+        for answer in [UserCheckResult.cancelled, .failed("Not you.")] {
+            second.check.answer = answer
+            await second.session.letIn(asked)
+            XCTAssertEqual(second.session.devicesToLetIn.map(\.id), [asked.id])
+        }
+        second.session.lastError = nil
+        XCTAssertFalse(second.session.devices.contains { $0.id == asked.id })
+
+        second.check.answer = .confirmed
+        await second.session.letIn(asked)
+        XCTAssertNil(second.session.lastError)
+        XCTAssertEqual(second.check.asked.last, "let “Third” join your devices")
+        try await until("the third Mac in") {
+            third.session.group.state == .member && third.session.devices.count == 2
+                && first.session.group.waiting.isEmpty && second.session.group.waiting.isEmpty
+        }
+        XCTAssertEqual(Set(third.session.devices.map(\.name)), ["First", "Second"])
+    }
+
+    func testATurnedDownMacIsToldAndStaysOut() async throws {
+        let (first, second, third) = try await waiting()
+        let asked = try XCTUnwrap(second.session.devicesToLetIn.first)
+        let questions = second.check.asked.count
+        await second.session.turnDown(asked)
+        XCTAssertNil(second.session.lastError)
+        XCTAssertEqual(second.check.asked.count, questions, "saying no needs no check")
+        try await until("nothing waiting") {
+            first.session.group.waiting.isEmpty && second.session.group.waiting.isEmpty
+        }
+        try await until("the third Mac told") {
+            if case .removed = third.session.group.state { return true }
+            return false
+        }
+        XCTAssertFalse(second.session.devices.contains { $0.id == asked.id })
+    }
+
+    // MARK: What the cards say
+
+    private func device(
+        _ name: String, screen: Bool = true, can: Bool = true, on: [String] = []
+    ) -> WaitingDevice {
+        WaitingDevice(
+            id: "id", name: name, hasScreen: screen, code: "ABCD-EFGH", introducedBy: "Home server",
+            canApprove: can, approveOn: on)
+    }
+
+    func testTheCardSaysWhatTheUserDecides() {
+        let phone = JoinCardContent(device("Phone"))
+        XCTAssertEqual(phone.title, "Let “Phone” join your devices?")
+        XCTAssertEqual(phone.subtitle, "A device with a screen, paired on Home server")
+        XCTAssertEqual(phone.code, "ABCD-EFGH")
+        XCTAssertTrue(phone.asks)
+        XCTAssertTrue(JoinCardContent(device("Box", screen: false)).subtitle.hasPrefix("A server"))
+        XCTAssertEqual(JoinCardContent(device("")).title, "Let a device without a name join your devices?")
+        let elsewhere = JoinCardContent(device("Phone", can: false, on: ["Tablet", "Laptop"]))
+        XCTAssertFalse(elsewhere.asks)
+        XCTAssertTrue(elsewhere.note.contains("Tablet or Laptop"), elsewhere.note)
+    }
+
+    func testTheWaitingMacSaysWhereToSayYes() {
+        XCTAssertEqual(
+            OwnStateContent(.waiting(on: ["Mac", "Phone"], code: "ABCD-EFGH"))?.title,
+            "Waiting for your OK on Mac or Phone")
+        XCTAssertEqual(OwnStateContent(.removed(by: "Phone"))?.title, "This Mac was removed on Phone")
+        XCTAssertEqual(OwnStateContent(.removed(by: nil))?.title, "This Mac was removed")
+        XCTAssertNil(OwnStateContent(.member))
+        XCTAssertNil(OwnStateContent(.alone))
+    }
+
+    func testADeviceOutOfReachNamesItsServer() {
+        func row(_ link: DeviceLink, through: String?) -> DeviceRow {
+            DeviceRow(
+                id: "id", name: "Phone", hasScreen: true, link: link, appVersion: nil, newer: false,
+                syncsThrough: through)
+        }
+        XCTAssertEqual(row(.offline, through: "Home server").status, "Syncs through Home server")
+        XCTAssertEqual(row(.offline, through: nil).status, "Offline")
+        XCTAssertEqual(row(.online, through: nil).status, "Online")
+    }
+
+    // MARK: The user check and the link
+
+    func testTheFakeCheckWorksOnlyInAnIsolatedProfile() async {
+        XCTAssertNil(FakeUserCheck(environment: ["AITVARAS_FAKE_USER_CHECK": "confirm"]))
+        XCTAssertNil(FakeUserCheck(environment: ["AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS": "1"]))
+        XCTAssertTrue(SystemUserCheck.forApp(environment: ["AITVARAS_FAKE_USER_CHECK": "confirm"]) is SystemUserCheck)
+        let fake = SystemUserCheck.forApp(environment: [
+            "AITVARAS_FAKE_USER_CHECK": "confirm", "AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS": "1",
+        ])
+        let answer = await fake.confirm("")
+        XCTAssertEqual(answer, .confirmed)
+    }
+
+    func testTheLinkIsCopiedAsASecretAndCountsDown() {
+        let board = NSPasteboard(name: .init("aitvaras-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        PairingCode.copy("aitvaras://pair/x", to: board)
+        XCTAssertEqual(board.string(forType: .string), "aitvaras://pair/x")
+        XCTAssertTrue(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+        XCTAssertNotNil(PairingCode.image("aitvaras://pair/x"))
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(PairingCode.left(until: 1_582_000, now: now), "9:42 left")
+        XCTAssertEqual(PairingCode.left(until: 5, now: now), "0:00 left")
+    }
+}

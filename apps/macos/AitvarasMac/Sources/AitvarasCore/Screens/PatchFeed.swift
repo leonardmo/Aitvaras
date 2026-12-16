@@ -48,6 +48,10 @@ extension PatchFeed: DevicesListener where Patch == DevicesPatch {
     public func onPatches(patches: [DevicesPatch]) { forward(patches) }
 }
 
+extension PatchFeed: GroupListener where Patch == GroupPatch {
+    public func onPatches(patches: [GroupPatch]) { forward(patches) }
+}
+
 extension PatchFeed: DeviceListener where Patch == DevicePatch {
     public func onPatches(patches: [DevicePatch]) { forward(patches) }
 }

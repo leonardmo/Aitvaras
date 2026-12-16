@@ -68,6 +68,8 @@ public final class PairedDevice {
 
     public var name: String { row.name }
     public var isOnline: Bool { row.link == .online }
+    /// Its icon: a server has no screen.
+    var symbol: String { row.hasScreen == true ? "laptopcomputer" : "server.rack" }
 
     func update(_ row: DeviceRow) {
         if row != self.row { self.row = row }

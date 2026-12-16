@@ -226,7 +226,10 @@ cargo-deny`) to run exactly what CI runs.
   both `aitvarasd` process tests. The attacks: forged, replayed and
   cut-and-pasted approvals, a server or the introducer approving, backdated
   introductions, removed approvers, keys planted before a removal, waiting
-  devices that sync or call, and a peer on the old protocol.
+  devices that sync or call, and a peer on the old protocol. When a Mac
+  listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
+  `JoiningTests`: three sessions over loopback with a fake Touch ID, where
+  a check that is closed or fails must change nothing.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The
