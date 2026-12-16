@@ -1620,7 +1620,17 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
         listed("--dangerously-skip-permissions", &[], false),
         listed("ok-2", &["low", "--yolo"], false),
     ];
-    let server = peer_with(&net, 1, true, None, window, Arc::new(WithClaude), models, false).await;
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(WithClaude),
+        models,
+        false,
+    )
+    .await;
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
