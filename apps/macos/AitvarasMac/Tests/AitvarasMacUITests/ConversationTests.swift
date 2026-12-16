@@ -14,8 +14,10 @@ final class ConversationTests: XCTestCase {
             let image = try Snapshots.render(view, width: 340, dark: dark)
             XCTAssertGreaterThan(image.pixelsHigh, 0)
             if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
-                let url = URL(fileURLWithPath: dir).appendingPathComponent("pause-\(dark).png")
-                try image.representation(using: .png, properties: [:])?.write(to: url)
+                let output = URL(fileURLWithPath: dir, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("pause-\(dark).png"))
             }
         }
         XCTAssertFalse(resumed)
