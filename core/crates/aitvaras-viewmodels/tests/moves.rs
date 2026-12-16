@@ -2222,7 +2222,8 @@ async fn a_prepared_move_during_a_turn_prepares_after_it() {
         .await
         .unwrap();
     assert_eq!(started, MoveStarted::AfterTurn);
-    assert_eq!(agent.sent().len(), 1);
+    // The chat counts as running a moment before the agent gets it.
+    eventually(|| agent.sent().len() == 1).await;
     agent.end_turn();
     eventually(|| agent.sent().len() == 2).await;
     assert!(mac.owns(&chat));
