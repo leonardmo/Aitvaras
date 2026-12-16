@@ -353,6 +353,21 @@ async fn the_introducer_cant_approve_its_own_device() {
     .await;
 }
 
+/// The waiting device names only devices where the user can say yes: not
+/// the one that paired it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_device_names_only_devices_that_can_say_yes() {
+    let net = MemoryNetwork::new();
+    let (_server, _mac, phone) = three(&net).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&phone.link()).await.unwrap();
+    let state = tablet.state().await;
+    assert!(
+        matches!(&state, GroupState::Waiting { on, .. } if on == &["Mac"]),
+        "{state:?}"
+    );
+}
+
 /// Attack: a hacked server introduces a key of its own and tries every way
 /// to make up the Mac's approval.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

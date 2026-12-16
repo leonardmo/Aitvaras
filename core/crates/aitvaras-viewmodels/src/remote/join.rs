@@ -287,12 +287,26 @@ impl Joiner {
             for own in group.iter_mut().filter(|d| d.mesh_id == me) {
                 own.name.clone_from(&name);
             }
+            // Not the one that introduced it, as this device does if none
+            // did: it can't say yes too.
+            let mut introduced: Vec<String> = Vec::new();
+            for record in proofs_about(conn, &them)? {
+                if record.kind == RecordKind::Introduce
+                    && devices::standing(conn, &record.signer)? == Standing::Paired
+                {
+                    introduced.push(record.signer);
+                }
+            }
+            if introduced.is_empty() {
+                introduced.push(me.clone());
+            }
             let approvers = if accepts {
                 Vec::new()
             } else {
                 group
                     .iter()
                     .filter(|d| d.role == Some(DeviceRole::Screen))
+                    .filter(|d| introduced.iter().any(|by| *by != d.mesh_id))
                     .map(|d| &d.name)
                     .filter(|name| !name.is_empty())
                     .take(MAX_NAMES)
