@@ -7,7 +7,7 @@ use aitvaras_store::Change;
 use aitvaras_store::ops::{EntityKind, Op, all_ops, apply_op, list_projects, registers_digest};
 use aitvaras_store::replication::{clock_off_devices, ops_missing, version_vector};
 use aitvaras_sync::{DeviceId, Timestamp};
-use common::{open, open_with};
+use common::{open, open_migrated, open_with};
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -78,8 +78,8 @@ proptest! {
 
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
-        let a = open(dir_a.path(), 1);
-        let b = open(dir_b.path(), 2);
+        let a = open_migrated(dir_a.path(), 1);
+        let b = open_migrated(dir_b.path(), 2);
         let ordered = unique.clone();
         a.store.write_blocking(move |ctx| {
             for op in &ordered { apply_op(ctx.conn(), op)?; }
@@ -108,7 +108,7 @@ proptest! {
     ) {
         let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
         let peers: Vec<_> = dirs.iter().enumerate()
-            .map(|(i, dir)| open(dir.path(), i as u64 + 1))
+            .map(|(i, dir)| open_migrated(dir.path(), i as u64 + 1))
             .collect();
         let [a, b, c] = peers.as_slice() else { unreachable!() };
         c.store.write_blocking(|ctx| ctx.create_project("Before the jump")).unwrap();
