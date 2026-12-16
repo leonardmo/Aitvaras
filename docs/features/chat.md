@@ -113,6 +113,27 @@ issues from that app that are still wanted.
     redesign.
   - **Model:** agent, account, model and effort. It lists the cloud agents
     installed on the chosen device plus local models on every device (D7).
+    Built (#282): the agent, model and effort, grouped by agent, then
+    Effort. The lists come from the CLIs themselves
+    ([agent-capabilities.md](agent-capabilities.md), "Models"), read at
+    start when a CLI's version changed and kept per device. A chat stores a
+    concrete model, never an alias, so it keeps its model when the CLI's
+    default moves. The effort follows the model: one the new model doesn't
+    accept falls back to its default. A CLI that lists no models runs its
+    own default, and the chip says so. A change in a running chat applies
+    from the next turn (the agent starts again on its session) and shows a
+    clock until then. A chat whose model is gone from its CLI's list shows
+    a warning chip, and Send waits until another model is picked. Values
+    that start with `-` or aren't in the list are refused. A message from
+    another device, which can't pick a model there yet, replaces a missing
+    model with the CLI's default instead of waiting. Retry, Continue and
+    messages already queued here don't wait either: the CLI itself refuses a
+    model it no longer runs, and the chat shows that. "Continue with…"
+    starts the other agent on its own model. The Model setting also takes
+    the CLI's aliases (`opus`), pinned when a chat starts. Not built yet:
+    switching the agent in a running chat (with the catch-up handover,
+    #282), accounts and local models, and the lists of other devices' CLIs
+    (a chat started on another device uses that device's defaults).
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is

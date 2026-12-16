@@ -57,8 +57,15 @@ pub struct StartOptions {
     /// Staged attachments for the first message
     /// ([`ChatService::stage_attachment`]).
     pub attachments: Vec<uuid::Uuid>,
+    /// The model; `None` takes the project's last choice, else the CLI's
+    /// default model (#282).
+    pub model: Option<String>,
+    /// The effort; `None` takes the project's last choice.
+    pub effort: Option<String>,
 }
 mod flow;
+mod models;
+pub use models::{ModelState, model_state, pin_choice, pin_default};
 
 use flow::{Attaching, Opening, TurnStart};
 pub use flow::{CONTINUE_TEXT, Sent};
@@ -199,6 +206,9 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
+    /// The model and effort the running agent was started with. A turn
+    /// after they changed starts the agent again, resuming (#282).
+    launched_model: Mutex<Option<(String, String)>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
@@ -434,6 +444,8 @@ pub struct ChatService {
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
     /// Every chat's attachments; by default next to the workspace.
     attachments: std::sync::OnceLock<Attachments>,
+    /// One model-list read at a time (#282).
+    models_refresh: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -475,6 +487,7 @@ impl ChatService {
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
             attachments: std::sync::OnceLock::new(),
+            models_refresh: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -688,6 +701,7 @@ impl ChatService {
         attachments: &[AttachmentRef],
     ) -> Result<(), ChatError> {
         let mode = options.mode;
+        let (model, effort) = self.new_chat_model(project, kind, options).await?;
         let worktree = if options.worktree {
             Some(self.create_worktree(id, project).await?.0)
         } else {
@@ -702,6 +716,8 @@ impl ChatService {
         };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
         chat.mode = mode;
+        chat.model = model;
+        chat.effort = effort;
         let registered = worktree.clone();
         let created = self
             .store
@@ -770,6 +786,7 @@ impl ChatService {
         attachments: Vec<uuid::Uuid>,
     ) -> Result<Sent, ChatError> {
         let text = validate_message(text, !attachments.is_empty())?;
+        self.check_model(chat).await?;
         let start = TurnStart {
             from_user: true,
             attachments: Attaching::Staged(attachments),
@@ -1557,8 +1574,11 @@ impl ChatService {
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
+            let model = Some((record.model.clone(), record.effort.clone()));
             if session.agent().is_some()
-                && (*lock(&session.launched) != Some(wanted) || new_title_grant)
+                && (*lock(&session.launched) != Some(wanted)
+                    || *lock(&session.launched_model) != model
+                    || new_title_grant)
             {
                 self.detach(&session).await;
             }
@@ -1773,6 +1793,7 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
+        *lock(&session.launched_model) = None;
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -1816,6 +1837,8 @@ impl ChatService {
             state,
             title_input,
             reviewer: self.gateway_reviewer(session, &cwd),
+            model: record.model.clone(),
+            effort: record.effort.clone(),
         };
         let launch_cwd = tokio::fs::canonicalize(&cwd)
             .await
@@ -1857,6 +1880,7 @@ impl ChatService {
         lock(&session.wakeup_calls).clear();
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
+        *lock(&session.launched_model) = Some((record.model.clone(), record.effort.clone()));
         *lock(&session.cwd) = Some(cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
@@ -3079,6 +3103,7 @@ impl ChatService {
                     }),
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
+                    launched_model: Mutex::new(None),
                     tools: Mutex::new(None),
                     cwd: Mutex::new(None),
                     launch_root: Mutex::new(None),

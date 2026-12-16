@@ -2505,7 +2505,16 @@ async fn worktree_chat(mac: &Peer, server: &Peer, project: &str) -> (String, Pat
     let before = mac.launcher.launched();
     let chat = mac
         .core
-        .start_chat_with(project, ChatAgent::ClaudeCode, "Fix it", None, true, &[])
+        .start_chat_with(
+            project,
+            ChatAgent::ClaudeCode,
+            "Fix it",
+            None,
+            true,
+            &[],
+            None,
+            None,
+        )
         .await
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;

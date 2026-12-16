@@ -17,14 +17,14 @@ use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
-    ChangesView, ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction,
-    DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest,
-    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, ProjectMirrors, ProjectRow,
-    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli,
-    Subscription, TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    ChangesView, ChatAgent, ChatMode, ChatModel, ChatsListener, Core, CoreConfig, CoreError,
+    DemoAction, DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper,
+    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
+    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
+    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError,
+    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
+    RemoteDevice, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -426,6 +426,7 @@ impl AitvarasCore {
     /// Starts a chat, in a worktree of its own when `worktree` is set (git
     /// projects only), with staged attachments. `mode` `None` takes the
     /// project's.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -434,11 +435,22 @@ impl AitvarasCore {
         mode: Option<ChatMode>,
         worktree: bool,
         attachments: Vec<String>,
+        model: Option<String>,
+        effort: Option<String>,
     ) -> Result<String, CoreError> {
         let core = self.core.clone();
         self.run(async move {
-            core.start_chat_with(&project_id, agent, &text, mode, worktree, &attachments)
-                .await
+            core.start_chat_with(
+                &project_id,
+                agent,
+                &text,
+                mode,
+                worktree,
+                &attachments,
+                model,
+                effort,
+            )
+            .await
         })
         .await
     }
@@ -556,6 +568,36 @@ impl AitvarasCore {
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.set_chat_mode(&chat_id, mode).await })
+            .await
+    }
+
+    /// Sets the chat's model and effort; they apply from the next turn
+    /// (#282).
+    pub async fn set_chat_model(
+        &self,
+        chat_id: String,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
+    /// The models an agent offers on this device, as last read.
+    pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.agent_models(agent).await })
+            .await
+    }
+
+    /// Reads an agent's list again when its CLI changed, and returns it.
+    pub async fn refresh_agent_models(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Vec<ChatModel>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.refresh_agent_models(agent).await })
             .await
     }
 

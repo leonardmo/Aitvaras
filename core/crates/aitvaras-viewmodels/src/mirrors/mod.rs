@@ -1007,6 +1007,8 @@ impl Mirrorer {
                 mode => mode,
             }),
             user_started: true,
+            model: String::new(),
+            effort: String::new(),
         };
         let created = self
             .store

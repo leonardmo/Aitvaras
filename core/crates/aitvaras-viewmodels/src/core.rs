@@ -35,7 +35,7 @@ use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
 use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
-use crate::chats::{ChatAgent, ChatMode, ChatsListener, ChatsScreen};
+use crate::chats::{ChatAgent, ChatMode, ChatModel, ChatsListener, ChatsScreen};
 use crate::demo::{DemoAction, DemoTool};
 use crate::error::CoreError;
 use crate::folders::{
@@ -369,6 +369,19 @@ impl Core {
         // shows as gone. A repository that can't be read now is checked
         // again before each turn and git action, so this never blocks.
         let _ = chats.reconcile_worktrees().await;
+        // The Model chip's lists (#282): read again in the background when
+        // a CLI changed since the last start.
+        {
+            let chats = Arc::clone(&chats);
+            tokio::spawn(async move {
+                for kind in [
+                    aitvaras_agents::AgentKind::Claude,
+                    aitvaras_agents::AgentKind::Codex,
+                ] {
+                    let _ = chats.refresh_models(kind, false).await;
+                }
+            });
+        }
         let core = Arc::new(Core {
             store,
             engine,
@@ -1533,9 +1546,21 @@ impl Core {
         .map_err(|_| CoreError::Storage {
             message: "reading the defaults was cancelled".into(),
         })??;
+        // The setting may name an alias; the chip knows only concrete ids.
+        let mut model = defaults.model;
+        if let Ok(kind) = aitvaras_chat::parse_agent(&defaults.agent)
+            && let Some(info) = self
+                .chats
+                .agent_models(kind)
+                .await?
+                .into_iter()
+                .find(|info| info.is(&model))
+        {
+            model = info.id;
+        }
         Ok(crate::settings::NewChatDefaultsView {
             agent: defaults.agent,
-            model: defaults.model,
+            model,
             effort: defaults.effort,
             mode: defaults.mode.into(),
         })
@@ -1789,7 +1814,9 @@ impl Core {
     }
 
     /// Starts a chat, in a worktree of its own when `worktree` is set
-    /// (git projects only). `mode` `None` takes the project's.
+    /// (git projects only). `mode` `None` takes the project's; `model` and
+    /// `effort` `None` take the project's last choice (#282).
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project: &str,
@@ -1798,6 +1825,8 @@ impl Core {
         mode: Option<ChatMode>,
         worktree: bool,
         attachments: &[String],
+        model: Option<String>,
+        effort: Option<String>,
     ) -> Result<String, CoreError> {
         Ok(self
             .chats
@@ -1809,6 +1838,8 @@ impl Core {
                     mode: mode.map(Into::into),
                     worktree,
                     attachments: attachment_ids(attachments)?,
+                    model,
+                    effort,
                 },
             )
             .await?
@@ -2044,6 +2075,51 @@ impl Core {
     /// in the chat's project start in it.
     pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
+    }
+
+    /// Changes a chat's model and effort from its next turn on (#282).
+    /// Refused for a model the CLI doesn't offer on this device.
+    pub async fn set_chat_model(
+        &self,
+        chat: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), CoreError> {
+        Ok(self.chats.set_model(chat_id(chat)?, model, effort).await?)
+    }
+
+    /// The models `agent` offers on this device, as last read; empty
+    /// before the first read or when the CLI lists none (#282).
+    pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
+        Ok(self
+            .chats
+            .agent_models(agent.kind())
+            .await?
+            .into_iter()
+            .map(ChatModel::from)
+            .collect())
+    }
+
+    /// Reads `agent`'s list again when its CLI changed since the last read,
+    /// and returns it.
+    pub async fn refresh_agent_models(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Vec<ChatModel>, CoreError> {
+        Ok(self
+            .chats
+            .refresh_models(agent.kind(), false)
+            .await?
+            .into_iter()
+            .map(ChatModel::from)
+            .collect())
+    }
+
+    /// A message from another device, which can't pick a model there yet
+    /// (#282): one the CLI dropped becomes its default first.
+    pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
+        self.chats.replace_retired_model(chat_id(chat)?).await?;
+        self.send_message(chat, text).await
     }
 
     /// Stops the running turn and pauses automation until Resume or Send.

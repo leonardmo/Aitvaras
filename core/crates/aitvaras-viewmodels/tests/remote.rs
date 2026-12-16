@@ -280,6 +280,8 @@ async fn attachments_shown_on_another_device_carry_no_path() {
             None,
             false,
             std::slice::from_ref(&staged.id),
+            None,
+            None,
         )
         .await
         .unwrap();
@@ -1680,6 +1682,100 @@ async fn project_presence_refuses_unpaired_revoked_unknown_and_single_device_rea
     );
     server.core.unpair(&device(2).to_hex()).await.unwrap();
     assert!(paired.app(body).await.is_err());
+}
+
+/// The server's Claude Code lists `ids`, the first as its default.
+async fn lists(server: &Peer, ids: &[&str]) {
+    let models: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| aitvaras_agents::ModelInfo {
+            id: (*id).into(),
+            aliases: vec![format!("{id}-alias")],
+            name: (*id).into(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: n == 0,
+            more: false,
+        })
+        .collect();
+    let models = serde_json::to_string(&models).unwrap();
+    let agent = aitvaras_chat::agent_name(aitvaras_agents::AgentKind::Claude);
+    server
+        .core
+        .store()
+        .write(move |ctx| aitvaras_store::agent_models::save(ctx, agent, "1", &models))
+        .await
+        .unwrap();
+}
+
+fn model_of(server: &Peer, chat: &str) -> String {
+    let id = chat.parse().unwrap();
+    let store = server.core.store();
+    store
+        .read(|conn| aitvaras_store::chats::get(conn, id))
+        .unwrap()
+        .unwrap()
+        .model
+}
+
+/// Another device has no Model chip for the chat yet, so a model its CLI
+/// dropped must not block the chat for good (#282).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_from_another_device_replaces_only_a_retired_model() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    lists(&server, &["old-1"]).await;
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    server.launcher.latest().await;
+
+    lists(&server, &["new-1", "other-1"]).await;
+    remote.send_message(&chat, "Still there?").await.unwrap();
+    assert_eq!(model_of(&server, &chat), "new-1");
+    let defaults = server.core.new_chat_defaults(&general()).await.unwrap();
+    assert_eq!(defaults.model, "old-1", "nobody chose the replacement");
+
+    // A model the CLI still offers stays, default or not.
+    server
+        .core
+        .set_chat_model(&chat, "other-1", "")
+        .await
+        .unwrap();
+    remote.send_message(&chat, "And now?").await.unwrap();
+    assert_eq!(model_of(&server, &chat), "other-1");
+
+    // With a file it arrives another way; the same holds there.
+    lists(&server, &["new-2"]).await;
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&chat, "Look", &[file.id])
+        .await
+        .unwrap();
+    assert_eq!(model_of(&server, &chat), "new-2");
+}
+
+/// The chip knows only concrete ids; the setting may name an alias.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_chat_defaults_resolve_an_alias() {
+    let (server, _mac, _net) = pair(None, Duration::from_secs(60)).await;
+    server
+        .core
+        .remember_chat_choice(&general(), "chats.model", "small-1-alias")
+        .await
+        .unwrap();
+    let before = server.core.new_chat_defaults(&general()).await.unwrap();
+    assert_eq!(before.model, "small-1-alias", "no list to look it up in");
+    lists(&server, &["big-1", "small-1"]).await;
+    let defaults = server.core.new_chat_defaults(&general()).await.unwrap();
+    assert_eq!(defaults.model, "small-1");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
