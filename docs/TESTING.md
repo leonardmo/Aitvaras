@@ -54,7 +54,9 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 Jobs run in parallel and each is required:
 
 1. **Hygiene** (Linux, ~1 min): privacy sweep, hard-rule checks, commit
-   metadata. Unchanged from today.
+   metadata. Unchanged from today. Next to it, **Deep review recorded**
+   (its own workflow) checks that the PR description names a `review-pr` run
+   that covers the current code (AGENTS.md, "Review grades").
 2. **Core** (Linux, cached): `cargo fmt --check`, `clippy -D warnings`,
    `cargo nextest` (unit, property with bounded cases, snapshot, adapters,
    multi-peer), `cargo-deny` (licenses, advisories, duplicate versions).
@@ -62,7 +64,8 @@ Jobs run in parallel and each is required:
    schema, and fail if anything differs from what's checked in.
 4. **Apps**, only when their paths or the core they link changed:
    - Mac (macOS runner), on changes to `apps/macos`, any of `core/`, the
-     generated Swift tokens or the bindings script: binding drift (`scripts/core-bindings.sh --check`),
+     generated Swift tokens or the bindings script: binding drift (the bindings regenerated from a debug
+     build of the core, which the tests and app build then link),
      package tests (`make test-mac`: screen adapters, the follow rule
      pixel-exact in an offscreen window, the session against the real core
      with 100,000 entries), the gallery against its

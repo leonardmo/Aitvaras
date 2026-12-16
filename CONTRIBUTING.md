@@ -27,7 +27,8 @@ Run the app against a throwaway profile, never your real one; see
   ideally in its own `git worktree`.
 - Keep commits focused. `make check` must pass, plus `make app` for UI work.
 - Open a PR against `main`. CI (privacy and commit hygiene, package and Node
-  tests, app build) must be green; PRs are squash-merged.
+  tests, core, app build, a recorded `review-pr` run) must be green; PRs are
+  squash-merged.
 - Product and architecture changes start with
   [docs/DECISIONS.md](docs/DECISIONS.md).
 - Never commit personal or installation-specific data, in tests and fixtures

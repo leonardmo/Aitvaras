@@ -31,7 +31,13 @@ pub(crate) struct Out {
     pub close: bool,
 }
 
+pub(crate) type ReplyFuture = std::pin::Pin<Box<dyn Future<Output = Value> + Send>>;
+
 pub(crate) trait Protocol: Send + 'static {
+    // A bounded advisory callback. Never hold the protocol mutex across IO.
+    fn advisory(&self, _frame: &Value) -> Option<ReplyFuture> {
+        None
+    }
     fn on_frame(&mut self, frame: Value, out: &mut Out);
     /// The CLI closed its output.
     fn on_closed(&mut self, out: &mut Out);
@@ -171,7 +177,12 @@ async fn read_loop<P: Protocol>(
             continue;
         };
         let mut out = Out::default();
-        lock(&state).on_frame(frame, &mut out);
+        let advisory = lock(&state).advisory(&frame);
+        if let Some(reply) = advisory {
+            out.frames.push(reply.await);
+        } else {
+            lock(&state).on_frame(frame, &mut out);
+        }
         let close = out.close;
         deliver(&transport, &waiters, &events, out).await;
         if close {

@@ -204,6 +204,7 @@ impl Store {
         configure(&conn)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         migrate(&mut conn)?;
+        crate::history::ensure(&mut conn)?;
 
         let device = load_or_create_device(&conn, config.ids.as_ref())?;
         let physical = ClockHandle(config.clock.clone());

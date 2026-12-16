@@ -819,6 +819,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
             "Ended after a tool call without an answer".into(),
             MarkerTone::Warning,
         ),
+        Marker::Overlap(text) => (text.clone(), MarkerTone::Info),
         Marker::Notice(text) => (text.clone(), MarkerTone::Warning),
     }
 }

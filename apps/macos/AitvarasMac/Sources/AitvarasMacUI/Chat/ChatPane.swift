@@ -613,10 +613,13 @@ struct Composer: View {
         .onAppear { focusRequest += 1 }
         .onChange(of: session.selection) {
             draftMode = nil
+            clearAppliedModel()
             focusRequest += 1
         }
-        .onChange(of: runOn) { draftMode = nil }
-        .onChange(of: newChatProject) { place = nil; agentPicked = false }
+        // Another device has its own models.
+        .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
+        .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
+        .onChange(of: isWorking) { clearAppliedModel() }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
             worktree = nil
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
@@ -756,7 +759,8 @@ struct Composer: View {
         // The project's agent and model for new chats (settings, #232),
         // from this Mac's settings for a chat that runs here, unless the
         // user picked.
-        .task(id: AgentDefaultKey(project: newChatProject, place: runOn)) {
+        // Again when a model list arrives: an alias is looked up in it.
+        .task(id: AgentDefaultKey(project: newChatProject, place: runOn, models: session.agentModels)) {
             guard runOn == .mac, let chosen = await session.newChatModel(in: newChatProject) else { return }
             defaultChoice = ModelChoice(agent: chosen.agent, model: chosen.model, effort: chosen.effort)
             if !agentPicked { agent = chosen.agent }
@@ -802,6 +806,11 @@ struct Composer: View {
     private var modelRetired: Bool {
         guard let chat = session.openChat, let open = openChoice(chat) else { return false }
         return open.choice.isRetired(in: open.models)
+    }
+
+    /// The turn the change waited for is over: the next one has the model.
+    private func clearAppliedModel() {
+        if !isWorking, pendingModel == session.openChat?.id { pendingModel = nil }
     }
 
     private func openModelChip(_ chat: OpenChat) -> some View {
@@ -883,6 +892,7 @@ struct Composer: View {
         let mode = selectedMode
         let message = session.draft
         let attachments = session.staged.compactMap(\.core?.id)
+        let startsChat = session.openChat == nil
         sending = true
         Task {
             let sent: Bool
@@ -895,13 +905,15 @@ struct Composer: View {
                 sent = await session.startChat(
                     in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
                     worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice.map(\.model), effort: choice.map(\.effort))
+                    model: choice?.sentModel, effort: choice?.sentEffort)
             } else {
                 sent = await session.send(message, attachments: attachments)
             }
             // A refused message stays in the field, with its files.
             if sent {
                 if session.draft == message { session.draft = "" }
+                // The project remembers it now.
+                if startsChat { draftChoice = nil; agentPicked = false }
                 // The sent ones and the refused ones; any still being added stay.
                 session.staged.removeAll { item in
                     switch item.state {
@@ -956,4 +968,5 @@ extension ChatMode {
 private struct AgentDefaultKey: Equatable {
     let project: String?
     let place: Place
+    let models: [ChatAgent: [ChatModel]]
 }

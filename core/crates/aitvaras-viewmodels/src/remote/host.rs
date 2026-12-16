@@ -353,7 +353,7 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::SendMessage { chat, text } => {
-                core.send_message(&chat, &text).await?;
+                core.send_from_device(&chat, &text).await?;
                 Reply::Done
             }
             Action::SendMessageWithAttachments {

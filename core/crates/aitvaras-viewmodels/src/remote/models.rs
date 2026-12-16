@@ -111,6 +111,8 @@ pub(crate) fn received(tools: &[ToolProbe], kind: AgentKind) -> Vec<ModelInfo> {
                 name
             },
             id: model.id.clone(),
+            // Only the device itself reads its settings' aliases.
+            aliases: Vec::new(),
             description: clean(&model.description, MAX_DESCRIPTION),
             efforts,
             default_effort,

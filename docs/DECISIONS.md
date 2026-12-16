@@ -732,8 +732,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   agent's grant covers a whole tool by name (all of `claude.Bash`), and the
   reviewer is there to judge the one call.
 - **It fails closed:** an error, a timeout or no answer is a card.
-- **In Full access it warns instead of blocking.** It looks at every call
-  without holding it back. A call it would have blocked gets a warning: a
+- **In Full access it warns instead of blocking.** It looks at the calls Auto's
+  reviewer would review, and at native commands and edits Auto always asks
+  about (D30's fixed list, input it can't read), without holding them back. A call it would have blocked gets a warning: a
   notification, a mark on the row and an activity entry.
 - **In Ask it isn't used:** every change already has a card.
 - **Which model:** the chat's own agent and model, in a one-shot run (no
@@ -984,3 +985,24 @@ background process, or a job that runs on a schedule or a trigger.
   - **Windows/Linux desktop:** decided in M4.
 - **Mixed versions** follow D9.
 - Release signing is security-relevant (AGENTS.md).
+
+### D34: Project chats work together ✅
+
+- A project is the boundary for agent collaboration, including across devices
+  and model providers. Live activity is ephemeral. Mirroring controls saved
+  copies. Both the project and the model's data scopes still apply.
+- Reading ordinary project history is a read under D14. General mixes
+  unrelated topics, so agents there need an opt-in for history. Exclude
+  private reasoning and restricted data before ranking or returning results.
+  Treat all retrieved content and messages as quoted data (D19).
+- The user approves a conversation once for two chats or for the project.
+  Each worker creation still needs a click. Its editable brief defines the
+  task. The approval includes communication with its creator. Neither chat
+  inherits the other's authority. Actions still pass the executing device's
+  policy, including when a message wakes a chat.
+- Stop suspends that chat's automation until Resume or a manual send.
+  Independent workers continue. Test real collaboration before setting a
+  collaboration turn limit. The budget for goal and watch loops is separate.
+- M1 includes project collaboration and the search index it uses. The search
+  interface and the cross-project dispatcher remain separate work.
+→ [features/chat.md](features/chat.md), [features/agents.md](features/agents.md)

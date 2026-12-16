@@ -18,6 +18,7 @@ const CLAUDE: AgentKind = AgentKind::Claude;
 fn model(id: &str, default: bool, efforts: &[&str]) -> ModelInfo {
     ModelInfo {
         id: id.into(),
+        aliases: Vec::new(),
         name: id.into(),
         description: String::new(),
         efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
@@ -164,6 +165,11 @@ async fn a_change_mid_chat_applies_from_the_next_turn() {
         .unwrap();
     s.wait_until("the launch", |_| (launcher.launched() > 0).then_some(()))
         .await;
+    launcher
+        .latest()
+        .emit(aitvaras_agents::AgentEvent::SessionStarted {
+            session: "native-1".into(),
+        });
     // While the turn runs: stored, but the running agent keeps its model.
     s.service.set_model(chat, "small-1", "high").await.unwrap();
     assert_eq!(s.chat(chat).model, "small-1");
@@ -179,10 +185,13 @@ async fn a_change_mid_chat_applies_from_the_next_turn() {
         launcher.chat_models.lock().unwrap().last().cloned(),
         Some(("small-1".to_owned(), String::new()))
     );
-    assert!(matches!(
-        launcher.starts.lock().unwrap().last(),
-        Some(aitvaras_agents::SessionStart::Resume { .. } | aitvaras_agents::SessionStart::New)
-    ));
+    assert!(
+        matches!(
+            launcher.starts.lock().unwrap().last(),
+            Some(aitvaras_agents::SessionStart::Resume { .. })
+        ),
+        "the conversation goes on"
+    );
     // The same choice again doesn't restart the agent.
     launcher.latest().end_turn();
     s.finish_turn(chat, None).await;
@@ -230,4 +239,136 @@ async fn a_retired_model_holds_send_until_another_is_picked() {
     s.service.set_model(chat, "big-2", "").await.unwrap();
     assert_eq!(s.service.model_state(chat).await.unwrap(), ModelState::Ok);
     s.service.send(chat, "Still there?").await.unwrap();
+}
+
+#[tokio::test]
+async fn continue_with_another_agent_takes_that_agents_model() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    *launcher.models.lock().unwrap() = vec![model("gpt-big", true, &["medium"])];
+    s.service
+        .refresh_models(AgentKind::Codex, false)
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hello", with("small-1", ""))
+        .await
+        .unwrap();
+    s.wait_until("the launch", |_| (launcher.launched() > 0).then_some(()))
+        .await;
+    launcher
+        .latest()
+        .emit(aitvaras_agents::AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: aitvaras_agents::TurnOutcome::UsageLimit { resets_at: None },
+            without_answer: false,
+            fork_point: None,
+        });
+    s.finish_turn(chat, None).await;
+
+    let seq = s.chat(chat).rows;
+    s.service
+        .continue_with(chat, seq, AgentKind::Codex)
+        .await
+        .unwrap();
+    s.wait_until("Codex", |_| (launcher.launched() == 2).then_some(()))
+        .await;
+    assert_eq!(
+        launcher.chat_models.lock().unwrap().last().cloned(),
+        Some(("gpt-big".to_owned(), "medium".to_owned())),
+        "Codex never gets Claude's model"
+    );
+    launcher.latest().end_turn();
+    s.finish_turn(chat, None).await;
+    s.service.send(chat, "And now?").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_read_keeps_the_last_list() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    launcher.models_fail.store(true, Ordering::SeqCst);
+    *launcher.version.lock().unwrap() = Some("2.0.0".into());
+    assert_eq!(
+        s.service.refresh_models(CLAUDE, false).await.unwrap().len(),
+        2
+    );
+    assert_eq!(s.service.agent_models(CLAUDE).await.unwrap().len(), 2);
+    // The version wasn't recorded either, so the next start tries again.
+    launcher.models_fail.store(false, Ordering::SeqCst);
+    *launcher.models.lock().unwrap() = vec![model("big-2", true, &[])];
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    assert_eq!(s.service.agent_models(CLAUDE).await.unwrap()[0].id, "big-2");
+}
+
+#[tokio::test]
+async fn the_last_choice_in_a_project_wins_and_stays_with_its_agent() {
+    let launcher = launcher();
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    // Codex lists a model of the same name, so only the agent tells them
+    // apart.
+    *launcher.models.lock().unwrap() = vec![
+        model("gpt-big", true, &["medium"]),
+        model("small-1", false, &[]),
+    ];
+    s.service
+        .refresh_models(AgentKind::Codex, false)
+        .await
+        .unwrap();
+    let claude = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "One", with("big-1", "high"))
+        .await
+        .unwrap();
+    let codex = s
+        .service
+        .start_chat_with(
+            ProjectId::GENERAL,
+            AgentKind::Codex,
+            "Two",
+            with("gpt-big", ""),
+        )
+        .await
+        .unwrap();
+    assert_eq!(s.chat(codex).model, "gpt-big");
+    // Changed in the older chat: that is the last choice, agent included.
+    s.service.set_model(claude, "small-1", "").await.unwrap();
+    let defaults = s
+        .store
+        .read(|conn| aitvaras_store::settings::new_chat_defaults(conn, ProjectId::GENERAL))
+        .unwrap();
+    assert_eq!(
+        (defaults.agent.as_str(), defaults.model.as_str()),
+        (aitvaras_chat::agent_name(CLAUDE), "small-1")
+    );
+    // Claude's choice isn't Codex's.
+    let other = s
+        .service
+        .start_chat_with(
+            ProjectId::GENERAL,
+            AgentKind::Codex,
+            "Three",
+            StartOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(s.chat(other).model, "gpt-big");
+}
+
+#[tokio::test]
+async fn an_alias_is_pinned_to_its_model() {
+    let launcher = launcher();
+    launcher.models.lock().unwrap()[1].aliases = vec!["small".into()];
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat_with(ProjectId::GENERAL, CLAUDE, "Hello", with("small", ""))
+        .await
+        .unwrap();
+    assert_eq!(s.chat(chat).model, "small-1");
 }

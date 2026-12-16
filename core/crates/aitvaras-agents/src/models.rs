@@ -12,6 +12,10 @@ pub struct ModelInfo {
     /// concrete model, never an alias such as `default` or `opus`, so a
     /// chat keeps its model when the CLI's aliases move.
     pub id: String,
+    /// Other names the CLI takes for it, such as `opus`. Only for reading a
+    /// setting the user typed; a chat stores the `id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub name: String,
     pub description: String,
     /// The effort levels this model accepts, lowest first; empty when it
@@ -23,6 +27,13 @@ pub struct ModelInfo {
     pub default: bool,
     /// Listed by the CLI under "more" (older or less common models).
     pub more: bool,
+}
+
+impl ModelInfo {
+    /// `name` is this model's id or one of its aliases.
+    pub fn is(&self, name: &str) -> bool {
+        self.id == name || self.aliases.iter().any(|alias| alias == name)
+    }
 }
 
 /// A value a chat may pass to a CLI: plain text that can't be read as an
@@ -58,12 +69,18 @@ pub fn from_claude(response: &Value) -> Vec<ModelInfo> {
         else {
             continue;
         };
-        if models.iter().any(|model| model.id == id) {
+        let alias = entry["value"]
+            .as_str()
+            .filter(|value| *value != id && safe_value(value))
+            .map(str::to_owned);
+        if let Some(model) = models.iter_mut().find(|model| model.id == id) {
+            model.aliases.extend(alias);
             continue;
         }
         let efforts = strings(&entry["supportedEffortLevels"]);
         models.push(ModelInfo {
             id: id.to_owned(),
+            aliases: alias.into_iter().collect(),
             name: entry["displayName"].as_str().unwrap_or(id).to_owned(),
             description: entry["description"].as_str().unwrap_or_default().to_owned(),
             efforts,
@@ -85,6 +102,7 @@ pub fn from_claude(response: &Value) -> Vec<ModelInfo> {
             ModelInfo {
                 name: id.clone(),
                 id,
+                aliases: Vec::new(),
                 description: entry["description"].as_str().unwrap_or_default().to_owned(),
                 efforts: strings(&entry["supportedEffortLevels"]),
                 default_effort: None,
@@ -120,6 +138,7 @@ pub fn from_codex_page(result: &Value) -> Vec<ModelInfo> {
                 .collect();
             Some(ModelInfo {
                 id: id.to_owned(),
+                aliases: Vec::new(),
                 name: entry["displayName"].as_str().unwrap_or(id).to_owned(),
                 description: entry["description"].as_str().unwrap_or_default().to_owned(),
                 efforts,
@@ -186,6 +205,8 @@ mod tests {
         assert!(!models[1].default);
         assert!(models[2].more);
         assert!(models[2].efforts.is_empty());
+        assert!(models[0].is("opus") && models[1].is("haiku"));
+        assert!(!models[0].is("default") && !models[0].is("haiku"));
     }
 
     #[test]
@@ -223,6 +244,7 @@ mod tests {
     fn effort_falls_back_to_the_models_default() {
         let model = ModelInfo {
             id: "m".into(),
+            aliases: Vec::new(),
             name: "M".into(),
             description: String::new(),
             efforts: vec!["low".into(), "high".into()],

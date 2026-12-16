@@ -192,6 +192,7 @@ pub struct SettingDef {
 
 /// Ids, kept in one place so a typo can't make a second setting.
 pub mod id {
+    pub const GENERAL_HISTORY: &str = "chats.generalHistory";
     pub const CHATS_AGENT: &str = "chats.agent";
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
@@ -312,6 +313,19 @@ pub const REGISTRY: &[SettingDef] = &[
     MODEL,
     EFFORT,
     MODE,
+    SettingDef {
+        id: id::GENERAL_HISTORY,
+        name: "Share chat history in General",
+        hint: "Allow agents in General, including cloud agents, to search and read other General chats on your devices.",
+        search: &["privacy", "history", "collaboration"],
+        place: Place {
+            page: Page::Chats,
+            group: "Privacy",
+        },
+        class: SettingClass::UserOnly,
+        default: DefaultValue::Bool(false),
+        ..BASE
+    },
     project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
