@@ -219,6 +219,14 @@ cargo-deny`) to run exactly what CI runs.
   at each step, and a thief with the old key behind a paired device that
   relays for it; over QUIC in `aitvaras-mesh/tests/quic.rs` and
   `aitvarasd/tests/mirror_chats.rs`.
+- **Letting a device in** (D9) runs in `aitvaras-store/tests/accepted.rs`
+  (the rule itself, with a property test that no key gets in without a
+  signature from a second device with a screen),
+  `aitvaras-viewmodels/tests/approval.rs` (real keys, in-memory mesh) and
+  both `aitvarasd` process tests. The attacks: forged, replayed and
+  cut-and-pasted approvals, a server or the introducer approving, backdated
+  introductions, removed approvers, keys planted before a removal, waiting
+  devices that sync or call, and a peer on the old protocol.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

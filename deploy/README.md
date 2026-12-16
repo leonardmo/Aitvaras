@@ -125,9 +125,9 @@ address, so pair each device with the server itself there, or run it with
 | Command | What it does |
 |---|---|
 | `aitvarasd run` | The service (what the unit runs). |
-| `aitvarasd pair` | Opens a one-minute, single-use pairing window and prints its QR code and link. The service log shows them too. |
-| `aitvarasd status` | Device id, port, paired devices, setup and update state. |
-| `aitvarasd unpair <device id>` | Unpairs a device and cuts its connection. |
+| `aitvarasd pair` | Opens a ten-minute, single-use pairing window and prints its QR code and link. The service log shows them too. If you already have a device with a screen, approve the new one there. |
+| `aitvarasd status` | Device id, port, paired devices, devices waiting for your OK, setup and update state. |
+| `aitvarasd unpair <device id>` | Removes a paired or waiting device and cuts its connection. |
 | `aitvarasd probe` | Checks for `claude`, `codex` and `gh`, with the official install command for each missing one. |
 | `aitvarasd version` | Prints the version. |
 

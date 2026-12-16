@@ -11,6 +11,9 @@
 //!   reaches the other directly. Removed on that other server, it's
 //!   refused by both.
 
+#[path = "../../../crates/aitvaras-viewmodels/tests/approving/mod.rs"]
+mod approving;
+
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
@@ -21,7 +24,7 @@ use aitvaras_mesh::{
     DeviceId, MemorySecretStore, Mesh, PairingLink, QuicConfig, QuicMesh, TrustStore,
 };
 use aitvaras_model::NoNotifier;
-use aitvaras_peer::{PeerClient, PeerHost, StatusReport};
+use aitvaras_peer::{PeerClient, PeerHost, ProtocolError, StatusReport};
 use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::ops::list_projects;
 use aitvaras_viewmodels::{Core, CoreConfig, MeshSetup};
@@ -195,19 +198,28 @@ impl PeerHost for Info {
 struct Device {
     core: Arc<Core>,
     mesh: QuicMesh,
-    _dir: tempfile::TempDir,
+    keys: Arc<MemorySecretStore>,
+    dir: Arc<tempfile::TempDir>,
 }
 
 impl Device {
     async fn new(name: &'static str) -> Self {
-        let dir = tempfile::tempdir().expect("dir");
+        let dir = Arc::new(tempfile::tempdir().expect("dir"));
+        Self::start(name, Arc::new(MemorySecretStore::new()), dir).await
+    }
+
+    async fn start(
+        name: &'static str,
+        keys: Arc<MemorySecretStore>,
+        dir: Arc<tempfile::TempDir>,
+    ) -> Self {
         let config = CoreConfig::new(dir.path().join("core.sqlite"));
         let core = Core::open(config, Arc::new(NoNotifier))
             .await
             .expect("core");
         let peers_file = dir.path().join("peers.json");
         let identity = core
-            .device_identity(Arc::new(MemorySecretStore::new()), &peers_file)
+            .device_identity(keys.clone(), &peers_file)
             .await
             .expect("identity");
         let (mesh, inbox) = QuicMesh::start(
@@ -222,13 +234,15 @@ impl Device {
             inbox,
             peers_file,
             info: Arc::new(Info(name)),
+            role: aitvaras_viewmodels::DeviceRole::Screen,
             serve_screens: false,
         })
         .expect("attach");
         Device {
             core,
             mesh,
-            _dir: dir,
+            keys,
+            dir,
         }
     }
 
@@ -247,6 +261,16 @@ impl Device {
             .hello(aitvarasd::VERSION)
             .await
             .is_ok()
+    }
+
+    /// Whether `to` refuses to say anything but its version.
+    async fn gets_nothing(&self, to: DeviceId) -> bool {
+        let client = PeerClient::new(Arc::new(self.mesh.clone()), to, DEADLINE);
+        matches!(client.status().await, Err(ProtocolError::NotAccepted))
+            && matches!(
+                client.sync(self.core.store()).await,
+                Err(ProtocolError::NotAccepted)
+            )
     }
 
     async fn stop(self) {
@@ -300,6 +324,7 @@ async fn three_peers_pair_through_any_device_sync_without_one_and_remove_everywh
     .await;
     // The Mac leaves before server one is back: only server two can bring
     // it the project.
+    let (keys, dir) = (mac.keys.clone(), mac.dir.clone());
     mac.stop().await;
     let server_one = one.start();
     eventually(
@@ -309,10 +334,17 @@ async fn three_peers_pair_through_any_device_sync_without_one_and_remove_everywh
     )
     .await;
 
-    // A phone pairs with server two only, and reaches server one directly:
-    // server one learned its key, the phone server one's addresses.
+    // A phone pairs with server two only. Until the user lets it in on the
+    // Mac, which is off, neither server gives it anything.
     let phone = Device::new("Phone").await;
     assert_eq!(phone.pair(&two.pairing_link()).await, s2);
+    assert!(phone.gets_nothing(s2).await);
+    assert_eq!(two.standing(&phone.id()), Standing::Unknown);
+    let mac = Device::start("Mac", keys, dir).await;
+    approving::let_in(&mac.core, &phone.core).await;
+    mac.stop().await;
+    // It reaches server one directly: server one learned its key, the phone
+    // server one's addresses.
     eventually("the phone reaches server one", CONVERGE, async || {
         phone.reaches(s1).await
     })

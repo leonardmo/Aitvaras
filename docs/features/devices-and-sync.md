@@ -4,17 +4,34 @@ Decisions: D1, D5, D7, D8, D9, D11.
 
 ## Pairing
 
-- **First device.** It creates the user's device group.
+- **First device.** It starts the user's group of devices.
 - **Adding a device.**
   - On a paired device (or the server), open the pairing window. It shows a
     QR code and a link to copy, valid for ten minutes and one use.
   - On the new device, scan the code or paste the link. The two devices
     prove the one-time secret to each other and pin each other's keys.
-  - The new device gets the group's replicated data, and its key is pinned
-    by everyone: the pairing is recorded in the replicated list of devices
-    ("The list of devices"), and every device trusts each device on it, so
-    a device paired through any one of them reaches the others directly
-    where it can, without pairing with each.
+  - The user then says yes on another of their devices that has a screen,
+    with Touch ID or the password. Any one is enough, except the device
+    that ran the pairing. If there is no other one with a screen, the one
+    that runs the pairing is enough.
+  - The new device now gets the group's replicated data, and every device
+    trusts its key, so a device paired through any one of them reaches the
+    others directly where it can, without pairing with each.
+- **Waiting for the OK.** Until then the new device gets nothing: no sync,
+  no calls, no list of devices. It shows "Waiting for your OK on" with the
+  names of the devices that can give it, and a short code. The approval
+  shows the same code, the new device's name, whether it has a screen, and
+  which device paired it. It asks again by itself, after a restart too.
+  - A server shows waiting devices in `aitvarasd status`, can remove them,
+    and can't approve them. An agent can't either, and can't propose it.
+  - Pairing a device on a second device with a screen is an OK too: the
+    user did the same check there. That's how a server with a new key gets
+    back in between two devices that reach each other only through it.
+  - Two devices that each have other devices can't be paired: one has to be
+    removed from its group first. Two servers can't either: a device with a
+    screen comes first.
+  - If a device is accepted on some devices and waits on another, it can be
+    approved there again.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
@@ -22,30 +39,30 @@ Decisions: D1, D5, D7, D8, D9, D11.
   same once it hears of the removal, at its next sync. Until then it still
   trusts the removed device, so a stolen one should be removed on a device
   that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.
-- **The list of devices.** Pairing records both devices, and removing one
-  records it, in the replicated operation log, so every device knows the
-  user's devices, also those it never met. A removal is final: a removed
-  key never counts again, whatever is recorded after it, so a removed
-  device can't put itself back through a device that still trusts it.
-  Pairing its old key is refused; the device comes back with a new key
-  ("Coming back"). Chat mirrors are taken only from
-  devices that count (see "Mirrors"), so a removed device's new chats
-  reach no one. Devices paired before this list existed record
-  themselves and their paired devices once at startup; a recorded
-  removal still wins. A device that knows of a removal answers nothing
-  from that key.
-  - Every device trusts every device on the list that wasn't removed, and
-    syncs with it whenever it can reach it. Any paired device can add a
-    device to the list, as it could pair one; the Devices page shows each.
-    That includes a removed device, through one that hasn't heard of the
-    removal: it can't undo its own, but a second key it adds there counts
-    everywhere until that key is removed too. So after removing a stolen
-    device, and again once every device has synced, check the list for
-    devices you don't know.
-  - A pairing that waits because its clock is ahead ("Clock is off") is
-    dropped when a removal arrives, so a removed device can't plant a key
-    that only counts days later. If that drops a real one, correct that
-    device's clock and pair it again.
+- **The list of devices.** The introduction and the OK are signed records in
+  the replicated operation log, and so is a removal. Every device checks the
+  signatures itself and keeps its own set of accepted keys, so it knows the
+  user's devices, also those it never met, and no device can add one alone
+  (D9, "Letting a device in"). Anything else in the log about a device
+  counts for nothing.
+  - A removal is final: a removed key never counts again, whatever is
+    recorded after it. Pairing its old key is refused; the device comes back
+    with a new key ("Coming back"). A device that knows of a removal answers
+    nothing from that key, and chat mirrors are taken only from accepted
+    devices (see "Mirrors"), so a removed device's new chats reach no one.
+  - A key the removed device introduced, before its removal or through a
+    device that hasn't heard of it, only waits, and stops showing once its
+    only introducer is removed.
+  - Removing needs no second OK. A lost device is removed first; then the
+    one left is enough to add the next.
+  - A removed device is told which device removed it, once and only if it's
+    connected; the removal doesn't wait for that. Otherwise it just can't
+    connect any more.
+  - Devices that trusted each other before approvals existed stay. Each
+    says once, signed, whether it has a screen.
+  - A device with a version from before approvals syncs with none that has
+    them: both show that an update is needed (D9, "Versions"). A server from
+    before is updated on the server itself.
 - **Coming back.** A removed device can be paired again; it gets a new
   device key when it is, with a fresh link as for any device.
   - On a Mac nothing more is needed: it makes the key itself, because its
@@ -54,9 +71,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     `aitvarasd pair --new-key` (plain `aitvarasd pair` is enough when the
     server heard of its removal); the app says so when they paste a link
     for a removed key.
-  - Its other devices learn the new key from the list of devices once it
-    paired with one of them, through any device they sync with, and it
-    learns theirs again. A device that only ever reached the one that came
+  - The new key needs the user's OK like any new device. The other devices
+    then learn it through any device they sync with, and it learns theirs
+    again. A device that only ever reached the one that came
     back (a phone that talks only to its server) can't hear of it that way
     and pairs with it again.
   - It keeps its chats, projects and everything else. The old key signs each
@@ -186,8 +203,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     only copies its owner wrote at or after them on the same chain, never
     those of a later owner the chat was moved to. The owner must be one of
     the user's devices that wasn't removed, and every device that handed
-    the chat on must have been one ("The list of devices"); a key no device
-    recorded counts for nothing. A paired device can still announce a chat
+    the chat on must have been one ("The list of devices"); a key this
+    device never accepted counts for nothing. A paired device can still announce a chat
     under its own name (it always could); a copy already held is never
     replaced by one whose chain doesn't continue it.
   - Tool and command outputs over 16 KB keep their last 16 KB, marked as

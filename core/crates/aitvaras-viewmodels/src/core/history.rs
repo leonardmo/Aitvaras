@@ -251,7 +251,7 @@ impl Core {
             let single = matches!(storage, StorageMode::OneDevice { .. });
             if let Some(peer) = from {
                 if single || !peers.contains(&peer)
-                    || devices::standing(&tx, &peer.to_hex())? == devices::Standing::Removed
+                    || devices::standing(&tx, &peer.to_hex())? != devices::Standing::Paired
                 {
                     return Err(StoreError::Refused("Peer unavailable"));
                 }

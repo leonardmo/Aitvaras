@@ -4,6 +4,9 @@
 //! Mac's chat reaches the Phone through the server, a deletion follows the
 //! same way, and the Phone continues the chat while its owner is gone.
 
+#[path = "../../../crates/aitvaras-viewmodels/tests/approving/mod.rs"]
+mod approving;
+
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -207,6 +210,7 @@ async fn device(name: &'static str) -> Mac {
         inbox,
         peers_file,
         info: Arc::new(Info(name)),
+        role: aitvaras_viewmodels::DeviceRole::Screen,
         serve_screens: false,
     })
     .expect("attach");
@@ -323,13 +327,15 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
         env.mirror(gone).is_none() && mirrors::is_deleted(&env.db(), gone).unwrap_or(false)
     })
     .await;
+    // The Phone pairs with the server, and the user lets it in on the Mac.
+    let phone = device("test phone").await;
+    phone.core.pair(&env.pairing_link()).await.expect("pair");
+    approving::let_in(&mac.core, &phone.core).await;
     // Its app quits. The core itself is kept, as in a process that is
     // slow to exit: it must stop answering anyway.
     mac.core.shutdown().await;
 
-    // The Phone pairs afterwards and gets the Mac's chat from the server.
-    let phone = device("test phone").await;
-    phone.core.pair(&env.pairing_link()).await.expect("pair");
+    // The Phone gets the Mac's chat from the server.
     eventually("the project reaches the phone", || {
         phone
             .core

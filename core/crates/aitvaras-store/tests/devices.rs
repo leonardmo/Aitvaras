@@ -1,6 +1,6 @@
 //! The user's replicated list of devices: a removal recorded anywhere is
-//! final, whatever is recorded after it or the devices' clocks say, and
-//! the startup record never hides it.
+//! final, whatever is recorded after it or the devices' clocks say:
+//! nothing brings a removed key back.
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -25,45 +25,34 @@ fn of(peer: &Peer) -> Standing {
     peer.store.read(|c| standing(c, Y)).unwrap()
 }
 
+/// `peer` accepts the device, as if it was approved.
+fn accept(peer: &Peer, id: &'static str) {
+    peer.store
+        .write_blocking(move |ctx| ctx.accept_device(id, None, "", false))
+        .unwrap();
+}
+
 #[test]
 fn a_removal_is_final_whatever_comes_after_or_the_clocks_say() {
     let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (z, x) = (open(dz.path(), 1), open(dx.path(), 2));
-    // Z's clock runs 30 s fast: its pairing looks later than X's removal.
     z.clock.advance_ms(30_000);
     assert_eq!(of(&z), Standing::Unknown);
-    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    sync(&z, &x);
+    accept(&z, Y);
+    accept(&x, Y);
     assert_eq!(of(&x), Standing::Paired);
     x.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    sync(&x, &z);
     assert_eq!(of(&x), Standing::Removed);
+    assert_eq!(of(&z), Standing::Paired, "not heard yet");
+    sync(&x, &z);
     assert_eq!(of(&z), Standing::Removed);
 
-    // The removed device, or any device that still trusts it, records it
-    // as paired again: it stays removed everywhere.
+    // Accepting it again, on any device, changes nothing.
     z.clock.advance_ms(60_000);
-    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+    accept(&z, Y);
     sync(&z, &x);
     assert_eq!(of(&z), Standing::Removed);
     assert_eq!(of(&x), Standing::Removed);
-}
-
-#[test]
-fn the_startup_record_never_hides_a_removal() {
-    let (dc, dd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (c, d) = (open(dc.path(), 3), open(dd.path(), 4));
-    c.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    // D starts up later, before it synced, and still trusts Y.
-    d.clock.advance_ms(10_000);
-    assert!(d.store.write_blocking(|ctx| ctx.record_known(Y)).unwrap());
-    assert_eq!(of(&d), Standing::Paired);
-    sync(&d, &c);
-    sync(&c, &d);
-    assert_eq!(of(&c), Standing::Removed);
-    assert_eq!(of(&d), Standing::Removed);
-    // It's written only once, never over a record already here.
-    assert!(!d.store.write_blocking(|ctx| ctx.record_known(Y)).unwrap());
 }
 
 /// Protocol 1.3 refuses a whole batch that holds a kind it doesn't know,
@@ -74,9 +63,8 @@ fn an_older_device_can_read_every_op_the_device_list_writes() {
     let peer = open(dir.path(), 5);
     peer.store
         .write_blocking(|ctx| {
-            ctx.record_known(Y)?;
-            ctx.record_paired(Y)?;
             ctx.record_removed(Y)?;
+            ctx.record_removed_by(Y, Z)?;
             ctx.record_addrs(Z, &["192.0.2.7:4000".parse().unwrap()])?;
             replace_key(ctx, Y, Z, &mut |_, _, _| None)
         })
@@ -111,8 +99,8 @@ fn a_replaced_key_means_the_new_one() {
     let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (z, x) = (open(dz.path(), 1), open(dx.path(), 2));
     let next = |peer: &Peer, id: &str| peer.store.read(|c| successor(c, id)).unwrap();
-    x.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    sync(&x, &z);
+    accept(&x, Y);
+    accept(&z, Y);
     assert_eq!(next(&z, Y), Y);
     z.store
         .write_blocking(|ctx| replace_key(ctx, Y, Z, &mut |_, _, _| None))
@@ -121,6 +109,8 @@ fn a_replaced_key_means_the_new_one() {
     assert_eq!(of(&z), Standing::Removed);
     assert_eq!(next(&z, Y), Z);
     sync(&z, &x);
+    assert_eq!(next(&x, Y), Y, "until the new key is accepted here");
+    accept(&x, Z);
     assert_eq!(next(&x, Y), Z);
     assert_eq!(key(&x), None, "each device has its own");
     // The new one is removed too: it's still the one that is meant.
@@ -156,7 +146,7 @@ fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
                 "DELETE FROM registers WHERE kind = 'toolMark' AND field = 'revokedMs'",
                 [],
             )?;
-            ctx.record_paired(Y)?;
+            ctx.accept_device(Y, None, "", false)?;
             Ok(project)
         })
         .unwrap();
@@ -209,68 +199,8 @@ fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
     );
 }
 
-const W: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
-
 fn addr(s: &str) -> std::net::SocketAddr {
     s.parse().unwrap()
-}
-
-/// A device paired on one device counts on every device that syncs, also
-/// one that never met it; a removal takes it off everywhere, and its
-/// startup record can't bring it back.
-#[test]
-fn every_device_learns_the_paired_ones_and_their_removal() {
-    use aitvaras_store::devices::paired;
-    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (z, x) = (open(dz.path(), 6), open(dx.path(), 7));
-    z.store
-        .write_blocking(|ctx| {
-            ctx.record_paired(Y)?;
-            ctx.record_paired(&Z.to_ascii_uppercase())
-        })
-        .unwrap();
-    sync(&z, &x);
-    assert_eq!(
-        x.store.read(paired).unwrap(),
-        vec![Y.to_owned(), Z.to_owned()]
-    );
-    x.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    sync(&x, &z);
-    z.store
-        .write_blocking(|ctx| ctx.record_known(Y).map(drop))
-        .unwrap();
-    assert_eq!(z.store.read(paired).unwrap(), vec![Z.to_owned()]);
-    assert_eq!(x.store.read(paired).unwrap(), vec![Z.to_owned()]);
-}
-
-/// A record whose ID doesn't come from the key it names, or that names no
-/// key, pins nothing.
-#[test]
-fn a_record_about_another_key_or_no_key_pins_nothing() {
-    use aitvaras_store::devices::paired;
-    use aitvaras_store::ops::{EntityKind, Op};
-    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (z, x) = (open(dz.path(), 8), open(dx.path(), 9));
-    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    let mut ops: Vec<Op> = z.store.read(all_ops).unwrap();
-    for op in &mut ops {
-        if op.kind == EntityKind::ToolMark && op.field == "meshId" {
-            op.value = serde_json::Value::from(W);
-        }
-    }
-    let mut bogus = ops.clone();
-    for op in &mut bogus {
-        op.id = uuid::Uuid::new_v4();
-        op.entity = uuid::Uuid::new_v4();
-        if op.field == "meshId" {
-            op.value = serde_json::Value::from("not a key");
-        }
-    }
-    ops.extend(bogus);
-    x.store
-        .write_blocking(move |ctx| ctx.merge_remote(&ops))
-        .unwrap();
-    assert!(x.store.read(paired).unwrap().is_empty());
 }
 
 /// A listening device's addresses reach the others; garbage, addresses
@@ -407,82 +337,6 @@ fn disguised_addresses_dont_count() {
         peer.store.read(|c| addresses(c, Y)).unwrap(),
         vec![addr("[::ffff:192.0.2.7]:4000")]
     );
-}
-
-/// Attack: a removed device plants a second key through one that hasn't
-/// heard of the removal, dated a day ahead, so it waits where no list
-/// shows it. Hearing of the removal drops it: it never starts to count
-/// after the user checked the list. Whether the removal is recorded here,
-/// arrives, or waited for the clock too.
-#[test]
-fn a_key_planted_for_later_never_counts_after_a_removal() {
-    use aitvaras_store::devices::paired;
-    const DAY: u64 = 86_400_000;
-    for heard in ["recorded here", "arrives", "waited too"] {
-        let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
-        let [thief, b, other] = [15, 16, 17].map(|n| open(dirs[n as usize - 15].path(), n));
-        b.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-        if heard == "waited too" {
-            // From a device whose clock runs ahead too, a little less.
-            other.clock.advance_ms(DAY - 1_000);
-            other
-                .store
-                .write_blocking(|ctx| ctx.record_removed(Y))
-                .unwrap();
-            sync(&other, &b);
-        }
-        thief.clock.advance_ms(DAY);
-        thief
-            .store
-            .write_blocking(|ctx| {
-                ctx.record_paired(W)?;
-                ctx.record_known(Z)?;
-                ctx.create_project("Kept").map(drop)
-            })
-            .unwrap();
-        sync(&thief, &b);
-        assert_eq!(b.store.read(paired).unwrap(), vec![Y.to_owned()], "{heard}");
-        match heard {
-            "recorded here" => b.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap(),
-            "arrives" => {
-                other
-                    .store
-                    .write_blocking(|ctx| ctx.record_removed(Y))
-                    .unwrap();
-                sync(&other, &b);
-            }
-            _ => {}
-        }
-        b.clock.advance_ms(DAY + 1_000);
-        b.store
-            .write_blocking(|ctx| ctx.retry_quarantined())
-            .unwrap();
-        assert!(b.store.read(paired).unwrap().is_empty(), "{heard}");
-        // Nothing but pairings is dropped.
-        let projects = b.store.read(aitvaras_store::ops::list_projects).unwrap();
-        assert!(projects.iter().any(|p| p.name == "Kept"), "{heard}");
-    }
-}
-
-/// The documented limit (devices-and-sync.md, "The list of devices"): a
-/// second key planted before the removal was heard counts, shows in the
-/// list, and is removed like any device.
-#[test]
-fn a_second_key_planted_in_time_shows_in_the_list_until_removed() {
-    use aitvaras_store::devices::paired;
-    let (dt, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (thief, b) = (open(dt.path(), 18), open(db.path(), 19));
-    b.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    thief
-        .store
-        .write_blocking(|ctx| ctx.record_paired(W))
-        .unwrap();
-    sync(&thief, &b);
-    b.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    assert_eq!(b.store.read(paired).unwrap(), vec![W.to_owned()]);
-    b.store.write_blocking(|ctx| ctx.record_removed(W)).unwrap();
-    sync(&thief, &b);
-    assert!(b.store.read(paired).unwrap().is_empty());
 }
 
 /// Attack: another device's record names addresses its own app would never

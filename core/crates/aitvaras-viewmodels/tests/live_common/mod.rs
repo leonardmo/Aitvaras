@@ -12,7 +12,7 @@ use aitvaras_agents::{
     Agent, AgentKind, ProcessSpec, ProcessTransport, SessionStart, claude, codex,
 };
 use aitvaras_chat::{LaunchError, LaunchMode, Launcher};
-use aitvaras_mesh::{DeviceId, MemoryNetwork};
+use aitvaras_mesh::MemoryNetwork;
 use aitvaras_model::{ChatId, NoNotifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::chats::{self, ChatStatus};
@@ -114,7 +114,7 @@ pub struct Peer {
     pub dir: tempfile::TempDir,
 }
 
-pub async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
+pub async fn peer(net: &MemoryNetwork, name: &'static str) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.agents = AgentSource::Custom {
@@ -123,13 +123,18 @@ pub async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
     };
     config.home = Some(dir.path().join("home"));
     let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
-    let id = DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap();
-    let (mesh, inbox) = net.join(id);
+    // A real key, so pairing can sign.
+    let (mesh, inbox) = net.join_identity(aitvaras_mesh::DeviceIdentity::generate().unwrap());
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();

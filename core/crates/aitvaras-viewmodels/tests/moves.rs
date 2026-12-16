@@ -4,6 +4,7 @@
 //! and the attacks on that path fail.
 #![allow(clippy::unwrap_used)]
 
+mod approving;
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -175,6 +176,12 @@ impl Mesh for Faulty {
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
         self.inner.send(to, body, deadline).await
     }
+    fn is_checked(&self, to: &DeviceId) -> bool {
+        self.inner.is_checked(to)
+    }
+    fn mark_checked(&self, to: &DeviceId) {
+        self.inner.mark_checked(to);
+    }
     fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
         self.inner.sign(message)
     }
@@ -187,6 +194,15 @@ impl Network for Faulty {
     }
     fn revoke(&self, id: &DeviceId) {
         self.inner.trust().revoke(id);
+    }
+    fn hold_pairings(&self) {
+        self.inner.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.inner.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.inner.trust().waiting()
     }
     fn pin(&self, id: DeviceId) {
         self.inner.trust().pin(id);
@@ -313,6 +329,11 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();
@@ -1354,6 +1375,7 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
         .pair(&server.mesh.inner.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &other.core).await;
     let p = project.parse::<aitvaras_model::ProjectId>().unwrap();
     eventually(|| {
         other
@@ -1399,7 +1421,8 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
     // A wiped database may come back with its old device key. Missing
     // outcome data from that device cannot stand in for a recorded abort.
     let wiped = peer(&net, 2, "Mac", Duration::from_secs(10)).await;
-    wiped.mesh.inner.trust().pin(server.mesh.local_id());
+    let id = server.mesh.local_id();
+    approving::accept(&wiped.core, wiped.mesh.inner.trust(), id).await;
     let pending = server
         .store()
         .read(|conn| moves::in_states(conn, Role::Target, &[MoveState::Ready]))
@@ -1639,6 +1662,7 @@ async fn fake_source(
     fake.pair(&PairingLink::parse(&link).unwrap())
         .await
         .unwrap();
+    approving::accept(&server.core, server.mesh.inner.trust(), fake.local_id()).await;
     // One valid row; a tampered copy differs in one letter, same size, and
     // still parses: only the hash can tell.
     let row = r#"{"row":"user","input":"01a252ce-0000-7000-8000-000000000001","text":"a","accepted":true}"#;
@@ -1658,6 +1682,10 @@ async fn fake_source(
     };
     tokio::spawn(async move {
         while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
             let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
             let Request::App { body } = request.body else {
                 continue;
@@ -1837,12 +1865,17 @@ async fn a_ready_with_the_wrong_digest_commits_nothing() {
     fake.pair(&PairingLink::parse(&link).unwrap())
         .await
         .unwrap();
+    approving::accept(&mac.core, mac.mesh.inner.trust(), fake.local_id()).await;
     let answers = Arc::new(Mutex::new(Vec::new()));
     let seen = answers.clone();
     let sender = fake.clone();
     let mac_id = mac.mesh.local_id();
     tokio::spawn(async move {
         while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
             let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
             let Request::App { body } = request.body else {
                 continue;

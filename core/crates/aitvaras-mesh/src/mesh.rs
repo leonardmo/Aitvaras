@@ -16,8 +16,8 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const OFFLINE_BACKOFF: Duration = Duration::from_secs(10);
 
 /// How the core talks to other devices. Senders are always authenticated:
-/// [`Incoming::from`] is the pinned key the connection proved, never a
-/// claim inside the message.
+/// [`Incoming::from`] is the key the connection proved, pinned or waiting
+/// ([`crate::TrustStore`]), never a claim inside the message.
 #[async_trait]
 pub trait Mesh: Send + Sync + fmt::Debug {
     fn local_id(&self) -> DeviceId;
@@ -34,6 +34,17 @@ pub trait Mesh: Send + Sync + fmt::Debug {
     /// has received it.
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError>;
 
+    /// Whether [`Mesh::mark_checked`] was called for the connection to `to`
+    /// that is open now: its protocol version was checked. A new
+    /// connection starts unchecked, since the other device may have been
+    /// changed meanwhile. A mesh that keeps no such note is always
+    /// unchecked.
+    fn is_checked(&self, _to: &DeviceId) -> bool {
+        false
+    }
+
+    fn mark_checked(&self, _to: &DeviceId) {}
+
     /// Signs `message` with this device's key, for data other devices pass
     /// on. `None` when this mesh has no key (some test meshes).
     fn sign(&self, message: &[u8]) -> Option<Signature> {
@@ -48,6 +59,20 @@ pub trait Mesh: Send + Sync + fmt::Debug {
 pub struct Signature {
     pub certificate: Vec<u8>,
     pub signature: Vec<u8>,
+}
+
+/// What a device said when it removed this one: who removed it.
+pub type Farewell = Option<Dismissal>;
+
+/// A device's goodbye to one that was removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dismissal {
+    /// Who said it.
+    pub from: DeviceId,
+    /// The key it was meant for: this device's, then.
+    pub to: DeviceId,
+    /// The name of the device where the user removed it.
+    pub by: String,
 }
 
 /// A message from another device. Requests must be answered with

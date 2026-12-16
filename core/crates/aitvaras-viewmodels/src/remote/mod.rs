@@ -5,12 +5,14 @@
 //! - [`host`]: serving this device's screens and actions to paired ones.
 //! - [`client`]: subscribing to another device's screens, acting there,
 //!   syncing, and relaying a sign-in's browser callback.
+//! - [`join`]: letting a new device in.
 //! - [`devices`]: the Devices screens.
 
 pub(crate) mod attachments;
 pub mod client;
 pub mod devices;
 pub mod host;
+pub mod join;
 pub mod keys;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
@@ -37,6 +39,21 @@ pub trait Network: Mesh {
     fn remove(&self, id: &DeviceId) {
         self.revoke(id);
     }
+    /// [`Network::remove`], telling the device who removed it if it's
+    /// connected. Nothing waits for that.
+    fn dismiss(&self, id: &DeviceId, _by: &str) {
+        self.remove(id);
+    }
+    /// What the last device to dismiss this one said.
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        None
+    }
+    /// From now on a pairing only lets a key wait, until it is pinned.
+    fn hold_pairings(&self);
+    /// Lets `id` connect without trusting it.
+    fn wait(&self, id: DeviceId);
+    /// Every device that paired and isn't trusted yet.
+    fn waiting(&self) -> Vec<DeviceId>;
     /// Goes on with a new key that no other device trusts yet, trusting
     /// none of them either.
     fn replace_identity(&self, _identity: DeviceIdentity) -> Result<(), MeshError> {
@@ -73,6 +90,21 @@ impl Network for QuicMesh {
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         QuicMesh::replace_identity(self, identity)
     }
+    fn dismiss(&self, id: &DeviceId, by: &str) {
+        QuicMesh::dismiss(self, id, by);
+    }
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        Some(QuicMesh::farewells(self))
+    }
+    fn hold_pairings(&self) {
+        self.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.trust().waiting()
+    }
     fn pin(&self, id: DeviceId) {
         self.trust().pin(id);
     }
@@ -108,6 +140,21 @@ impl Network for MemoryMesh {
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         MemoryMesh::replace_identity(self, identity);
         Ok(())
+    }
+    fn dismiss(&self, id: &DeviceId, by: &str) {
+        MemoryMesh::dismiss(self, id, by);
+    }
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        Some(MemoryMesh::farewells(self))
+    }
+    fn hold_pairings(&self) {
+        self.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.trust().waiting()
     }
     fn pin(&self, id: DeviceId) {
         self.trust().pin(id);

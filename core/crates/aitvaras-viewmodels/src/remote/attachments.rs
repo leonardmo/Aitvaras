@@ -261,7 +261,7 @@ async fn read_db<T: Send + 'static>(
 
 async fn peer_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
     let standing = read_db(store, move |conn| devices::standing(conn, &peer.to_hex())).await?;
-    if standing == devices::Standing::Removed {
+    if standing != devices::Standing::Paired {
         return Err(CoreError::not_found("device"));
     }
     Ok(())

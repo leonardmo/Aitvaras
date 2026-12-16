@@ -223,6 +223,7 @@ async fn mac() -> Mac {
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(MacInfo),
+        role: aitvaras_viewmodels::DeviceRole::Screen,
         serve_screens: false,
     })
     .expect("attach");

@@ -1,0 +1,659 @@
+//! Letting a new device in (D9), with real keys over the in-memory mesh:
+//! who has to say yes, what a waiting device gets, what it shows, and the
+//! attacks: forged, replayed and cut-and-pasted approvals, a server or the
+//! introducer approving, and keys planted in the replicated list.
+#![allow(clippy::unwrap_used)]
+
+mod approving;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use aitvaras_mesh::{DeviceId, DeviceIdentity, MemoryMesh, MemoryNetwork, MemorySecretStore, Mesh};
+use aitvaras_peer::{PeerClient, PeerHost, Peers, ProtocolError, StatusReport};
+use aitvaras_store::accepted::{self, RecordKind, Signed};
+use aitvaras_store::devices::{self, Standing};
+use aitvaras_store::ops::{self, EntityKind};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_viewmodels::{
+    AgentSource, Core, CoreConfig, DeviceRole, GroupState, MeshSetup, WaitingDevice,
+};
+use approving::{joined, let_in, shown};
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: MemoryMesh,
+    keys: Arc<MemorySecretStore>,
+    dir: Arc<tempfile::TempDir>,
+    name: &'static str,
+}
+
+static STARTS: AtomicU64 = AtomicU64::new(1);
+
+async fn start(
+    net: &MemoryNetwork,
+    name: &'static str,
+    keys: Arc<MemorySecretStore>,
+    dir: Arc<tempfile::TempDir>,
+) -> Peer {
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    let run = STARTS.fetch_add(1, Ordering::SeqCst);
+    config.ids = Some(SequentialIds::with_prefix(run));
+    config.agents = AgentSource::Disabled;
+    config.home = Some(dir.path().join("home"));
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let peers_file = dir.path().join("peers.json");
+    let identity = core
+        .device_identity(keys.clone(), &peers_file)
+        .await
+        .unwrap();
+    let (mesh, inbox) = net.join_identity(identity);
+    for id in Peers::load(&peers_file).pinned {
+        mesh.trust().pin(DeviceId::from_hex(&id).unwrap());
+    }
+    let server = name.starts_with("Server");
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file,
+        info: Arc::new(Info(name)),
+        role: if server {
+            DeviceRole::Server
+        } else {
+            DeviceRole::Screen
+        },
+        serve_screens: server,
+    })
+    .unwrap();
+    Peer {
+        core,
+        mesh,
+        keys,
+        dir,
+        name,
+    }
+}
+
+async fn peer(net: &MemoryNetwork, name: &'static str) -> Peer {
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    start(net, name, Arc::default(), dir).await
+}
+
+impl Peer {
+    fn id(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
+    fn link(&self) -> String {
+        self.mesh.open_pairing().encode()
+    }
+
+    fn standing(&self, of: &Peer) -> Standing {
+        let id = of.id();
+        self.core
+            .store()
+            .read(move |conn| devices::standing(conn, &id))
+            .unwrap()
+    }
+
+    fn accepts(&self, of: &Peer) -> bool {
+        self.standing(of) == Standing::Paired
+    }
+
+    async fn state(&self) -> GroupState {
+        self.core.group_state().await.unwrap()
+    }
+
+    async fn waiting(&self) -> Vec<WaitingDevice> {
+        self.core.waiting_devices().await.unwrap()
+    }
+
+    fn client(&self, to: &Peer) -> PeerClient {
+        PeerClient::new(
+            Arc::new(self.mesh.clone()),
+            to.mesh.local_id(),
+            Duration::from_secs(2),
+        )
+    }
+
+    /// Syncs with every device it trusts now.
+    async fn catch_up(&self) {
+        for device in self.mesh.trust().pinned() {
+            let client =
+                PeerClient::new(Arc::new(self.mesh.clone()), device, Duration::from_secs(2));
+            let _ = client.sync(self.core.store()).await;
+        }
+    }
+
+    fn knows_project(&self, name: &str) -> bool {
+        self.core
+            .store()
+            .read(ops::list_projects)
+            .unwrap()
+            .iter()
+            .any(|p| p.name == name)
+    }
+
+    /// A record this device's key signs.
+    fn signs(&self, kind: RecordKind, about: &str, role: DeviceRole) -> Signed {
+        let record = Signed::new(kind, about, role, "New one", &self.id(), 1);
+        let signed = self.mesh.sign(&record.message()).unwrap();
+        record.sign_with(&signed.certificate, &signed.signature)
+    }
+
+    /// Writes records into the log as a hacked device would, unchecked.
+    async fn plant(&self, records: Vec<Signed>) {
+        self.core
+            .store()
+            .write(move |ctx| {
+                for record in &records {
+                    ctx.local_op(
+                        EntityKind::ToolMark,
+                        uuid::Uuid::new_v4(),
+                        "signed",
+                        serde_json::to_value(record).unwrap(),
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn restart(self, net: &MemoryNetwork) -> Peer {
+        let (keys, dir, name) = (self.keys.clone(), self.dir.clone(), self.name);
+        self.core.shutdown().await;
+        drop(self);
+        start(net, name, keys, dir).await
+    }
+}
+
+#[track_caller]
+fn eventually(mut done: impl AsyncFnMut() -> bool) -> impl Future<Output = ()> {
+    let at = std::panic::Location::caller();
+    async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !done().await {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {at}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// A server and a Mac, which pasted the server's link.
+async fn two(net: &MemoryNetwork) -> (Peer, Peer) {
+    let server = peer(net, "Server").await;
+    let mac = peer(net, "Mac").await;
+    mac.core.pair(&server.link()).await.unwrap();
+    assert_eq!(mac.state().await, GroupState::Member, "the first screen");
+    joined(&server.core).await;
+    (server, mac)
+}
+
+/// And a phone that paired with the server, let in on the Mac.
+async fn three(net: &MemoryNetwork) -> (Peer, Peer, Peer) {
+    let (server, mac) = two(net).await;
+    let phone = peer(net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &phone.core).await;
+    for device in [&server, &mac] {
+        eventually(async || {
+            device.catch_up().await;
+            device.accepts(&phone)
+        })
+        .await;
+    }
+    (server, mac, phone)
+}
+
+/// Gives the devices time and syncs, then checks that none accepts `key`.
+async fn nobody_accepts(devices: &[&Peer], key: &str) {
+    for _ in 0..3 {
+        for device in devices {
+            device.catch_up().await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for device in devices {
+        let id = key.to_owned();
+        let standing = device
+            .core
+            .store()
+            .read(move |conn| devices::standing(conn, &id))
+            .unwrap();
+        assert_ne!(standing, Standing::Paired, "{} accepts it", device.name);
+        assert!(
+            !device
+                .mesh
+                .trust()
+                .is_pinned(&DeviceId::from_hex(key).unwrap())
+        );
+    }
+}
+
+/// A device paired through the server waits until the user says yes on one
+/// with a screen. Until then it gets nothing but that device's name, also
+/// when it asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_paired_through_the_server_waits_for_a_screen() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    mac.core.create_project("Secret plans").await.unwrap();
+    eventually(async || server.knows_project("Secret plans")).await;
+
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let GroupState::Waiting { on, code } = phone.state().await else {
+        panic!("{:?}", phone.state().await);
+    };
+    assert_eq!(on, ["Mac"], "only the devices that can say yes");
+    for refused in [
+        phone.client(&server).status().await.map(drop),
+        phone
+            .client(&server)
+            .sync(phone.core.store())
+            .await
+            .map(drop),
+        phone
+            .client(&server)
+            .app(serde_json::json!({"type": "mirrorHeads"}))
+            .await
+            .map(drop),
+    ] {
+        assert!(
+            matches!(refused, Err(ProtocolError::NotAccepted)),
+            "{refused:?}"
+        );
+    }
+    let known = phone.core.store().read(accepted::group).unwrap();
+    assert_eq!(known.len(), 1, "no list of devices: {known:?}");
+    assert!(!phone.knows_project("Secret plans"));
+
+    // The server shows it, and can't approve it.
+    let on_server = shown(&server.core, &code).await;
+    assert!(!on_server.can_approve);
+    server
+        .core
+        .approve_device(&on_server.id, true)
+        .await
+        .unwrap_err();
+    // The Mac shows the same code, the name and who paired it.
+    let device = shown(&mac.core, &code).await;
+    assert_eq!(
+        (
+            device.name.as_str(),
+            device.introduced_by.as_str(),
+            device.has_screen,
+            device.can_approve
+        ),
+        ("Phone", "Server", true, true)
+    );
+    // Only as it was shown: not in another role.
+    mac.core
+        .approve_device(&device.id, false)
+        .await
+        .unwrap_err();
+    assert!(mac.core.approve_device(&device.id, true).await.unwrap());
+    joined(&phone.core).await;
+    eventually(async || {
+        phone.catch_up().await;
+        phone.knows_project("Secret plans") && mac.waiting().await.is_empty()
+    })
+    .await;
+    assert!(phone.accepts(&mac) && mac.accepts(&phone));
+}
+
+/// The device that ran the pairing can't be the second one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_introducer_cant_approve_its_own_device() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    mac.core.pair(&laptop.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let shown_here = mac.waiting().await;
+    assert_eq!(shown_here.len(), 1);
+    assert!(!shown_here[0].can_approve);
+    mac.core
+        .approve_device(&laptop.id(), true)
+        .await
+        .unwrap_err();
+
+    // Attack: it signs the approval anyway.
+    mac.plant(vec![mac.signs(
+        RecordKind::Approve,
+        &laptop.id(),
+        DeviceRole::Screen,
+    )])
+    .await;
+    nobody_accepts(&[&server, &mac, &phone], &laptop.id()).await;
+    let_in(&phone.core, &laptop.core).await;
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&laptop) && mac.accepts(&laptop)
+    })
+    .await;
+}
+
+/// Attack: a hacked server introduces a key of its own and tries every way
+/// to make up the Mac's approval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hacked_server_cant_make_up_an_approval() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    // The Mac really approved a phone: that approval is in the log.
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &phone.core).await;
+    let (key, role) = (phone.id(), DeviceRole::Screen);
+    let real = mac
+        .core
+        .store()
+        .read(move |conn| accepted::proofs_about(conn, &key))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind == RecordKind::Approve)
+        .unwrap();
+    assert_eq!(real.signer, mac.id());
+
+    let evil = DeviceIdentity::generate().unwrap().id().to_hex();
+    let introduced = server.signs(RecordKind::Introduce, &evil, role);
+    // Its own approval.
+    let own = server.signs(RecordKind::Approve, &evil, role);
+    // Its own signature under the Mac's name, with its or the Mac's
+    // certificate.
+    let mut renamed = own.clone();
+    renamed.signer = mac.id();
+    let mut forged = renamed.clone();
+    forged.cert.clone_from(&real.cert);
+    // The Mac's approval of the phone, for the other key.
+    let mut pasted = real.clone();
+    pasted.key.clone_from(&evil);
+    // An introduction the Mac signed for the server, as an approval.
+    let mut retyped = mac.signs(RecordKind::Introduce, &evil, role);
+    retyped.kind = RecordKind::Approve;
+    // The Mac's approval as a server, as one with a screen.
+    let mut promoted = mac.signs(RecordKind::Approve, &evil, DeviceRole::Server);
+    promoted.role = role;
+    // Dated back and ahead.
+    let mut early = own.clone();
+    early.at_ms = 0;
+    let mut late = renamed.clone();
+    late.at_ms = u64::from(u32::MAX) * 1_000;
+    server
+        .plant(vec![
+            introduced, own, renamed, forged, pasted, retyped, promoted, early, late, real,
+        ])
+        .await;
+    let code = accepted::short_code(&evil);
+    // It only ever waits.
+    shown(&phone.core, &code).await;
+    nobody_accepts(&[&server, &mac, &phone], &evil).await;
+
+    // Nor with the approval of a second server.
+    let second = peer(&net, "Server two").await;
+    mac.core.pair(&second.link()).await.unwrap();
+    let_in(&phone.core, &second.core).await;
+    second
+        .plant(vec![second.signs(RecordKind::Approve, &evil, role)])
+        .await;
+    nobody_accepts(&[&server, &second, &mac, &phone], &evil).await;
+
+    // Nor does a stranger the server lets in on its own get anything from
+    // the others.
+    let hex = evil.clone();
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.accept_device(&hex, Some(role), "Evil", false))
+        .await
+        .unwrap();
+    nobody_accepts(&[&mac, &phone], &evil).await;
+}
+
+/// Two devices that each have others stay apart, and neither trusts the
+/// other afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_groups_dont_merge() {
+    let net = MemoryNetwork::new();
+    let (_server, mac) = two(&net).await;
+    let other_server = peer(&net, "Server two").await;
+    let other_mac = peer(&net, "Other Mac").await;
+    other_mac.core.pair(&other_server.link()).await.unwrap();
+    joined(&other_server.core).await;
+
+    let refused = mac.core.pair(&other_server.link()).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("already belong to a group"),
+        "{refused}"
+    );
+    assert!(!mac.accepts(&other_server) && !other_server.accepts(&mac));
+    eventually(async || {
+        mac.mesh.trust().waiting().is_empty() && other_server.mesh.trust().waiting().is_empty()
+    })
+    .await;
+    assert_eq!(mac.state().await, GroupState::Member);
+    assert!(mac.waiting().await.is_empty() && other_mac.waiting().await.is_empty());
+    assert!(mac.client(&other_server).status().await.is_err());
+
+    // Two servers have nobody to say yes.
+    let (a, b) = (
+        peer(&net, "Server three").await,
+        peer(&net, "Server four").await,
+    );
+    let refused = a.core.pair(&b.link()).await.unwrap_err();
+    assert!(refused.to_string().contains("with a screen"), "{refused}");
+    assert_eq!(a.state().await, GroupState::Alone);
+}
+
+/// Two devices join at the same moment through two others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_join_at_the_same_moment() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let (laptop, tablet) = (peer(&net, "Laptop").await, peer(&net, "Tablet").await);
+    let (to_server, to_mac) = (server.link(), mac.link());
+    let (a, b) = tokio::join!(laptop.core.pair(&to_server), tablet.core.pair(&to_mac));
+    a.unwrap();
+    b.unwrap();
+    tokio::join!(
+        let_in(&mac.core, &laptop.core),
+        let_in(&phone.core, &tablet.core)
+    );
+    let all = [&server, &mac, &phone, &laptop, &tablet];
+    eventually(async || {
+        for device in all {
+            device.catch_up().await;
+        }
+        all.iter()
+            .all(|a| all.iter().all(|b| a.id() == b.id() || a.accepts(b)))
+    })
+    .await;
+}
+
+/// A waiting device goes on waiting after a restart, on both sides.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waiting_survives_a_restart() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let before = phone.state().await;
+    let phone = phone.restart(&net).await;
+    let server = server.restart(&net).await;
+    assert_eq!(phone.state().await, before);
+    assert!(matches!(
+        phone.client(&server).status().await,
+        Err(ProtocolError::NotAccepted)
+    ));
+    let_in(&mac.core, &phone.core).await;
+    assert!(phone.accepts(&mac));
+}
+
+/// Devices that trusted each other before approvals stay, say once what
+/// they are, and can then approve others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_paired_before_approvals_stay_and_can_approve() {
+    let net = MemoryNetwork::new();
+    let names = ["Server", "Mac", "Phone"];
+    let mut made = Vec::new();
+    for _ in names {
+        let keys = Arc::new(MemorySecretStore::new());
+        let id = DeviceIdentity::load_or_create(keys.as_ref()).unwrap().id();
+        made.push((keys, Arc::new(tempfile::tempdir().unwrap()), id.to_hex()));
+    }
+    // As they were saved: the Mac and the phone each with the server only.
+    for (n, with) in [(0, vec![1, 2]), (1, vec![0]), (2, vec![0])] {
+        let peers = Peers {
+            pinned: with.iter().map(|i: &usize| made[*i].2.clone()).collect(),
+            ..Peers::default()
+        };
+        peers.save(&made[n].1.path().join("peers.json")).unwrap();
+    }
+    let mut peers = Vec::new();
+    for (name, (keys, dir, _)) in names.iter().zip(made) {
+        peers.push(start(&net, name, keys, dir).await);
+    }
+    let [server, mac, phone] = <[Peer; 3]>::try_from(peers).ok().unwrap();
+    assert!(server.accepts(&mac) && server.accepts(&phone) && mac.accepts(&server));
+    let roles = |peer: &Peer| {
+        let group = peer.core.store().read(accepted::group).unwrap();
+        group.iter().filter(|d| d.role.is_some()).count()
+    };
+    eventually(async || {
+        for device in [&server, &mac, &phone] {
+            device.catch_up().await;
+        }
+        roles(&server) == 3 && roles(&mac) == 2
+    })
+    .await;
+
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    nobody_accepts(&[&server, &mac, &phone], &laptop.id()).await;
+    let_in(&mac.core, &laptop.core).await;
+}
+
+/// A removed device says which device removed it, whether it was in or
+/// still waiting, and gets nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_says_who_removed_it() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    // It's connected to the server, which hears of it from the Mac.
+    phone.catch_up().await;
+    mac.core.unpair(&phone.id()).await.unwrap();
+    let by_mac = GroupState::Removed {
+        by: Some("Mac".into()),
+    };
+    eventually(async || {
+        server.catch_up().await;
+        phone.state().await == by_mac
+    })
+    .await;
+    assert!(
+        phone
+            .client(&server)
+            .sync(phone.core.store())
+            .await
+            .is_err()
+    );
+
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    shown(&mac.core, &accepted::short_code(&laptop.id())).await;
+    server.core.unpair(&laptop.id()).await.unwrap();
+    let by_server = GroupState::Removed {
+        by: Some("Server".into()),
+    };
+    eventually(async || laptop.state().await == by_server).await;
+    // Nobody can approve it any more.
+    eventually(async || {
+        mac.catch_up().await;
+        mac.waiting().await.is_empty()
+    })
+    .await;
+    mac.core
+        .approve_device(&laptop.id(), true)
+        .await
+        .unwrap_err();
+}
+
+/// A lost device is removed first; then the only one left is enough.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_removing_a_lost_device_the_last_screen_is_enough() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    net.set_online(phone.mesh.local_id(), false);
+    let new = peer(&net, "New phone").await;
+    mac.core.pair(&new.link()).await.unwrap();
+    assert!(matches!(new.state().await, GroupState::Waiting { .. }));
+    mac.core.unpair(&phone.id()).await.unwrap();
+    joined(&new.core).await;
+    eventually(async || {
+        server.catch_up().await;
+        server.accepts(&new)
+    })
+    .await;
+}
+
+/// A server with a new key, between two devices that only connect out:
+/// each of them knows the other, and neither can reach it to approve. The
+/// user pairs the server with both, which is the OK on two devices.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_a_server_on_both_screens_is_enough() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
+    let old = server.id();
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    assert_ne!(server.id(), old);
+    mac.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(server.state().await, GroupState::Waiting { .. }));
+    assert!(!mac.accepts(&server), "one signature isn't enough");
+    phone.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    eventually(async || mac.accepts(&server) && phone.accepts(&server)).await;
+    assert!(server.accepts(&mac) && server.accepts(&phone));
+}
+
+/// A key planted with every signature a hacked device can make itself,
+/// before it's removed, doesn't come in afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_planted_before_a_removal_stays_out() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let evil = DeviceIdentity::generate().unwrap().id().to_hex();
+    phone
+        .plant(vec![
+            phone.signs(RecordKind::Introduce, &evil, DeviceRole::Screen),
+            phone.signs(RecordKind::Approve, &evil, DeviceRole::Screen),
+        ])
+        .await;
+    let code = accepted::short_code(&evil);
+    phone.catch_up().await;
+    shown(&mac.core, &code).await;
+    mac.core.unpair(&phone.id()).await.unwrap();
+    nobody_accepts(&[&server, &mac], &evil).await;
+    assert!(mac.waiting().await.is_empty(), "nobody left introduced it");
+}

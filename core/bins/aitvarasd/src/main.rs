@@ -53,7 +53,7 @@ enum Command {
     /// Open a ten-minute, one-use pairing window and print its link and QR code.
     Pair {
         /// Give this device a new key first, after it was removed from the
-        /// others. Every device then pairs with it again.
+        /// others. It then needs your OK like a new device.
         #[arg(long)]
         new_key: bool,
     },
@@ -279,7 +279,9 @@ fn main() -> ExitCode {
                 );
                 println!("{link}");
                 if new_key {
-                    println!("This device has a new key: pair all your devices with it again.");
+                    println!(
+                        "This device has a new key: pair it again, then approve it on a device with a screen."
+                    );
                 }
                 ExitCode::SUCCESS
             }

@@ -851,3 +851,64 @@ async fn devices_that_never_paired_directly_leak_nothing_and_cant_be_replayed() 
     server.close().await;
     phone.close().await;
 }
+
+/// A key that only waits (D9) may connect and isn't trusted. Removed, it's
+/// told by whom, once; a removed key gets no connection, and so no second
+/// goodbye. None of it can be read on the wire.
+#[tokio::test]
+async fn a_waiting_device_connects_untrusted_and_hears_who_removed_it() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    server.trust().hold_pairings();
+    let (phone, _rp) = phone().await;
+    phone.trust().hold_pairings();
+    let (relay, _recorded, both_ways) = recording_relay(server.local_addr().expect("addr")).await;
+    let mut link = link_for(&server);
+    link.addrs = vec![relay];
+    phone.pair(&link).await.expect("pair");
+    assert!(server.trust().pinned().is_empty() && phone.trust().pinned().is_empty());
+    assert_eq!(server.trust().waiting(), [phone.local_id()]);
+    phone
+        .request(server.local_id(), b"may I".to_vec(), DEADLINE)
+        .await
+        .expect("it may ask");
+
+    let mut said = phone.farewells();
+    let by = "The kitchen display";
+    let before = std::time::Instant::now();
+    server.dismiss(&phone.local_id(), by);
+    assert!(before.elapsed() < Duration::from_millis(200), "it waited");
+    tokio::time::timeout(DEADLINE, said.changed())
+        .await
+        .expect("told")
+        .expect("open");
+    let heard = said.borrow_and_update().clone().expect("a goodbye");
+    assert_eq!(
+        (heard.from, heard.to, heard.by.as_str()),
+        (server.local_id(), phone.local_id(), by)
+    );
+    for _ in 0..2 {
+        phone
+            .request(server.local_id(), b"again".to_vec(), DEADLINE)
+            .await
+            .expect_err("a removed key");
+    }
+    assert!(!said.has_changed().expect("open"), "told once");
+    assert_eq!(count(&seen), 1);
+
+    // A device that's gone isn't waited for or dialed.
+    let (gone, _rg) = self::phone().await;
+    server.trust().wait(gone.local_id());
+    let before = std::time::Instant::now();
+    server.dismiss(&gone.local_id(), by);
+    assert!(before.elapsed() < Duration::from_millis(200));
+    assert!(server.trust().waiting().is_empty());
+
+    let wire = both_ways.lock().expect("lock").concat();
+    for needle in [by.as_bytes(), b"may I", phone.local_id().as_bytes()] {
+        assert!(!wire.windows(needle.len()).any(|w| w == needle));
+    }
+    server.close().await;
+    phone.close().await;
+    gone.close().await;
+}

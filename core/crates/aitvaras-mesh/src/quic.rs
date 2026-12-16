@@ -16,15 +16,15 @@ use async_trait::async_trait;
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{Connection, ConnectionError, Endpoint, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
 use crate::mesh::check_size;
 use crate::offline::OfflineTracker;
 use crate::pairing::{EXPORTER_LABEL, PairingState, Role, proof, verify_proof};
 use crate::{
-    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Incoming, MAX_MESSAGE_BYTES, Mesh, MeshError,
-    PairingError, PairingLink, TrustStore, local_addresses, tls,
+    CONNECT_TIMEOUT, DeviceId, DeviceIdentity, Dismissal, Farewell, Incoming, MAX_MESSAGE_BYTES,
+    Mesh, MeshError, PairingError, PairingLink, TrustStore, local_addresses, tls,
 };
 
 const KIND_REQUEST: u8 = 0;
@@ -39,6 +39,10 @@ const RESET_PROTOCOL: u32 = 5;
 const CLOSE_DUPLICATE: u32 = 6;
 /// The joiner proved the pairing secret with a key removed for good.
 const CLOSE_REMOVED: u32 = 7;
+/// The user removed this device; the reason names the device it was done on.
+const CLOSE_DISMISSED: u32 = 8;
+/// The longest such name, in characters: it fits one packet.
+const MAX_FAREWELL: usize = 64;
 
 /// A server-side handshake that takes longer than this is dropped.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -148,6 +152,9 @@ struct Inner {
     handshakes: Arc<Semaphore>,
     /// Unpinned connections running the pairing exchange at once.
     pairing_slots: Arc<Semaphore>,
+    /// The connection to each device whose version was checked.
+    checked: Mutex<HashMap<DeviceId, usize>>,
+    farewell: watch::Sender<Farewell>,
     counters: Counters,
 }
 
@@ -213,7 +220,8 @@ fn connection_error(peer: DeviceId, e: &ConnectionError) -> MeshError {
         }
         ConnectionError::ApplicationClosed(c)
             if c.error_code == VarInt::from_u32(CLOSE_NOT_PAIRED)
-                || c.error_code == VarInt::from_u32(CLOSE_REVOKED) =>
+                || c.error_code == VarInt::from_u32(CLOSE_REVOKED)
+                || c.error_code == VarInt::from_u32(CLOSE_DISMISSED) =>
         {
             MeshError::NotPaired(peer)
         }
@@ -281,6 +289,8 @@ impl QuicMesh {
             transport,
             handshakes: Arc::new(Semaphore::new(config.max_handshakes.max(1))),
             pairing_slots: Arc::new(Semaphore::new(MAX_PAIRING_CONNECTIONS)),
+            checked: Mutex::new(HashMap::new()),
+            farewell: watch::channel(None).0,
             counters: Counters::default(),
         });
         if config.listen {
@@ -346,6 +356,24 @@ impl QuicMesh {
         {
             conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
         }
+    }
+
+    /// Like [`QuicMesh::remove`], and tells the device in the closing of
+    /// its connection, if it has one, who removed it. That's one packet on
+    /// its way out: nothing waits for it, and nothing it sends counts any
+    /// more.
+    pub fn dismiss(&self, id: &DeviceId, by: &str) {
+        self.inner.trust.remove(id);
+        if let Some(conn) = self.inner.cached(id) {
+            let by: String = by.chars().take(MAX_FAREWELL).collect();
+            conn.close(VarInt::from_u32(CLOSE_DISMISSED), by.as_bytes());
+        }
+        self.revoke(id);
+    }
+
+    /// What the last device to dismiss this one said.
+    pub fn farewells(&self) -> watch::Receiver<Farewell> {
+        self.inner.farewell.subscribe()
     }
 
     /// Unpins a device for good: no pairing brings its key back.
@@ -457,7 +485,7 @@ impl QuicMesh {
         };
         match timeout(PAIRING_TIMEOUT, exchange).await {
             Ok(Ok(())) => {
-                inner.trust.pin(listener);
+                inner.trust.paired(listener);
                 self.set_peer_addrs(listener, link.addrs.clone());
                 inner.register(listener, conn, me);
                 Ok(())
@@ -488,7 +516,7 @@ impl QuicMesh {
     ) -> Result<Vec<u8>, MeshError> {
         check_size(&body)?;
         let inner = &self.inner;
-        if !inner.trust.is_pinned(&to) {
+        if !inner.trust.may_connect(&to) {
             return Err(MeshError::NotPaired(to));
         }
         // A device that's offline fails at once, unless it connected in
@@ -545,6 +573,24 @@ impl QuicMesh {
 impl Mesh for QuicMesh {
     fn local_id(&self) -> DeviceId {
         self.inner.identity().id()
+    }
+
+    fn is_checked(&self, to: &DeviceId) -> bool {
+        let Some(conn) = self.inner.cached(to) else {
+            return false;
+        };
+        self.inner
+            .checked
+            .lock()
+            .is_ok_and(|checked| checked.get(to) == Some(&conn.stable_id()))
+    }
+
+    fn mark_checked(&self, to: &DeviceId) {
+        if let Some(conn) = self.inner.cached(to)
+            && let Ok(mut checked) = self.inner.checked.lock()
+        {
+            checked.insert(*to, conn.stable_id());
+        }
     }
 
     fn sign(&self, message: &[u8]) -> Option<crate::Signature> {
@@ -728,7 +774,7 @@ impl Inner {
             .unwrap_or_default();
         match self.connect_any(to, &addrs).await {
             // Revoked while we were dialing: don't use the new connection.
-            Ok(conn) if !self.trust.is_pinned(&to) => {
+            Ok(conn) if !self.trust.may_connect(&to) => {
                 conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
                 Err(MeshError::NotPaired(to))
             }
@@ -748,7 +794,7 @@ impl Inner {
             conn.close(VarInt::from_u32(CLOSE_NOT_PAIRED), b"");
             return;
         };
-        if self.trust.is_pinned(&peer) {
+        if self.trust.may_connect(&peer) {
             let initiator = if inbound { peer } else { self.identity().id() };
             self.register(peer, conn, initiator);
         } else if inbound && self.pairing.is_open() {
@@ -836,9 +882,9 @@ impl Inner {
         };
         match timeout(PROOF_WAIT, exchange).await {
             Ok(Some((mut send, Some(reply)))) => {
-                // Pin before answering, so the joiner's first request finds
-                // it pinned.
-                self.trust.pin(joiner);
+                // Pinned (or waiting) before the answer, so the joiner's
+                // first request is let in.
+                self.trust.paired(joiner);
                 self.register(joiner, conn, joiner);
                 send_reply(&mut send, &reply).await;
             }
@@ -853,8 +899,21 @@ impl Inner {
     }
 
     async fn serve(self: Arc<Self>, conn: Connection, peer: DeviceId) {
+        let me = self.identity().id();
         while let Ok((send, recv)) = conn.accept_bi().await {
             tokio::spawn(self.clone().serve_stream(conn.clone(), peer, send, recv));
+        }
+        if let Some(quinn::ConnectionError::ApplicationClosed(close)) = conn.close_reason()
+            && close.error_code == VarInt::from_u32(CLOSE_DISMISSED)
+            && self.trust.may_connect(&peer)
+        {
+            let by = String::from_utf8_lossy(&close.reason);
+            let by = by.chars().take(MAX_FAREWELL).collect();
+            self.farewell.send_replace(Some(Dismissal {
+                from: peer,
+                to: me,
+                by,
+            }));
         }
         if let Ok(mut conns) = self.conns.lock()
             && conns.get(&peer).map(|(c, _)| c.stable_id()) == Some(conn.stable_id())
@@ -880,7 +939,7 @@ impl Inner {
             return;
         };
         // Revoked while the connection was open.
-        if !self.trust.is_pinned(&peer) {
+        if !self.trust.may_connect(&peer) {
             conn.close(VarInt::from_u32(CLOSE_REVOKED), b"");
             return;
         }

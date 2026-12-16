@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use aitvaras_mesh::{DeviceIdentity, Mesh, PairingLink, QuicConfig, QuicMesh, TrustStore};
 use aitvaras_model::RandomIds;
-use aitvaras_peer::{Compatibility, PeerClient, ProtocolError};
+use aitvaras_peer::{Compatibility, JoinInfo, PeerClient, ProtocolError};
+use aitvaras_store::accepted::{Accepted, DeviceRole, RecordKind, Signed};
 use aitvaras_store::ops::list_projects;
 use aitvaras_store::{Store, StoreConfig};
 use aitvaras_sync::SystemClock;
@@ -210,6 +211,73 @@ impl Peer {
         PeerClient::new(Arc::new(self.mesh.clone()), link.listener, DEADLINE)
     }
 
+    /// What this device, one with a screen, tells the server.
+    fn join(&self) -> JoinInfo {
+        JoinInfo {
+            role: DeviceRole::Screen,
+            name: "Peer".into(),
+            grouped: false,
+            accepts: false,
+            approvers: Vec::new(),
+            records: Vec::new(),
+            yours: Vec::new(),
+            group: Vec::new(),
+        }
+    }
+
+    /// Takes the server, which has no other device, into its group.
+    async fn take_in(&self, server: &PeerClient, link: &PairingLink) {
+        let device = |id: String, role| Accepted {
+            mesh_id: id,
+            role: Some(role),
+            name: String::new(),
+            upgraded: false,
+        };
+        let group = vec![
+            device(self.mesh.local_id().to_hex(), DeviceRole::Screen),
+            device(link.listener.to_hex(), DeviceRole::Server),
+        ];
+        let reply = server
+            .join(JoinInfo {
+                grouped: true,
+                accepts: true,
+                group,
+                ..self.join()
+            })
+            .await
+            .expect("join");
+        assert!(reply.accepts && reply.grouped, "{reply:?}");
+    }
+
+    /// Asks the server to be let in: until the user says yes on `approver`,
+    /// it gets nothing. Then it's in.
+    async fn ask(&self, server: &PeerClient, approver: (&Peer, &PeerClient)) {
+        let reply = server.join(self.join()).await.expect("join");
+        assert!(!reply.accepts && reply.grouped && reply.group.is_empty());
+        for refused in [
+            server.status().await.map(drop),
+            server.sync(&self.store).await.map(drop),
+            server.start_update().await.map(drop),
+        ] {
+            assert!(matches!(refused, Err(ProtocolError::NotAccepted)));
+        }
+        let (by, to_server) = approver;
+        let (key, me) = (self.mesh.local_id().to_hex(), by.mesh.local_id().to_hex());
+        let record = Signed::new(RecordKind::Approve, &key, DeviceRole::Screen, "", &me, 1);
+        let signed = by.mesh.sign(&record.message()).expect("sign");
+        let record = record.sign_with(&signed.certificate, &signed.signature);
+        by.store
+            .write(move |ctx| ctx.record_signed(&record))
+            .await
+            .expect("write");
+        to_server.sync(&by.store).await.expect("sync");
+        let deadline = Instant::now() + WAIT;
+        while server.status().await.is_err() {
+            assert!(Instant::now() < deadline, "never let in");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     fn projects(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .store
@@ -238,6 +306,9 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     let to_server = a.client(&link);
     let (version, compat) = to_server.hello("0.0.0").await.expect("hello");
     assert_eq!((version.as_str(), compat), (RUNNING, Compatibility::Same));
+    let refused = to_server.status().await;
+    assert!(matches!(refused, Err(ProtocolError::NotAccepted)));
+    a.take_in(&to_server, &link).await;
 
     let status = to_server.status().await.expect("status");
     assert_eq!(status.tools.len(), 3);
@@ -260,6 +331,7 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
         .await
         .expect("write");
     let b_to_server = b.client(&b_link);
+    b.ask(&b_to_server, (&a, &to_server)).await;
     b_to_server.sync(&b.store).await.expect("sync b");
     to_server.sync(&a.store).await.expect("sync a again");
     // The server runs the full core, so its built-in General project comes
@@ -288,6 +360,7 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     let c = Peer::new().await;
     let c_link = env.pairing_link();
     c.mesh.pair(&c_link).await.expect("pair c");
+    c.ask(&c.client(&c_link), (&a, &to_server)).await;
     c.client(&c_link).sync(&c.store).await.expect("sync c");
     assert_eq!(
         c.projects(),
@@ -375,6 +448,7 @@ async fn a_second_run_on_the_same_state_refuses_and_leaves_the_service_alone() {
     let a = Peer::new().await;
     a.mesh.pair(&link).await.expect("pair");
     let client = a.client(&link);
+    a.take_in(&client, &link).await;
     env.feed.publish(&env.key, OLDER, good_archive(OLDER));
     let card = client.start_update().await.expect("card");
 

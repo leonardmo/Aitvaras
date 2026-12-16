@@ -1,9 +1,11 @@
 //! Answers other peers' requests (the server side of [`crate::protocol`]).
 //!
-//! The sender is always the pinned key the mesh connection proved
+//! The sender is always the key the mesh connection proved
 //! ([`aitvaras_mesh::Incoming::from`]), so an unpaired or revoked device
 //! never gets here: the mesh refuses it in the handshake or drops its
-//! connection. Side effects still pass this peer's own policy: an update
+//! connection. One that paired and still waits for the user's OK does, and
+//! is answered only to `Hello` and `Join`: every other request is checked
+//! against the devices this one accepts (D9). Side effects still pass this peer's own policy: an update
 //! request becomes an approval card here, answered by a paired device.
 
 use std::fmt;
@@ -15,13 +17,14 @@ use aitvaras_model::{ApprovalScope, CardId, CardState, InvocationId, Mode, Prove
 use aitvaras_policy::{DecisionError, Engine, ToolCall};
 use aitvaras_store::Store;
 use aitvaras_store::approvals;
+use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::replication::{clock_off_devices, ops_missing, version_vector};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::protocol::{
-    Compatibility, Envelope, PROTOCOL, ProtocolError, Request, Response, StatusReport, VersionOnly,
-    WireOp, compatibility, vector_from_wire, vector_to_wire,
+    Compatibility, Envelope, JoinInfo, PROTOCOL, ProtocolError, Request, Response, StatusReport,
+    VersionOnly, WireOp, compatibility, vector_from_wire, vector_to_wire,
 };
 
 /// The tool an update request runs through the policy. Registered by the
@@ -52,11 +55,18 @@ pub trait AppHandler: Send + Sync + fmt::Debug {
     ) -> Result<serde_json::Value, String>;
 }
 
+/// Answers [`Request::Join`], from a device that may not be accepted.
+#[async_trait::async_trait]
+pub trait JoinHandler: Send + Sync + fmt::Debug {
+    async fn join(&self, from: MeshDeviceId, info: JoinInfo) -> Result<JoinInfo, String>;
+}
+
 pub struct PeerServer {
     store: Store,
     engine: Arc<Engine>,
     host: Arc<dyn PeerHost>,
     app: Option<Arc<dyn AppHandler>>,
+    join: Option<Arc<dyn JoinHandler>>,
 }
 
 impl fmt::Debug for PeerServer {
@@ -72,7 +82,15 @@ impl PeerServer {
             engine,
             host,
             app: None,
+            join: None,
         }
+    }
+
+    /// Also lets devices that paired ask to be accepted.
+    #[must_use]
+    pub fn with_join(mut self, join: Arc<dyn JoinHandler>) -> Self {
+        self.join = Some(join);
+        self
     }
 
     /// Also answers app messages (screens and actions) with `app`.
@@ -101,10 +119,16 @@ impl PeerServer {
             }
             Err(_) => return error("malformed request"),
         };
-        if compat == Compatibility::UpdateNeeded
-            && !matches!(request, Request::Hello { .. } | Request::Status)
-        {
+        if compat == Compatibility::UpdateNeeded && !matches!(request, Request::Hello { .. }) {
             return Response::UpdateNeeded { protocol: PROTOCOL };
+        }
+        if !matches!(request, Request::Hello { .. } | Request::Join(_)) {
+            let (store, id) = (self.store.clone(), from.to_hex());
+            match blocking(move || store.read(|conn| devices::standing(conn, &id))).await {
+                Ok(Standing::Paired) => {}
+                Ok(_) => return Response::NotAccepted,
+                Err(e) => return error(&e.to_string()),
+            }
         }
         let result = match request {
             Request::Hello { .. } => Ok(Response::Hello {
@@ -117,6 +141,14 @@ impl PeerServer {
             Request::Status => self.status().await.map(Response::Status),
             Request::StartUpdate => self.start_update(from).await,
             Request::Decide { card, approve } => self.decide(from, CardId(card), approve).await,
+            Request::Join(info) => match &self.join {
+                Some(join) => join
+                    .join(from, info)
+                    .await
+                    .map(Response::Join)
+                    .map_err(ProtocolError::Remote),
+                None => Ok(Response::NotAccepted),
+            },
             Request::App { body } => match &self.app {
                 Some(app) => app
                     .handle(from, body)

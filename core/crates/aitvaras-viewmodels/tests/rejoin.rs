@@ -4,6 +4,8 @@
 //! removal is for: a thief who holds the old key.
 #![allow(clippy::unwrap_used)]
 
+mod approving;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -271,6 +273,11 @@ async fn start(
         inbox,
         peers_file,
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();
@@ -334,6 +341,7 @@ async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
     let project = mac.core.create_project("Site").await.unwrap().id;
     knows(&server, &project).await;
     phone.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
     knows(&phone, &project).await;
     (server, mac, phone, net, project)
 }
@@ -362,6 +370,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
     assert!(server.mirror(gone).is_some());
 
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     assert_ne!(new, old);
     assert_eq!(mac.store().device(), author, "its changes stay its own");
@@ -386,6 +395,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
     assert_eq!(mac.id(), new);
     server.core.unpair(&new).await.unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     assert_ne!(mac.id(), new);
     mac.say(chat, "Palermo").await;
     copied(&phone, chat, &mac.id(), "Palermo").await;
@@ -396,7 +406,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
 /// old key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mac_that_heard_of_its_removal_changes_its_key_before_pairing() {
-    let (server, mac, _phone, _net, project) = three().await;
+    let (server, mac, phone, _net, project) = three().await;
     let old = mac.id();
     let chat = mac.chat(&project, "Rome").await;
     copied(&server, chat, &old, "Rome").await;
@@ -406,6 +416,7 @@ async fn a_mac_that_heard_of_its_removal_changes_its_key_before_pairing() {
         .await
         .unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     assert_ne!(mac.id(), old);
     copied(&server, chat, &mac.id(), "Rome").await;
     // The server hears of the old key's end through the Mac.
@@ -460,6 +471,7 @@ async fn a_removed_server_comes_back() {
     );
 
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &server.core).await;
     server.say(chat, "Nightly").await;
     copied(&mac, chat, &new, "Nightly").await;
     // The phone pairs again, and gets the Mac's and the server's chats.
@@ -531,6 +543,7 @@ async fn settings_follow_the_new_key() {
 
     server.core.unpair(&old).await.unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     for peer in [&mac, &server, &phone] {
         eventually(async || says(peer.caught_up().await, &new)).await;
@@ -563,7 +576,7 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
     // committed, the new key alone (2).
     for fails in [1, 2] {
         for restarts in [false, true] {
-            let (server, mac, _phone, net, project) = three().await;
+            let (server, mac, phone, net, project) = three().await;
             let old = mac.id();
             let chat = mac.chat(&project, "Rome").await;
             copied(&server, chat, &old, "Rome").await;
@@ -598,6 +611,7 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
                 mac
             };
             mac.core.pair(&server.link()).await.unwrap();
+            approving::let_in(&phone.core, &mac.core).await;
             assert_ne!(mac.id(), old);
             if let Some(committed) = committed {
                 assert_eq!(mac.id(), committed, "no second key");
@@ -664,6 +678,7 @@ async fn a_thief_with_the_old_key_gets_nothing() {
     assert_eq!(copy.id(), old);
     let link = server.mesh.open_pairing();
     mac.core.pair(&link.encode()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     let (thief, _inbox) = net.join_identity(stolen.key());
     let link = server.mesh.open_pairing();
@@ -713,6 +728,9 @@ async fn a_thief_with_the_old_key_gets_nothing() {
         .unwrap();
     let other = peer(&dark, 8, "Other").await;
     copy.core.pair(&other.link()).await.unwrap();
+    // The thief can make its own copy accept anything.
+    approving::accept(&copy.core, copy.mesh.trust(), other.mesh.local_id()).await;
+    approving::joined(&other.core).await;
     knows(&other, &project).await;
     for p in [&copy, &other] {
         p.has_chat_folder(&project).await;
@@ -785,11 +803,8 @@ impl Relay {
     ) -> Relay {
         let (out, _) = dark.join_identity(DeviceIdentity::generate().unwrap());
         for device in thief {
-            device
-                .core
-                .pair(&out.open_pairing().encode())
-                .await
-                .unwrap();
+            device.mesh.pair(&out.open_pairing()).await.unwrap();
+            approving::accept(&device.core, device.mesh.trust(), out.local_id()).await;
         }
         let (relay, mut inbox) = net.join_identity(DeviceIdentity::generate().unwrap());
         let target = Arc::new(std::sync::Mutex::new(thief[0].mesh.local_id()));
@@ -798,6 +813,10 @@ impl Relay {
         tokio::spawn(async move {
             while let Some(incoming) = inbox.recv().await {
                 let body = incoming.body.clone();
+                if let Some(hello) = approving::hello(&body) {
+                    incoming.reply(hello);
+                    continue;
+                }
                 if !String::from_utf8_lossy(&body).contains("mirror") {
                     continue;
                 }
@@ -812,11 +831,8 @@ impl Relay {
             }
         });
         for victim in victims {
-            victim
-                .core
-                .pair(&relay.open_pairing().encode())
-                .await
-                .unwrap();
+            victim.mesh.pair(&relay.open_pairing()).await.unwrap();
+            approving::accept(&victim.core, victim.mesh.trust(), relay.local_id()).await;
         }
         Relay { target, offered }
     }
@@ -884,6 +900,11 @@ async fn a_removed_device_cant_undo_it_through_one_that_hasnt_heard() {
     net.set_online(server.mesh.local_id(), false);
     server.core.unpair(&old).await.unwrap();
     // Pushed as the attacker would: its own core wouldn't write this.
+    let id = old.clone();
+    mac.store()
+        .write(move |ctx| ctx.record_addrs(&id, &["192.0.2.66:4000".parse().unwrap()]))
+        .await
+        .unwrap();
     let ops = mac.store().read(ops::all_ops).unwrap();
     // From here on only the key acts, without the core that would call in.
     let key = mac.keys.key();
@@ -893,15 +914,19 @@ async fn a_removed_device_cant_undo_it_through_one_that_hasnt_heard() {
     drop(inbox);
     attacker.trust().pin(phone.mesh.local_id());
     attacker.trust().pin(server.mesh.local_id());
+    let about = ops
+        .iter()
+        .find(|op| op.field == "meshId" && op.value == old.as_str())
+        .unwrap();
+    // Paired the way versions before approvals recorded it.
     let find = |field: &str| {
-        let about = ops.iter().find(|op| op.value == old.as_str()).unwrap();
-        let mut op = ops
-            .iter()
-            .rfind(|op| op.entity == about.entity && op.field == field)
-            .unwrap()
-            .clone();
+        let mut op = about.clone();
         op.id = uuid::Uuid::new_v4();
         op.ts.wall_ms += 30_000;
+        if field != op.field {
+            op.field = field.into();
+            op.value = 1.into();
+        }
         op
     };
     let (again, mut addrs, mut name) = (find("pairedMs"), find("pairedMs"), find("meshId"));
@@ -1029,6 +1054,7 @@ async fn check_later_owner(change: Change) {
         server.core.unpair(&old).await.unwrap();
         eventually(async || phone.caught_up().await.standing(&old) == Standing::Removed).await;
         mac.core.pair(&server.link()).await.unwrap();
+        approving::let_in(&phone.core, &mac.core).await;
         assert_ne!(mac.id(), old);
         eventually(async || {
             server

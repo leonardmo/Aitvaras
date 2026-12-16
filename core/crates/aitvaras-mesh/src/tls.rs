@@ -179,7 +179,7 @@ impl ClientCertVerifier for PinnedClientVerifier {
             return Err(unknown_key());
         }
         let id = DeviceId::from_certificate(end_entity);
-        if self.trust.is_pinned(&id) || self.pairing.is_open() {
+        if self.trust.may_connect(&id) || self.pairing.is_open() {
             Ok(ClientCertVerified::assertion())
         } else {
             Err(unknown_key())

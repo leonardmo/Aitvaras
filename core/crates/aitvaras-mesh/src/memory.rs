@@ -13,12 +13,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::mesh::check_size;
 use crate::offline::OfflineTracker;
 use crate::pairing::{PairingState, Role, proof, verify_proof};
-use crate::{DeviceId, Incoming, Mesh, MeshError, PairingError, PairingLink, TrustStore};
+use crate::{
+    DeviceId, Dismissal, Farewell, Incoming, Mesh, MeshError, PairingError, PairingLink, TrustStore,
+};
 
 const INBOX: usize = 64;
 
@@ -32,6 +34,7 @@ struct Node {
     /// The device's record of devices that just failed, cleared when one
     /// of them reaches it (as the real mesh does).
     offline: Arc<OfflineTracker>,
+    farewell: watch::Sender<Farewell>,
 }
 
 #[derive(Clone, Default)]
@@ -39,6 +42,8 @@ pub struct MemoryNetwork {
     nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
     /// Open connections, as (opened by, to). Either side uses one.
     links: Arc<Mutex<HashSet<(DeviceId, DeviceId)>>>,
+    /// Versions checked, as (by, of), until either goes offline.
+    checked: Arc<Mutex<HashSet<(DeviceId, DeviceId)>>>,
 }
 
 impl std::fmt::Debug for MemoryNetwork {
@@ -68,6 +73,7 @@ impl MemoryNetwork {
         let trust = TrustStore::new();
         let pairing = PairingState::default();
         let offline = Arc::new(OfflineTracker::default());
+        let farewell = watch::channel(None).0;
         if let Ok(mut nodes) = self.nodes.lock() {
             nodes.insert(
                 id,
@@ -78,6 +84,7 @@ impl MemoryNetwork {
                     online: true,
                     listens: true,
                     offline: offline.clone(),
+                    farewell: farewell.clone(),
                 },
             );
         }
@@ -87,6 +94,7 @@ impl MemoryNetwork {
             trust,
             pairing,
             offline,
+            farewell,
         };
         (mesh, rx)
     }
@@ -117,6 +125,9 @@ impl MemoryNetwork {
     fn drop_links(&self, id: &DeviceId) {
         if let Ok(mut links) = self.links.lock() {
             links.retain(|(a, b)| a != id && b != id);
+        }
+        if let Ok(mut checked) = self.checked.lock() {
+            checked.retain(|(a, b)| a != id && b != id);
         }
     }
 
@@ -180,6 +191,7 @@ pub struct MemoryMesh {
     trust: TrustStore,
     pairing: PairingState,
     offline: Arc<OfflineTracker>,
+    farewell: watch::Sender<Farewell>,
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +235,33 @@ impl MemoryMesh {
         &self.trust
     }
 
+    /// Like `QuicMesh::dismiss`.
+    pub fn dismiss(&self, id: &DeviceId, by: &str) {
+        let me = self.id();
+        let connected = self
+            .net
+            .links
+            .lock()
+            .is_ok_and(|links| links.contains(&(me, *id)) || links.contains(&(*id, me)));
+        self.trust.remove(id);
+        if connected
+            && let Ok(nodes) = self.net.nodes.lock()
+            && let Some(node) = nodes.get(id)
+            && node.online
+            && node.trust.may_connect(&me)
+        {
+            node.farewell.send_replace(Some(Dismissal {
+                from: me,
+                to: *id,
+                by: by.to_owned(),
+            }));
+        }
+    }
+
+    pub fn farewells(&self) -> watch::Receiver<Farewell> {
+        self.farewell.subscribe()
+    }
+
     /// Opens the pairing window and returns the link to show.
     pub fn open_pairing(&self) -> PairingLink {
         let addr: SocketAddr = ([192, 0, 2, 1], 1).into();
@@ -255,9 +294,11 @@ impl MemoryMesh {
         ) {
             return Err(PairingError::ListenerNotProven.into());
         }
-        their_trust.pin(me);
-        self.trust.pin(listener);
+        their_trust.paired(me);
+        self.trust.paired(listener);
         self.net.open_link(&me, &listener);
+        // Connected now, as the real mesh counts it.
+        self.offline.clear(&listener);
         Ok(())
     }
 
@@ -270,7 +311,7 @@ impl MemoryMesh {
     ) -> Result<Vec<u8>, MeshError> {
         check_size(&body)?;
         let me = self.id();
-        if !self.trust.is_pinned(&to) {
+        if !self.trust.may_connect(&to) {
             return Err(MeshError::NotPaired(to));
         }
         // A device that's offline reaches nobody either.
@@ -287,7 +328,7 @@ impl MemoryMesh {
             return Err(MeshError::Offline(to));
         }
         // QUIC reports this state (refused in the handshake) the same way.
-        if !their_trust.is_pinned(&me) {
+        if !their_trust.may_connect(&me) {
             return Err(MeshError::NotPaired(to));
         }
         self.net.open_link(&me, &to);
@@ -318,6 +359,19 @@ impl MemoryMesh {
 impl Mesh for MemoryMesh {
     fn local_id(&self) -> DeviceId {
         self.id()
+    }
+
+    fn is_checked(&self, to: &DeviceId) -> bool {
+        self.net
+            .checked
+            .lock()
+            .is_ok_and(|checked| checked.contains(&(self.id(), *to)))
+    }
+
+    fn mark_checked(&self, to: &DeviceId) {
+        if let Ok(mut checked) = self.net.checked.lock() {
+            checked.insert((self.id(), *to));
+        }
     }
 
     fn sign(&self, message: &[u8]) -> Option<crate::Signature> {

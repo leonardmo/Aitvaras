@@ -14,7 +14,7 @@ use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::backup::{MigrateError, MigrationOutcome, migrate_with_backup};
 use aitvaras_store::{SCHEMA_VERSION, StoreError};
-use aitvaras_viewmodels::{Core, CoreConfig, GatewayHelper, MeshSetup};
+use aitvaras_viewmodels::{Core, CoreConfig, DeviceRole, GatewayHelper, GroupState, MeshSetup};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -215,6 +215,9 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         inbox,
         peers_file: state.peers_file(),
         info: host.clone(),
+        // No screen here: it can start a pairing and remove devices, never
+        // approve one (D9).
+        role: DeviceRole::Server,
         serve_screens: true,
     })
     .map_err(|e| DaemonError::Core(e.to_string()))?;
@@ -342,7 +345,7 @@ pub enum ControlReply {
     Pairing {
         link: String,
         seconds: u64,
-        /// This device has a new key: all others pair with it again.
+        /// This device has a new key: it needs the user's OK again.
         #[serde(default)]
         new_key: bool,
     },
@@ -350,12 +353,28 @@ pub enum ControlReply {
         device: String,
         port: u16,
         paired: Vec<String>,
+        /// Devices that wait for the user's OK on one with a screen.
+        #[serde(default)]
+        waiting: Vec<WaitingHere>,
+        /// Names of the devices where the user has to let this one in.
+        #[serde(default)]
+        waits_for: Vec<String>,
         report: Box<StatusReport>,
     },
     Unpaired,
     Error {
         message: String,
     },
+}
+
+/// A device that waits, as `aitvarasd status` shows it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingHere {
+    pub id: String,
+    pub name: String,
+    /// The code the device and the approval show.
+    pub code: String,
 }
 
 /// The socket is in the 0700 state directory and itself 0600, so only the
@@ -419,12 +438,26 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
                 p.sort();
                 p
             },
+            waiting: core
+                .waiting_devices()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|w| WaitingHere {
+                    id: w.id,
+                    name: w.name,
+                    code: w.code,
+                })
+                .collect(),
+            waits_for: match core.group_state().await {
+                Ok(GroupState::Waiting { on, .. }) => on,
+                _ => Vec::new(),
+            },
             report: Box::new(host.status()),
         },
         Control::Unpair { device } => match DeviceId::from_hex(&device) {
-            Some(id) if mesh.trust().is_pinned(&id) => {
-                mesh.revoke(&id);
-                if let Err(error) = core.forget_device(&id).await {
+            Some(id) if mesh.trust().is_pinned(&id) || waits(core, &id).await => {
+                if let Err(error) = core.unpair(&device).await {
                     return ControlReply::Error {
                         message: error.to_string(),
                     };
@@ -437,6 +470,14 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
             },
         },
     }
+}
+
+/// Whether the device waits here for the user's OK.
+async fn waits(core: &Core, id: &DeviceId) -> bool {
+    let id = id.to_hex();
+    core.waiting_devices()
+        .await
+        .is_ok_and(|waiting| waiting.iter().any(|w| w.id == id))
 }
 
 /// Opens the pairing window (ten minutes, one use) and, as D9 says, prints
@@ -452,7 +493,7 @@ async fn open_pairing(
         .await
         .map_err(|e| e.to_string())?;
     if new_key {
-        tracing::info!(device = %mesh_id(mesh), "new device key; pair one device with it again, the others learn the key from that one");
+        tracing::info!(device = %mesh_id(mesh), "new device key; pair this device again from a device with a screen, and approve it on another one if you have more");
     }
     let addrs = mesh.reachable_addrs().map_err(|e| e.to_string())?;
     let link = mesh.open_pairing(addrs).encode();

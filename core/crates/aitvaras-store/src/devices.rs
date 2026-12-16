@@ -1,24 +1,22 @@
-//! The user's devices, replicated in the op log (D9): when each was
-//! paired and removed, by mesh ID. Every device learns of every other
+//! The user's devices, replicated in the op log (D9): which were removed
+//! and where each can be reached, by mesh ID. Every device learns of every other
 //! one this way, also of devices it never met, so it can tell whether a
 //! chat mirror's owner is one of the user's devices that wasn't removed
 //! (devices-and-sync.md, "Mirrors").
 //!
-//! A device counts once it was recorded as paired, and never again once
-//! any device recorded its removal: a removed key stays removed, whatever
-//! is recorded after, so a removed device can't put itself back through a
-//! device that still trusts it. It comes back as a new device, with a new
-//! key ([`replace_key`]); its removed key's record then names the new one, so
-//! settings that name the old key mean the new one ([`successor`]).
-//! Pairing records both devices; removing one records it. A device
-//! recorded only at startup, from before this list existed, counts the
-//! same way.
+//! A device counts once this one accepts its key ([`crate::accepted`]),
+//! and never again once any device recorded its removal: a removed key
+//! stays removed, whatever is recorded after, so a removed device can't put
+//! itself back through a device that still trusts it. It comes back as a
+//! new device, with a new key ([`replace_key`]); its removed key's record
+//! then names the new one, so settings that name the old key mean the new
+//! one ([`successor`]).
 //!
 //! Every device that counts is trusted by every other one ([`paired`]):
-//! pairing a device with any of the user's devices pins it everywhere
-//! (D9). A device that listens records where it can be reached
-//! ([`WriteCtx::record_addrs`]), so the others can reach it directly, also
-//! while the server is down.
+//! pairing a device with any of the user's devices, and approving it, pins
+//! it everywhere (D9). A device that listens records where it can be
+//! reached ([`WriteCtx::record_addrs`]), so the others can reach it
+//! directly, also while the server is down.
 //!
 //! The records travel as [`EntityKind::ToolMark`] ops, told apart by their
 //! fields: devices on protocol 1.3 refuse a batch with a kind they don't
@@ -32,6 +30,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::accepted;
 use crate::error::StoreError;
 use crate::mirrors;
 use crate::moves;
@@ -41,16 +40,17 @@ use crate::store::WriteCtx;
 /// Where a device stands in the user's group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// No device of the user's has recorded it.
+    /// This device doesn't accept its key (yet).
     Unknown,
+    /// One of the user's devices.
     Paired,
-    /// Removed after it was last paired.
+    /// Removed on one of the user's devices, for good.
     Removed,
 }
 
 /// The entity ID of the device with this mesh ID (hex), the same on every
 /// device so records of it merge.
-fn entity(mesh_id: &str) -> Uuid {
+pub(crate) fn entity(mesh_id: &str) -> Uuid {
     let mut hasher = Sha256::new();
     hasher.update(b"aitvaras/device\0");
     hasher.update(mesh_id.to_ascii_lowercase().as_bytes());
@@ -60,8 +60,8 @@ fn entity(mesh_id: &str) -> Uuid {
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
-/// Whether the device was recorded as paired (or known at startup), and
-/// whether as removed.
+/// Whether a version from before approvals recorded the device as paired
+/// (or known at startup), and whether it was recorded as removed.
 fn fields(conn: &Connection, mesh_id: &str) -> Result<(bool, bool), StoreError> {
     let mut statement =
         conn.prepare_cached("SELECT field FROM registers WHERE kind = 'toolMark' AND entity = ?1")?;
@@ -80,10 +80,12 @@ fn fields(conn: &Connection, mesh_id: &str) -> Result<(bool, bool), StoreError> 
 
 /// Where the device with this mesh ID (hex) stands.
 pub fn standing(conn: &Connection, mesh_id: &str) -> Result<Standing, StoreError> {
-    Ok(match fields(conn, mesh_id)? {
-        (_, true) => Standing::Removed,
-        (true, false) => Standing::Paired,
-        (false, false) => Standing::Unknown,
+    Ok(if fields(conn, mesh_id)?.1 {
+        Standing::Removed
+    } else if accepted::is_accepted(conn, mesh_id)? {
+        Standing::Paired
+    } else {
+        Standing::Unknown
     })
 }
 
@@ -124,9 +126,19 @@ pub fn removed_with(conn: &Connection, trusted: &[String]) -> Result<Vec<String>
     Ok(out)
 }
 
-/// Every device that counts, by mesh ID (hex, lowercase): recorded as
-/// paired or known at startup, and never removed. This device too.
+/// Every device that counts, by mesh ID (hex, lowercase): accepted here
+/// and never removed. This device too.
 pub fn paired(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    Ok(accepted::group(conn)?
+        .into_iter()
+        .map(|device| device.mesh_id)
+        .collect())
+}
+
+/// Every device the replicated list names as paired and not as removed, as
+/// versions before approvals read it. Nothing there is signed, so it only
+/// counts once, for the upgrade ([`WriteCtx::start_accepting`]).
+pub(crate) fn listed(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT entity, value FROM registers WHERE kind = 'toolMark' AND field = ?1",
     )?;
@@ -149,7 +161,7 @@ pub fn paired(conn: &Connection) -> Result<Vec<String>, StoreError> {
     drop(rows);
     let mut out = Vec::new();
     for mesh_id in named {
-        if standing(conn, &mesh_id)? == Standing::Paired {
+        if fields(conn, &mesh_id)? == (true, false) {
             out.push(mesh_id);
         }
     }
@@ -274,7 +286,7 @@ pub fn replace_key(
     if standing(ctx.conn(), old)? != Standing::Removed {
         ctx.record_removed(old)?;
     }
-    ctx.record_known(new)?;
+    ctx.restart_accepting(old, new)?;
     ctx.local_op(
         EntityKind::ToolMark,
         entity(old),
@@ -290,26 +302,6 @@ pub fn replace_key(
 }
 
 impl WriteCtx<'_> {
-    /// Records that the device was paired now.
-    pub fn record_paired(&mut self, mesh_id: &str) -> Result<(), StoreError> {
-        let id = mesh_id.to_ascii_lowercase();
-        let entity = entity(&id);
-        let now = self.now_ms();
-        self.local_op(
-            EntityKind::ToolMark,
-            entity,
-            field::MESH_ID,
-            Value::from(id),
-        )?;
-        self.local_op(
-            EntityKind::ToolMark,
-            entity,
-            field::PAIRED_MS,
-            Value::from(now),
-        )?;
-        Ok(())
-    }
-
     /// Records that the device was removed now.
     pub fn record_removed(&mut self, mesh_id: &str) -> Result<(), StoreError> {
         let id = mesh_id.to_ascii_lowercase();
@@ -371,31 +363,6 @@ impl WriteCtx<'_> {
             entity,
             field::ADDRS,
             Value::from(kept.iter().map(ToString::to_string).collect::<Vec<_>>()),
-        )?;
-        Ok(true)
-    }
-
-    /// Records a device paired before devices were recorded, unless any
-    /// record of it exists here. It's a field of its own, so it never
-    /// replaces a pairing or removal recorded anywhere, even one that
-    /// arrives later. Returns whether it wrote.
-    pub fn record_known(&mut self, mesh_id: &str) -> Result<bool, StoreError> {
-        let id = mesh_id.to_ascii_lowercase();
-        if fields(self.conn(), &id)? != (false, false) {
-            return Ok(false);
-        }
-        let entity = entity(&id);
-        self.local_op(
-            EntityKind::ToolMark,
-            entity,
-            field::MESH_ID,
-            Value::from(id),
-        )?;
-        self.local_op(
-            EntityKind::ToolMark,
-            entity,
-            field::KNOWN,
-            Value::Bool(true),
         )?;
         Ok(true)
     }
