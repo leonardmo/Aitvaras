@@ -213,6 +213,7 @@ async fn chat_patches_as_json() {
                     held: false,
                     waiting_on: Some("server".into()),
                 }],
+                worker: None,
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
                     id: "00000000-0000-0000-0000-00000000000a".into(),
                     revision: 1,
@@ -245,6 +246,7 @@ async fn chat_patches_as_json() {
                 state: ChatState::Stopped,
                 context: None,
                 queue: Vec::new(),
+                worker: None,
                 proposals: Vec::new(),
                 queue_paused: true,
                 automation_paused: false,

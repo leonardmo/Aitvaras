@@ -1,0 +1,369 @@
+use super::*;
+use aitvaras_store::chats;
+use aitvaras_viewmodels::{ChatMode, WorkerCard, WorkerState, WorkerTool};
+
+async fn models(peer: &Peer, agent: &'static str, model: &'static str) {
+    peer.core.store().write(move|ctx|{
+        let list=json!([{"id":model,"name":"Example","description":"","efforts":["low","high"],"default_effort":"low","default":true,"more":false}]);
+        aitvaras_store::agent_models::save(ctx,agent,"1",&list.to_string())
+    }).await.unwrap()
+}
+
+async fn tool(
+    peer: &Peer,
+    source: ChatId,
+    input: Value,
+) -> Result<String, aitvaras_model::ToolError> {
+    let spec = LaunchSpec::new(peer.dir.path(), Profile::default_home("default"));
+    let (_tx, state) = tokio::sync::watch::channel(CallState {
+        mode: Mode::FullAccess,
+        turn: Some("turn".into()),
+    });
+    let launch = LaunchContext::new(
+        &spec,
+        "claude",
+        Some(source),
+        Some(ProjectId::GENERAL),
+        state,
+    );
+    let factory = WorkerTool::all(&peer.core);
+    let bound = factory[usize::from(input != json!({}))]
+        .for_launch(&launch)
+        .unwrap();
+    Ok(bound.run(input).await?.summary)
+}
+fn card(peer: &Peer, chat: ChatId) -> Option<WorkerCard> {
+    peer.core
+        .store()
+        .read(|c| aitvaras_store::workers::card(c, chat))
+        .unwrap()
+        .map(|s| serde_json::from_str(&s).unwrap())
+}
+fn draft(n: u8) -> Value {
+    json!({"device":device(n).to_hex(),"agent":"codex","model":"small","effort":"high","mode":"ask","worktree":false,"brief":"Do the task","reason":"Enough capacity for a short task."})
+}
+async fn wait_card(peer: &Peer, source: ChatId, state: WorkerState) {
+    let mut changes = peer.core.store().subscribe();
+    tokio::time::timeout(Duration::from_secs(16), async {
+        while !card(peer, source).is_some_and(|c| c.state == state) {
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected {state:?}, got {:?}", card(peer, source)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&mac).await;
+    models(&mac, "claude", "large").await;
+    models(&server, "codex", "small").await;
+    models(&mac, "codex", "small").await;
+    let report: Value = serde_json::from_str(&tool(&mac, a, json!({})).await.unwrap()).unwrap();
+    assert_eq!(report["subscriptions"].as_array().unwrap().len(), 2);
+    assert_eq!(report["deviceChoices"].as_array().unwrap().len(), 6);
+    tool(&mac, a, draft(1)).await.unwrap();
+    let first = card(&mac, a).unwrap();
+    assert_eq!(first.state, WorkerState::Draft);
+    assert_eq!(server.launcher.launched(), 0);
+    net.set_online(device(1), false);
+    mac.core
+        .decide_worker(&a.to_string(), &first.id, Some(first.edit.clone()))
+        .await
+        .unwrap();
+    wait_card(&mac, a, WorkerState::Waiting).await;
+    mac.core
+        .decide_worker(&a.to_string(), &first.id, None)
+        .await
+        .unwrap();
+    assert!(card(&mac, a).is_none());
+    tool(&mac, a, draft(1)).await.unwrap();
+    let next = card(&mac, a).unwrap();
+    assert_ne!(first.id, next.id);
+    let mut edit = next.edit.clone();
+    edit.brief = "Check the tables".into();
+    mac.core
+        .decide_worker(&a.to_string(), &next.id, Some(edit.clone()))
+        .await
+        .unwrap();
+    assert!(
+        mac.core
+            .decide_worker(&a.to_string(), &next.id, Some(edit))
+            .await
+            .is_err()
+    );
+    net.set_online(device(1), true);
+    wait_card(&mac, a, WorkerState::Started).await;
+    let b = next.id.parse().unwrap();
+    let worker = server.launcher.latest().await;
+    eventually("worker accepted", || !worker.sent().is_empty()).await;
+    assert_eq!(server.launcher.launched(), 1);
+    let sent = &worker.sent()[0];
+    assert!(sent.contains("Check the tables") && sent.contains(&a.to_string()));
+    assert!(!sent.contains("Hello") && !sent.contains("Do the task"));
+    let row = server
+        .core
+        .store()
+        .read(|c| chats::get(c, b))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (row.agent.as_str(), row.model.as_str(), row.effort.as_str()),
+        ("codex", "small", "high")
+    );
+    assert!(row.sandboxed() && !row.user_started);
+    assert_eq!(row.mode, Mode::Ask);
+    eventually("pair grant", || {
+        mac.core
+            .store()
+            .read(|c| mail::permission(c, ProjectId::GENERAL, a, b, None))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let id = queued(
+        call(
+            &mac,
+            a,
+            json!({"chat":b,"kind":"request","text":"Table count?"}),
+            None,
+        )
+        .await,
+    );
+    worker.emit(turn_ended(TurnOutcome::Completed));
+    eventually("worker receives", || {
+        status(&server, b, id) == Some(Status::Received)
+    })
+    .await;
+    let answer = queued(
+        call(
+            &server,
+            b,
+            json!({"chat":a,"kind":"reply","replyTo":id,"text":"Two"}),
+            None,
+        )
+        .await,
+    );
+    eventually("creator receives reply", || {
+        status(&mac, a, answer) == Some(Status::Delivered)
+    })
+    .await;
+    mac.launcher
+        .latest()
+        .await
+        .emit(turn_ended(TurnOutcome::Completed));
+    eventually("creator acknowledged", || {
+        status(&mac, a, answer) == Some(Status::Received)
+    })
+    .await;
+    mac.launcher
+        .latest()
+        .await
+        .emit(turn_ended(TurnOutcome::Completed));
+    eventually("idle creator", || {
+        mac.core
+            .store()
+            .read(|c| chats::get(c, a))
+            .unwrap()
+            .unwrap()
+            .status
+            == chats::ChatStatus::Idle
+    })
+    .await;
+    mac.core.delete_chat(&a.to_string()).await.unwrap();
+    assert!(
+        server
+            .core
+            .store()
+            .read(|c| chats::get(c, b))
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_stale_choices_and_escalation_are_refused() {
+    let (_server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&mac).await;
+    models(&mac, "codex", "small").await;
+    mac.core
+        .store()
+        .write(move |ctx| {
+            ctx.set_grant(
+                &aitvaras_model::conversation::grants(ProjectId::GENERAL, a, a)[1],
+                true,
+            )?;
+            chats::set_mode(ctx, a, Mode::Ask)
+        })
+        .await
+        .unwrap();
+    let mut wrong = draft(2);
+    wrong["effort"] = json!("unsupported");
+    assert!(tool(&mac, a, wrong).await.is_err());
+    tool(&mac, a, draft(2)).await.unwrap();
+    let c = card(&mac, a).unwrap();
+    assert_eq!(c.state, WorkerState::Draft);
+    for mode in [ChatMode::Auto, ChatMode::FullAccess] {
+        let mut edit = c.edit.clone();
+        edit.mode = mode;
+        assert!(
+            mac.core
+                .decide_worker(&a.to_string(), &c.id, Some(edit))
+                .await
+                .is_err()
+        );
+    }
+    models(&mac, "codex", "new").await;
+    mac.core
+        .decide_worker(&a.to_string(), &c.id, Some(c.edit))
+        .await
+        .unwrap();
+    wait_card(&mac, a, WorkerState::Failed).await;
+    assert_eq!(mac.launcher.launched(), 1);
+    assert!(
+        mac.core
+            .store()
+            .read(|conn| chats::get(conn, c.id.parse().unwrap()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_usage_and_model_retirement_require_an_explicit_choice() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&server).await;
+    models(&server, "codex", "small").await;
+    server
+        .core
+        .store()
+        .write(|ctx| {
+            aitvaras_store::usage::record(
+                ctx,
+                "codex",
+                aitvaras_model::UsageLimits {
+                    five_hour: aitvaras_model::LimitWindow::new(95., Some(0)),
+                    weekly: None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let report: Value = serde_json::from_str(&tool(&server, a, json!({})).await.unwrap()).unwrap();
+    let observed = &report["subscriptions"][0]["observations"][0];
+    assert_eq!(observed["fiveHour"]["state"], "stale");
+    assert_eq!(observed["weekly"]["state"], "unknown");
+    tool(&server, a, draft(1)).await.unwrap();
+    let card = card(&server, a).unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    remote
+        .decide_worker(&a.to_string(), &card.id, Some(card.edit))
+        .await
+        .unwrap();
+    wait_card(&server, a, WorkerState::Started).await;
+    eventually("second agent launched", || server.launcher.launched() == 2).await;
+    let b = card.id.parse().unwrap();
+    let worker = server.launcher.latest().await;
+    eventually("worker accepted", || !worker.sent().is_empty()).await;
+    worker.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    eventually("usage info", || {
+        server
+            .core
+            .store()
+            .read(|c| mail::pending(c, Some(a)))
+            .unwrap()
+            .iter()
+            .any(|(_, m)| {
+                m.source == b
+                    && m.draft.kind == aitvaras_model::conversation::Kind::Info
+                    && m.draft.text.contains("usage limit")
+            })
+    })
+    .await;
+    models(&server, "codex", "new").await;
+    assert!(remote.send_message(&card.id, "Another task").await.is_err());
+    let current = || {
+        server
+            .core
+            .store()
+            .read(|c| chats::get(c, b))
+            .unwrap()
+            .unwrap()
+            .model
+    };
+    assert_eq!(current(), "small");
+    remote.set_chat_model(&card.id, "new", "low").await.unwrap();
+    assert_eq!(current(), "new");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_offline_approval_cannot_outlive_a_lower_permission_ceiling() {
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let a = chat(&mac).await;
+    models(&server, "codex", "small").await;
+    mac.core
+        .store()
+        .write(move |ctx| chats::set_mode(ctx, a, Mode::Auto))
+        .await
+        .unwrap();
+    let mut input = draft(1);
+    input["mode"] = json!("auto");
+    tool(&mac, a, input).await.unwrap();
+    let c = card(&mac, a).unwrap();
+    net.set_online(device(1), false);
+    mac.core
+        .decide_worker(&a.to_string(), &c.id, Some(c.edit))
+        .await
+        .unwrap();
+    mac.core
+        .store()
+        .write(move |ctx| chats::set_mode(ctx, a, Mode::Ask))
+        .await
+        .unwrap();
+    net.set_online(device(1), true);
+    wait_card(&mac, a, WorkerState::Failed).await;
+    assert_eq!(server.launcher.launched(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = Arc::new(FakeLauncher::default());
+    let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+    config.home = Some(dir.path().join("home"));
+    config.agents = AgentSource::Custom {
+        launcher: launcher.clone(),
+        input_ids: SequentialIds::with_prefix(12),
+    };
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let net = MemoryNetwork::new();
+    let (mesh, inbox) = net.join(device(2));
+    let mac = Peer {
+        core,
+        mesh,
+        launcher,
+        dir,
+    };
+    let a = chat(&mac).await;
+    models(&mac, "codex", "small").await;
+    let mut input = draft(2);
+    input["device"] = json!("local");
+    tool(&mac, a, input).await.unwrap();
+    let c = card(&mac, a).unwrap();
+    mac.core
+        .attach_mesh(MeshSetup {
+            network: Arc::new(mac.mesh.clone()),
+            inbox,
+            peers_file: mac.dir.path().join("peers.json"),
+            info: Arc::new(Info("Mac")),
+            serve_screens: true,
+        })
+        .unwrap();
+    mac.core
+        .decide_worker(&a.to_string(), &c.id, Some(c.edit))
+        .await
+        .unwrap();
+    wait_card(&mac, a, WorkerState::Started).await;
+    eventually("one local worker", || mac.launcher.launched() == 2).await;
+}

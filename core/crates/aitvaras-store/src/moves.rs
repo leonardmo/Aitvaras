@@ -226,6 +226,17 @@ pub fn freeze(
     if record.status == ChatStatus::Moving {
         return Err(StoreError::Refused("the chat is already moving"));
     }
+    if crate::workers::pending(ctx.conn(), chat)? {
+        return Err(StoreError::Refused(
+            "Resolve the worker start before moving its creator.",
+        ));
+    }
+    // Move does not yet carry a pinned worker model and its creator.
+    if crate::workers::started(ctx.conn(), chat)? {
+        return Err(StoreError::Refused(
+            "A worker must stay on the device approved at Start.",
+        ));
+    }
     if crate::proposals::has_unresolved(ctx.conn(), chat)? {
         return Err(StoreError::Refused(
             "Resolve the chat's configuration proposal before moving it.",

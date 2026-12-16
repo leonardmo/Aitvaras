@@ -32,6 +32,15 @@ struct ChatPane: View {
                 }
             }
             if !showingChanges, let chat = session.openChat, !chat.isMirror {
+                if let worker = chat.transcript.state.live.worker, worker.creator == chat.id {
+                    WorkerStartCard(card: worker) { edit in
+                        switch chat.target {
+                        case .mac(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
+                        case .device(let core): try await core.decideWorker(creator: chat.id, id: worker.id, edit: edit)
+                        }
+                    }
+                    .id(worker.id)
+                }
                 let proposals = chat.transcript.state.live.proposals
                 if !proposals.isEmpty {
                     ConfigurationProposals(proposals: proposals, target: chat.target)
