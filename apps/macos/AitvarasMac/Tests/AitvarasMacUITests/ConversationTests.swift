@@ -6,6 +6,23 @@ import XCTest
 
 @MainActor
 final class ConversationTests: XCTestCase {
+    func testAutomationPauseRow() throws {
+        var resumed = false
+        let row = AutomationPauseRow { resumed = true }
+        for dark in [false, true] {
+            let view = row.padding().background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 340, dark: dark)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+            if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
+                let url = URL(fileURLWithPath: dir).appendingPathComponent("pause-\(dark).png")
+                try image.representation(using: .png, properties: [:])?.write(to: url)
+            }
+        }
+        XCTAssertFalse(resumed)
+        row.resume()
+        XCTAssertTrue(resumed)
+    }
+
     func testDisclosureAndCancel() throws {
         var cancelled: String?
         var opened = false

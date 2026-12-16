@@ -47,7 +47,9 @@ impl ChatService {
                 return Ok(Vec::new());
             }
             let mut messages=Vec::new();
-            for (_,m) in conversation::pending(&tx,Some(chat))? {
+            let mut pending = conversation::pending(&tx,Some(chat))?;
+            pending.sort_by_key(|(_,m)| !conversation::wakes(chat,m));
+            for (_,m) in pending {
                 if m.reported || m.project!=project {continue}
                 if m.source==chat || (m.draft.chat==chat && m.status==Status::Delivered && conversation::allowed(&tx,&m)?) {
                     messages.push(m);

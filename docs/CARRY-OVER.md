@@ -85,8 +85,8 @@ marked `→ #n` moved into a new issue for the rewrite.
   running chats tool and advisory same-file warnings.
 - [x] **Conversations** (#85, #305) connect pairs or whole projects and
   deliver messages between chats.
-- → #205 **Project collaboration** (#85) still covers wake-ups and independent
-  workers (#306–#307).
+- [x] **Collaboration wake-ups** (#85, #306) include persistent Stop and Resume.
+- → #307 **Independent workers** (#85) remain under #205.
 - [ ] **Several chats visible at once** (#60; after M1): split view and/or pop-out
   compact windows. Explicitly not wanted: a second full main window, tabs
   alone.

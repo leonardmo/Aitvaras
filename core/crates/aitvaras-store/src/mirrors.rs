@@ -117,6 +117,8 @@ impl Mirror {
             title: head.title.clone(),
             glyph: "chat".into(),
             archived: head.archived.unwrap_or(false),
+            automation_paused: false,
+            stop_revision: 0,
             title_pending: false,
             title_rev: 0,
             session: None,

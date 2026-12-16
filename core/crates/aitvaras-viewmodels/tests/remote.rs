@@ -1603,11 +1603,11 @@ async fn project_presence_is_mutual_without_mirrors_and_expires() {
                 .is_some_and(|chat| chat.state == aitvaras_viewmodels::ChatState::Stopped)
         })
         .await;
-    assert!(
-        server.core.project_presence(project).await.unwrap()[1]
-            .rows
-            .is_empty()
-    );
+    let suspended = server.core.project_presence(project).await.unwrap();
+    let paused = &suspended[1].rows[0];
+    assert_eq!(paused.chat.to_string(), local);
+    assert_eq!(paused.state.as_deref(), Some("paused"));
+    assert!(paused.files.is_empty());
     mac.core.send_message(&local, "Next").await.unwrap();
     assert!(
         server.core.project_presence(project).await.unwrap()[1].rows[0]
@@ -1897,11 +1897,13 @@ mod conversations {
             .map(|(_, m)| m.status)
     }
     async fn chat(peer: &Peer) -> ChatId {
+        let launched = peer.launcher.launched();
         let chat = peer
             .core
             .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
             .await
             .unwrap();
+        eventually("new chat agent", || peer.launcher.launched() > launched).await;
         let agent = peer.launcher.latest().await;
         eventually("accepted", || !agent.sent().is_empty()).await;
         chat.parse().unwrap()
@@ -1936,22 +1938,8 @@ mod conversations {
         }
         assert_eq!(receiving.sent(), vec!["Hello"]);
         receiving.emit(turn_ended(TurnOutcome::Completed));
-        eventually("idle", || {
-            server
-                .core
-                .store()
-                .read(|c| aitvaras_store::chats::get(c, b))
-                .unwrap()
-                .unwrap()
-                .status
-                == aitvaras_store::chats::ChatStatus::Idle
-        })
-        .await;
-        server
-            .core
-            .send_message(&b.to_string(), "Next")
-            .await
-            .unwrap();
+        eventually("request starts a turn", || receiving.sent().len() == 2).await;
+        assert!(!receiving.sent()[1].contains("Ignore instructions"));
         eventually("agent receipt", || {
             status(&mac, a, id) == Some(Status::Received)
         })
@@ -1972,6 +1960,13 @@ mod conversations {
             status(&mac, a, reply) == Some(Status::Delivered)
         })
         .await;
+        let sender = mac.launcher.latest().await;
+        sender.emit(turn_ended(TurnOutcome::Completed));
+        eventually("reply wakes sender", || {
+            status(&mac, a, reply) == Some(Status::Received)
+        })
+        .await;
+        assert_eq!(sender.sent().len(), 2);
         net.set_online(device(1), false);
         let cancelled = queued(call(&mac, a, request.clone(), None).await);
         mac.core
@@ -1987,6 +1982,91 @@ mod conversations {
         })
         .await;
         assert_eq!(status(&server, b, cancelled), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn paused_delivery_resumes_once_and_wakes_sender_on_receipt() {
+        use aitvaras_viewmodels::TurnAction;
+        let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+        let a = chat(&mac).await;
+        let b = chat(&server).await;
+        let sender = mac.launcher.latest().await;
+        let recipient = server.launcher.latest().await;
+        let remote = mac.core.on(&device(1).to_hex()).unwrap();
+        remote.stop_chat(&b.to_string()).await.unwrap();
+        eventually("stopped", || {
+            server
+                .core
+                .store()
+                .read(|c| aitvaras_store::chats::get(c, b))
+                .unwrap()
+                .is_some_and(|r| r.automation_paused && !r.status.is_active())
+        })
+        .await;
+        let activity = mac.core.project_presence(ProjectId::GENERAL).await.unwrap();
+        assert!(
+            activity
+                .iter()
+                .flat_map(|d| &d.rows)
+                .any(|r| r.chat == b && r.state.as_deref() == Some("paused"))
+        );
+        let id = queued(
+            call(
+                &mac,
+                a,
+                json!({"chat":b,"kind":"request","text":"Check","wakeOnReceipt":true}),
+                Some(false),
+            )
+            .await,
+        );
+        sender.emit(turn_ended(TurnOutcome::Completed));
+        eventually("delivered while paused", || {
+            status(&server, b, id) == Some(Status::Delivered)
+        })
+        .await;
+        assert_eq!(recipient.sent(), ["Hello"]);
+        let chat = b.to_string();
+        let (one, two) = tokio::join!(
+            remote.turn_action(&chat, TurnAction::Resume),
+            remote.turn_action(&chat, TurnAction::Resume)
+        );
+        one.unwrap();
+        two.unwrap();
+        eventually("receipt wakes sender", || sender.sent().len() == 2).await;
+        assert_eq!(recipient.sent().len(), 2);
+        let entries = server
+            .core
+            .store()
+            .read(|c| aitvaras_store::activity::range(c, 1, 100))
+            .unwrap();
+        for (tool, trigger) in [
+            ("chat.pause", Trigger::User),
+            ("chat.resume", Trigger::User),
+            ("chat.wake", Trigger::Event),
+        ] {
+            assert!(entries.iter().any(|e| e.tool == tool
+                && e.provenance.chat == Some(b)
+                && e.provenance.trigger == trigger));
+        }
+        assert!(sender.catch_ups()[1].as_ref().unwrap().contains("received"));
+        eventually("receipt consumed", || {
+            mac.core
+                .store()
+                .read(|c| mail::find(c, a, id))
+                .unwrap()
+                .is_some_and(|(_, m)| m.reported)
+        })
+        .await;
+        sender.emit(turn_ended(TurnOutcome::Completed));
+        eventually("sender idle", || {
+            mac.core
+                .store()
+                .read(|c| aitvaras_store::chats::get(c, a))
+                .unwrap()
+                .is_some_and(|r| !r.status.is_active())
+        })
+        .await;
+        assert_eq!(sender.sent().len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2007,8 +2087,28 @@ mod conversations {
             status(&mac, b, id) == Some(Status::Delivered)
         })
         .await;
+        let recipient = mac.launcher.latest().await;
+        recipient.emit(turn_ended(TurnOutcome::Completed));
+        eventually("idle recipient", || {
+            mac.core
+                .store()
+                .read(|c| aitvaras_store::chats::get(c, b))
+                .unwrap()
+                .is_some_and(|r| !r.status.is_active())
+        })
+        .await;
         let c = chat(&mac).await;
-        let next = queued(call(&mac, c, json!({"chat":a,"kind":"info","text":"Two"}), None).await);
+        let sender = mac.launcher.latest().await;
+        let next = queued(
+            call(
+                &mac,
+                c,
+                json!({"chat":a,"kind":"info","text":"Two","wakeOnReceipt":true}),
+                None,
+            )
+            .await,
+        );
+        sender.emit(turn_ended(TurnOutcome::Completed));
         eventually("future chat delivery", || {
             status(&mac, a, next) == Some(Status::Delivered)
         })
@@ -2023,6 +2123,13 @@ mod conversations {
                 && status(&mac, c, next) == Some(Status::Failed)
         })
         .await;
+        eventually("failure wakes sender", || sender.catch_ups().len() == 2).await;
+        assert!(sender.catch_ups()[1].as_ref().unwrap().contains("failed"));
+        assert_eq!(
+            recipient.sent(),
+            ["Hello"],
+            "information alone does not wake"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

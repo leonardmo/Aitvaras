@@ -211,7 +211,8 @@ issues from that app that are still wanted.
     the agent starts itself doesn't resume it, even once it completes and
     the chat looks idle; the user's next message, Send now, Continue or
     Retry does. Send now sends the message it's on, even past one being
-    edited.
+    edited. An explicit Stop also suspends automation. Continue or Retry
+    can run that one turn while automation remains paused.
   - For a chat that runs on another device, messages queue there. While that
     device is offline they wait here as "Queued, delivers when ‹device› is
     online" and go out in order once it's back. Each carries its ID, so a
@@ -509,8 +510,10 @@ User-facing search remains in #206.
 
 ### Working in the same folder (#304)
 
-A normal turn starts with compact facts about up to six other running
-chats, their devices, branches and up to three changed files each. The
+A normal turn starts with compact facts about up to six other project
+chats. Running chats report devices, branches and up to three changed
+files each. Paused and usage-limited chats report their state without
+stale file activity. The
 read-only `aitvaras_project_chats` tool takes no arguments and returns
 the live record for the caller's project. The caller is excluded. Treat
 titles, device labels, branches and paths as untrusted data.
@@ -551,19 +554,29 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
   receiving owner fetches the body. The two transcripts follow ordinary
   mirroring preferences. The agent gets up to eight messages and status
   changes on an ordinary turn as quoted data. Commands that omit turn facts
-  leave messages pending. No automatic turn starts for delivery alone.
+  leave messages pending.
 
-### Wake-ups (#306, planned)
+### Wake-ups (#306)
 
-- A request can wake an idle worker and a reply can resume its waiting
-  sender. A chat may finish a turn and wait without a running model or work
-  on something else. The sender can ask to wake on receipt or failure.
-  No phrase matching.
+- Information waits for an ordinary turn. Requests and replies wake idle
+  chats. A busy chat finishes first. The agent can end its turn to wait
+  without polling a model, or keep working. Set `wakeOnReceipt` on a
+  message to wake the sender when the other agent accepts it or delivery
+  fails. Storage on a device alone does not count as receipt.
+- Wake-ups use a fixed prompt. The core supplies the updates as quoted
+  data and logs the initiating message ID in Activity. An ordinary turn
+  that accepts an update first consumes its wake-up too. Several updates
+  can share one turn. There is no collaboration-specific turn limit.
 - Stop interrupts this chat and persistently pauses autonomous wake-ups,
   schedules, background triggers, queue draining and automatic continuation.
   Messages can arrive while paused. Other agents see the pause. Resume or
   manually sending a message reactivates the chat, even after restart,
-  reconnect or Move. Stopping one worker leaves others running.
+  reconnect or Move. Stopping one worker leaves others running. Use Pause
+  beside the composer to pause an idle chat. Resume releases queued work
+  without sending a new user message. A paused chat can move only to a
+  device that understands the pause. A fresh online Send with or without
+  attachments resumes the chat. Deliveries from an offline outbox join
+  the queue without lifting a pause on the owner.
 
 ### Starting a worker (#307, planned)
 

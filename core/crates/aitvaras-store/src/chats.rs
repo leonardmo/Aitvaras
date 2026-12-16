@@ -67,6 +67,9 @@ pub struct ChatRecord {
     pub title: String,
     pub glyph: String,
     pub archived: bool,
+    pub automation_paused: bool,
+    /// Owner-local counter for ordering incoming transfers against Stop.
+    pub stop_revision: i64,
     pub title_pending: bool,
     pub title_rev: i64,
     /// The native session, for resuming.
@@ -135,7 +138,7 @@ pub struct StoredRow {
 }
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
-     mode, user_started, glyph, archived, title_pending, title_rev";
+     mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -163,6 +166,8 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         archived: row.get(14)?,
         title_pending: row.get(15)?,
         title_rev: row.get(16)?,
+        automation_paused: row.get(17)?,
+        stop_revision: row.get(18)?,
     })
 }
 
@@ -344,6 +349,25 @@ pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreErr
         Some(row) => Ok(Some(record(row)?)),
         None => Ok(None),
     }
+}
+
+/// Only chats that may need a pause or usage-limit indicator in project activity.
+pub fn suspended(
+    conn: &Connection,
+    project: ProjectId,
+    limit: usize,
+) -> Result<Vec<ChatRecord>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM chats WHERE project=?1 AND arriving IS NULL AND NOT archived
+        AND status!='moving' AND (automation_paused OR status='stopped')
+        ORDER BY updated_ms DESC, id DESC LIMIT ?2"
+    ))?;
+    let mut rows = statement.query(params![project.as_bytes().as_slice(), limit as i64])?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next()? {
+        records.push(record(row)?);
+    }
+    Ok(records)
 }
 
 /// Every chat, most recently active first.

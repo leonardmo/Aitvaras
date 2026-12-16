@@ -82,6 +82,10 @@ pub enum AppMessage {
     MoveOffer {
         offer: Box<MoveOffer>,
     },
+    /// A peer that cannot preserve Stop must refuse the Move.
+    PausedMoveOffer {
+        offer: Box<MoveOffer>,
+    },
     /// Target → source: a piece of one of the Move's parts.
     MoveFetch {
         id: String,
@@ -337,6 +341,8 @@ pub struct MoveOffer {
     /// Wake-ups the agent set. Older peers send none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakeups: Vec<MovedWakeup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_paused: bool,
 }
 
 /// A wake-up that moves with its chat.
@@ -433,6 +439,8 @@ pub enum Action {
     },
     /// Distinct wire tag so an older owner cannot send just the text.
     SendMessageWithAttachments {
+        #[serde(default)]
+        live_send: bool,
         chat: String,
         text: String,
         transfer: uuid::Uuid,

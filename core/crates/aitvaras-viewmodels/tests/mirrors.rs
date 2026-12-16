@@ -157,8 +157,8 @@ fn agent(text: &str) -> Row {
     }
 }
 
-#[derive(Clone, Copy)]
 enum AttachmentFilter {
+    Stop(Arc<Core>, ChatId),
     Legacy,
     Tamper,
 }
@@ -196,7 +196,14 @@ async fn peer_with_filter(
                         Request::App { body } => serde_json::from_value::<AppMessage>(body).ok(),
                         _ => None,
                     });
-                let answer = match (filter, message) {
+                let answer = match (&filter, message) {
+                    (
+                        AttachmentFilter::Stop(owner, chat),
+                        Some(AppMessage::StagedAttachmentChunk { .. }),
+                    ) => {
+                        owner.stop_chat(&chat.to_string()).await.unwrap();
+                        None
+                    }
                     (
                         AttachmentFilter::Legacy,
                         Some(AppMessage::Action {
@@ -2196,6 +2203,7 @@ fn sent_attachment(peer: &Peer, chat: ChatId) -> Option<(u64, aitvaras_agents::A
 async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
     let (server, mac, phone, net, project) = three().await;
     let chat = server.chat(&project, "Remote", vec![]).await;
+    server.core.stop_chat(&chat.to_string()).await.unwrap();
     // More than one mesh message, even before base64 encoding.
     let bytes = vec![b'a'; 1_100_000];
     let staged = mac
@@ -2209,8 +2217,18 @@ async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
         .send_message_with(&chat.to_string(), "", &[staged.id])
         .await
         .unwrap();
+    assert!(
+        !server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .automation_paused,
+        "a fresh online attachment send resumes the owner"
+    );
     let replay = aitvaras_viewmodels::remote::wire::AppMessage::Action {
         action: aitvaras_viewmodels::remote::wire::Action::SendMessageWithAttachments {
+            live_send: false,
             chat: chat.to_string(),
             text: "Repeat".into(),
             transfer: uuid::Uuid::new_v4(),
@@ -2555,6 +2573,52 @@ fn assert_attachment_log(peer: &Peer, other: &Peer, chat: ChatId, action: &str, 
     } else {
         matches!(log.outcome, Outcome::Failed { .. })
     });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_during_an_attachment_transfer_keeps_the_message_queued() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+
+    let chat = server
+        .chat(&ProjectId::GENERAL.to_string(), "Remote", vec![])
+        .await;
+    let mac = peer_with_filter(
+        &net,
+        2,
+        "Mac",
+        Some(AttachmentFilter::Stop(server.core.clone(), chat)),
+    )
+    .await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"original".to_vec())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&server.id()).unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "", &[file.id])
+        .await
+        .unwrap();
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
+    assert!(sent_attachment(&server, chat).is_none());
+    let queue = server
+        .store()
+        .read(|c| aitvaras_store::turns::queue(c, chat))
+        .unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].attachments.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

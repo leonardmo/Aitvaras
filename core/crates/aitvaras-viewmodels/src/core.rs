@@ -2046,7 +2046,7 @@ impl Core {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
     }
 
-    /// Stops the running turn. Does nothing when none runs.
+    /// Stops the running turn and pauses automation until Resume or Send.
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
         let chat = chat_id(chat)?;
         if let Some(link) = self.link.get() {

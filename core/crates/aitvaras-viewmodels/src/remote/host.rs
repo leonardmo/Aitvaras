@@ -365,6 +365,7 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::SendMessageWithAttachments {
+                live_send,
                 chat,
                 text,
                 transfer,
@@ -374,10 +375,13 @@ impl ScreenHost {
                     &core,
                     self.mesh.clone(),
                     from,
-                    chat,
-                    text,
-                    transfer,
-                    attachments,
+                    super::attachments::IncomingSend {
+                        chat,
+                        text,
+                        transfer,
+                        attachments,
+                        live_send,
+                    },
                 )
                 .await?;
                 Reply::Done
