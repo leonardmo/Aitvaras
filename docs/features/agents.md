@@ -251,11 +251,12 @@ title generation, routine review, drafting a proposal, and the like.
 - **Project history (D34).** `aitvaras_search_project_chats` finds earlier
   work and `aitvaras_read_project_chat` pages through permitted entries.
   `aitvaras_project_chats` lists the other running chats and the files
-  they changed.
+  they changed, plus chats paused by the user or stopped at a usage limit.
   See [chat.md](chat.md#working-in-the-same-folder-304).
 - **Project conversations (D34).** `aitvaras_message_chat` queues information,
   requests and replies between connected chats. Each device checks access.
-  Messages arrive as quoted data on ordinary turns. See
+  Messages arrive as quoted data. Requests and replies can start a turn.
+  Set `wakeOnReceipt` to wake on receipt or failure. See
   [chat.md](chat.md#conversations-305).
 - **`aitvaras_set_title`** sets the chat's title and glyph once, in the
   first turn. It needs no card and changes only the chat's own label.

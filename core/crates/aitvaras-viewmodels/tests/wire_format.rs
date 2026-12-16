@@ -228,6 +228,7 @@ async fn chat_patches_as_json() {
                     servers: Vec::new(),
                 }],
                 queue_paused: false,
+                automation_paused: false,
                 stop: None,
                 next_wakeup_ms: None,
                 reviewing: vec![ToolReviewView {
@@ -246,6 +247,7 @@ async fn chat_patches_as_json() {
                 queue: Vec::new(),
                 proposals: Vec::new(),
                 queue_paused: true,
+                automation_paused: false,
                 stop: Some(StopActions {
                     after_seq: 41,
                     can_retry: true,

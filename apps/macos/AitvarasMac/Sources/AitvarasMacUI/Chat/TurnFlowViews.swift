@@ -254,3 +254,20 @@ extension ChatAgent {
         }
     }
 }
+
+/// A paused chat still accepts messages. Only the user can resume it.
+struct AutomationPauseRow: View {
+    let resume: () -> Void
+
+    var body: some View {
+        HStack(spacing: AitvarasTokens.Space.sm) {
+            Text("Automation paused until you resume or send a message.")
+                .font(.system(size: AitvarasTokens.Text.footnote))
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Resume", action: resume)
+                .buttonStyle(.aitvaras(.plain, size: .sm))
+        }
+    }
+}

@@ -31,6 +31,7 @@ fn setup(store: &Store) -> Message {
                     text: "Report".into(),
                     kind: Kind::Info,
                     reply_to: None,
+                    wake_on_receipt: false,
                 },
                 status: Status::Queued,
                 permission: mail::permission(ctx.conn(), PROJECT, a, b, None)?.unwrap(),
@@ -76,6 +77,7 @@ fn conversation_restart_move_replay_and_reapproval() {
                 agent: "claude".into(),
                 title: "Example".into(),
                 glyph: "chat".into(),
+                automation_paused: false,
                 archived: false,
                 title_pending: false,
                 mode: Mode::Ask,
@@ -177,4 +179,41 @@ fn conversation_archive_preserves_a_local_agent_receipt() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn only_unreported_requests_replies_and_opted_in_final_receipts_wake() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = common::open(dir.path(), 1).store;
+    let mut m = setup(&store);
+    let (a, b) = (m.source, m.draft.chat);
+    m.status = Status::Delivered;
+    assert!(!mail::wakes(b, &m));
+    for kind in [Kind::Request, Kind::Reply] {
+        m.draft.kind = kind;
+        assert!(mail::wakes(b, &m));
+        assert!(
+            !mail::wakes(ChatId(Uuid::new_v4()), &m),
+            "recovered copy is not the recipient"
+        );
+    }
+    for status in [
+        Status::Queued,
+        Status::Delivered,
+        Status::Cancelled,
+        Status::Received,
+        Status::Failed,
+    ] {
+        m.status = status;
+        m.reported = false;
+        m.draft.wake_on_receipt = false;
+        assert!(!mail::wakes(a, &m));
+        m.draft.wake_on_receipt = true;
+        assert_eq!(
+            mail::wakes(a, &m),
+            matches!(status, Status::Received | Status::Failed)
+        );
+        m.reported = true;
+        assert!(!mail::wakes(a, &m));
+    }
 }

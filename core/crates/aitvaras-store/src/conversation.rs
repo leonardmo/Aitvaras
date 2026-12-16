@@ -71,6 +71,68 @@ pub fn pending(
     Ok(out)
 }
 
+/// Inbox and outbox updates that can start a turn. A receipt is final
+/// only when the agent accepted the input, not when the owner stored it.
+pub fn wakes(chat: ChatId, m: &Message) -> bool {
+    !m.reported
+        && if m.source == chat {
+            m.draft.wake_on_receipt && matches!(m.status, Status::Received | Status::Failed)
+        } else {
+            m.draft.chat == chat
+                && m.status == Status::Delivered
+                && m.draft.kind != aitvaras_model::conversation::Kind::Info
+        }
+}
+
+pub fn ready(conn: &Connection, record: &chats::ChatRecord) -> Result<Option<Uuid>, StoreError> {
+    let chat = record.id;
+    if record.automation_paused
+        || record.archived
+        || record.status != chats::ChatStatus::Idle
+        || crate::turns::next_ready(conn, chat)?.is_some()
+    {
+        return Ok(None);
+    }
+    for (_, m) in pending(conn, Some(chat))? {
+        if wakes(chat, &m)
+            && m.project == record.project
+            && (m.source == chat || allowed(conn, &m)?)
+        {
+            return Ok(Some(m.id));
+        }
+    }
+    Ok(None)
+}
+
+/// Incoming mail is not a new turn. Continue and Retry still name the
+/// preceding stopped row even when messages arrived in the meantime.
+pub fn last_turn_row(conn: &Connection, chat: ChatId) -> Result<u64, StoreError> {
+    // A failed Move can append a notice after a usage limit. Look past
+    // such notices only for an outstanding usage-limit stop. Launch
+    // failures and restart notices are themselves actionable rows.
+    let sql = format!(
+        "SELECT seq, row FROM transcript WHERE chat=?1 AND NOT ({FILTER}) ORDER BY seq DESC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let mut rows = statement.query([chat.as_bytes().as_slice()])?;
+    let mut last = None;
+    while let Some(row) = rows.next()? {
+        let seq = row.get::<_, i64>(0)? as u64;
+        last.get_or_insert(seq);
+        let json = row.get::<_, String>(1)?;
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else {
+            break;
+        };
+        if value["stopped"].get("usage_limit").is_some() {
+            return Ok(seq);
+        }
+        if value.get("notice").is_none() {
+            break;
+        }
+    }
+    Ok(last.unwrap_or(0))
+}
+
 pub fn known_contact(conn: &Connection, a: ChatId, b: ChatId) -> Result<bool, StoreError> {
     let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM transcript WHERE {FILTER} AND chat=?1 AND

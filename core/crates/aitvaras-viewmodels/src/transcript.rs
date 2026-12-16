@@ -369,6 +369,9 @@ pub struct TranscriptLive {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub queue_paused: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub automation_paused: bool,
     /// What the stopped row offers, while there is one.
     pub stop: Option<StopActions>,
     /// When the agent's next wake-up is due (Unix ms).
@@ -835,6 +838,7 @@ fn describe(marker: &Marker) -> (String, MarkerTone) {
     match marker {
         Marker::Autonomous(reason) => {
             let why = match reason {
+                WakeReason::Conversation => "a project message",
                 WakeReason::Wakeup => "a wakeup it scheduled",
                 WakeReason::Scheduled => "a scheduled task",
                 WakeReason::Monitor => "something it watches",
@@ -1074,6 +1078,7 @@ impl Screen for TranscriptScreen {
                         .map(Into::into)
                         .collect()
                 },
+                automation_paused: record.as_ref().is_some_and(|r| r.automation_paused),
                 queue_paused,
                 stop,
                 next_wakeup_ms,

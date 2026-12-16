@@ -72,6 +72,7 @@ pub struct UsageLimitOptions {
     rename_all_fields = "camelCase"
 )]
 pub enum TurnAction {
+    Resume,
     /// Sends exactly "Continue where you stopped." to the same session.
     Continue {
         after_seq: u64,
@@ -163,11 +164,11 @@ fn stop_actions(
     triggers: &[turns::ChatTrigger],
 ) -> Result<Option<StopActions>, StoreError> {
     let chat = record.id;
-    let seq = record.rows;
-    if seq == 0 || record.status.is_active() || record.status == ChatStatus::Moving {
+    if record.rows == 0 || record.status.is_active() || record.status == ChatStatus::Moving {
         return Ok(None);
     }
-    if turns::attempt(conn, chat, seq)?.is_some() {
+    let seq = aitvaras_store::conversation::last_turn_row(conn, chat)?;
+    if seq == 0 || turns::attempt(conn, chat, seq)?.is_some() {
         return Ok(None);
     }
     let Some(stored) = chats::range(conn, chat, seq, seq)?.pop() else {
@@ -219,6 +220,7 @@ impl Core {
         let chat = crate::core::chat_id(chat)?;
         let service = self.chats();
         match action {
+            TurnAction::Resume => service.resume(chat).await?,
             TurnAction::Continue { after_seq } => service.continue_turn(chat, after_seq).await?,
             TurnAction::Retry { after_seq } => service.retry(chat, after_seq).await?,
             TurnAction::ContinueWith { after_seq, agent } => {

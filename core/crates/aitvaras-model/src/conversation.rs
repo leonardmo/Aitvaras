@@ -11,10 +11,10 @@ pub fn definition() -> ToolDefinition {
     ToolDefinition {
         name: SEND.into(),
         title: TITLE.into(),
-        description: "Queue quoted data for another chat in this project. The first message needs permission. Reply with the original message ID in replyTo. Delivery status arrives in turn context.".into(),
+        description: "Queue quoted data for another chat in this project. The first message needs permission. Reply with the original message ID in replyTo. Info waits. Requests and replies wake idle chats. End your turn to wait for a reply. Set wakeOnReceipt for a turn on agent receipt or failure.".into(),
         input_schema: json!({"type":"object","additionalProperties":false,"required":["chat","kind","text"],"properties":{
             "chat":{"type":"string"},"kind":{"enum":["info","request","reply"],"type":"string"},
-            "text":{"type":"string","maxLength":4096},"replyTo":{"type":"string"}
+            "wakeOnReceipt":{"type":"boolean"},"text":{"type":"string","maxLength":4096},"replyTo":{"type":"string"}
         }}),
         risk: Risk::Confirmable, always_asks:true, annotations:None,
     }
@@ -35,6 +35,8 @@ pub struct Draft {
     pub kind: Kind,
     pub text: String,
     pub reply_to: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wake_on_receipt: bool,
 }
 impl Draft {
     pub fn valid(&self, source: ChatId) -> bool {

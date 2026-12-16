@@ -180,6 +180,7 @@ impl AppHandler for AppRouter {
             }
             m @ (AppMessage::MoveCheck { .. }
             | AppMessage::MoveOffer { .. }
+            | AppMessage::PausedMoveOffer { .. }
             | AppMessage::MoveFetch { .. }
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }
