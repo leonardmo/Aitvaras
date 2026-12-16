@@ -12,7 +12,7 @@
     "app-icon": "node scripts/app-icon.mjs"
   },
   "devDependencies": {
-    "lucide-static": "1.88.0",
+    "lucide-static": "1.91.0",
     "style-dictionary": "5.8.0"
   },
   "engines": {
