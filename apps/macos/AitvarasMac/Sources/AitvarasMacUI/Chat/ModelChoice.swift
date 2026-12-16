@@ -2,7 +2,7 @@ import AitvarasCore
 import SwiftUI
 
 /// What the Model chip shows and offers (#282): the agent, a model from the
-/// list its CLI reported on this Mac, and an effort the model accepts. The
+/// list its CLI reported on the device that runs the chat, and an effort the model accepts. The
 /// core checks every choice again; this only decides what the menu shows.
 struct ModelChoice: Equatable {
     var agent: ChatAgent
@@ -16,6 +16,19 @@ struct ModelChoice: Equatable {
         guard !models.isEmpty else { return ModelChoice(agent: agent, model: "", effort: "") }
         let info = models.first { $0.id == model } ?? models.first { $0.isDefault } ?? models[0]
         return ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info))
+    }
+
+    /// What a new chat starts with. `here`: it runs on this Mac, whose
+    /// project default is known and pinned. Another device applies its own
+    /// when the user picks no model, so the chip names none then: what it
+    /// shows is what runs (#282).
+    static func forNewChat(
+        agent: ChatAgent, picked: ModelChoice?, projectDefault: ModelChoice?, here: Bool, in models: [ChatModel]
+    ) -> ModelChoice {
+        let picked = picked?.agent == agent ? picked : nil
+        guard here || picked?.model.isEmpty == false else { return ModelChoice(agent: agent, model: "", effort: "") }
+        let chosen = picked ?? (projectDefault?.agent == agent ? projectDefault : nil)
+        return .pinned(agent: agent, model: chosen?.model ?? "", effort: chosen?.effort ?? "", in: models)
     }
 
     /// The effort to keep on `model`: the chosen one where it accepts it,
@@ -36,9 +49,16 @@ struct ModelChoice: Equatable {
         ModelChoice(agent: agent, model: info.id, effort: Self.effort(effort, for: info))
     }
 
-    /// The model is no longer in its CLI's list: Send waits for another.
+    /// The model is no longer in its CLI's list.
     func isRetired(in models: [ChatModel]) -> Bool {
         !model.isEmpty && !models.isEmpty && !models.contains { $0.id == model }
+    }
+
+    /// Send waits for another model. Not while the chat's device is out of
+    /// reach: no other can be picked then, and the message waits and runs
+    /// on the CLI's default there.
+    func holdsSend(in models: [ChatModel], reachable: Bool) -> Bool {
+        reachable && isRetired(in: models)
     }
 
     /// The chip's words: agent, model and effort, the parts that are set.
@@ -71,6 +91,8 @@ struct ModelChip: View {
     let agents: [ChatAgent]
     /// A change waits for the next turn.
     var pending = false
+    /// The chat's device can take a change now.
+    var reachable = true
     let choose: (ModelChoice) -> Void
 
     private var current: [ChatModel] { models[choice.agent] ?? [] }
@@ -141,7 +163,10 @@ struct ModelChip: View {
 
     private var help: String {
         if retired {
-            return "\(choice.agent.shortTitle) no longer offers \(choice.model). Pick another model to send."
+            let gone = "\(choice.agent.shortTitle) no longer offers \(choice.model)."
+            return reachable
+                ? "\(gone) Pick another model to send."
+                : "\(gone) Its device is offline; your next message runs on the default model."
         }
         if pending { return "\(choice.title(in: current)): applies from the next message" }
         return "\(choice.title(in: current)): the agent, model and effort for this chat"

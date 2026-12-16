@@ -415,7 +415,7 @@ fn compatibility_follows_d9() {
 
 #[test]
 fn a_report_without_models_still_reads_and_none_go_out_empty() {
-    // A 1.4 peer's tool entry has no `models`.
+    // A 1.6 peer's tool entry has no `models`.
     let old = r#"{"name":"claude","found":true,"install":null,"docs":"d"}"#;
     let tool: aitvaras_peer::ToolProbe = serde_json::from_str(old).unwrap();
     assert!(tool.models.is_empty());

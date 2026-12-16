@@ -13,7 +13,7 @@ use std::time::Duration;
 use aitvaras_agents::ModelInfo;
 use aitvaras_agents::login::{LoginCli, LoginCommand};
 use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
-use aitvaras_peer::protocol::{Envelope, Request};
+use aitvaras_peer::protocol::{Envelope, Request, Response};
 use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::LoginRunner;
@@ -103,11 +103,13 @@ async fn peer(
     window: Duration,
 ) -> Peer {
     let info = Arc::new(Info(if serve { "server" } else { "mac" }));
-    peer_with(net, n, serve, runner, window, info, Vec::new()).await
+    peer_with(net, n, serve, runner, window, info, Vec::new(), false).await
 }
 
 /// [`peer`] with its own status and the models its fake CLI lists,
-/// stored before the mesh starts.
+/// stored before the mesh starts. `older`: it answers like a build from
+/// before protocol 1.7, which can't read the actions that name a model.
+#[allow(clippy::too_many_arguments)]
 async fn peer_with(
     net: &MemoryNetwork,
     n: u8,
@@ -116,6 +118,7 @@ async fn peer_with(
     window: Duration,
     info: Arc<dyn PeerHost>,
     models: Vec<ModelInfo>,
+    older: bool,
 ) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let launcher = Arc::new(FakeLauncher::default());
@@ -139,7 +142,24 @@ async fn peer_with(
             .unwrap();
         assert!(!stored.is_empty());
     }
-    let (mesh, inbox) = net.join(device(n));
+    let (mesh, mut inbox) = net.join(device(n));
+    if older {
+        let (forward, received) = tokio::sync::mpsc::channel(32);
+        let mut all = std::mem::replace(&mut inbox, received);
+        tokio::spawn(async move {
+            while let Some(incoming) = all.recv().await {
+                let body = String::from_utf8_lossy(&incoming.body).into_owned();
+                if body.contains("\"startChatWithModel\"") || body.contains("\"setChatModel\"") {
+                    let refused = Response::Error {
+                        message: "malformed app message".into(),
+                    };
+                    incoming.reply(Envelope::new(refused).encode());
+                } else if forward.send(incoming).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
@@ -1600,7 +1620,7 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
         listed("--dangerously-skip-permissions", &[], false),
         listed("ok-2", &["low", "--yolo"], false),
     ];
-    let server = peer_with(&net, 1, true, None, window, Arc::new(WithClaude), models).await;
+    let server = peer_with(&net, 1, true, None, window, Arc::new(WithClaude), models, false).await;
     let mac = peer(&net, 2, false, None, window).await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
@@ -1685,6 +1705,57 @@ async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() 
     assert_eq!((row.model.as_str(), row.effort.as_str()), ("big-1", "low"));
     assert_eq!(server.launcher.launched(), 1);
     assert_eq!(mac.launcher.launched(), 0);
+}
+
+/// A device on a version from before the Model chip still starts chats,
+/// as long as no model is named; one that is gets refused, not dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_device_still_starts_chats_without_a_model() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let info = Arc::new(WithClaude);
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), true).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let start = |mode, model: Option<&str>| {
+        let (remote, model) = (remote.clone(), model.map(str::to_owned));
+        async move {
+            let agent = ChatAgent::ClaudeCode;
+            remote
+                .start_chat_with(&general(), agent, "Hello", mode, model, None)
+                .await
+        }
+    };
+
+    start(None, None).await.unwrap();
+    let chat = start(Some(ChatMode::Ask), None).await.unwrap();
+    eventually("both chats launch", || server.launcher.launched() == 2).await;
+
+    assert!(start(None, Some("big-1")).await.is_err());
+    assert!(remote.set_chat_model(&chat, "big-1", "").await.is_err());
+    assert_eq!(server.launcher.launched(), 2);
+}
+
+/// What an owner answers to an action from a newer version: an error, and
+/// nothing starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_action_is_refused() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let action = serde_json::json!({"type": "action", "action": {
+        "type": "startChatWithSomethingNewer", "project": general(),
+        "agent": "claudeCode", "text": "Hello"
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    let answer = mac
+        .mesh
+        .request(device(1), body, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    assert!(matches!(answer.body, Response::Error { .. }));
+    assert_eq!(server.launcher.launched(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
