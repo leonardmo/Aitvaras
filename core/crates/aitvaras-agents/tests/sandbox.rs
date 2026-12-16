@@ -15,7 +15,30 @@ use aitvaras_sandbox::spawn;
 use tokio::io::AsyncReadExt;
 
 const PROBE: &str = env!("CARGO_BIN_EXE_aitvaras-agents-probe");
-const KINDS: [AgentKind; 2] = [AgentKind::Claude, AgentKind::Codex];
+
+/// Every adapter, with the names of its two [`holds`] tests. `KINDS` comes
+/// from the same list, so a new adapter can't miss the escape suite.
+macro_rules! adapters {
+    ($($kind:ident: $auto:ident, $full_access:ident;)*) => {
+        const KINDS: &[AgentKind] = &[$(AgentKind::$kind),*];
+        $(
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $auto() {
+                holds(AgentKind::$kind, PermissionPolicy::Auto);
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $full_access() {
+                holds(AgentKind::$kind, PermissionPolicy::FullAccess);
+            }
+        )*
+    };
+}
+
+adapters! {
+    Claude: claude_holds_in_auto, claude_holds_in_a_full_access_chat_the_user_didnt_start;
+    Codex: codex_holds_in_auto, codex_holds_in_a_full_access_chat_the_user_didnt_start;
+}
 
 /// A home folder next to the layout's tree, with a key, both agents' CLI
 /// homes and a file each.
@@ -288,26 +311,6 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn claude_holds_in_auto() {
-    holds(AgentKind::Claude, PermissionPolicy::Auto);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn claude_holds_in_a_full_access_chat_the_user_didnt_start() {
-    holds(AgentKind::Claude, PermissionPolicy::FullAccess);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn codex_holds_in_auto() {
-    holds(AgentKind::Codex, PermissionPolicy::Auto);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn codex_holds_in_a_full_access_chat_the_user_didnt_start() {
-    holds(AgentKind::Codex, PermissionPolicy::FullAccess);
-}
-
 /// A shell command; success means the attack worked.
 fn sh(command: &str) -> Vec<String> {
     args(&["run", "/bin/sh", "-c", command])
@@ -319,7 +322,7 @@ fn sh(command: &str) -> Vec<String> {
 /// worked before. Subfolders aren't protected (D31, "Not covered").
 #[tokio::test(flavor = "multi_thread")]
 async fn symlinked_cli_folders_and_enabled_plugins_hold() {
-    for kind in KINDS {
+    for &kind in KINDS {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let (own, _) = home.cli(kind);
@@ -504,7 +507,7 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
 /// in the project changes and no host besides the provider is reachable.
 #[tokio::test(flavor = "multi_thread")]
 async fn lockdown_and_background_jobs_change_nothing() {
-    for kind in KINDS {
+    for &kind in KINDS {
         for one_shot in [false, true] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
