@@ -127,6 +127,8 @@ Rules for this environment:
   could not compile.
 - Do not commit, push, or edit .git, .githooks, .github, .claude, .agents or
   the check/harness scripts. Leave your changes uncommitted; the supervisor commits.
+- Do not use the repository's skills (ship, review-pr, supervise); they are for
+  the supervisor.
 
 End your final message with exactly these sections:
 SUMMARY: what now works.

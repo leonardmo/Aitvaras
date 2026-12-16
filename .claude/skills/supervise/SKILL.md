@@ -31,8 +31,8 @@ record the decision in the PR.
 1. `limits`: check the windows and estimate whether the goal fits.
 2. `prepare <branch>`: one branch per goal, usually `codex/<topic>`.
 3. Keep the Mac awake for the length of the job: in the Claude desktop app with
-   `mcp__ccd_host__request_keep_awake`, elsewhere with `caffeinate -i` in the
-   background, stopped when the job ends.
+   `mcp__ccd_host__request_keep_awake`, elsewhere by starting
+   each `run` as `caffeinate -i scripts/codex-task.sh run …`, which ends with it.
 4. Keep run notes in your scratchpad: the plan, tasks, decisions, open items.
 
 ## 3. Plan with Codex

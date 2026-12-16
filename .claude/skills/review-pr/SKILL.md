@@ -34,7 +34,9 @@ fail open on an input the recorded sessions never contain.
   Claude model, and never start another provider's CLI to get one. The reviewer
   runs on the newest model your model list describes as the most capable, at
   your session's reasoning effort. If you can't choose a model for a subagent,
-  let it inherit yours and say so in the report.
+  let it inherit yours and say so in the report. If your session wrote the
+  change, don't drop or downgrade a reviewer finding silently: list it in the
+  report with the reason.
 
 `reviewer` and `privacy-auditor` are defined in `.claude/agents/`. If your tool
 doesn't know them by name, start a fresh subagent without your conversation
