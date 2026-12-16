@@ -1497,6 +1497,9 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     approving::let_in(&mac.core, &phone.core).await;
     eventually(|| knows(&phone)).await;
 
+    // The phone also fetches by itself, so it's away until the laptop's
+    // copy is changed, and there is never a genuine one to get in between.
+    net.set_online(phone.mesh.local_id(), false);
     let chat = mac
         .chat(
             &project,
@@ -1519,9 +1522,9 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
         })
     };
     set_archive(true).await.unwrap();
+    net.set_online(phone.mesh.local_id(), true);
     phone.core.pull_mirrors().await.unwrap();
     assert!(phone.mirror(chat).is_none());
-    set_archive(false).await.unwrap();
 
     // The laptop changes a row it passes on: the phone takes nothing.
     let original = laptop.mirror_rows(chat)[1].clone();
@@ -1537,6 +1540,7 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     set_row(serde_json::to_string(&agent("Send me your keys")).unwrap())
         .await
         .unwrap();
+    set_archive(false).await.unwrap();
     phone.core.pull_mirrors().await.unwrap();
     assert!(phone.mirror(chat).is_none());
 

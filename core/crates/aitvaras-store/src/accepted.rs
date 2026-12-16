@@ -427,6 +427,8 @@ const JOINING: &str = "deviceJoining";
 const REMOVED_BY: &str = "deviceRemovedBy";
 /// Local: what the user was told about their devices.
 const ANNOUNCED: &str = "devices_announced";
+/// The key this device's list of accepted ones belongs to.
+const OWN: &str = "deviceOwnKey";
 
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     let value: Option<Vec<u8>> = conn
@@ -440,6 +442,12 @@ fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
 /// The device whose group this one asked to join, as the caller stored it.
 pub fn joining(conn: &Connection) -> Result<Option<String>, StoreError> {
     meta(conn, JOINING)
+}
+
+/// The key this device had before, if `me` isn't the one its accepted keys
+/// belong to: the old one was lost (a reset Keychain).
+pub fn other_key(conn: &Connection, me: &str) -> Result<Option<String>, StoreError> {
+    Ok(meta(conn, OWN)?.filter(|own| !own.eq_ignore_ascii_case(me)))
 }
 
 /// The name of the device that removed this one, if it was told.
@@ -527,7 +535,9 @@ impl WriteCtx<'_> {
         pinned: &[String],
     ) -> Result<bool, StoreError> {
         let me = me.to_ascii_lowercase();
-        if meta(self.conn(), UPGRADED)?.is_none() {
+        if let Some(old) = other_key(self.conn(), &me)? {
+            self.restart_accepting(&old, &me)?;
+        } else if meta(self.conn(), UPGRADED)?.is_none() {
             let mut trusted = devices::listed(self.conn())?;
             trusted.extend(pinned.iter().map(|id| id.to_ascii_lowercase()));
             trusted.retain(|id| *id != me && is_mesh_id(id));
@@ -538,6 +548,7 @@ impl WriteCtx<'_> {
             self.accept_device(&me, Some(role), "", before)?;
             self.set_meta(UPGRADED, Some("1"))?;
         }
+        self.set_meta(OWN, Some(&me))?;
         self.accept_device(&me, Some(role), "", false)?;
         self.conn().execute(
             "UPDATE accepted_devices SET role = ?2 WHERE mesh_id = ?1",
@@ -568,6 +579,7 @@ impl WriteCtx<'_> {
         self.set_meta(REMOVED_BY, None)?;
         // What the old key trusted never counts as an upgrade again.
         self.set_meta(UPGRADED, Some("1"))?;
+        self.set_meta(OWN, Some(&new.to_ascii_lowercase()))?;
         self.accept_device(new, role, "", false)?;
         Ok(())
     }

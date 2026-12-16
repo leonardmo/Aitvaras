@@ -566,6 +566,19 @@ impl Core {
             setup.info.app_version(),
             setup.peers_file,
         );
+        // With a new key because the old one was lost, this device starts
+        // over: nobody accepts it, and it accepts nobody.
+        let me = setup.network.local_id().to_hex();
+        if self
+            .store
+            .read(move |conn| accepted::other_key(conn, &me))?
+            .is_some()
+        {
+            for id in setup.network.pinned() {
+                setup.network.revoke(&id);
+            }
+            client.forget_all()?;
+        }
         // Which keys count, from before the first connection.
         let pinned = trusted_ids(setup.network.as_ref(), &client);
         let joiner = Joiner::start(

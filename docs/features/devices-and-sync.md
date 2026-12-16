@@ -32,6 +32,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   - Two devices that each have other devices can't be paired: one has to be
     removed from its group first. Two servers can't either: a device with a
     screen comes first.
+  - A device that lost its key (a reset Keychain) starts over with a new
+    one: it trusts none of the others and pairs again like a new device. Its
+    old key stays on their lists until the user removes it.
   - If a device is accepted on some devices and waits on another, it can be
     approved there again.
 - **Notifications.** Every device with a screen says once when a device

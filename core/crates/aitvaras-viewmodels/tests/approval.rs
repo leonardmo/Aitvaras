@@ -659,6 +659,30 @@ async fn a_device_turned_down_elsewhere_stops_waiting() {
     }
 }
 
+/// A device whose key is gone (a reset Keychain) starts over with its new
+/// one: it trusts nobody by its old list, isn't its own other device, and
+/// gets back in like any new device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_lost_its_key_starts_over() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let old = phone.id();
+    let (dir, name) = (phone.dir.clone(), phone.name);
+    phone.core.shutdown().await;
+    drop(phone);
+    let phone = start(&net, name, Arc::default(), dir).await;
+    assert_ne!(phone.id(), old);
+    assert_eq!(phone.state().await, GroupState::Alone);
+    assert!(phone.mesh.trust().pinned().is_empty());
+    nobody_accepts(&[&phone], &server.id()).await;
+    nobody_accepts(&[&phone], &old).await;
+
+    phone.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(phone.state().await, GroupState::Waiting { .. }));
+    let_in(&mac.core, &phone.core).await;
+    assert!(server.accepts(&mac) && mac.accepts(&server), "no removal");
+}
+
 /// A lost device is removed first; then the only one left is enough.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_removing_a_lost_device_the_last_screen_is_enough() {
