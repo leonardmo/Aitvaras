@@ -857,6 +857,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func addMemory(input: NewMemoryInput) async throws  -> String
     
+    /**
+     * The models an agent offers on this device, as last read.
+     */
+    func agentModels(agent: ChatAgent) async throws  -> [ChatModel]
+    
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
@@ -1022,6 +1027,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func recreateWorktree(chatId: String) async throws 
     
     /**
+     * Reads an agent's list again when its CLI changed, and returns it.
+     */
+    func refreshAgentModels(agent: ChatAgent) async throws  -> [ChatModel]
+    
+    /**
      * The user chose `value` for a new chat in the project (agent, model
      * or effort).
      */
@@ -1075,6 +1085,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * next turn, and new chats in its project start in it.
      */
     func setChatMode(chatId: String, mode: ChatMode) async throws 
+    
+    /**
+     * Sets the chat's model and effort; they apply from the next turn
+     * (#282).
+     */
+    func setChatModel(chatId: String, model: String, effort: String) async throws 
     
     /**
      * Switches a server on or off in one project.
@@ -1139,7 +1155,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * projects only), with staged attachments. `mode` `None` takes the
      * project's.
      */
-    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String]) async throws  -> String
+    func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?) async throws  -> String
     
     func stopChat(chatId: String) async throws 
     
@@ -1346,6 +1362,25 @@ open func addMemory(input: NewMemoryInput)async throws  -> String  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The models an agent offers on this device, as last read.
+     */
+open func agentModels(agent: ChatAgent)async throws  -> [ChatModel]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeChatModel.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2041,6 +2076,25 @@ open func recreateWorktree(chatId: String)async throws   {
 }
     
     /**
+     * Reads an agent's list again when its CLI changed, and returns it.
+     */
+open func refreshAgentModels(agent: ChatAgent)async throws  -> [ChatModel]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_refresh_agent_models(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeChatModel.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * The user chose `value` for a new chat in the project (agent, model
      * or effort).
      */
@@ -2270,6 +2324,26 @@ open func setChatMode(chatId: String, mode: ChatMode)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_mode(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeChatMode_lower(mode)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sets the chat's model and effort; they apply from the next turn
+     * (#282).
+     */
+open func setChatModel(chatId: String, model: String, effort: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_model(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(model),FfiConverterString.lower(effort)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2512,12 +2586,12 @@ open func startChatInMode(projectId: String, agent: ChatAgent, text: String, mod
      * projects only), with staged attachments. `mode` `None` takes the
      * project's.
      */
-open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String])async throws  -> String  {
+open func startChatWith(projectId: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool, attachments: [String], model: String?, effort: String?)async throws  -> String  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_start_chat_with(
-                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(text),FfiConverterOptionTypeChatMode.lower(mode),FfiConverterBool.lower(worktree),FfiConverterSequenceString.lower(attachments),FfiConverterOptionString.lower(model),FfiConverterOptionString.lower(effort)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -5021,6 +5095,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatModel]
+
+    public static func write(_ value: [ChatModel], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatModel.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatModel] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatModel]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatModel.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMemoryChangeRow: FfiConverterRustBuffer {
     typealias SwiftType = [MemoryChangeRow]
 
@@ -5248,6 +5347,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_add_memory() != 9859) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models() != 9462) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5365,6 +5467,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_recreate_worktree() != 8945) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_refresh_agent_models() != 61681) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remember_chat_choice() != 1480) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5407,6 +5512,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_mode() != 51981) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_model() != 36381) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5443,7 +5551,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_in_mode() != 63852) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 40604) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_start_chat_with() != 39493) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {

@@ -111,24 +111,23 @@ enum ChatTarget: @unchecked Sendable {
 
     func startChat(
         project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool = false,
-        attachments: [String] = []
+        attachments: [String] = [], model: String? = nil, effort: String? = nil
     ) async throws -> String {
-        if case .mac(let c) = self, !attachments.isEmpty || worktree {
+        switch self {
+        // A chat on this Mac takes the model chosen from this Mac's lists;
+        // one on another device starts with that device's defaults.
+        case .mac(let c):
             return try await c.startChatWith(
-                projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
-        }
-        guard attachments.isEmpty else {
-            throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
-        }
-        return switch (self, mode) {
-        case (.mac(let c), .some(let mode)):
-            try await c.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
-        case (.device(let r), .some(let mode)):
-            try await r.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
-        case (.mac(let c), nil):
-            try await c.startChat(projectId: project, agent: agent, text: text)
-        case (.device(let r), nil):
-            try await r.startChat(projectId: project, agent: agent, text: text)
+                projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
+                model: model, effort: effort)
+        case .device(let r):
+            guard attachments.isEmpty else {
+                throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
+            }
+            if let mode {
+                return try await r.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
+            }
+            return try await r.startChat(projectId: project, agent: agent, text: text)
         }
     }
 

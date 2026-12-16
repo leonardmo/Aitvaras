@@ -275,6 +275,29 @@ impl CodexAdapter {
         }
     }
 
+    /// The models Codex offers (#282): every page of `model/list`. A page
+    /// that fails fails the read: half a list would retire the models on
+    /// the rest.
+    async fn list_models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        // A bound, so a CLI that keeps answering with a cursor can't hold
+        // the start.
+        for _ in 0..10 {
+            let mut params = json!({});
+            if let Some(cursor) = &cursor {
+                params["cursor"] = json!(cursor);
+            }
+            let page = self.rpc("model/list", params).await?;
+            models.extend(crate::models::from_codex_page(&page));
+            match page["nextCursor"].as_str() {
+                Some(next) if !next.is_empty() => cursor = Some(next.to_owned()),
+                _ => return Ok(models),
+            }
+        }
+        Ok(models)
+    }
+
     /// What the thread actually loaded: every server that isn't off, with
     /// its origin (#123 reach view). A failed status read reports nothing
     /// rather than failing the start.
@@ -413,6 +436,10 @@ fn rpc_error(error: &Value) -> AgentError {
 impl Agent for CodexAdapter {
     fn kind(&self) -> AgentKind {
         AgentKind::Codex
+    }
+
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        self.list_models().await
     }
 
     fn capabilities(&self) -> &'static CapabilityTable {

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use aitvaras_agents::ModelInfo;
 use aitvaras_agents::launch::{self, LaunchSpec, Profile};
 use aitvaras_agents::sandbox::{self, Host};
 use aitvaras_agents::{
@@ -117,6 +118,21 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
     /// no reviewer: Auto falls back to D30's rules there.
     fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {
         None
+    }
+
+    /// The CLI's version, cheaply: the model list is read again only when
+    /// it changed (#282). `None` where the launcher can't tell.
+    async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
+        None
+    }
+
+    /// The models and effort levels the CLI offers (#282): a run that
+    /// starts the CLI, reads its list and ends without a turn.
+    async fn models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, LaunchError> {
+        Err(LaunchError::Failed(format!(
+            "{} can't list its models here.",
+            agent_title(kind)
+        )))
     }
 }
 
@@ -233,6 +249,39 @@ impl CliLauncher {
 
 #[async_trait]
 impl Launcher for CliLauncher {
+    async fn cli_version(&self, kind: AgentKind) -> Option<String> {
+        let program = launch::locate(kind, self.path_var(), self.home.as_deref(), &is_executable)?;
+        let spec = LaunchSpec::new(self.home.clone().unwrap_or_default(), self.profile.clone());
+        let mut env = launch::child_env(kind, &self.parent_env, &spec);
+        env.retain(|(key, _)| key != "PATH");
+        env.push(("PATH".to_owned(), self.child_path(&program)));
+        aitvaras_agents::probe::version(&program, &env).await
+    }
+
+    async fn models(&self, kind: AgentKind) -> Result<Vec<ModelInfo>, LaunchError> {
+        // The reviewer's one-shot launch: no tools, no gateway, an empty
+        // folder. Nothing is sent, so no turn runs.
+        let agent = self.review_agent(kind)?;
+        let started = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            agent.start(SessionStart::New),
+        )
+        .await;
+        let models = match started {
+            Ok(Ok(())) => agent
+                .models()
+                .await
+                .map_err(|error| LaunchError::Failed(error.to_string())),
+            Ok(Err(error)) => Err(LaunchError::Failed(error.to_string())),
+            Err(_) => Err(LaunchError::Failed(format!(
+                "{} didn't answer in time.",
+                agent_title(kind)
+            ))),
+        };
+        agent.shutdown().await;
+        models
+    }
+
     async fn launch(
         &self,
         kind: AgentKind,
@@ -273,6 +322,16 @@ impl CliLauncher {
     async fn spec(&self, cwd: &Path, mode: LaunchMode, chat: Option<&ChatLaunch>) -> LaunchSpec {
         let mut spec = chat_spec(cwd, mode, self.profile.clone());
         spec.model = self.model.clone();
+        if let Some(chat) = chat {
+            // Checked against the CLI's list when chosen; checked again
+            // here, so nothing reaches the CLI as an option.
+            if aitvaras_agents::models::safe_value(&chat.model) {
+                spec.model = Some(chat.model.clone());
+            }
+            if aitvaras_agents::models::safe_value(&chat.effort) {
+                spec.effort = Some(chat.effort.clone());
+            }
+        }
         if let (Some(store), Some(chat)) = (&self.memory, chat) {
             let known = known_memories(store.clone(), chat.project).await;
             if let (Some(known), Some(instructions)) = (known, &mut spec.instructions) {
@@ -735,6 +794,8 @@ mod mode_tests {
             state: state.1,
             title_input: None,
             reviewer: None,
+            model: String::new(),
+            effort: String::new(),
         };
         let cwd = Path::new("/home/user/project");
         let told = launcher
@@ -757,5 +818,49 @@ mod mode_tests {
                 .expect("instructions")
                 .contains("Everywhere")
         );
+    }
+
+    /// A chat runs with its own model and effort (#282); a value that
+    /// could be read as an option never reaches the CLI.
+    #[tokio::test]
+    async fn a_chat_launches_with_its_model_and_effort() {
+        let launcher = CliLauncher::from_environment();
+        let chat = |model: &str, effort: &str| ChatLaunch {
+            chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
+            project: aitvaras_model::ProjectId(uuid::Uuid::from_u128(2)),
+            state: tokio::sync::watch::channel(aitvaras_tools::CallState {
+                mode: Mode::Auto,
+                turn: None,
+            })
+            .1,
+            title_input: None,
+            reviewer: None,
+            model: model.into(),
+            effort: effort.into(),
+            edit_hook: None,
+        };
+        let cwd = Path::new("/home/user/project");
+        let spec = launcher
+            .spec(
+                cwd,
+                LaunchMode::default(),
+                Some(&chat("claude-haiku-5-5", "low")),
+            )
+            .await;
+        assert_eq!(spec.model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(spec.effort.as_deref(), Some("low"));
+        let spec = launcher
+            .spec(
+                cwd,
+                LaunchMode::default(),
+                Some(&chat("--dangerously", "-x")),
+            )
+            .await;
+        assert_eq!(spec.model, None);
+        assert_eq!(spec.effort, None);
+        let spec = launcher
+            .spec(cwd, LaunchMode::default(), Some(&chat("", "")))
+            .await;
+        assert_eq!(spec.model, None, "empty: the CLI's own default");
     }
 }

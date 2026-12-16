@@ -98,4 +98,9 @@ pub trait Agent: Send + Sync {
     async fn compact(&self) -> Result<(), AgentError>;
     async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError>;
     async fn shutdown(&self);
+    /// The models and effort levels the CLI offers (#282), after
+    /// [`Agent::start`]. Empty when the CLI reports none.
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        Ok(Vec::new())
+    }
 }

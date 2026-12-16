@@ -1244,6 +1244,8 @@ async fn a_continued_full_access_chat_starts_in_auto() {
                     title: "Wide open".into(),
                     mode: Some(Mode::FullAccess),
                     user_started: true,
+                    model: String::new(),
+                    effort: String::new(),
                 },
             )?;
             chats::write_rows(

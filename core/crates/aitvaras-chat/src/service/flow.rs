@@ -432,6 +432,8 @@ impl ChatService {
         {
             return Ok(());
         }
+        // The device it comes from can't pick a model there yet (#282).
+        self.replace_retired_model(chat).await?;
         let start = TurnStart {
             from_user: true,
             delivery: Some(id),
@@ -694,6 +696,10 @@ impl ChatService {
                 );
                 note.push_str(&summary);
             }
+            // The old agent's model means nothing to the new one (#282).
+            let (model, effort) = self
+                .new_chat_model(record.project, kind, &StartOptions::default())
+                .await?;
             // The old agent's session ends here; the next turn starts the
             // new one.
             let session = lock(&self.sessions).get(&chat).cloned();
@@ -705,7 +711,7 @@ impl ChatService {
             }
             let name = agent_name(kind);
             self.store
-                .write(move |ctx| chats::switch_agent(ctx, chat, name, &note))
+                .write(move |ctx| chats::switch_agent(ctx, chat, name, (&model, &effort), &note))
                 .await?;
         }
         self.attempt(chat, after_seq, AttemptKind::Continue)
@@ -1055,6 +1061,8 @@ mod tests {
                         title: "Hello".into(),
                         mode: None,
                         user_started: true,
+                        model: String::new(),
+                        effort: String::new(),
                     },
                 )
             })

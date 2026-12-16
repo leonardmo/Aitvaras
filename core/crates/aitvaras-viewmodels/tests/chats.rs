@@ -732,7 +732,9 @@ async fn an_attachment_goes_with_the_message_and_shows_in_the_transcript() {
             "Read it",
             None,
             false,
-            &["x".into()]
+            &["x".into()],
+            None,
+            None
         )
         .await,
         Err(CoreError::Invalid { .. })
@@ -750,6 +752,8 @@ async fn an_attachment_goes_with_the_message_and_shows_in_the_transcript() {
             None,
             false,
             std::slice::from_ref(&staged.id),
+            None,
+            None,
         )
         .await
         .unwrap();

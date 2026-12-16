@@ -130,6 +130,9 @@ impl Mirror {
             rev: self.local_rev,
             mode: head.mode,
             user_started: true,
+            // A mirror is read-only here; its model stays with its owner.
+            model: String::new(),
+            effort: String::new(),
         }
     }
 }

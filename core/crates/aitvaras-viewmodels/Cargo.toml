@@ -38,7 +38,7 @@ uuid.workspace = true
 zeroize = "1"
 uniffi = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
-imagesize = "0.14"
+imagesize = "0.15"
 
 [dev-dependencies]
 aitvaras-testkit.workspace = true

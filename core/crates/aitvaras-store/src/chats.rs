@@ -88,6 +88,10 @@ pub struct ChatRecord {
     /// The user started this chat. Only then may Full access run without
     /// Aitvaras's sandbox (D31).
     pub user_started: bool,
+    /// The model the chat runs with; empty: the CLI's own default (#282).
+    pub model: String,
+    /// The effort; empty: the model's default.
+    pub effort: String,
 }
 
 impl ChatRecord {
@@ -107,6 +111,9 @@ pub struct NewChat {
     /// without one.
     pub mode: Option<Mode>,
     pub user_started: bool,
+    /// Empty: the CLI's own default (#282).
+    pub model: String,
+    pub effort: String,
 }
 
 impl NewChat {
@@ -124,6 +131,8 @@ impl NewChat {
             title: title.into(),
             mode: None,
             user_started: true,
+            model: String::new(),
+            effort: String::new(),
         }
     }
 }
@@ -138,7 +147,8 @@ pub struct StoredRow {
 }
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
-     mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision";
+     mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
+     model, effort";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -168,6 +178,8 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         title_rev: row.get(16)?,
         automation_paused: row.get(17)?,
         stop_revision: row.get(18)?,
+        model: row.get(19)?,
+        effort: row.get(20)?,
     })
 }
 
@@ -178,8 +190,8 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
         None => project_mode(ctx.conn(), chat.project)?,
     };
     ctx.conn().execute(
-        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5, ?6, ?7)",
+        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started, model, effort) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5, ?6, ?7, ?8, ?9)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -188,6 +200,8 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
             now as i64,
             mode.as_str(),
             i64::from(chat.user_started),
+            chat.model,
+            chat.effort,
         ],
     )?;
     // The user's agent is the project's last choice; one Aitvaras starts
@@ -199,9 +213,54 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
             aitvaras_model::settings::id::CHATS_AGENT,
             &chat.agent,
         )?;
+        remember_model(ctx, chat.project, &chat.model, &chat.effort)?;
     }
     ctx.changed(Change::Chats);
     get(ctx.conn(), chat.id)?.ok_or_else(|| StoreError::Corrupt("chat vanished".into()))
+}
+
+/// The model and effort are the project's last choice, where set (#282).
+fn remember_model(
+    ctx: &mut WriteCtx<'_>,
+    project: ProjectId,
+    model: &str,
+    effort: &str,
+) -> Result<(), StoreError> {
+    use aitvaras_model::settings::id;
+    if !model.is_empty() {
+        ctx.remember_choice(project, id::CHATS_MODEL, model)?;
+        ctx.remember_choice(project, id::CHATS_EFFORT, effort)?;
+    }
+    Ok(())
+}
+
+/// Changes the model and effort a chat runs with, from its next turn on
+/// (#282). `chosen`: the user picked them, so they and the chat's agent
+/// become the project's last choice. The caller checked them against the
+/// CLI's list.
+pub fn set_model(
+    ctx: &mut WriteCtx<'_>,
+    id: ChatId,
+    model: &str,
+    effort: &str,
+    chosen: bool,
+) -> Result<(), StoreError> {
+    let chat = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    ctx.conn().execute(
+        "UPDATE chats SET model = ?2, effort = ?3 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), model, effort],
+    )?;
+    if chosen && chat.user_started && !model.is_empty() {
+        ctx.remember_choice(
+            chat.project,
+            aitvaras_model::settings::id::CHATS_AGENT,
+            &chat.agent,
+        )?;
+        remember_model(ctx, chat.project, model, effort)?;
+    }
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(id));
+    Ok(())
 }
 
 /// New chats can offer their first meaningful user message to the label tool.
@@ -426,17 +485,20 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
 }
 
 /// "Continue with…" another agent: the chat runs on `agent` from now on,
-/// with a fresh native session and `catch_up` for its first turn.
+/// with a fresh native session, `catch_up` for its first turn, and a
+/// model and effort of its own.
 pub fn switch_agent(
     ctx: &mut WriteCtx<'_>,
     id: ChatId,
     agent: &str,
+    (model, effort): (&str, &str),
     catch_up: &str,
 ) -> Result<(), StoreError> {
     require(ctx, id)?;
     ctx.conn().execute(
-        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3 WHERE id = ?1",
-        params![id.as_bytes().as_slice(), agent, catch_up],
+        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3, model = ?4, effort = ?5 \
+         WHERE id = ?1",
+        params![id.as_bytes().as_slice(), agent, catch_up, model, effort],
     )?;
     ctx.changed(Change::Chats);
     ctx.changed(Change::Chat(id));

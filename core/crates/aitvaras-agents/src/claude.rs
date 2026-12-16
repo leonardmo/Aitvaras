@@ -240,6 +240,8 @@ pub struct ClaudeAdapter {
     is_file: FileProbe,
     reach: McpReach,
     instruction_bytes: u64,
+    /// What `initialize` reported (#282).
+    models: std::sync::Mutex<Vec<crate::models::ModelInfo>>,
 }
 
 /// Decides whether a path is a file. Injected so replays don't depend on
@@ -271,6 +273,7 @@ impl ClaudeAdapter {
             is_file: Arc::new(Path::is_file),
             reach: McpReach::default(),
             instruction_bytes: 0,
+            models: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -466,6 +469,14 @@ impl Agent for ClaudeAdapter {
         AgentKind::Claude
     }
 
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        Ok(self
+            .models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+
     fn capabilities(&self) -> &'static CapabilityTable {
         &CAPABILITIES
     }
@@ -497,6 +508,8 @@ impl Agent for ClaudeAdapter {
             })
             .collect();
         self.link.with(|p| p.merge_commands(commands));
+        *self.models.lock().unwrap_or_else(|e| e.into_inner()) =
+            crate::models::from_claude(&response);
         self.switch_off_servers().await?;
         if self.instruction_bytes > 0 {
             self.link.emit([AgentEvent::ContextAdded {

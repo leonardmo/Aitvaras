@@ -52,6 +52,15 @@ pub fn minimum_version(kind: AgentKind) -> (u32, u32, u32) {
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The CLI's version as `major.minor.patch`, or `None` when `--version`
+/// fails or can't be read.
+pub async fn version(program: &Path, env: &[(String, String)]) -> Option<String> {
+    match run(program, &["--version"], env).await {
+        Ok((true, out)) => parse_version(&out).map(|(a, b, c)| format!("{a}.{b}.{c}")),
+        _ => None,
+    }
+}
+
 /// Check one CLI for one profile. `program` is the located executable
 /// (`None` when it wasn't found); `env` is the profile's child environment.
 pub async fn probe(

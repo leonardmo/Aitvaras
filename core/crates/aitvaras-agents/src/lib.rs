@@ -24,6 +24,7 @@ pub mod input;
 pub mod launch;
 mod link;
 pub mod login;
+pub mod models;
 pub mod probe;
 pub mod sandbox;
 pub mod transcript;
@@ -40,6 +41,7 @@ pub use event::{
 };
 pub use input::{Attachment, CatchUp, MAX_INLINE_PDF, TurnInput};
 pub use launch::{McpOrigin, McpReach};
+pub use models::ModelInfo;
 pub use transport::{
     MAX_LINE_BYTES, Prepared, ProcessSpec, ProcessTransport, Transport, TransportError,
 };
