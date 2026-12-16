@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use aitvaras_mesh::{DeviceId, Dismissal, Mesh, verify};
+use aitvaras_mesh::{DeviceId, Dismissal, Mesh, MeshError, verify};
 use aitvaras_peer::{JoinHandler, JoinInfo, PeerClient, PeerHost, ProtocolError};
 use aitvaras_store::accepted::{
     self, DeviceRole, RecordKind, Signed, clean_name, is_grouped, proofs_about,
@@ -481,10 +481,37 @@ impl Joiner {
             .write(move |ctx| {
                 let from = said.from.to_hex();
                 let waits = joining(ctx.conn())?.is_some_and(|j| j.device == from);
-                let counts = waits || devices::standing(ctx.conn(), &from)? == Standing::Paired;
+                // Refused before the goodbye was read: now it has a name.
+                let unnamed = accepted::removed_by(ctx.conn())?.is_some_and(|by| by.is_empty());
+                let counts =
+                    waits || unnamed || devices::standing(ctx.conn(), &from)? == Standing::Paired;
                 if said.to == me && counts {
                     stop_waiting_for(ctx, &from)?;
                     ctx.set_removed_by(Some(&said.by))?;
+                }
+                Ok(())
+            })
+            .await
+    }
+
+    /// Asks `peer` again how things stand.
+    pub(crate) async fn ask(&self, peer: DeviceId) {
+        if let Err(JoinError::Protocol(ProtocolError::Mesh(MeshError::NotPaired(_)))) =
+            self.exchange(peer, false).await
+        {
+            let _ = self.refused(peer).await;
+        }
+    }
+
+    /// `peer` doesn't know this device any more. If this one waits for it,
+    /// the user turned it down while it was away.
+    async fn refused(&self, peer: DeviceId) -> Result<(), StoreError> {
+        self.store
+            .write(move |ctx| {
+                let from = peer.to_hex();
+                if joining(ctx.conn())?.is_some_and(|j| j.device == from) {
+                    stop_waiting_for(ctx, &from)?;
+                    ctx.set_removed_by(Some(""))?;
                 }
                 Ok(())
             })

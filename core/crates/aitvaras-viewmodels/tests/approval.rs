@@ -18,7 +18,8 @@ use aitvaras_store::ops::{self, EntityKind};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     AgentSource, Core, CoreConfig, DeviceLink, DeviceRole, DeviceRow, DevicesListener,
-    DevicesPatch, GroupListener, GroupPatch, GroupState, GroupView, MeshSetup, WaitingDevice,
+    DevicesPatch, GroupListener, GroupPatch, GroupState, GroupView, MeshSetup, Network,
+    WaitingDevice,
 };
 use approving::{joined, let_in, shown};
 
@@ -628,6 +629,34 @@ async fn a_removed_device_says_who_removed_it() {
         .approve_device(&laptop.id(), true)
         .await
         .unwrap_err();
+}
+
+/// A waiting device turned down on one it isn't connected to hears it from
+/// the one that paired it. If it was away then, that one refuses it later,
+/// and it stops waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_turned_down_elsewhere_stops_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, mac, _phone) = three(&net).await;
+    for away in [false, true] {
+        let laptop = peer(&net, "Laptop").await;
+        laptop.core.pair(&server.link()).await.unwrap();
+        assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+        shown(&mac.core, &accepted::short_code(&laptop.id())).await;
+        net.set_online(laptop.mesh.local_id(), !away);
+        mac.core.unpair(&laptop.id()).await.unwrap();
+        eventually(async || {
+            server.catch_up().await;
+            server.waiting().await.is_empty()
+                && !Network::waiting(&server.mesh).contains(&laptop.mesh.local_id())
+        })
+        .await;
+        net.set_online(laptop.mesh.local_id(), true);
+        let removed = GroupState::Removed {
+            by: (!away).then(|| "Mac".into()),
+        };
+        eventually(async || laptop.state().await == removed).await;
+    }
 }
 
 /// A lost device is removed first; then the only one left is enough.
