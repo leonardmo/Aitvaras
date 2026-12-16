@@ -120,8 +120,8 @@ impl MemoryNetwork {
         }
     }
 
-    /// Whether `from` can reach `to`: `to` listens, or it opened a
-    /// connection to `from` that's still there.
+    /// Whether `from` can reach `to`: `to` listens, or there's still a
+    /// connection between them, whoever opened it.
     fn can_reach(&self, from: &DeviceId, to: &DeviceId) -> bool {
         let listens = self
             .nodes
@@ -133,7 +133,7 @@ impl MemoryNetwork {
             || self
                 .links
                 .lock()
-                .is_ok_and(|links| links.contains(&(*to, *from)))
+                .is_ok_and(|links| links.contains(&(*to, *from)) || links.contains(&(*from, *to)))
     }
 
     /// `from` connected to `to`, unless `to` already has a connection to it.

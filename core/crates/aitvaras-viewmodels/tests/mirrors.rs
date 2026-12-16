@@ -157,8 +157,8 @@ fn agent(text: &str) -> Row {
     }
 }
 
-#[derive(Clone, Copy)]
 enum AttachmentFilter {
+    Stop(Arc<Core>, ChatId),
     Legacy,
     Tamper,
 }
@@ -196,7 +196,14 @@ async fn peer_with_filter(
                         Request::App { body } => serde_json::from_value::<AppMessage>(body).ok(),
                         _ => None,
                     });
-                let answer = match (filter, message) {
+                let answer = match (&filter, message) {
+                    (
+                        AttachmentFilter::Stop(owner, chat),
+                        Some(AppMessage::StagedAttachmentChunk { .. }),
+                    ) => {
+                        owner.stop_chat(&chat.to_string()).await.unwrap();
+                        None
+                    }
                     (
                         AttachmentFilter::Legacy,
                         Some(AppMessage::Action {
@@ -1434,6 +1441,8 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     let mac = peer(&net, 2, "Mac").await;
     let laptop = peer(&net, 4, "Laptop").await;
     let phone = peer(&net, 3, "Phone").await;
+    // Only the laptop listens: the phone can't fetch from the Mac itself.
+    net.set_listening(mac.mesh.local_id(), false);
     mac.core
         .pair(&laptop.mesh.open_pairing().encode())
         .await
@@ -2199,6 +2208,7 @@ fn sent_attachment(peer: &Peer, chat: ChatId) -> Option<(u64, aitvaras_agents::A
 async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
     let (server, mac, phone, net, project) = three().await;
     let chat = server.chat(&project, "Remote", vec![]).await;
+    server.core.stop_chat(&chat.to_string()).await.unwrap();
     // More than one mesh message, even before base64 encoding.
     let bytes = vec![b'a'; 1_100_000];
     let staged = mac
@@ -2212,8 +2222,18 @@ async fn remote_attachment_reaches_the_server_and_a_mirror_fetches_it_once() {
         .send_message_with(&chat.to_string(), "", &[staged.id])
         .await
         .unwrap();
+    assert!(
+        !server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .automation_paused,
+        "a fresh online attachment send resumes the owner"
+    );
     let replay = aitvaras_viewmodels::remote::wire::AppMessage::Action {
         action: aitvaras_viewmodels::remote::wire::Action::SendMessageWithAttachments {
+            live_send: false,
             chat: chat.to_string(),
             text: "Repeat".into(),
             transfer: uuid::Uuid::new_v4(),
@@ -2558,6 +2578,52 @@ fn assert_attachment_log(peer: &Peer, other: &Peer, chat: ChatId, action: &str, 
     } else {
         matches!(log.outcome, Outcome::Failed { .. })
     });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_during_an_attachment_transfer_keeps_the_message_queued() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+
+    let chat = server
+        .chat(&ProjectId::GENERAL.to_string(), "Remote", vec![])
+        .await;
+    let mac = peer_with_filter(
+        &net,
+        2,
+        "Mac",
+        Some(AttachmentFilter::Stop(server.core.clone(), chat)),
+    )
+    .await;
+    mac.core
+        .pair(&server.mesh.open_pairing().encode())
+        .await
+        .unwrap();
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"original".to_vec())
+        .await
+        .unwrap();
+    let remote = mac.core.on(&server.id()).unwrap();
+    remote
+        .send_message_with(&chat.to_string(), "", &[file.id])
+        .await
+        .unwrap();
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, chat))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
+    assert!(sent_attachment(&server, chat).is_none());
+    let queue = server
+        .store()
+        .read(|c| aitvaras_store::turns::queue(c, chat))
+        .unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].attachments.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2955,4 +3021,244 @@ async fn history_moved_chat_prefers_live_owner_over_an_old_offline_copy() {
     assert_eq!(result["hits"][0]["owner"], phone.id());
     let page = history_call(&server, &read, p, caller, json!({"chat":chat})).await;
     assert_eq!(page["page"]["entries"][0]["text"], "after");
+}
+
+#[path = "common/conversation.rs"]
+mod conversation;
+use conversation::conversation_send;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_checks_signed_owner_before_dispatch() {
+    let (server, mac, phone, net, project) = three().await;
+    let a = server.chat(&project, "Source", vec![user("Work")]).await;
+    let b = mac.chat(&project, "Target", vec![user("Tests")]).await;
+    eventually(|| server.mirror(b).is_some()).await;
+    check_conversation_owner(server, mac, phone, net, project, a, b).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_remembers_move_with_mirrors_off() {
+    check_unmirrored_move(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_follows_two_moves_without_mirrors() {
+    check_unmirrored_move(true).await;
+}
+
+async fn check_unmirrored_move(again: bool) {
+    let (server, mac, phone, net, project) = three().await;
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    let p = project.parse().unwrap();
+    for peer in [&mac, &phone] {
+        peer.sync(&server).await;
+        eventually(|| {
+            peer.store()
+                .read(|c| aitvaras_store::ops::project_settings(c, p))
+                .unwrap()
+                .mirrors
+                == aitvaras_model::MirrorSetting::Off
+        })
+        .await;
+    }
+    for peer in [&mac, &server, &phone] {
+        let dir = peer.dir.path().join("site");
+        std::fs::create_dir_all(&dir).unwrap();
+        peer.core
+            .set_project_folder(&project, Some(dir.to_string_lossy().into()))
+            .await
+            .unwrap();
+    }
+    let a = server.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    server
+        .core
+        .move_chat(&b.to_string(), &mac.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(|| mac.store().read(|c| chats::get(c, b)).unwrap().is_some()).await;
+    assert!(server.mirror(b).is_none());
+    assert_eq!(
+        server
+            .store()
+            .read(|c| aitvaras_store::moves::moved_to(c, b))
+            .unwrap(),
+        Some(mac.id())
+    );
+    if again {
+        mac.core
+            .pair(&phone.mesh.open_pairing().encode())
+            .await
+            .unwrap();
+        mac.core
+            .move_chat(&b.to_string(), &phone.id(), MoveOptions::default())
+            .await
+            .unwrap();
+        eventually(|| phone.store().read(|c| chats::get(c, b)).unwrap().is_some()).await;
+        net.set_online(mac.mesh.local_id(), false);
+        let m = conversation_send(server.store(), a, b, p).await;
+        phone.sync(&server).await;
+        eventually(|| {
+            phone
+                .store()
+                .read(|c| aitvaras_store::conversation::find(c, b, m.id))
+                .unwrap()
+                .is_some()
+        })
+        .await;
+        return;
+    }
+    check_conversation_owner(server, mac, phone, net, project, a, b).await;
+}
+
+async fn check_conversation_owner(
+    server: Peer,
+    mac: Peer,
+    phone: Peer,
+    net: MemoryNetwork,
+    project: String,
+    a: ChatId,
+    b: ChatId,
+) {
+    use aitvaras_store::conversation as mail;
+    let p = project.parse().unwrap();
+    net.set_online(mac.mesh.local_id(), false);
+    phone
+        .store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(b, p, "claude", "Duplicate"))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let msg = conversation_send(server.store(), a, b, p).await;
+    phone.sync(&server).await;
+    // A real delivery to the third peer proves a whole retry pass ran.
+    let other = phone.chat(&project, "Another", vec![user("Check")]).await;
+    let sent = server
+        .store()
+        .write(move |ctx| {
+            let mut next = msg.clone();
+            next.id = ctx.ids().new_uuid();
+            next.draft.chat = other;
+            chats::set_status(ctx, a, ChatStatus::Running, None)?;
+            let length = chats::get(ctx.conn(), a)?.unwrap().rows;
+            mail::insert(ctx, a, length, &next)?;
+            chats::set_status(ctx, a, ChatStatus::Idle, None)?;
+            Ok((msg, next))
+        })
+        .await
+        .unwrap();
+    eventually(|| {
+        phone
+            .store()
+            .read(|c| mail::find(c, other, sent.1.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    assert!(
+        phone
+            .store()
+            .read(|c| mail::find(c, b, sent.0.id))
+            .unwrap()
+            .is_none(),
+        "wrong owner got body"
+    );
+    assert!(
+        !server
+            .store()
+            .read(|c| mail::find(c, a, sent.0.id))
+            .unwrap()
+            .unwrap()
+            .1
+            .dispatched
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_rechecks_remote_archive_before_agent_receipt() {
+    use aitvaras_store::conversation as mail;
+    let (server, mac, _phone, _net, project) = three().await;
+    let a = mac.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    let msg = conversation_send(mac.store(), a, b, project.parse().unwrap()).await;
+    server.sync(&mac).await;
+    eventually(|| {
+        server
+            .store()
+            .read(|c| mail::find(c, b, msg.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    mac.core
+        .set_chat_archived(&a.to_string(), true)
+        .await
+        .unwrap();
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| {
+        server
+            .mirror(a)
+            .is_some_and(|m| m.head.archived == Some(true))
+    })
+    .await;
+    assert!(
+        !server.store().read(|c| mail::allowed(c, &msg)).unwrap(),
+        "archived sender still allowed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_archive_invalidates_delivered_mail_without_mirrors() {
+    use aitvaras_model::conversation::Status;
+    use aitvaras_store::conversation as mail;
+    let (server, mac, _phone, _net, project) = three().await;
+    let p = project.parse().unwrap();
+    mac.core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    server.sync(&mac).await;
+    eventually(|| {
+        server
+            .store()
+            .read(|c| aitvaras_store::ops::project_settings(c, p))
+            .unwrap()
+            .mirrors
+            == aitvaras_model::MirrorSetting::Off
+    })
+    .await;
+    let a = mac.chat(&project, "Source", vec![user("Work")]).await;
+    let b = server.chat(&project, "Target", vec![user("Tests")]).await;
+    let msg = conversation_send(mac.store(), a, b, p).await;
+    server.sync(&mac).await;
+    eventually(|| {
+        mac.store()
+            .read(|c| mail::find(c, a, msg.id))
+            .unwrap()
+            .is_some_and(|(_, m)| m.status == Status::Delivered)
+    })
+    .await;
+    mac.core
+        .set_chat_archived(&a.to_string(), true)
+        .await
+        .unwrap();
+    eventually_async(async || {
+        server.sync(&mac).await;
+        !server.store().read(|c| mail::allowed(c, &msg)).unwrap()
+    })
+    .await;
+    assert!(server.mirror(a).is_none());
+    assert!(
+        server
+            .store()
+            .read(|c| mail::permission(c, p, a, b, None))
+            .unwrap()
+            .is_some()
+    );
 }

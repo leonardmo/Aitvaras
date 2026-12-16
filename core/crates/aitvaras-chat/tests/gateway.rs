@@ -820,9 +820,8 @@ async fn a_stop_ends_a_gateway_call_under_review() {
     .await;
     assert_eq!(t.published.load(Ordering::SeqCst), 0);
     assert!(
-        t.s.entries()
-            .iter()
-            .all(|entry| !matches!(entry.outcome, Outcome::Succeeded { .. }))
+        t.s.entries().iter().all(|entry| entry.tool == "chat.pause"
+            || !matches!(entry.outcome, Outcome::Succeeded { .. }))
     );
 }
 

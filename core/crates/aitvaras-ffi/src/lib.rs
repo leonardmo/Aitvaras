@@ -560,6 +560,12 @@ impl AitvarasCore {
     }
 
     /// Stops the running turn.
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
+            .await
+    }
+
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.stop_chat(&chat_id).await })
@@ -930,6 +936,12 @@ impl AitvarasCore {
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.approve(&card_id, for_project).await })
@@ -1231,6 +1243,12 @@ impl RemoteCore {
             .await
     }
 
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
+            .await
+    }
+
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.stop_chat(&chat_id).await }).await
@@ -1303,6 +1321,12 @@ impl RemoteCore {
                 .await
         })
         .await
+    }
+
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
     }
 
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {

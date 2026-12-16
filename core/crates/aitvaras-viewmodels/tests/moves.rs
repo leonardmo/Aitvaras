@@ -496,6 +496,7 @@ async fn a_chats_queue_and_wakeups_move_with_it() {
     linked(&mac, &server, &project).await;
     let chat = chat_on(&mac, &project).await;
     let id: ChatId = chat.parse().unwrap();
+    mac.core.stop_chat(&chat).await.unwrap();
     let due = mac.store().now_ms() + 600_000;
     mac.store()
         .write(move |ctx| {
@@ -521,6 +522,14 @@ async fn a_chats_queue_and_wakeups_move_with_it() {
         .unwrap();
     eventually(|| server.owns(&chat)).await;
 
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, id))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
     let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
     assert_eq!(
         queue
@@ -969,6 +978,7 @@ async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
     linked(&mac, &server, &project).await;
     let chat = chat_on(&mac, &project).await;
+    mac.core.stop_chat(&chat).await.unwrap();
     server.mesh.fail("moveReady", false, 1);
     server.mesh.fail("moveOutcome", false, usize::MAX);
     mac.core
@@ -986,8 +996,24 @@ async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
     assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
     assert!(server.arriving(&chat));
 
+    // Losing the transfer metadata must not undo the user's Stop.
+    let dir = std::fs::read_dir(server.dir.path().join("moves"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_file(dir.join("arrival.json")).unwrap();
     server.core.unpair(&mac.id()).await.unwrap();
     let copy = recovered_chat(&server).await;
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, copy.parse().unwrap()))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
     assert_ne!(copy, chat);
     assert!(!server.owns(&chat) && !server.arriving(&chat));
     mac.core

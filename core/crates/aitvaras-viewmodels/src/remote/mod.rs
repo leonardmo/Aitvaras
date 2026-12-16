@@ -138,6 +138,30 @@ impl AppHandler for AppRouter {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
         let reply = match message {
+            AppMessage::ChatAddress { project, chat } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .chat_address(from, project, chat)
+                    .await?
+            }
+            AppMessage::OfferMail { offer, nonce } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .accept_mail(Some(from), offer, nonce)
+                    .await?
+            }
+            AppMessage::FetchMail { offer, nonce } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .fetch_mail(from, offer, nonce)
+                    .await?
+            }
             AppMessage::ProjectHistory {
                 project,
                 caller,
@@ -177,6 +201,7 @@ impl AppHandler for AppRouter {
             }
             m @ (AppMessage::MoveCheck { .. }
             | AppMessage::MoveOffer { .. }
+            | AppMessage::PausedMoveOffer { .. }
             | AppMessage::MoveFetch { .. }
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }

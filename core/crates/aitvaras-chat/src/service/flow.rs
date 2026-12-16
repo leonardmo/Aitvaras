@@ -98,10 +98,14 @@ pub(super) struct TurnStart {
     /// Retry may resend this turn's text. Not for a note from Aitvaras or
     /// a compaction.
     pub(super) retryable: bool,
+    /// Recheck the wake condition under the same writer as the turn start.
+    pub(super) mail: Option<Uuid>,
     /// The trigger this turn fires.
     pub(super) trigger: Option<Uuid>,
     /// The message from another device's outbox this turn delivers.
     pub(super) delivery: Option<Uuid>,
+    /// Only a live delivery begun after the latest Stop may resume.
+    pub(super) live_at_stop_revision: Option<i64>,
     /// Pauses (`true`) or resumes (`false`) the queue; `None` leaves it.
     pub(super) queue_paused: Option<bool>,
     /// The user's attachments that go with the message.
@@ -132,12 +136,34 @@ impl Attaching {
 }
 
 impl TurnStart {
+    pub(super) fn may_resume(&self, record: &ChatRecord) -> bool {
+        self.from_user
+            && !self.next_only
+            && (self.delivery.is_none() || self.live_at_stop_revision == Some(record.stop_revision))
+    }
+
     pub(super) fn store(
         &self,
         ctx: &mut aitvaras_store::WriteCtx<'_>,
         chat: ChatId,
         text: &str,
     ) -> Result<(), StoreError> {
+        let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+        if record.automation_paused {
+            if self.may_resume(&record) {
+                turns::pause_automation(ctx, chat, false)?;
+            } else if !matches!(
+                self.attempt,
+                Some((_, AttemptKind::Continue | AttemptKind::Retry))
+            ) {
+                return Err(StoreError::Refused("Chat automation paused"));
+            }
+        }
+        if self.mail.is_some()
+            && self.mail != aitvaras_store::conversation::ready(ctx.conn(), &record)?
+        {
+            return Err(StoreError::Refused("No pending wake-up"));
+        }
         if let Some((after_seq, kind)) = self.attempt {
             turns::journal(ctx, chat, after_seq, kind)?;
         }
@@ -168,7 +194,11 @@ impl TurnStart {
             return Err(StoreError::Refused(ALREADY_DELIVERED));
         }
         if let Some(paused) = self.queue_paused {
-            turns::set_queue_paused(ctx, chat, paused)?;
+            turns::set_queue_paused(
+                ctx,
+                chat,
+                paused || (record.automation_paused && !self.from_user),
+            )?;
         }
         Ok(())
     }
@@ -340,7 +370,7 @@ impl ChatService {
             let Ok(record) = self.record(chat).await else {
                 return;
             };
-            if record.status != ChatStatus::Idle {
+            if record.automation_paused || record.status != ChatStatus::Idle {
                 return;
             }
             let next = self
@@ -384,7 +414,7 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
-        self.deliver_with(chat, id, text, Vec::new()).await
+        self.deliver_with(chat, id, text, Vec::new(), None).await
     }
 
     pub async fn deliver_with(
@@ -393,6 +423,7 @@ impl ChatService {
         id: Uuid,
         text: &str,
         attachments: Vec<Uuid>,
+        live_at_stop_revision: Option<i64>,
     ) -> Result<(), ChatError> {
         let text = super::validate_message(text, !attachments.is_empty())?;
         if self
@@ -404,6 +435,7 @@ impl ChatService {
         let start = TurnStart {
             from_user: true,
             delivery: Some(id),
+            live_at_stop_revision,
             attachments: Attaching::Staged(attachments),
             ..TurnStart::default()
         };
@@ -526,7 +558,15 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
-        if after_seq == 0 || record.rows != after_seq {
+        if after_seq == 0
+            || (record.rows != after_seq
+                && self
+                    .read(move |store| {
+                        store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
+                    })
+                    .await?
+                    != after_seq)
+        {
             return Err(ChatError::NotStopped);
         }
         let row = self
@@ -591,7 +631,11 @@ impl ChatService {
                 .await?;
             return Ok(());
         }
-        let after_seq = self.record(chat).await?.rows;
+        let after_seq = self
+            .read(move |store| {
+                store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
+            })
+            .await?;
         let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) =
             self.stopped_row(chat, after_seq).await?
         else {
@@ -809,7 +853,7 @@ impl ChatService {
                 }
             }
         }
-        started
+        started + self.wake_conversations().await
     }
 
     /// The trigger couldn't fire a moment ago, and nothing changed since.
