@@ -698,6 +698,7 @@ async fn startup_keeps_arriving_move_files_and_removes_unowned_folders() {
                     agent: "claude".into(),
                     title: "Arriving".into(),
                     glyph: String::new(),
+                    automation_paused: false,
                     archived: false,
                     title_pending: false,
                     mode: Mode::Auto,

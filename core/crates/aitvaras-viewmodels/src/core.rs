@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub mod conversation;
 pub mod history;
 pub mod presence;
 
@@ -178,6 +179,8 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    mail_ready: Arc<tokio::sync::Notify>,
+    offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
     /// The MCP gateway every chat launch gets its tools through.
     mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
@@ -377,6 +380,8 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            mail_ready: Default::default(),
+            offers: Default::default(),
             link: OnceLock::new(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
@@ -394,6 +399,7 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
@@ -402,6 +408,8 @@ impl Core {
                 gateway.add_tool(Arc::new(tool));
             }
         }
+        core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
+        core.start_mail();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -989,18 +997,38 @@ impl Core {
         project: Option<aitvaras_model::ProjectId>,
         requested_by: Option<&DeviceId>,
     ) -> Result<(), CoreError> {
+        self.user_call_with_context(tool, input, project, requested_by, None)
+            .await
+    }
+
+    async fn user_call_with_context(
+        &self,
+        tool: &str,
+        input: serde_json::Value,
+        project: Option<aitvaras_model::ProjectId>,
+        requested_by: Option<&DeviceId>,
+        message: Option<(ChatId, uuid::Uuid)>,
+    ) -> Result<(), CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
+        let mut reference = requested_by.map(|device| {
+            format!(
+                "request from device {}",
+                device.to_hex().chars().take(12).collect::<String>()
+            )
+        });
+        if let Some((_, id)) = message {
+            reference = Some(match reference {
+                Some(peer) => format!("{peer}, message {id}"),
+                None => format!("message {id}"),
+            });
+        }
         let call = ToolCall {
             tool: tool.to_owned(),
             input,
             project,
             provenance: Provenance {
-                input: requested_by.map(|device| {
-                    format!(
-                        "request from device {}",
-                        device.to_hex().chars().take(12).collect::<String>()
-                    )
-                }),
+                chat: message.map(|(chat, _)| chat),
+                input: reference,
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
@@ -2018,7 +2046,7 @@ impl Core {
         Ok(self.chats.set_mode(chat_id(chat)?, mode.into()).await?)
     }
 
-    /// Stops the running turn. Does nothing when none runs.
+    /// Stops the running turn and pauses automation until Resume or Send.
     pub async fn stop_chat(&self, chat: &str) -> Result<(), CoreError> {
         let chat = chat_id(chat)?;
         if let Some(link) = self.link.get() {
@@ -2164,6 +2192,13 @@ impl Core {
         } else {
             Err(CoreError::not_found("device"))
         }
+    }
+
+    pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
+        Ok(self
+            .engine
+            .approve(card_id(card)?, ApprovalScope::Pair)
+            .await?)
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
@@ -2628,6 +2663,7 @@ impl RemoteDevice {
     ) -> WindowSubscription {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
+            conversations: true,
             chat: chat.to_owned(),
             window,
         };
@@ -2829,6 +2865,14 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn cancel_message(&self, chat: &str, message: &str) -> Result<(), CoreError> {
+        self.done(Action::CancelMessage {
+            chat: chat.into(),
+            message: message.into(),
+        })
+        .await
+    }
+
     /// One action on the chat's turn flow, on the device that owns it.
     pub async fn turn_action(
         &self,
@@ -2890,6 +2934,13 @@ impl RemoteDevice {
     pub async fn mark_chat_seen(&self, chat: &str) -> Result<(), CoreError> {
         self.done(Action::MarkChatSeen {
             chat: chat.to_owned(),
+        })
+        .await
+    }
+
+    pub async fn approve_pair(&self, card: &str) -> Result<(), CoreError> {
+        self.done(Action::ApprovePair {
+            card: card.to_owned(),
         })
         .await
     }

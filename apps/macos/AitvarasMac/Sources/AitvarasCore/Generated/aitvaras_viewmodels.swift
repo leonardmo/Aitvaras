@@ -3994,6 +3994,7 @@ public struct ApprovalCardView: Equatable, Hashable {
      * a project, and not for a call the reviewer stopped (D33).
      */
     public var canAllowForProject: Bool
+    public var conversation: Bool
     /**
      * Why the Auto reviewer stopped this call (D33); `None` for a card
      * the policy asked for on its own.
@@ -4020,7 +4021,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * Whether "Always allow in this project" can be offered: not without
          * a project, and not for a call the reviewer stopped (D33).
-         */canAllowForProject: Bool, 
+         */canAllowForProject: Bool, conversation: Bool = false, 
         /**
          * Why the Auto reviewer stopped this call (D33); `None` for a card
          * the policy asked for on its own.
@@ -4032,6 +4033,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.warnings = warnings
         self.projectName = projectName
         self.canAllowForProject = canAllowForProject
+        self.conversation = conversation
         self.blocked = blocked
         self.createdMs = createdMs
     }
@@ -4059,6 +4061,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 warnings: FfiConverterSequenceString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
                 canAllowForProject: FfiConverterBool.read(from: &buf), 
+                conversation: FfiConverterBool.read(from: &buf), 
                 blocked: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf)
         )
@@ -4072,6 +4075,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.warnings, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
         FfiConverterBool.write(value.canAllowForProject, into: &buf)
+        FfiConverterBool.write(value.conversation, into: &buf)
         FfiConverterOptionString.write(value.blocked, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
     }
@@ -8759,6 +8763,7 @@ public struct TranscriptLive: Equatable, Hashable {
      * message, Send now, Continue or Retry resumes it.
      */
     public var queuePaused: Bool
+    public var automationPaused: Bool
     /**
      * What the stopped row offers, while there is one.
      */
@@ -8786,7 +8791,7 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * The queue waits for the user (a turn stopped or failed): their next
          * message, Send now, Continue or Retry resumes it.
-         */queuePaused: Bool = false, 
+         */queuePaused: Bool = false, automationPaused: Bool = false, 
         /**
          * What the stopped row offers, while there is one.
          */stop: StopActions?, 
@@ -8802,6 +8807,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.queue = queue
         self.proposals = proposals
         self.queuePaused = queuePaused
+        self.automationPaused = automationPaused
         self.stop = stop
         self.nextWakeupMs = nextWakeupMs
         self.reviewing = reviewing
@@ -8828,6 +8834,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
                 proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
+                automationPaused: FfiConverterBool.read(from: &buf), 
                 stop: FfiConverterOptionTypeStopActions.read(from: &buf), 
                 nextWakeupMs: FfiConverterOptionUInt64.read(from: &buf), 
                 reviewing: FfiConverterSequenceTypeToolReviewView.read(from: &buf)
@@ -8840,6 +8847,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterSequenceTypeQueuedMessage.write(value.queue, into: &buf)
         FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
+        FfiConverterBool.write(value.automationPaused, into: &buf)
         FfiConverterOptionTypeStopActions.write(value.stop, into: &buf)
         FfiConverterOptionUInt64.write(value.nextWakeupMs, into: &buf)
         FfiConverterSequenceTypeToolReviewView.write(value.reviewing, into: &buf)
@@ -14610,6 +14618,8 @@ public enum TranscriptItem: Equatable, Hashable {
          * Undo, instead of the tool row.
          */memory: MemoryLineView? = nil
     )
+    case conversation(id: String, summary: String, detail: String, cancellable: Bool
+    )
     /**
      * A local command and its output.
      */
@@ -14682,19 +14692,22 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 3: return .tool(name: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), state: try FfiConverterTypeToolRowState.read(from: &buf), reason: try FfiConverterOptionString.read(from: &buf), output: try FfiConverterString.read(from: &buf), outputCut: try FfiConverterBool.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), flagged: try FfiConverterOptionString.read(from: &buf), memory: try FfiConverterOptionTypeMemoryLineView.read(from: &buf)
         )
         
-        case 4: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
+        case 4: return .conversation(id: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), cancellable: try FfiConverterBool.read(from: &buf)
         )
         
-        case 5: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf)
+        case 5: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 6: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 6: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 7: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 7: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
         )
         
-        case 8: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
+        case 8: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 9: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -14731,14 +14744,22 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionTypeMemoryLineView.write(memory, into: &buf)
             
         
-        case let .command(command,output):
+        case let .conversation(id,summary,detail,cancellable):
             writeInt(&buf, Int32(4))
+            FfiConverterString.write(id, into: &buf)
+            FfiConverterString.write(summary, into: &buf)
+            FfiConverterString.write(detail, into: &buf)
+            FfiConverterBool.write(cancellable, into: &buf)
+            
+        
+        case let .command(command,output):
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(command, into: &buf)
             FfiConverterString.write(output, into: &buf)
             
         
         case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,answered,actionable,reviewing,blocked):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
             FfiConverterString.write(tool, into: &buf)
@@ -14753,7 +14774,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .plan(request,plan,answered,actionable):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(request, into: &buf)
             FfiConverterTypeMarkdown.write(plan, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
@@ -14761,7 +14782,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .questions(request,questions,answered,actionable):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(request, into: &buf)
             FfiConverterSequenceTypeQuestionView.write(questions, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
@@ -14769,7 +14790,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             
         
         case let .marker(text,tone):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(text, into: &buf)
             FfiConverterTypeMarkerTone.write(tone, into: &buf)
             
@@ -14977,6 +14998,7 @@ public func FfiConverterTypeTranscriptPatch_lift(_ buf: RustBuffer) throws -> Tr
 
 public enum TurnAction: Equatable, Hashable {
     
+    case resume
     /**
      * Sends exactly "Continue where you stopped." to the same session.
      */
@@ -15040,34 +15062,36 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .`continue`(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        case 1: return .resume
+        
+        case 2: return .`continue`(afterSeq: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 2: return .retry(afterSeq: try FfiConverterUInt64.read(from: &buf)
+        case 3: return .retry(afterSeq: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 3: return .continueWith(afterSeq: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterTypeChatAgent.read(from: &buf)
+        case 4: return .continueWith(afterSeq: try FfiConverterUInt64.read(from: &buf), agent: try FfiConverterTypeChatAgent.read(from: &buf)
         )
         
-        case 4: return .autoContinue(on: try FfiConverterBool.read(from: &buf)
+        case 5: return .autoContinue(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 5: return .keepAwake(on: try FfiConverterBool.read(from: &buf)
+        case 6: return .keepAwake(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 6: return .holdQueued(id: try FfiConverterString.read(from: &buf)
+        case 7: return .holdQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 7: return .releaseQueued(id: try FfiConverterString.read(from: &buf)
+        case 8: return .releaseQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 8: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
+        case 9: return .saveQueued(id: try FfiConverterString.read(from: &buf), text: try FfiConverterString.read(from: &buf)
         )
         
-        case 9: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
+        case 10: return .deleteQueued(id: try FfiConverterString.read(from: &buf)
         )
         
-        case 10: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
+        case 11: return .sendQueuedNow(id: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -15078,55 +15102,59 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .`continue`(afterSeq):
+        case .resume:
             writeInt(&buf, Int32(1))
-            FfiConverterUInt64.write(afterSeq, into: &buf)
-            
         
-        case let .retry(afterSeq):
+        
+        case let .`continue`(afterSeq):
             writeInt(&buf, Int32(2))
             FfiConverterUInt64.write(afterSeq, into: &buf)
             
         
-        case let .continueWith(afterSeq,agent):
+        case let .retry(afterSeq):
             writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(afterSeq, into: &buf)
+            
+        
+        case let .continueWith(afterSeq,agent):
+            writeInt(&buf, Int32(4))
             FfiConverterUInt64.write(afterSeq, into: &buf)
             FfiConverterTypeChatAgent.write(agent, into: &buf)
             
         
         case let .autoContinue(on):
-            writeInt(&buf, Int32(4))
-            FfiConverterBool.write(on, into: &buf)
-            
-        
-        case let .keepAwake(on):
             writeInt(&buf, Int32(5))
             FfiConverterBool.write(on, into: &buf)
             
         
-        case let .holdQueued(id):
+        case let .keepAwake(on):
             writeInt(&buf, Int32(6))
-            FfiConverterString.write(id, into: &buf)
+            FfiConverterBool.write(on, into: &buf)
             
         
-        case let .releaseQueued(id):
+        case let .holdQueued(id):
             writeInt(&buf, Int32(7))
             FfiConverterString.write(id, into: &buf)
             
         
-        case let .saveQueued(id,text):
+        case let .releaseQueued(id):
             writeInt(&buf, Int32(8))
+            FfiConverterString.write(id, into: &buf)
+            
+        
+        case let .saveQueued(id,text):
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(id, into: &buf)
             FfiConverterString.write(text, into: &buf)
             
         
         case let .deleteQueued(id):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(id, into: &buf)
             
         
         case let .sendQueuedNow(id):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(id, into: &buf)
             
         }

@@ -42,12 +42,12 @@ struct ApprovalCardBox: View {
     }
 
     private var buttons: [RowButton] {
-        let always = RowButton(title: "Always allow in this project", kind: .plain) {
+        let always = RowButton(title: card.card.conversation ? "Allow across project" : "Always allow in this project", kind: .plain) {
             session.approve(card, forProject: true)
         }
         return (card.card.canAllowForProject ? [always] : []) + [
             RowButton(title: "Deny", kind: .normal) { session.deny(card) },
-            RowButton(title: "Allow once", kind: .primary) { session.approve(card, forProject: false) },
+            RowButton(title: card.card.conversation ? "Allow between chats" : "Allow once", kind: .primary) { session.approve(card, forProject: false) },
         ]
     }
 }

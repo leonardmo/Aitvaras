@@ -199,7 +199,7 @@ async fn a_deleted_message_never_goes_out() {
 /// Review of #216: a turn the agent starts itself in a paused chat leaves
 /// the queue paused; the user's next message resumes it.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_autonomous_turn_keeps_a_paused_queue_paused() {
+async fn stop_interrupts_native_background_turns_and_keeps_the_queue_paused() {
     let fake = Arc::new(FakeLauncher::default());
     let s = setup(fake.clone()).await;
     let (chat, agent) = running(&s, &fake, "first").await;
@@ -207,20 +207,24 @@ async fn an_autonomous_turn_keeps_a_paused_queue_paused() {
     s.service.stop(chat).await.unwrap();
     idle(&s, chat, ChatStatus::Stopped).await;
 
-    // A background task finishes: the CLI starts a turn of its own.
+    // A background task finishes: the CLI tries to start a turn of its own.
     agent.emit(AgentEvent::TurnStarted {
         origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
     });
-    idle(&s, chat, ChatStatus::Running).await;
-    agent.end_turn();
-    idle(&s, chat, ChatStatus::Idle).await;
+    common::poll("background process stopped", || {
+        agent.shut_down.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert!(s.chat(chat).automation_paused);
     assert_eq!(queued(&s, chat), ["b"], "still paused");
     // The user's message goes out at once, then the queue goes on.
     assert_eq!(s.service.send(chat, "later").await.unwrap(), Sent::Started);
-    wait_sent(&agent, 2).await;
-    agent.end_turn();
-    wait_sent(&agent, 3).await;
-    assert_eq!(agent.sent(), ["first", "later", "b"]);
+    common::poll("replacement", || fake.launched() == 2).await;
+    let replacement = fake.latest();
+    wait_sent(&replacement, 1).await;
+    replacement.end_turn();
+    wait_sent(&replacement, 2).await;
+    assert_eq!(replacement.sent(), ["later", "b"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1141,4 +1145,117 @@ async fn a_wakeup_firing_during_a_user_turn_keeps_its_retry() {
     s.wait_until("a new agent", |_| (fake.launched() == 2).then_some(()))
         .await;
     assert_eq!(wait_sent(&fake.latest(), 1).await, ["build the site"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_survives_restart_and_defers_wakeups_until_resume() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    schedule_wakeup(&agent, 60, "Check");
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    let due = triggers(&s, chat)[0].due_ms.unwrap();
+    s.service.stop(chat).await.unwrap();
+    let after = Arc::new(FakeLauncher::default());
+    let s = s.restart(after.clone()).await;
+    s.clock.set_ms(due);
+    assert!(s.chat(chat).automation_paused);
+    assert_eq!(s.service.next_trigger_ms().await, None);
+    assert_eq!(s.service.fire_due_triggers().await, 0);
+    assert_eq!(after.launched(), 0);
+    s.service.resume(chat).await.unwrap();
+    let (one, two) = tokio::join!(s.service.fire_due_triggers(), s.service.fire_due_triggers());
+    assert_eq!(one + two, 1);
+    common::poll("wake", || after.launched() == 1).await;
+    wait_sent(&after.latest(), 1).await;
+    assert_eq!(after.latest().sent(), ["Check"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_holds_auto_continue_and_releases_keep_awake() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    let (_, due) = usage_limit(&s, chat, &agent).await;
+    s.service.set_keep_awake(chat, true).await.unwrap();
+    s.service.stop(chat).await.unwrap();
+    s.clock.set_ms(due);
+    assert!(!keep_awake(&s));
+    let before = s.chat(chat).rows;
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    common::poll("background turn rejected", || {
+        agent.shut_down.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(
+        s.chat(chat).rows,
+        before,
+        "a rejected background turn must not replace the usage limit"
+    );
+    assert_eq!(s.service.fire_due_triggers().await, 0);
+    let (other, worker) = running(&s, &fake, "independent").await;
+    assert!(!s.chat(other).automation_paused);
+    assert_eq!(worker.sent(), ["independent"]);
+    s.service.resume(chat).await.unwrap();
+    assert_eq!(s.service.fire_due_triggers().await, 1);
+    common::poll("continuation", || fake.launched() == 3).await;
+    wait_sent(&fake.latest(), 1).await;
+    assert_eq!(fake.latest().sent(), [CONTINUE_TEXT]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_delivery_cannot_undo_a_later_stop() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    s.service.stop(chat).await.unwrap();
+    idle(&s, chat, ChatStatus::Stopped).await;
+    let id = uuid::Uuid::new_v4();
+    for _ in 0..2 {
+        s.service.deliver(chat, id, "offline").await.unwrap();
+    }
+    assert!(s.chat(chat).automation_paused);
+    assert_eq!(queued(&s, chat), ["offline"]);
+    s.service.resume(chat).await.unwrap();
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.sent(), ["work", "offline"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_does_not_wait_on_a_superseded_limit() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    usage_limit(&s, chat, &agent).await;
+    s.service.send(chat, "new work").await.unwrap();
+    wait_sent(&agent, 2).await;
+    queue(&s, chat, "next").await;
+    s.service.stop(chat).await.unwrap();
+    idle(&s, chat, ChatStatus::Stopped).await;
+    s.service.resume(chat).await.unwrap();
+    assert_ne!(s.chat(chat).status, ChatStatus::Stopped);
+    wait_sent(&agent, 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_keeps_the_usage_limit_after_a_move_notice() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    queue(&s, chat, "later").await;
+    let (_, due) = usage_limit(&s, chat, &agent).await;
+    s.service.stop(chat).await.unwrap();
+    s.service
+        .notice(chat, "The Move did not happen.")
+        .await
+        .unwrap();
+    s.service.resume(chat).await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    s.clock.set_ms(due);
+    assert_eq!(s.service.fire_due_triggers().await, 1);
+    wait_sent(&agent, 2).await;
+    assert_eq!(agent.sent(), ["work", CONTINUE_TEXT]);
 }
