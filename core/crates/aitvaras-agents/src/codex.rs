@@ -1686,13 +1686,18 @@ fn rate_limits(params: &Value) -> impl Iterator<Item = RateLimit> + '_ {
         .map(move |name| {
             let window = &snapshot[name];
             let resets_at = window["resetsAt"].as_u64();
+            let minutes = window["windowDurationMins"].as_u64();
             let used = window["usedPercent"]
                 .as_f64()
                 .filter(|_| account)
-                .and_then(|percent| LimitWindow::new(percent, resets_at));
+                .and_then(|percent| LimitWindow::new(percent, resets_at))
+                .map(|used| match minutes {
+                    Some(minutes) => used.lasting(minutes.saturating_mul(60)),
+                    None => used,
+                });
             let mut limits = UsageLimits::default();
             // By length: an account with only a weekly limit has it first.
-            match window["windowDurationMins"].as_u64() {
+            match minutes {
                 Some(300) => limits.five_hour = used,
                 Some(10_080) => limits.weekly = used,
                 _ => {}
@@ -1728,7 +1733,7 @@ mod tests {
             limits(weekly_first),
             UsageLimits {
                 five_hour: None,
-                weekly: LimitWindow::new(63.0, Some(5)),
+                weekly: LimitWindow::new(63.0, Some(5)).map(|w| w.lasting(7 * 86_400)),
             }
         );
     }

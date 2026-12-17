@@ -9320,6 +9320,11 @@ public struct UsageWindow: Equatable, Hashable {
      * Unix ms. Once it has passed, `used_percent` is out of date.
      */
     public var resetsMs: UInt64?
+    /**
+     * How long the window is; `None` when it isn't known (an agent that
+     * didn't say, or a device on an older version).
+     */
+    public var lengthMs: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9329,9 +9334,14 @@ public struct UsageWindow: Equatable, Hashable {
          */usedPercent: UInt8, 
         /**
          * Unix ms. Once it has passed, `used_percent` is out of date.
-         */resetsMs: UInt64?) {
+         */resetsMs: UInt64?, 
+        /**
+         * How long the window is; `None` when it isn't known (an agent that
+         * didn't say, or a device on an older version).
+         */lengthMs: UInt64?) {
         self.usedPercent = usedPercent
         self.resetsMs = resetsMs
+        self.lengthMs = lengthMs
     }
 
     
@@ -9351,13 +9361,15 @@ public struct FfiConverterTypeUsageWindow: FfiConverterRustBuffer {
         return
             try UsageWindow(
                 usedPercent: FfiConverterUInt8.read(from: &buf), 
-                resetsMs: FfiConverterOptionUInt64.read(from: &buf)
+                resetsMs: FfiConverterOptionUInt64.read(from: &buf), 
+                lengthMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: UsageWindow, into buf: inout [UInt8]) {
         FfiConverterUInt8.write(value.usedPercent, into: &buf)
         FfiConverterOptionUInt64.write(value.resetsMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.lengthMs, into: &buf)
     }
 }
 
