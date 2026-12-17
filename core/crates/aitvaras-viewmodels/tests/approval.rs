@@ -683,6 +683,70 @@ async fn a_device_that_lost_its_key_starts_over() {
     assert!(server.accepts(&mac) && mac.accepts(&server), "no removal");
 }
 
+/// What a joining device says that others signed about it, as it says it.
+fn join_info(name: &str, records: Vec<Signed>) -> aitvaras_peer::JoinInfo {
+    aitvaras_peer::JoinInfo {
+        role: DeviceRole::Screen,
+        name: name.into(),
+        grouped: false,
+        accepts: false,
+        approvers: Vec::new(),
+        records,
+        yours: Vec::new(),
+        group: Vec::new(),
+    }
+}
+
+/// A waiting device can't bring an approval it made up itself: the device
+/// it paired with checks each record it carries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_device_cant_carry_a_forged_approval() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    // "The Mac approved me", signed with the laptop's own key.
+    let record = Signed::new(
+        RecordKind::Approve,
+        &laptop.id(),
+        DeviceRole::Screen,
+        "Laptop",
+        &mac.id(),
+        1,
+    );
+    let signed = laptop.mesh.sign(&record.message()).unwrap();
+    let forged = record.sign_with(&signed.certificate, &signed.signature);
+    let _ = laptop
+        .client(&server)
+        .join(join_info("Laptop", vec![forged]))
+        .await;
+    nobody_accepts(&[&server, &mac], &laptop.id()).await;
+}
+
+/// The key of a removed device signs nothing that counts from then on,
+/// also when another device brings it later: a stolen phone can't let in a
+/// key through a leaked link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_cant_approve_afterwards() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let evil = peer(&net, "Evil").await;
+    let approval = phone.signs(RecordKind::Approve, &evil.id(), DeviceRole::Screen);
+    mac.core.unpair(&phone.id()).await.unwrap();
+    eventually(async || {
+        server.catch_up().await;
+        server.standing(&phone) == Standing::Removed
+    })
+    .await;
+    evil.core.pair(&server.link()).await.unwrap();
+    let _ = evil
+        .client(&server)
+        .join(join_info("Evil", vec![approval]))
+        .await;
+    nobody_accepts(&[&server, &mac], &evil.id()).await;
+}
+
 /// A lost device is removed first; then the only one left is enough.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn after_removing_a_lost_device_the_last_screen_is_enough() {

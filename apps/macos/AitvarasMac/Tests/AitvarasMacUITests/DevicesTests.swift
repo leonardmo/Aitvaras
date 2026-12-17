@@ -121,6 +121,17 @@ final class DevicesTests: XCTestCase {
         XCTAssertFalse(started)
     }
 
+    /// A device that isn't paired offers no models, and a model change for
+    /// a chat there goes nowhere (#282).
+    func testAnUnknownDeviceOffersNoModels() async throws {
+        await connect(session, keys: MemoryKeyStore())
+        let stranger = String(repeating: "ab", count: 32)
+        XCTAssertTrue(session.agentModels(on: .device(stranger)).isEmpty)
+        let started = await session.startChat(
+            in: nil, on: .device(stranger), agent: .claudeCode, text: "Hi", model: "big", effort: "high")
+        XCTAssertFalse(started)
+    }
+
     /// Where a new chat runs (devices-and-sync.md, "Until #162"): this Mac unless only
     /// other devices have the project's folder; a choice when several do.
     func testWhereANewChatRuns() {

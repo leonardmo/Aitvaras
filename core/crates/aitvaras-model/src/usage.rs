@@ -9,6 +9,9 @@ pub struct LimitWindow {
     pub used_percent: u8,
     /// Unix seconds.
     pub resets_at: Option<u64>,
+    /// How long the window is, in seconds; `None` when the CLI didn't say.
+    #[serde(default)]
+    pub length: Option<u64>,
 }
 
 impl LimitWindow {
@@ -17,7 +20,16 @@ impl LimitWindow {
         percent.is_finite().then(|| LimitWindow {
             used_percent: percent.round().clamp(0.0, 100.0) as u8,
             resets_at,
+            length: None,
         })
+    }
+
+    /// This window, `seconds` long.
+    pub fn lasting(self, seconds: u64) -> Self {
+        LimitWindow {
+            length: Some(seconds).filter(|seconds| *seconds > 0),
+            ..self
+        }
     }
 }
 

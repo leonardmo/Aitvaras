@@ -125,15 +125,28 @@ issues from that app that are still wanted.
     clock until then. A chat whose model is gone from its CLI's list shows
     a warning chip, and Send waits until another model is picked. Values
     that start with `-` or aren't in the list are refused. A message from
-    another device, which can't pick a model there yet, replaces a missing
-    model with the CLI's default instead of waiting. Retry, Continue and
+    another device that didn't know the model is gone (an old list, an
+    older version, or sent while offline) runs on the CLI's default
+    instead of waiting. Retry, Continue and
     messages already queued here don't wait either: the CLI itself refuses a
     model it no longer runs, and the chat shows that. "Continue with…"
     starts the other agent on its own model. The Model setting also takes
     the CLI's aliases (`opus`), pinned when a chat starts. Not built yet:
     switching the agent in a running chat (with the catch-up handover,
-    #282), accounts and local models, and the lists of other devices' CLIs
-    (a chat started on another device uses that device's defaults).
+    #282), and accounts and local models.
+  - For a chat on another device, the chip offers that device's lists:
+    the status report of a device that runs chats for others (the server)
+    carries the models of the CLIs it found, and
+    this device checks them on receipt (only values a chat could pass on,
+    at most 64 models and 12 efforts each, names shortened). The device
+    that runs the chat checks every choice against its own list again.
+    Unless the user picks, a new chat there starts with that device's own
+    choice (its project's model, or the last one picked there): the chip
+    says "Device's choice", and its menu has that row to go back to. While
+    the device is offline its chats' models can't be changed, and a model
+    that is gone doesn't hold Send. A device on an older version, or a Mac
+    (whose report lists no CLIs yet), reports no lists; there the chip
+    offers only "Device's choice", and a running chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is

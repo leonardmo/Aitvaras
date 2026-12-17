@@ -34,7 +34,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     screen comes first.
   - A device that lost its key (a reset Keychain) starts over with a new
     one: it trusts none of the others and pairs again like a new device. Its
-    old key stays on their lists until the user removes it.
+    old key stays on their lists until the user removes it. If that old key
+    was the only device with a screen, the new one waits for the old key's
+    OK until it is removed on the server (`aitvarasd unpair <device id>`).
   - If a device is accepted on some devices and waits on another, it can be
     approved there again.
 - **Notifications.** Every device with a screen says once when a device

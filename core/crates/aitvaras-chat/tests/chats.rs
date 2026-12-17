@@ -175,8 +175,8 @@ async fn usage_limits_are_kept_from_a_recording() {
                 }
             } else {
                 UsageLimits {
-                    five_hour: LimitWindow::new(29.0, Some(1000)),
-                    weekly: LimitWindow::new(40.0, Some(2000)),
+                    five_hour: LimitWindow::new(29.0, Some(1000)).map(|w| w.lasting(5 * 3600)),
+                    weekly: LimitWindow::new(40.0, Some(2000)).map(|w| w.lasting(7 * 86_400)),
                 }
             };
             let kept = s.store.read(move |conn| usage::limits(conn, name)).unwrap();

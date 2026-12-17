@@ -29,8 +29,16 @@ use crate::remote::devices::{DeviceLink, DeviceRow, UNNAMED};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
 
-/// A device's OS and agents, from its last status report.
-type Report = (Option<String>, Vec<String>);
+/// What a device last said about itself in its status report, checked.
+#[derive(Clone, Debug, Default)]
+struct Report {
+    os: Option<String>,
+    /// The agent CLIs it found.
+    agents: Vec<String>,
+    /// Their models, checked ([`super::models::received`]).
+    claude: Vec<aitvaras_agents::ModelInfo>,
+    codex: Vec<aitvaras_agents::ModelInfo>,
+}
 
 /// Deadline for a screen request or an action.
 const CALL_DEADLINE: Duration = Duration::from_secs(10);
@@ -147,11 +155,52 @@ impl RemoteClient {
     /// What `device` last said about itself: its OS and the agent CLIs it
     /// has.
     pub(crate) fn report(&self, device: &DeviceId) -> (Option<String>, Vec<String>) {
+        let report = self.last_report(device);
+        (report.os, report.agents)
+    }
+
+    /// The models `kind`'s CLI offers on `device`, from its last status
+    /// report; empty before one arrived or when it listed none (#282).
+    pub(crate) fn agent_models(
+        &self,
+        device: &DeviceId,
+        kind: aitvaras_agents::AgentKind,
+    ) -> Vec<aitvaras_agents::ModelInfo> {
+        let report = self.last_report(device);
+        match kind {
+            aitvaras_agents::AgentKind::Claude => report.claude,
+            aitvaras_agents::AgentKind::Codex => report.codex,
+        }
+    }
+
+    fn last_report(&self, device: &DeviceId) -> Report {
         self.reports
             .lock()
             .ok()
             .and_then(|reports| reports.get(device).cloned())
             .unwrap_or_default()
+    }
+
+    /// Keeps what `device` said about itself, checked.
+    pub(crate) fn remember_report(&self, device: DeviceId, report: &aitvaras_peer::StatusReport) {
+        use super::models::received;
+        let agents = report
+            .tools
+            .iter()
+            .filter(|tool| tool.found)
+            .take(16)
+            .map(|tool| tool.name.chars().take(64).collect())
+            .collect();
+        let os = report.os.as_ref().map(|os| os.chars().take(32).collect());
+        let report = Report {
+            os,
+            agents,
+            claude: received(&report.tools, aitvaras_agents::AgentKind::Claude),
+            codex: received(&report.tools, aitvaras_agents::AgentKind::Codex),
+        };
+        if let Ok(mut reports) = self.reports.lock() {
+            reports.insert(device, report);
+        }
     }
 
     pub(crate) fn paired(&self) -> Vec<DeviceId> {
@@ -543,17 +592,8 @@ impl RemoteClient {
             let _ = self.unreachable(&device, e);
             return;
         }
-        if let Ok(report) = &report
-            && let Ok(mut reports) = self.reports.lock()
-        {
-            let agents = report
-                .tools
-                .iter()
-                .filter(|tool| tool.found)
-                .map(|tool| tool.name.chars().take(64).collect())
-                .collect();
-            let os = report.os.as_ref().map(|os| os.chars().take(32).collect());
-            reports.insert(device, (os, agents));
+        if let Ok(report) = &report {
+            self.remember_report(device, report);
         }
         if let Ok(report) = report
             && !report.name.trim().is_empty()

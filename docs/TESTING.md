@@ -79,7 +79,8 @@ Jobs run in parallel and each is required:
    The whole workspace is tested when the change can reach every crate:
    `Cargo.lock`, the workspace manifest, toolchain or tool configuration
    under `core/` outside a crate, `.github/workflows/ci.yml`, the selection
-   script, or a `core/` path no crate claims. A file outside a crate that a
+   script, `scripts/ci-sandbox-profile.sh`, or a `core/` path no crate
+   claims. A file outside a crate that a
    crate's tests read is listed in the script (`EXTRA_INPUTS`). The
    multi-process mesh suite (`aitvarasd`'s `two_process` test) runs only
    when `aitvarasd`, mesh, sync or store changed themselves, not when they
@@ -234,7 +235,10 @@ cargo-deny`) to run exactly what CI runs.
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The
   view-model integration tests get 2,000 cases because they exercise SQLite
-  and frame delivery in each case. The workflow also runs an advisory check
+  and frame delivery in each case. The store and policy property tests start
+  each case from a copy of one migrated database: running every migration per
+  case took most of their time and grew with each new one (#300). The
+  workflow also runs an advisory check
   and opens or updates one "Weekly suite failed" issue on failure. The live,
   device and fuzz suites join it as their code and the self-hosted runner
   arrive.

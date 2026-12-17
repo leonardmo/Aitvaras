@@ -526,6 +526,20 @@ fn compatibility_follows_d9() {
     assert_eq!(compatibility(v(1, 9), v(2, 0)), Compatibility::UpdateNeeded);
 }
 
+#[test]
+fn a_report_without_models_still_reads_and_none_go_out_empty() {
+    // A 1.6 peer's tool entry has no `models`.
+    let old = r#"{"name":"claude","found":true,"install":null,"docs":"d"}"#;
+    let tool: aitvaras_peer::ToolProbe = serde_json::from_str(old).unwrap();
+    assert!(tool.models.is_empty());
+    assert!(!serde_json::to_string(&tool).unwrap().contains("models"));
+    let listed = r#"{"name":"claude","found":true,"install":null,"docs":"d",
+        "models":[{"id":"m-1","efforts":["low"],"defaultEffort":"low","default":true}]}"#;
+    let tool: aitvaras_peer::ToolProbe = serde_json::from_str(listed).unwrap();
+    assert_eq!(tool.models[0].id, "m-1");
+    assert_eq!(tool.models[0].default_effort.as_deref(), Some("low"));
+}
+
 async fn wait_for(mut done: impl FnMut() -> bool) {
     for _ in 0..500 {
         if done() {

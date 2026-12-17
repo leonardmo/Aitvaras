@@ -15,6 +15,7 @@ pub mod group;
 pub mod host;
 pub mod join;
 pub mod keys;
+pub(crate) mod models;
 pub(crate) mod news;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
