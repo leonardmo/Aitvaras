@@ -38,6 +38,8 @@ const CARD_WAIT: Duration = Duration::from_secs(5);
 /// What only the hosting app knows: its version and its status.
 pub trait PeerHost: Send + Sync + fmt::Debug {
     fn app_version(&self) -> String;
+    /// May block on files or the store: the server calls it off the async
+    /// threads.
     fn status(&self) -> StatusReport;
 }
 
@@ -134,8 +136,10 @@ impl PeerServer {
     async fn status(&self) -> Result<StatusReport, ProtocolError> {
         self.store.retry_sync_quarantine().await?;
         let store = self.store.clone();
-        let authors = blocking(move || store.read(clock_off_devices)).await?;
-        let mut report = self.host.status();
+        let host = self.host.clone();
+        // The host may probe files or read the store for its report.
+        let (authors, mut report) =
+            blocking(move || Ok((store.read(clock_off_devices)?, host.status()))).await?;
         report.app_version = self.host.app_version();
         report.os = Some(crate::protocol::os_name().to_owned());
         report.sync_device = Some(self.store.device_hex());

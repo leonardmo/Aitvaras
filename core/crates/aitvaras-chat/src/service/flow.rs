@@ -432,7 +432,7 @@ impl ChatService {
         {
             return Ok(());
         }
-        // The device it comes from can't pick a model there yet (#282).
+        // The device it comes from may not know the model is gone (#282).
         self.replace_retired_model(chat).await?;
         let start = TurnStart {
             from_user: true,

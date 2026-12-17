@@ -53,6 +53,12 @@ Values that start with `-` or contain anything but letters, digits and
 `-_.:/[]` are dropped. With no list, a chat runs the CLI's own default.
 A read that fails, even on a later page, keeps the last list.
 
+A device's status report carries the lists of the CLIs its probe found
+(peer protocol 1.7; the server probes, the Mac app doesn't yet), so
+another device can offer them. That device drops any value that fails the
+same check, and the device that runs the chat checks the choice against
+its own list.
+
 ## Concurrent edits
 
 - Claude Code 2.1.347 accepted a `PreToolUse` callback in the stream-json

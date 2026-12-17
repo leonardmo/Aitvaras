@@ -1235,6 +1235,44 @@ impl RemoteCore {
         .await
     }
 
+    /// Starts a chat there with a model and effort from
+    /// [`Self::agent_models`]; `None` takes that device's own choice.
+    pub async fn start_chat_with(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .start_chat_with(&project_id, agent, &text, mode, model, effort)
+                .await
+        })
+        .await
+    }
+
+    /// The models an agent offers on that device, from its last status
+    /// report (#282).
+    pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
+        self.remote.agent_models(agent)
+    }
+
+    /// Sets a chat's model and effort there, from its next turn.
+    pub async fn set_chat_model(
+        &self,
+        chat_id: String,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
