@@ -998,7 +998,8 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
             .core
             .store()
             .write(move |ctx| {
-                let window = |used| LimitWindow::new(used, Some(1_700_000_000));
+                let window =
+                    |used| LimitWindow::new(used, Some(1_700_000_000)).map(|w| w.lasting(18_000));
                 let limits = UsageLimits {
                     five_hour: five_hour.and_then(window),
                     weekly: weekly.and_then(window),
@@ -1012,6 +1013,7 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
             Some(UsageWindow {
                 used_percent,
                 resets_ms: Some(1_700_000_000_000),
+                length_ms: Some(18_000_000),
             })
         };
         let expected = vec![AgentUsage {
