@@ -87,7 +87,7 @@ rather than repeating the prompt.
    only the maintainer can check (voice by ear, microphone, real accounts, macOS
    permission prompts).
 6. Run the `review-pr` skill on the PR, fix every Must fix, and record
-   `Reviewed up to <sha>` in the description (`AGENTS.md`, "Review grades").
+   its `Review level` and `Reviewed up to <sha>` lines in the description (`AGENTS.md`, "Review grades").
 7. Report the PR, the CI state and that list. `remove <branch>` after the merge.
 
 ## What the sandbox guarantees

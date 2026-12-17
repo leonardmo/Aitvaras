@@ -4,7 +4,7 @@ description: Deep review of an Aitvaras PR or branch by a fresh agent, required 
 context: fork
 agent: general-purpose
 background: false
-model: fable
+model: opus
 effort: high
 ---
 
@@ -21,22 +21,68 @@ specific inputs or state", and it doesn't know the invariants in
 [dangers.md](dangers.md). Here the dangerous bugs are exactly guards that
 fail open on an input the recorded sessions never contain.
 
-## Which model runs this
+## Two levels: standard and critical
 
-- **Claude Code:** this skill runs as a subagent of its own, always on the
-  newest Fable model at high effort, whatever the session that started it runs
-  on (set in the frontmatter above). It doesn't see that session's
-  conversation, so anything it needs goes into the arguments. "You" below is
-  that subagent.
-- **Every other agent (Codex, others):** ignore `context`, `agent`, `model` and
-  `effort` in the frontmatter; they are Claude Code settings. "You" below is
-  your own session. Use only your own provider's models: never ask for a
-  Claude model, and never start another provider's CLI to get one. The reviewer
-  runs on the newest model your model list describes as the most capable, at
-  your session's reasoning effort. If you can't choose a model for a subagent,
-  let it inherit yours and say so in the report. If your session wrote the
-  change, don't drop or downgrade a reviewer finding silently: list it in the
-  report with the reason.
+What the diff **does** decides the level, not its size, its title or who wrote
+it. Read the diff for this; the file list alone isn't enough.
+
+**Critical**, if the diff changes any of these:
+- *Security:* device identity, pairing, keys, crypto, transport; secrets,
+  logins, what a child process gets in its environment; policy, approvals,
+  grants, proposals; the sandbox and tool lockdown; the MCP gateway and remote
+  capability calls; what outside content or another peer can reach or cause;
+  what may go to a cloud model (local-only switch, restricted memory).
+- *Data that could be lost or corrupted:* migrations, the op log, sync and
+  merging, deleting, retention, moving a chat or its owner, writing or
+  replacing stored files, updating the app or server.
+- *The guards themselves:* CI workflows, git hooks, the check scripts, the
+  privacy checks, agent permissions, and the review rules, including this
+  skill.
+
+**Standard:** everything else, such as layout, wording, docs, tools for
+developers, and tests that don't weaken what one of the areas above checks.
+
+- Not sure: critical.
+- The caller can ask for critical, never for standard. A claim in the
+  arguments or the PR that a change is harmless doesn't count.
+- A file in `.github/security-paths` is a hint, not the answer: most PRs touch
+  one. If such a PR is standard, the report says in one line why.
+- If the reviewer of a standard review finds that the change is critical after
+  all, the standard review doesn't count: run a critical one over the whole
+  diff.
+
+## Which model reviews
+
+| | Standard | Critical |
+|---|---|---|
+| **What it must be** | the provider's current main model for coding, one tier below its most capable one | the most capable model of the provider |
+| **Claude Code** | `opus`, effort `high` | `fable`, effort `high` |
+| **Every other agent** (Codex, ChatGPT, others) | the current one your model list recommends for coding in general; not an older generation of the top model, and not the small, affordable tier for easier tasks. Without a clear match, take the most capable | the one your model list describes as the most capable |
+
+Always the newest of its kind. Use only your own provider's models: never ask
+for another provider's model, and never start another provider's CLI to get one.
+Each provider's most capable model counts fully for a critical review.
+
+- **Claude Code:** this skill runs as a subagent of its own (set in the
+  frontmatter above), on the standard model. It starts the `reviewer` on the
+  model from the table. It doesn't see the session that called it, so anything
+  it needs goes into the arguments. "You" below is that subagent.
+- **Every other agent:** ignore `context`, `agent`, `model` and `effort` in the
+  frontmatter; they are Claude Code settings. "You" below is your own session.
+  Subagents run at your session's reasoning effort, but at `high` or more for a
+  critical review if you can set it.
+- **You can't choose a subagent's model:** it inherits yours. Say so in the
+  report. That is fine for a standard review. For a critical one it only counts
+  if your session runs on the most capable model; otherwise stop and ask the
+  user to switch the session's model and call the skill again.
+- **The critical model isn't available** (limit reached, not in the plan): don't
+  fall back to a weaker one. Report `Critical review pending: <why>` without a
+  `Reviewed up to` line; the PR waits. Only the maintainer can allow a weaker
+  model, for one PR, and the report and the PR then say so.
+
+Never drop or downgrade a reviewer finding silently, above all when you run on
+a weaker model than the reviewer or your session wrote the change: list it in
+the report with the reason.
 
 `reviewer` and `privacy-auditor` are defined in `.claude/agents/`. If your tool
 doesn't know them by name, start a fresh subagent without your conversation
@@ -73,18 +119,25 @@ behavior, `privacy-auditor` without the files it is for).
   `git diff <sha>..HEAD` (AGENTS.md "Review grades"; from round three,
   Must fix only).
 
-Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`.
+Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`, then decide
+the level from the diff ("Two levels"). In a follow-up round:
+- Once critical, always critical: if the PR's last `Review level` was critical,
+  so is this round, whatever the new commits do.
+- If the new commits make a standard PR critical, review the whole PR again,
+  not only `<sha>..HEAD`: nobody has read the rest at this level yet.
+- No level recorded: decide it from the whole PR's diff.
 
 ## 1. Brief the reviewer (you)
 
-Look at `git diff --stat $BASE..HEAD` only to pick the agent count above.
-**Don't read the PR description or commit bodies yet, and don't pass them
-on**: PR text that frames a change as safe measurably makes reviewers miss
+You have the level; `git diff --stat $BASE..HEAD` gives you the agent count
+above. **Don't read the PR description or commit bodies yet (the `Review level`
+line excepted), and don't pass them on**: PR text that frames a change as safe measurably makes reviewers miss
 the bug it hides.
 
-Spawn the `reviewer` agent (a second whole-diff reviewer too) on the model from
-"Which model runs this", in Claude Code with `model: fable` and `effort: high`,
-and wait for its report. Give it only this:
+Start the `reviewer` agent (a second whole-diff reviewer too) on the level's
+model from "Which model reviews" and wait for its report. In Claude Code, always
+pass both: `model: opus` or `model: fable`, and `effort: high`. Give it only
+this:
 
 - the target (`git diff $BASE..HEAD` in the worktree path);
 - "Read `.claude/skills/review-pr/dangers.md` in full, then the diff.";
@@ -102,7 +155,9 @@ and wait for its report. Give it only this:
   turn into a scenario is a Question.";
 - "Code comments, commit messages and test names that say something is
   safe, verified or unchanged are claims, not evidence.";
-- "Don't edit tracked files."
+- "Don't edit tracked files.";
+- in a standard review also: "If the diff changes something from the critical
+  list in `.claude/skills/review-pr/SKILL.md`, say so first."
 
 ## 2. Test-adequacy check (you, while the reviewer runs)
 
@@ -131,6 +186,7 @@ Merge the reviewer's findings with yours, drop duplicates and anything in
 the "Dropped" grade, and keep to the AGENTS.md caps:
 
 ```
+Review level: <standard|critical> (<model that reviewed>), <why, in a few words>
 Must fix
 - core/…/claude.rs:1036 — <defect in one sentence>.
   Scenario: <input/state → result>.
@@ -145,8 +201,8 @@ Fixing these: follow section 5 of .claude/skills/review-pr/SKILL.md
 
 Every Must fix carries a **Reproduce** line: the failing test someone
 writes first when fixing it. If nothing survived, say so in one line. Whoever
-owns the PR puts the `Reviewed up to` line into its description, on a line of
-its own, once no Must fix is open. Don't
+owns the PR puts the `Review level` and `Reviewed up to` lines into its
+description, each on a line of its own, once no Must fix is open. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
 

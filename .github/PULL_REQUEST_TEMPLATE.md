@@ -10,7 +10,8 @@
 
 ## Review
 
-<!-- After the review-pr skill, with no Must fix open, fill in the full SHA. CI checks it. -->
+<!-- After the review-pr skill, with no Must fix open, copy both lines from its report (full SHA). CI checks the second. -->
+Review level: <standard or critical> (<model>), <why>
 Reviewed up to <sha>
 
 ## Not verified / follow-ups

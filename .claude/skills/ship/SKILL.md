@@ -31,11 +31,11 @@ Follow `AGENTS.md` → "How work flows". Steps:
    `git push -u origin HEAD`.
 7. **PR.** Run `gh pr create --fill` (edit the body: what changed, how it was
    verified, what wasn't verified).
-8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`); it says which
-   model to use with each provider. Fix every
+8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`); it decides
+   the level and the model, for every provider. Fix every
    Must fix, push, and review the new commits (`review-pr <n> since <sha>`).
-   Then put `Reviewed up to <sha>` on its own line in the PR description and
-   run `gh pr merge --auto --squash`.
+   Then put its `Review level` and `Reviewed up to <sha>` lines in the PR
+   description and run `gh pr merge --auto --squash`.
 9. **Report** the PR link and CI state. If CI goes red, read the failing
    job log (`gh run view --log-failed`) and fix it on the same branch.
 10. **Clean up** once the PR has merged: from another checkout, run
