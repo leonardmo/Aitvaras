@@ -704,9 +704,6 @@ impl ChatService {
     ) -> Result<(), ChatError> {
         self.check_runs_here(project).await?;
         let text = validate_message(brief, false)?;
-        let text = format!(
-            "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
-        );
         self.create_and_send(id, project, kind, text, &options, (&[], Some(creator)))
             .await
     }
@@ -738,12 +735,19 @@ impl ChatService {
         } else {
             None
         };
-        let title = if has_title_text(&text) {
+        let title = if creator.is_some() || has_title_text(&text) {
             placeholder_title(&text)
         } else if text.is_empty() {
             "Attachment".to_owned()
         } else {
             "New chat".to_owned()
+        };
+        let text = if let Some(creator) = creator {
+            format!(
+                "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
+            )
+        } else {
+            text
         };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
         chat.user_started = creator.is_none();

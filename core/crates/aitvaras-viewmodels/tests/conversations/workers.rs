@@ -120,6 +120,7 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
         (row.agent.as_str(), row.model.as_str(), row.effort.as_str()),
         ("codex", "small", "high")
     );
+    assert!(row.title.contains("Check the tables"));
     assert!(row.sandboxed() && !row.user_started);
     assert_eq!(row.mode, Mode::Ask);
     eventually("pair grant", || {

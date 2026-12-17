@@ -481,6 +481,7 @@ impl Mover {
         };
         if let Some(reason) = self
             .refusal(&record, &settings.storage)
+            .await
             .or_else(|| self.already_waiting(chat))
         {
             preview.refused = Some(reason);
@@ -511,7 +512,7 @@ impl Mover {
     }
 
     /// Why a chat can't move at all, whatever the target.
-    fn refusal(&self, record: &chats::ChatRecord, storage: &StorageMode) -> Option<String> {
+    async fn refusal(&self, record: &chats::ChatRecord, storage: &StorageMode) -> Option<String> {
         if matches!(storage, StorageMode::OneDevice { .. }) {
             return Some(
                 "This project's files live on one device, so its chats stay there.".into(),
@@ -525,18 +526,16 @@ impl Mover {
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.
         let chat = record.id;
-        if let Err(error) = self
-            .store
-            .read(move |conn| aitvaras_store::moves::check_worker_move(conn, chat))
+        let hops = match self
+            .read(move |conn| {
+                aitvaras_store::moves::check_worker_move(conn, chat)?;
+                aitvaras_store::mirrors::own_links(conn, chat)
+            })
+            .await
         {
-            return Some(error.to_string());
-        }
-        let hops = self
-            .store
-            .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat))
-            .ok()
-            .flatten()
-            .map_or(0, |(hops, _)| hops);
+            Ok(links) => links.map_or(0, |(hops, _)| hops),
+            Err(error) => return Some(error.to_string()),
+        };
         (hops >= crate::mirrors::proof::MAX_HOPS).then(|| {
             format!(
                 "This chat has moved {} times, the most a chat can. Continue it in a new chat \
@@ -639,6 +638,7 @@ impl Mover {
             .await?;
         if let Some(reason) = self
             .refusal(&record, &settings.storage)
+            .await
             .or_else(|| self.already_waiting(chat))
         {
             return Err(invalid(reason));
@@ -734,7 +734,7 @@ impl Mover {
         let settings = self
             .read(move |conn| ops::project_settings(conn, project))
             .await?;
-        if let Some(reason) = self.refusal(&record, &settings.storage) {
+        if let Some(reason) = self.refusal(&record, &settings.storage).await {
             return Err(invalid(reason));
         }
         if record.automation_paused {
@@ -801,7 +801,7 @@ impl Mover {
         let settings = self
             .read(move |conn| ops::project_settings(conn, project))
             .await?;
-        if let Some(reason) = self.refusal(&record, &settings.storage) {
+        if let Some(reason) = self.refusal(&record, &settings.storage).await {
             return Err(invalid(reason));
         }
         if !prepared {
