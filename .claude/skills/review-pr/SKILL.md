@@ -136,9 +136,10 @@ after every completed round, so it says what has been read at which level.
    standard.
 2. **What to review:**
    - The line names this round's level and a commit of this branch: only what came
-     after that commit, `git log -p --remerge-diff <sha>..HEAD ^origin/main`. That
-     leaves out what a merge brought in from `main`, but shows conflicts resolved
-     by hand. This is round `<n>` + 1; from round three, Must fix only.
+     after that commit,
+     `git log -p --remerge-diff --format='commit %h' <sha>..HEAD ^origin/main`.
+     That leaves out commit messages and what a merge brought in from `main`, but
+     shows conflicts resolved by hand. This is round `<n>` + 1; from round three, Must fix only.
    - Anything else (no line, a placeholder, an unknown commit, or a line that says
      standard while this round is critical): the whole PR,
      `git diff $BASE..HEAD`, as round 1 with every grade. Nobody has read it at
