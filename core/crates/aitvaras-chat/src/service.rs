@@ -705,7 +705,7 @@ impl ChatService {
         self.check_runs_here(project).await?;
         let text = validate_message(brief, false)?;
         let text = format!(
-            "{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
+            "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
         );
         self.create_and_send(id, project, kind, text, &options, (&[], Some(creator)))
             .await
@@ -751,34 +751,45 @@ impl ChatService {
         chat.model = model;
         chat.effort = effort;
         let registered = worktree.clone();
+        let brief = creator.map(|source| (source, text.clone()));
         let created = self
             .store
             .write(move |ctx| {
                 chats::create(ctx, &chat)?;
                 chats::request_initial_title(ctx, id)?;
-                if let Some(source) = creator {
-                    aitvaras_store::workers::record_start(ctx, project, source, id)?;
-                } else if let Some(mode) = mode {
-                    chats::set_mode(ctx, id, mode)?;
-                }
+                let queued = if let Some((source, brief)) = brief {
+                    Some(aitvaras_store::workers::record_start(
+                        ctx, project, source, id, &brief,
+                    )?)
+                } else {
+                    if let Some(mode) = mode {
+                        chats::set_mode(ctx, id, mode)?;
+                    }
+                    None
+                };
                 if let Some(worktree) = &registered {
                     aitvaras_store::worktrees::insert(ctx, worktree)?;
                 }
-                Ok(())
+                Ok(queued)
             })
             .await;
-        if let Err(error) = created {
-            if let Some(worktree) = &worktree {
-                self.drop_worktree(worktree).await;
+        let dequeue = match created {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(worktree) = &worktree {
+                    self.drop_worktree(worktree).await;
+                }
+                return Err(error.into());
             }
-            return Err(error.into());
-        }
+        };
         let start = TurnStart {
             from_user: true,
+            dequeue,
+            next_only: dequeue.is_some(),
             attachments: Attaching::Committed(attachments.to_vec()),
             ..TurnStart::default()
         };
-        self.start_turn(id, text, Opening::User, start, true)
+        self.start_turn(id, text, Opening::User, start, dequeue.is_none())
             .await
             .map(|_| ())
     }

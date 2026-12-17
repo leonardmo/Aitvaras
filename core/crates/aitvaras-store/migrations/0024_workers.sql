@@ -5,4 +5,4 @@ CREATE TABLE worker_cards (
     worker BLOB NOT NULL UNIQUE,
     card TEXT NOT NULL
 ) WITHOUT ROWID;
-CREATE TABLE worker_starts (worker BLOB PRIMARY KEY, creator BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE worker_starts (worker BLOB PRIMARY KEY, creator BLOB NOT NULL, started INTEGER NOT NULL) WITHOUT ROWID;

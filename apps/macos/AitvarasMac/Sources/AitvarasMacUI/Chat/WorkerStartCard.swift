@@ -16,11 +16,24 @@ struct WorkerStartCard: View {
         _edit = State(initialValue: card.edit)
     }
 
+    static func deviceLabel(_ choice: WorkerChoice, among choices: [WorkerChoice]) -> String {
+        let others = choices.filter { $0.name == choice.name && $0.device != choice.device }
+        guard !others.isEmpty else { return choice.name }
+        var length = 6
+        while length < choice.device.count && others.contains(where: {
+            $0.device.prefix(length) == choice.device.prefix(length)
+        }) {
+            length += 1
+        }
+        return "\(choice.name) (\(choice.device.prefix(length)))"
+    }
+
     private func label(_ choice: WorkerChoice) -> String {
         let agent = choice.agent == .codex ? "Codex" : "Claude Code"
         let effort = choice.effort.isEmpty ? "" : " · \(choice.effort)"
         let offline = choice.online ? "" : " · offline"
-        return "\(choice.name) · \(agent) · \(choice.model)\(effort)\(offline)"
+        let device = Self.deviceLabel(choice, among: card.choices)
+        return "\(device) · \(agent) · \(choice.model)\(effort)\(offline)"
     }
 
     private var title: String {

@@ -525,6 +525,12 @@ impl Mover {
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.
         let chat = record.id;
+        if let Err(error) = self
+            .store
+            .read(move |conn| aitvaras_store::moves::check_worker_move(conn, chat))
+        {
+            return Some(error.to_string());
+        }
         let hops = self
             .store
             .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat))

@@ -66,6 +66,12 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     tool(&mac, a, draft(1)).await.unwrap();
     let first = card(&mac, a).unwrap();
     assert_eq!(first.state, WorkerState::Draft);
+    let preview = mac
+        .core
+        .preview_move(&a.to_string(), &device(1).to_hex(), None)
+        .await
+        .unwrap();
+    assert!(preview.refused.unwrap().contains("worker"));
     assert_eq!(server.launcher.launched(), 0);
     net.set_online(device(1), false);
     mac.core
@@ -82,7 +88,7 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     let next = card(&mac, a).unwrap();
     assert_ne!(first.id, next.id);
     let mut edit = next.edit.clone();
-    edit.brief = "Check the tables".into();
+    edit.brief = "/compact Check the tables".into();
     mac.core
         .decide_worker(&a.to_string(), &next.id, Some(edit.clone()))
         .await
@@ -100,7 +106,9 @@ async fn worker_offline_cancel_and_reconnect_then_exchange_messages() {
     eventually("worker accepted", || !worker.sent().is_empty()).await;
     assert_eq!(server.launcher.launched(), 1);
     let sent = &worker.sent()[0];
-    assert!(sent.contains("Check the tables") && sent.contains(&a.to_string()));
+    assert!(
+        sent.contains("Worker brief:\n/compact Check the tables") && sent.contains(&a.to_string())
+    );
     assert!(!sent.contains("Hello") && !sent.contains("Do the task"));
     let row = server
         .core

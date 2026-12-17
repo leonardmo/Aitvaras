@@ -734,9 +734,9 @@ impl Core {
         let _guard = self.worker_start.lock().await;
         let done = || Reply::WorkerResult { started: true };
         let rejected = || Reply::WorkerResult { started: false };
-        let exists = || self.read_blocking(move |c| workers::started(c, offer.worker));
-        if exists().await.map_err(|_| "Store unavailable")? {
-            return Ok(done());
+        let receipt = || self.read_blocking(move |c| workers::outcome(c, offer.worker));
+        if let Some(started) = receipt().await.map_err(|_| "Store unavailable")? {
+            return Ok(Reply::WorkerResult { started });
         }
         let order = if let Some(peer) = from {
             let order = match self.exchange(peer, AppMessage::ClaimWorker { offer }).await {
@@ -787,15 +787,18 @@ impl Core {
                 call,
             )
             .await;
-        Ok(
-            if matches!(outcome, Ok(CallResult::Succeeded(_)))
-                || exists().await.map_err(|_| "Store unavailable")?
-            {
-                done()
-            } else {
-                rejected()
-            },
-        )
+        if matches!(outcome, Ok(CallResult::Succeeded(_)))
+            || receipt().await.map_err(|_| "Store unavailable")? == Some(true)
+        {
+            return Ok(done());
+        }
+        // Model checks or worktree creation can outlast the caller's deadline.
+        // Preserve the terminal response so a retry never repeats that work.
+        self.store
+            .write(move |ctx| workers::record_rejection(ctx, offer.creator, offer.worker))
+            .await
+            .map_err(|_| "Store unavailable")?;
+        Ok(rejected())
     }
 
     pub(crate) async fn serve_workers(
@@ -909,6 +912,70 @@ mod worker_guards {
         );
     }
     #[tokio::test]
+    async fn worker_receipt_preserves_brief_before_first_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(&dir).await;
+        let (creator, worker) = pending(&core).await;
+        core.store
+            .write(move |ctx| {
+                let mut row =
+                    chats::NewChat::by_user(worker, ProjectId::GENERAL, "codex", "Worker");
+                row.model = "example".into();
+                row.effort = "high".into();
+                row.user_started = false;
+                chats::create(ctx, &row)?;
+                workers::record_start(ctx, ProjectId::GENERAL, creator, worker, "Edited brief")
+                    .map(drop)
+            })
+            .await
+            .unwrap();
+        drop(core);
+        let reopened = open(&dir).await;
+        let queue = reopened.chats.queue(worker).await.unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].text, "Edited brief");
+    }
+
+    #[tokio::test]
+    async fn worker_rejection_survives_a_lost_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = open(&dir).await;
+        let (creator, worker) = pending(&core).await;
+        let offer = Offer {
+            creator,
+            worker,
+            project: ProjectId::GENERAL,
+        };
+        core.store
+            .write(move |ctx| {
+                let raw = workers::card(ctx.conn(), creator)?.unwrap();
+                let mut card = decode(&raw)?;
+                card.choices[0].device = "local".into();
+                workers::replace(ctx, creator, &raw, Some(encode(&card)?))
+            })
+            .await
+            .unwrap();
+        // No installed model. The first rejection misses the caller's deadline.
+        for _ in 0..2 {
+            assert!(matches!(
+                core.accept_worker(None, offer).await.unwrap(),
+                Reply::WorkerResult { started: false }
+            ));
+        }
+        let attempts: i64 = core
+            .store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM activity WHERE tool='worker.start'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(attempts, 1);
+    }
+
+    #[tokio::test]
     async fn moving_a_worker_cannot_lose_its_pinned_model_or_creator() {
         let dir = tempfile::tempdir().unwrap();
         let core = open(&dir).await;
@@ -921,7 +988,8 @@ mod worker_guards {
                 row.effort = "high".into();
                 row.user_started = false;
                 chats::create(ctx, &row)?;
-                workers::record_start(ctx, ProjectId::GENERAL, creator, worker)
+                workers::record_start(ctx, ProjectId::GENERAL, creator, worker, "Edited brief")
+                    .map(drop)
             })
             .await
             .unwrap();

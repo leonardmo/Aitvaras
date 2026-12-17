@@ -634,7 +634,10 @@ An offline device can be selected from its last response in this session.
 An approved start waits on the creator's device and can be cancelled
 until claimed. The target checks the project and its own model list.
 If the choice is no longer available, ask for a new proposal. A retry
-uses the same worker identity. Dismiss removes a result from the card.
+uses the same worker identity and returns the recorded outcome, including
+a rejection. The target queues the brief in the transaction that creates
+the worker, so an interruption before the first turn leaves the input in
+its queue. Dismiss removes a result from the card.
 It does not stop or delete the worker. Resolve pending starts before
 moving the creator. Workers stay on the approved device until Move can
 carry their pinned model and creator link.

@@ -6,6 +6,16 @@ import XCTest
 
 @MainActor
 final class ConversationTests: XCTestCase {
+    func testWorkerChoicesDistinguishDevicesSharingAName() {
+        let choices = ["abcdef01", "abcdef02"].map {
+            WorkerChoice(device: $0, name: "Laptop", agent: .codex, model: "Example",
+                         effort: "high", worktrees: true, online: true)
+        }
+        let labels = choices.map { WorkerStartCard.deviceLabel($0, among: choices) }
+        XCTAssertEqual(Set(labels).count, 2)
+        XCTAssertEqual(WorkerStartCard.deviceLabel(choices[0], among: [choices[0]]), "Laptop")
+    }
+
     func testWorkerStartCardDoesNotSubmitOnDisplay() throws {
         let choice = WorkerChoice(device: "test", name: "Laptop", agent: .codex, model: "Example",
                                   effort: "high", worktrees: true, online: false)

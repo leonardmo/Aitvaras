@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub fn creator(c: &Connection, id: ChatId) -> Result<Option<ChatId>, StoreError> {
     let bytes: Option<Vec<u8>> = c
         .query_row(
-            "SELECT creator FROM worker_starts WHERE worker=?1",
+            "SELECT creator FROM worker_starts WHERE worker=?1 AND started=1",
             [id.as_bytes().as_slice()],
             |r| r.get(0),
         )
@@ -15,11 +15,28 @@ pub fn creator(c: &Connection, id: ChatId) -> Result<Option<ChatId>, StoreError>
 }
 
 pub fn started(c: &Connection, id: ChatId) -> Result<bool, StoreError> {
+    Ok(outcome(c, id)? == Some(true))
+}
+
+pub fn outcome(c: &Connection, id: ChatId) -> Result<Option<bool>, StoreError> {
     Ok(c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM worker_starts WHERE worker=?1)",
+        "SELECT started FROM worker_starts WHERE worker=?1",
         [id.as_bytes().as_slice()],
         |r| r.get(0),
-    )?)
+    )
+    .optional()?)
+}
+
+pub fn record_rejection(
+    ctx: &mut WriteCtx<'_>,
+    creator: ChatId,
+    id: ChatId,
+) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "INSERT INTO worker_starts VALUES(?1,?2,0)",
+        [id.as_bytes().as_slice(), creator.as_bytes().as_slice()],
+    )?;
+    Ok(())
 }
 
 pub fn record_start(
@@ -27,12 +44,16 @@ pub fn record_start(
     project: ProjectId,
     creator: ChatId,
     id: ChatId,
-) -> Result<(), StoreError> {
+    brief: &str,
+) -> Result<uuid::Uuid, StoreError> {
+    // A receipt must never outlive the only copy of the approved input.
+    let queued = crate::turns::enqueue(ctx, id, brief)?;
     ctx.conn().execute(
-        "INSERT INTO worker_starts VALUES(?1,?2)",
+        "INSERT INTO worker_starts VALUES(?1,?2,1)",
         [id.as_bytes().as_slice(), creator.as_bytes().as_slice()],
     )?;
-    ctx.set_grant(&conversation::grants(project, creator, id)[0], true)
+    ctx.set_grant(&conversation::grants(project, creator, id)[0], true)?;
+    Ok(queued)
 }
 
 pub fn card(c: &Connection, creator: ChatId) -> Result<Option<String>, StoreError> {
