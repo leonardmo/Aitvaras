@@ -382,6 +382,23 @@ fn remote_messages_as_json() {
                 text: "Kept while you were offline".into(),
             },
         },
+        AppMessage::Action {
+            action: Action::StartChatWithModel {
+                project: "p".into(),
+                agent: ChatAgent::ClaudeCode,
+                text: "Hello".into(),
+                mode: None,
+                model: Some("big-1".into()),
+                effort: Some("high".into()),
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetChatModel {
+                chat: "c".into(),
+                model: "big-1".into(),
+                effort: "low".into(),
+            },
+        },
     ];
     let head = WireHead {
         archived: None,

@@ -22,7 +22,8 @@ use uuid::Uuid;
 /// ignore ("update available" on the older side).
 ///
 /// 2.0: a device is accepted through signed records only. One on 1.x would
-/// still trust whatever the list of devices says.
+/// still trust whatever the list of devices says. It has all of 1.7 too
+/// (actions that name a model).
 pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 2, minor: 0 };
 
 /// This build's operating system as people name it.
@@ -218,6 +219,34 @@ pub struct ToolProbe {
     pub install: Option<String>,
     /// Where the official instructions are.
     pub docs: String,
+    /// The models the CLI listed on this peer, as last read, when it is
+    /// found. The receiver checks every value before showing or sending
+    /// one back, and the peer checks a chosen model against its own list
+    /// again (#282). Added in 1.7.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ToolModel>,
+}
+
+/// One model an agent CLI offers on a peer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolModel {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The effort levels it accepts, lowest first.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    /// The CLI's default model.
+    #[serde(default)]
+    pub default: bool,
+    /// Listed under "More".
+    #[serde(default)]
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

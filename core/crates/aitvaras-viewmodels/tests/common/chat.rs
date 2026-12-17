@@ -23,6 +23,8 @@ pub struct FakeLauncher {
     agents: Mutex<Vec<Arc<FakeAgent>>>,
     /// Launches fail, as when the agent can't run on this device.
     pub refuse: std::sync::atomic::AtomicBool,
+    /// What `models` answers; empty: the CLI can't list them.
+    pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
 }
 
 impl FakeLauncher {
@@ -59,6 +61,17 @@ impl Launcher for FakeLauncher {
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
+    }
+
+    async fn models(
+        &self,
+        kind: AgentKind,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        let models = self.models.lock().unwrap().clone();
+        if models.is_empty() {
+            return Err(LaunchError::NotInstalled(kind));
+        }
+        Ok(models)
     }
 
     /// The Auto reviewer blocks every change: each review run answers

@@ -14,6 +14,7 @@ pub mod devices;
 pub mod host;
 pub mod join;
 pub mod keys;
+pub(crate) mod models;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
 pub mod wire;

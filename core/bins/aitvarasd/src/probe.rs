@@ -54,6 +54,7 @@ pub fn probe(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<ToolPro
                     k.install.map(str::to_owned)
                 },
                 docs: k.docs.to_owned(),
+                models: Vec::new(),
             }
         })
         .collect()

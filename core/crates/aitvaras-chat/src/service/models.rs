@@ -160,7 +160,7 @@ impl ChatService {
     }
 
     /// Gives a chat whose model is retired the CLI's default model, for a
-    /// message from a device that can't pick one. Not the user's choice, so
+    /// message from a device that didn't know or can't pick one. Not the user's choice, so
     /// the project doesn't remember it.
     pub async fn replace_retired_model(&self, chat: ChatId) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
