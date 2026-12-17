@@ -48,6 +48,20 @@ Pressing it opens **usage details**: per window the share used, a bar in its
 gauge gradient and when it resets. The mini capsule opens the same with the
 context below.
 
+A **pace marker** on each bar, a tick (2 × 11 pt, primary text color), stands
+at the share of the window's time that has passed: 2 of 5 hours is 40%. When
+the fill is past it, a line above the reset time says so in words: "Ahead of
+pace: at this rate the limit is reached at about 15:20", with the day when that
+isn't today. The time is an estimate from the use since the window began,
+rounded down to 5 minutes (another day: to the hour). VoiceOver reads the same
+line. The details update every minute while they are open.
+
+- No reset time, or a window whose length isn't known: no tick and no line.
+- Before a tenth of the window has passed: the tick, but no line, because a few
+  messages would decide the estimate.
+- Limit reached: the tick, but no line.
+- The capsules themselves have no tick.
+
 The **context pill** (44 pt) fills from the left with the share of the context
 window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in
 one: the two windows on top, the context fill below.

@@ -45,10 +45,12 @@ expression: snapshot(&run)
       "event": "rate_limit",
       "limits": {
         "five_hour": {
+          "length": 18000,
           "resets_at": 1796576400,
           "used_percent": 32
         },
         "weekly": {
+          "length": 604800,
           "resets_at": 1796846400,
           "used_percent": 41
         }

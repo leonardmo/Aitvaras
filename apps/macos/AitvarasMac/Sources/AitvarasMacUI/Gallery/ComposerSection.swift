@@ -44,9 +44,11 @@ struct ComposerSection: View {
                 row.frame(width: 300)
             }
         }
-        sample("Usage details") {
+        sample("Usage details: ahead of pace, and within it") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
-                UsageDetails(agent: "Claude", readings: busy, now: .distantPast)
+                UsageDetails(agent: "Claude", readings: Self.paced, now: Self.noon)
+                    .environment(\.calendar, Self.utc)
+                    .environment(\.locale, Locale(identifier: "en_GB"))
                 MeterRow(
                     name: "Context", value: "72%", fraction: 0.72, gradient: AitvarasTokens.Gradient.dusk,
                     note: "Aitvaras added 4 KB since the last reset")
@@ -88,6 +90,21 @@ struct ComposerSection: View {
             ChatModel(id: "haiku", name: "Haiku", description: "Fastest", efforts: ["low", "medium", "high"],
                       defaultEffort: nil, isDefault: false, more: false),
         ],
+    ]
+
+    private static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+    /// A Tuesday, 12:00 UTC.
+    private static let noon = Date(timeIntervalSince1970: 1_699_963_200)
+    /// 2 of 5 hours and 3 of 7 days passed.
+    private static let paced = [
+        UsageReading(
+            short: "5h", name: "5 hours", percent: 64, resets: noon.addingTimeInterval(3 * 3600), length: 5 * 3600),
+        UsageReading(
+            short: "W", name: "Week", percent: 13, resets: noon.addingTimeInterval(4 * 86_400), length: 7 * 86_400),
     ]
 
     private static func reading(_ short: String, _ name: String, _ percent: Int?) -> UsageReading {
