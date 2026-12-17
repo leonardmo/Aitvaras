@@ -485,7 +485,11 @@ mod tests {
     async fn no_save_while_a_change_of_keys_holds_the_pairing_lock() {
         let dir = tempfile::tempdir().expect("dir");
         let state = StateDir::open(dir.path()).expect("state");
-        let core = Core::open(CoreConfig::new(state.database()), Arc::new(NoNotifier))
+        // No agent CLI and no real home: nothing outside the temp folder.
+        let mut config = CoreConfig::new(state.database());
+        config.agents = aitvaras_viewmodels::AgentSource::Disabled;
+        config.home = Some(dir.path().join("home"));
+        let core = Core::open(config, Arc::new(NoNotifier))
             .await
             .expect("core");
         let identity = DeviceIdentity::generate().expect("key");
