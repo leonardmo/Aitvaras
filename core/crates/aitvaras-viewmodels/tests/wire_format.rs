@@ -384,6 +384,23 @@ fn remote_messages_as_json() {
                 text: "Kept while you were offline".into(),
             },
         },
+        AppMessage::Action {
+            action: Action::StartChatWithModel {
+                project: "p".into(),
+                agent: ChatAgent::ClaudeCode,
+                text: "Hello".into(),
+                mode: None,
+                model: Some("big-1".into()),
+                effort: Some("high".into()),
+            },
+        },
+        AppMessage::Action {
+            action: Action::SetChatModel {
+                chat: "c".into(),
+                model: "big-1".into(),
+                effort: "low".into(),
+            },
+        },
     ];
     let head = WireHead {
         archived: None,
@@ -513,6 +530,7 @@ fn remote_messages_as_json() {
                 weekly: Some(UsageWindow {
                     used_percent: 58,
                     resets_ms: Some(1_700_000_000_000),
+                    length_ms: Some(604_800_000),
                 }),
             }],
         },
@@ -521,6 +539,17 @@ fn remote_messages_as_json() {
     insta::assert_json_snapshot!("remote_replies", replies);
     insta::assert_json_snapshot!("devices", devices);
     insta::assert_json_snapshot!("device", device);
+}
+
+#[test]
+fn usage_from_before_the_window_length_still_reads() {
+    // What an older device sends, and what this one stored before.
+    let sent = serde_json::json!({ "usedPercent": 58, "resetsMs": 1000 });
+    let window: aitvaras_viewmodels::UsageWindow = serde_json::from_value(sent).unwrap();
+    assert_eq!((window.used_percent, window.length_ms), (58, None));
+    let stored = serde_json::json!({ "used_percent": 58, "resets_at": 1 });
+    let window: aitvaras_model::LimitWindow = serde_json::from_value(stored).unwrap();
+    assert_eq!((window.used_percent, window.length), (58, None));
 }
 
 #[test]

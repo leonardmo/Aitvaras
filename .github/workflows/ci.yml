@@ -104,7 +104,7 @@ jobs:
               docs/features/agent-capabilities.md) core=true ;;
               "" | docs/* | *.md | LICENSE | .github/ISSUE_TEMPLATE/* ) ;;
               .github/workflows/ci.yml) code=true; core=true; design=true; mac=true ;;
-              scripts/ci-core-select.py) code=true; core=true ;;
+              scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) code=true; core=true ;;
               # The Mac app links the core and its tests run against it, so
               # any core change can break them (store, policy, bindings).
               core/*) core=true; mac=true ;;
@@ -192,20 +192,11 @@ jobs:
       - name: Lint
         if: env.CORE == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The sandbox helper enters a user namespace (D31). Ubuntu restricts
-      # those to programs with an AppArmor profile, so install the shipped
-      # profile for the test builds of the helper, as a server would.
+      # The sandbox helper enters a user namespace, which Ubuntu restricts.
       - name: Let the sandbox helpers use user namespaces
         if: env.CORE == 'true'
         working-directory: .
-        run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
-          if command -v apparmor_parser >/dev/null; then
-            helpers="$PWD/core/target/*/{aitvaras-sandbox,aitvaras-agents-sandbox-helper,aitvaras-tools-sandbox-helper}"
-            sed "s|^profile aitvaras-sandbox /usr/bin/aitvaras-sandbox |profile aitvaras-sandbox-ci $helpers |" \
-              deploy/apparmor/aitvaras-sandbox | sudo tee /etc/apparmor.d/aitvaras-sandbox-ci
-            sudo apparmor_parser -r /etc/apparmor.d/aitvaras-sandbox-ci
-          fi
+        run: scripts/ci-sandbox-profile.sh
       - name: Select crates to test
         id: select
         if: env.CORE == 'true'

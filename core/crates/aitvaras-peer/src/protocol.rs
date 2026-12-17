@@ -181,7 +181,7 @@ pub struct ToolProbe {
     /// The models the CLI listed on this peer, as last read, when it is
     /// found. The receiver checks every value before showing or sending
     /// one back, and the peer checks a chosen model against its own list
-    /// again (#282). Added in 1.5.
+    /// again (#282). Added in 1.7.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ToolModel>,
 }

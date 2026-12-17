@@ -2,10 +2,12 @@
 //! other's version vector lacks, in chunks that may stop part way, end with
 //! the same registers, settings pruning included.
 
+mod common;
+
 use aitvaras_store::ops::{EntityKind, Op, apply_op, registers_digest};
 use aitvaras_store::replication::{observe, ops_missing, version_vector};
-use aitvaras_store::{SCHEMA_VERSION, migrate_to};
 use aitvaras_sync::{DeviceId, Timestamp};
+use common::migrated;
 use proptest::prelude::*;
 use rusqlite::Connection;
 use uuid::Uuid;
@@ -21,7 +23,8 @@ struct Peer {
 impl Peer {
     fn new(device: u128) -> Self {
         let mut conn = Connection::open_in_memory().expect("db");
-        migrate_to(&mut conn, SCHEMA_VERSION).expect("migrate");
+        conn.deserialize_read_exact("main", migrated(), migrated().len(), false)
+            .expect("copy the database");
         Peer {
             conn,
             device: DeviceId(device),

@@ -12,6 +12,8 @@ struct UsageReading: Equatable {
     /// reports again.
     let percent: Int?
     let resets: Date?
+    /// How long the limit's window is, in seconds; nil when not reported.
+    var length: TimeInterval?
 
     enum Level: Equatable { case low, elevated, high }
 
@@ -29,7 +31,7 @@ struct UsageReading: Equatable {
                 let outdated = resets.map { $0 <= now } ?? false
                 return UsageReading(
                     short: short, name: name, percent: outdated ? nil : Int(window.usedPercent),
-                    resets: outdated ? nil : resets)
+                    resets: outdated ? nil : resets, length: window.lengthMs.map { Double($0) / 1000 })
             }
         }
         return [reading(usage.fiveHour, "5h", "5 hours"), reading(usage.weekly, "W", "Week")].compactMap { $0 }
@@ -39,10 +41,46 @@ struct UsageReading: Equatable {
     func resetText(now: Date, calendar: Calendar = .current, locale: Locale) -> String {
         guard percent != nil else { return "No new numbers since the reset" }
         guard let resets else { return "Reset time not reported" }
+        return "Resets \(Self.when(resets, at: "at", now: now, calendar: calendar, locale: locale))"
+    }
+
+    /// The share of the window's time that has passed, 0 to 1; nil without
+    /// a reset time still to come and a window length.
+    func elapsed(now: Date) -> Double? {
+        guard percent != nil, let resets, resets > now, let length, length > 0 else { return nil }
+        return min(max(1 - resets.timeIntervalSince(now) / length, 0), 1)
+    }
+
+    /// When the limit is reached if its use goes on as it did since the
+    /// window began; nil unless that is before the reset. Before a tenth of
+    /// the window has passed, a few messages would decide it.
+    func runsOut(now: Date) -> Date? {
+        guard let percent, percent < 100, let length, let elapsed = elapsed(now: now), elapsed >= 0.1,
+              Double(percent) > elapsed * 100 else { return nil }
+        return now.addingTimeInterval(elapsed * length * Double(100 - percent) / Double(percent))
+    }
+
+    /// "Ahead of pace: at this rate the limit is reached at about 15:20",
+    /// or nothing to say. An estimate, so rounded down: to 5 minutes today,
+    /// else to the hour.
+    func paceText(now: Date, calendar: Calendar = .current, locale: Locale) -> String? {
+        guard let runsOut = runsOut(now: now) else { return nil }
+        let parts = calendar.dateComponents([.minute, .second, .nanosecond], from: runsOut)
+        let today = calendar.isDate(runsOut, inSameDayAs: now)
+        let minutes = today ? (parts.minute ?? 0) % 5 : parts.minute ?? 0
+        let rounded = runsOut.addingTimeInterval(
+            -Double(minutes * 60 + (parts.second ?? 0)) - Double(parts.nanosecond ?? 0) / 1e9)
+        let shown = rounded > now ? rounded : runsOut
+        let when = Self.when(shown, at: "at about", now: now, calendar: calendar, locale: locale)
+        return "Ahead of pace: at this rate the limit is reached \(when)"
+    }
+
+    /// "at 16:00", or "on Friday at 16:00" when that isn't today.
+    private static func when(_ date: Date, at: String, now: Date, calendar: Calendar, locale: Locale) -> String {
         let time = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        if calendar.isDate(resets, inSameDayAs: now) { return "Resets at \(resets.formatted(time))" }
+        if calendar.isDate(date, inSameDayAs: now) { return "\(at) \(date.formatted(time))" }
         let day = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.wide)
-        return "Resets on \(resets.formatted(day)) at \(resets.formatted(time))"
+        return "on \(date.formatted(day)) \(at) \(date.formatted(time))"
     }
 }
 
@@ -171,20 +209,29 @@ struct UsageDetails: View {
                     name: reading.name, value: reading.text,
                     fraction: Double(reading.percent ?? 0) / 100,
                     gradient: (reading.level ?? .low).gradient,
-                    note: reading.resetText(now: now, calendar: calendar, locale: locale))
+                    note: reading.resetText(now: now, calendar: calendar, locale: locale),
+                    mark: reading.elapsed(now: now),
+                    warning: reading.paceText(now: now, calendar: calendar, locale: locale))
             }
         }
         .font(.system(size: AitvarasTokens.Text.body))
     }
 }
 
-/// A name, its value, a bar and a line below.
+/// A name, its value, a bar and a line below. VoiceOver reads the lines;
+/// the mark says nothing they don't.
 struct MeterRow: View {
     let name: String
     let value: String
     let fraction: Double
     let gradient: Gradient
     let note: String
+    /// 0 to 1: a tick on the bar.
+    var mark: Double?
+    /// Said above the note.
+    var warning: String?
+
+    private static let markWidth: CGFloat = 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -200,6 +247,22 @@ struct MeterRow: View {
             .frame(height: 5)
             .background(AitvarasTokens.Color.Fill.pressed)
             .clipShape(.capsule)
+            .overlay {
+                if let mark {
+                    GeometryReader { space in
+                        Capsule()
+                            .fill(AitvarasTokens.Color.Text.primary)
+                            .frame(width: Self.markWidth, height: 11)
+                            .offset(x: (space.size.width - Self.markWidth) * min(max(mark, 0), 1), y: -3)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+            if let warning {
+                Text(warning)
+                    .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(note)
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
