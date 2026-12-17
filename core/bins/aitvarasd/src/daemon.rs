@@ -227,6 +227,10 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
     let can_check = options.check_updates && options.key.is_some();
+    // Made once: a listener made anew each pass would miss a signal that
+    // arrives while a pass is busy saving.
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
     let exit = loop {
         tokio::select! {
             _ = save_tick.tick() => {
@@ -244,7 +248,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
                 });
             }
             _ = restart_rx.recv() => break Exit::Restart,
-            _ = shutdown_signal() => break Exit::Stopped,
+            _ = &mut shutdown => break Exit::Stopped,
         }
     };
     save_peers(&state, &mesh, &core).await;
