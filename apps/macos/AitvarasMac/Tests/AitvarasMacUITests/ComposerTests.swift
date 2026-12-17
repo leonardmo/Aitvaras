@@ -14,10 +14,10 @@ final class ComposerTests: XCTestCase {
     /// A Tuesday, 22:13:20 UTC.
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
-    private func window(_ percent: UInt8, resetsIn seconds: Double?) -> UsageWindow {
+    private func window(_ percent: UInt8, resetsIn seconds: Double?, length: UInt64? = nil) -> UsageWindow {
         UsageWindow(
             usedPercent: percent,
-            resetsMs: seconds.map { UInt64((now.timeIntervalSince1970 + $0) * 1000) })
+            resetsMs: seconds.map { UInt64((now.timeIntervalSince1970 + $0) * 1000) }, lengthMs: length)
     }
 
     // MARK: Usage
@@ -47,6 +47,74 @@ final class ComposerTests: XCTestCase {
         let texts = UsageReading.readings(usage, now: now)
             .map { $0.resetText(now: now, calendar: utc, locale: Locale(identifier: "en_GB")) }
         XCTAssertEqual(texts, ["Resets at 23:13", "Resets on Friday at 22:13"])
+    }
+
+    /// A 5-hour window's reading with `passed` hours behind it.
+    private func fiveHours(_ percent: UInt8, passed: Double) -> UsageReading {
+        let window = window(percent, resetsIn: (5 - passed) * 3_600, length: 5 * 3_600_000)
+        return UsageReading.readings(AgentUsage(agent: .codex, fiveHour: window, weekly: nil), now: now)[0]
+    }
+
+    private func pace(_ reading: UsageReading, at time: Date? = nil) -> String? {
+        reading.paceText(now: time ?? now, calendar: utc, locale: Locale(identifier: "en_GB"))
+    }
+
+    func testThePaceMarkSitsAtTheTimeThatPassed() throws {
+        XCTAssertEqual(try XCTUnwrap(fiveHours(10, passed: 2).elapsed(now: now)), 0.4, accuracy: 0.001)
+        let week = window(10, resetsIn: 4 * 86_400, length: 7 * 86_400_000)
+        let reading = UsageReading.readings(AgentUsage(agent: .codex, fiveHour: nil, weekly: week), now: now)[0]
+        XCTAssertEqual(try XCTUnwrap(reading.elapsed(now: now)), 3.0 / 7, accuracy: 0.001)
+        // It moves on while the same numbers are shown.
+        XCTAssertEqual(
+            try XCTUnwrap(fiveHours(10, passed: 2).elapsed(now: now.addingTimeInterval(3_600))), 0.6, accuracy: 0.001)
+    }
+
+    func testNoPaceWithoutAResetTimeToComeAndALength() {
+        let windows = [
+            window(90, resetsIn: nil, length: 18_000_000), window(90, resetsIn: 3_600),
+            window(90, resetsIn: 3_600, length: 0), window(90, resetsIn: 0, length: 18_000_000),
+            window(90, resetsIn: -60, length: 18_000_000),
+        ]
+        for window in windows {
+            let reading = UsageReading.readings(AgentUsage(agent: .codex, fiveHour: window, weekly: nil), now: now)[0]
+            XCTAssertNil(reading.elapsed(now: now), "\(window)")
+            XCTAssertNil(pace(reading), "\(window)")
+        }
+    }
+
+    func testAWindowThatJustStartedHasAMarkButNoEstimate() throws {
+        XCTAssertEqual(fiveHours(30, passed: 0).elapsed(now: now), 0)
+        XCTAssertNil(pace(fiveHours(30, passed: 0)))
+        XCTAssertNil(pace(fiveHours(30, passed: 0.49)))
+        XCTAssertNotNil(pace(fiveHours(30, passed: 0.51)))
+        // A reset a little too far off (the clocks differ) is the start.
+        XCTAssertEqual(fiveHours(30, passed: -0.1).elapsed(now: now), 0)
+    }
+
+    func testOnPaceOrBehindItSaysNothing() {
+        XCTAssertNil(pace(fiveHours(40, passed: 2)), "exactly on pace")
+        XCTAssertNil(pace(fiveHours(39, passed: 2)))
+        XCTAssertNil(pace(fiveHours(0, passed: 2)))
+    }
+
+    func testAheadOfPaceSaysWhenItRunsOut() throws {
+        // 80 % in 2 hours: the rest lasts 30 minutes, from 22:13:20.
+        let ahead = fiveHours(80, passed: 2)
+        let runsOut = try XCTUnwrap(ahead.runsOut(now: now))
+        XCTAssertEqual(runsOut.timeIntervalSince(now), 1_800, accuracy: 1)
+        XCTAssertEqual(pace(ahead), "Ahead of pace: at this rate the limit is reached at about 22:40")
+        // After midnight: with the day, to the hour.
+        XCTAssertEqual(
+            pace(fiveHours(50, passed: 2)), "Ahead of pace: at this rate the limit is reached on Wednesday at about 0:00")
+        // Never a time that has already passed.
+        XCTAssertEqual(
+            pace(fiveHours(99, passed: 2)), "Ahead of pace: at this rate the limit is reached at about 22:14")
+    }
+
+    func testALimitAlreadyReachedHasNoEstimate() {
+        let reached = fiveHours(100, passed: 2)
+        XCTAssertNotNil(reached.elapsed(now: now))
+        XCTAssertNil(pace(reached))
     }
 
     // MARK: Editor height (as design/test/composer-size.test.mjs)

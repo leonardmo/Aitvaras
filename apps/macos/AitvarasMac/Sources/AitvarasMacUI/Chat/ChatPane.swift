@@ -628,7 +628,8 @@ struct Composer: View {
             clearAppliedModel()
             focusRequest += 1
         }
-        .onChange(of: runOn) { draftMode = nil }
+        // Another device has its own models.
+        .onChange(of: runOn) { draftMode = nil; draftChoice = nil }
         .onChange(of: newChatProject) { place = nil; agentPicked = false; draftChoice = nil }
         .onChange(of: isWorking) { clearAppliedModel() }
         .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
@@ -759,23 +760,17 @@ struct Composer: View {
             Chip(text: session.name(of: runOn), symbol: deviceSymbol(runOn))
                 .help("The project's folder is on \(session.name(of: runOn)), so the chat runs there")
         }
-        Group {
-            if runOn == .mac {
-                ModelChip(choice: newChoice, models: session.agentModels, agents: ChatAgent.all) { choice in
-                    agent = choice.agent
-                    agentPicked = true
-                    draftChoice = choice
-                }
-            } else {
-                // Another device's models aren't known here; it starts
-                // with its own defaults.
-                ChipMenu(text: agent == .codex ? "Codex" : "Claude Code", symbol: "cloud") {
-                    Button("Claude Code") { agent = .claudeCode; agentPicked = true }
-                    Button("Codex") { agent = .codex; agentPicked = true }
-                }
-                .help("Which agent runs this chat")
-            }
+        // The lists of the device that runs the chat; another device's
+        // come from its last status report.
+        ModelChip(
+            choice: newChoice, models: session.agentModels(on: runOn), agents: ChatAgent.all,
+            leavesToDevice: runOn != .mac
+        ) { choice in
+            agent = choice.agent
+            agentPicked = true
+            draftChoice = choice
         }
+        .task(id: runOn) { refreshModels(on: runOn) }
         // The project's agent and model for new chats (settings, #232),
         // from this Mac's settings for a chat that runs here, unless the
         // user picked.
@@ -797,33 +792,33 @@ struct Composer: View {
         }
     }
 
-    /// The new chat's agent, model and effort: the user's pick, else the
-    /// project's, pinned to what the CLI lists now.
+    /// The new chat's agent, model and effort: the user's pick, else this
+    /// Mac's project default for a chat here.
     private var newChoice: ModelChoice {
-        let models = session.agentModels[agent] ?? []
-        if let draftChoice, draftChoice.agent == agent {
-            return .pinned(agent: agent, model: draftChoice.model, effort: draftChoice.effort, in: models)
-        }
-        if let defaultChoice, defaultChoice.agent == agent {
-            return .pinned(agent: agent, model: defaultChoice.model, effort: defaultChoice.effort, in: models)
-        }
-        return .pinned(agent: agent, model: "", effort: "", in: models)
+        .forNewChat(
+            agent: agent, picked: draftChoice, projectDefault: defaultChoice, here: runOn == .mac,
+            in: session.agentModels(on: runOn)[agent] ?? [])
     }
 
-    /// The open chat's model, where its CLI's list on this Mac offers a
-    /// choice or the model is gone from it.
+    /// The open chat's model, where its CLI's list on the device that runs
+    /// it offers a choice or the model is gone from it.
     private func openChoice(_ chat: OpenChat) -> (choice: ModelChoice, models: [ChatModel])? {
-        guard chat.place == .mac, let summary = openSummary, let agent = summary.agent else { return nil }
-        let models = session.agentModels[agent] ?? []
+        guard let summary = openSummary, let agent = summary.agent else { return nil }
+        let models = session.agentModels(on: chat.place)[agent] ?? []
         let choice = ModelChoice(agent: agent, model: summary.model, effort: summary.effort)
         let offersChoice = models.count > 1 || models.contains { $0.efforts.count > 1 }
         return offersChoice || choice.isRetired(in: models) ? (choice, models) : nil
     }
 
-    /// The open chat's model is gone from its CLI's list: Send waits.
+    /// The open chat's model is gone from its CLI's list and another can be
+    /// picked: Send waits.
     private var modelRetired: Bool {
         guard let chat = session.openChat, let open = openChoice(chat) else { return false }
-        return open.choice.isRetired(in: open.models)
+        return open.choice.holdsSend(in: open.models, reachable: isReachable(chat.place))
+    }
+
+    private func isReachable(_ place: Place) -> Bool {
+        place.deviceId.map { session.device($0)?.isOnline == true } ?? true
     }
 
     /// The turn the change waited for is over: the next one has the model.
@@ -835,15 +830,21 @@ struct Composer: View {
         Group {
             if let open = openChoice(chat) {
                 ModelChip(
-                    choice: open.choice, models: session.agentModels, agents: [open.choice.agent],
-                    pending: pendingModel == chat.id && isWorking
+                    choice: open.choice, models: session.agentModels(on: chat.place), agents: [open.choice.agent],
+                    pending: pendingModel == chat.id && isWorking, reachable: isReachable(chat.place)
                 ) { choice in
                     if isWorking { pendingModel = chat.id }
                     Task { await session.setModel(choice, for: chat) }
                 }
-                .disabled(isMoving || sending)
+                .disabled(isMoving || sending || !isReachable(chat.place))
             }
         }
+        .task(id: chat.place) { refreshModels(on: chat.place) }
+    }
+
+    /// Another device's lists as its last status report has them.
+    private func refreshModels(on place: Place) {
+        if let id = place.deviceId { session.device(id)?.refreshModels() }
     }
 
     /// Git projects' new chats on this Mac may work in their own worktree.
@@ -909,11 +910,13 @@ struct Composer: View {
         Task {
             let sent: Bool
             if session.openChat == nil {
-                let choice = runOn == .mac ? newChoice : nil
+                // With no model named, another device applies its own
+                // project default, which an older one also understands.
+                let choice = newChoice
                 sent = await session.startChat(
                     in: newChatProject, on: runOn, agent: agent, text: message, mode: mode,
                     worktree: offersWorktree && worktree == true, attachments: attachments,
-                    model: choice?.sentModel, effort: choice?.sentEffort)
+                    model: choice.sentModel, effort: choice.sentEffort)
             } else {
                 sent = await session.send(message, attachments: attachments)
             }

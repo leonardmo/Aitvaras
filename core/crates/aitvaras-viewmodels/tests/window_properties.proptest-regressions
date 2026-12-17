@@ -1,0 +1,3 @@
+# Failing cases proptest found. It runs them again before any new ones.
+# A window move that showed nothing new was applied during the next append.
+cc f5d7c9c0713bb931555fc606a2ca70ab45045f23badbfc6fc75f631566dc1cbf # shrinks to steps = [Around { seq: 42, before: 21, after: 26 }, Tail(14), Around { seq: 42, before: 29, after: 22 }, Append(11)]

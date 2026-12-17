@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aitvaras_agents::ModelInfo;
 use aitvaras_agents::login::{LoginCli, LoginCommand};
 use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork, Mesh};
-use aitvaras_peer::protocol::{Envelope, Request};
-use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{PeerHost, StatusReport, ToolProbe};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::logins::LoginRunner;
 use aitvaras_viewmodels::{
@@ -101,6 +102,24 @@ async fn peer(
     runner: Option<Arc<dyn LoginRunner>>,
     window: Duration,
 ) -> Peer {
+    let info = Arc::new(Info(if serve { "server" } else { "mac" }));
+    peer_with(net, n, serve, runner, window, info, Vec::new(), false).await
+}
+
+/// [`peer`] with its own status and the models its fake CLI lists,
+/// stored before the mesh starts. `older`: it answers like a build from
+/// before protocol 1.7, which can't read the actions that name a model.
+#[allow(clippy::too_many_arguments)]
+async fn peer_with(
+    net: &MemoryNetwork,
+    n: u8,
+    serve: bool,
+    runner: Option<Arc<dyn LoginRunner>>,
+    window: Duration,
+    info: Arc<dyn PeerHost>,
+    models: Vec<ModelInfo>,
+    older: bool,
+) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let launcher = Arc::new(FakeLauncher::default());
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
@@ -115,12 +134,37 @@ async fn peer(
     config.login_window = window;
     config.home = Some(dir.path().join("home"));
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
-    let (mesh, inbox) = net.join(device(n));
+    if !models.is_empty() {
+        *launcher.models.lock().unwrap() = models;
+        let stored = core
+            .refresh_agent_models(ChatAgent::ClaudeCode)
+            .await
+            .unwrap();
+        assert!(!stored.is_empty());
+    }
+    let (mesh, mut inbox) = net.join(device(n));
+    if older {
+        let (forward, received) = tokio::sync::mpsc::channel(32);
+        let mut all = std::mem::replace(&mut inbox, received);
+        tokio::spawn(async move {
+            while let Some(incoming) = all.recv().await {
+                let body = String::from_utf8_lossy(&incoming.body).into_owned();
+                if body.contains("\"startChatWithModel\"") || body.contains("\"setChatModel\"") {
+                    let refused = Response::Error {
+                        message: "malformed app message".into(),
+                    };
+                    incoming.reply(Envelope::new(refused).encode());
+                } else if forward.send(incoming).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
         peers_file: dir.path().join("peers.json"),
-        info: Arc::new(Info(if serve { "server" } else { "mac" })),
+        info,
         serve_screens: serve,
     })
     .unwrap();
@@ -975,7 +1019,8 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
             .core
             .store()
             .write(move |ctx| {
-                let window = |used| LimitWindow::new(used, Some(1_700_000_000));
+                let window =
+                    |used| LimitWindow::new(used, Some(1_700_000_000)).map(|w| w.lasting(18_000));
                 let limits = UsageLimits {
                     five_hour: five_hour.and_then(window),
                     weekly: weekly.and_then(window),
@@ -989,6 +1034,7 @@ async fn usage_limits_reach_this_device_and_paired_ones() {
             Some(UsageWindow {
                 used_percent,
                 resets_ms: Some(1_700_000_000_000),
+                length_ms: Some(18_000_000),
             })
         };
         let expected = vec![AgentUsage {
@@ -1528,6 +1574,202 @@ async fn an_offline_proposal_decision_requires_a_fresh_click() {
     assert_eq!(status(), Status::Approved);
 }
 
+/// A server whose Claude Code CLI is found and lists models.
+#[derive(Debug)]
+struct WithClaude;
+
+impl PeerHost for WithClaude {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: "server".into(),
+            tools: vec![ToolProbe {
+                name: "claude".into(),
+                found: true,
+                install: None,
+                docs: String::new(),
+                models: Vec::new(),
+            }],
+            ..StatusReport::default()
+        }
+    }
+}
+
+fn listed(id: &str, efforts: &[&str], default: bool) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.to_uppercase(),
+        description: String::new(),
+        efforts: efforts.iter().map(|e| (*e).to_owned()).collect(),
+        default_effort: efforts.last().map(|e| (*e).to_owned()),
+        default,
+        more: false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_mac_offers_the_servers_models_and_the_server_checks_every_choice() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    // What the server's CLI lists, with values no chat may pass on: the
+    // report carries them as stored, and the Mac drops them on receipt.
+    let models = vec![
+        listed("big-1", &["low", "high"], true),
+        listed("small-1", &[], false),
+        listed("--dangerously-skip-permissions", &[], false),
+        listed("ok-2", &["low", "--yolo"], false),
+    ];
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        Arc::new(WithClaude),
+        models,
+        false,
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+
+    eventually("the server's models reach the Mac", || {
+        !remote.agent_models(ChatAgent::ClaudeCode).is_empty()
+    })
+    .await;
+    let offered = remote.agent_models(ChatAgent::ClaudeCode);
+    let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["big-1", "small-1", "ok-2"]);
+    assert_eq!(offered[2].efforts, ["low"]);
+    assert_eq!(offered[2].default_effort, None);
+    assert!(remote.agent_models(ChatAgent::Codex).is_empty());
+    // This Mac's own lists are untouched.
+    assert!(
+        mac.core
+            .agent_models(ChatAgent::ClaudeCode)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    let chat = remote
+        .start_chat_with(
+            &general(),
+            ChatAgent::ClaudeCode,
+            "Hello",
+            None,
+            Some("small-1".into()),
+            None,
+        )
+        .await
+        .unwrap();
+    chats
+        .deliveries
+        .until(|| chats.get(&chat).is_some_and(|row| row.model == "small-1"))
+        .await;
+    remote.set_chat_model(&chat, "big-1", "low").await.unwrap();
+    chats
+        .deliveries
+        .until(|| {
+            chats
+                .get(&chat)
+                .is_some_and(|row| row.model == "big-1" && row.effort == "low")
+        })
+        .await;
+
+    // A value from the Mac is checked against the server's own list, so
+    // what the report carried never decides what runs there.
+    for (model, effort) in [
+        ("--dangerously-skip-permissions", ""),
+        ("not-listed", ""),
+        ("big-1", "--yolo"),
+    ] {
+        assert!(
+            matches!(
+                remote.set_chat_model(&chat, model, effort).await,
+                Err(CoreError::Invalid { .. })
+            ),
+            "{model:?} {effort:?}"
+        );
+        assert!(
+            remote
+                .start_chat_with(
+                    &general(),
+                    ChatAgent::ClaudeCode,
+                    "Hi",
+                    None,
+                    Some(model.into()),
+                    Some(effort.into()),
+                )
+                .await
+                .is_err(),
+            "{model:?} {effort:?}"
+        );
+    }
+    let row = chats.get(&chat).unwrap();
+    assert_eq!((row.model.as_str(), row.effort.as_str()), ("big-1", "low"));
+    assert_eq!(server.launcher.launched(), 1);
+    assert_eq!(mac.launcher.launched(), 0);
+}
+
+/// A device on a version from before the Model chip still starts chats,
+/// as long as no model is named; one that is gets refused, not dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_device_still_starts_chats_without_a_model() {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let info = Arc::new(WithClaude);
+    let server = peer_with(&net, 1, true, None, window, info, Vec::new(), true).await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let start = |mode, model: Option<&str>| {
+        let (remote, model) = (remote.clone(), model.map(str::to_owned));
+        async move {
+            let agent = ChatAgent::ClaudeCode;
+            remote
+                .start_chat_with(&general(), agent, "Hello", mode, model, None)
+                .await
+        }
+    };
+
+    start(None, None).await.unwrap();
+    let chat = start(Some(ChatMode::Ask), None).await.unwrap();
+    eventually("both chats launch", || server.launcher.launched() == 2).await;
+
+    assert!(start(None, Some("big-1")).await.is_err());
+    assert!(remote.set_chat_model(&chat, "big-1", "").await.is_err());
+    assert_eq!(server.launcher.launched(), 2);
+}
+
+/// What an owner answers to an action from a newer version: an error, and
+/// nothing starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_action_is_refused() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let action = serde_json::json!({"type": "action", "action": {
+        "type": "startChatWithSomethingNewer", "project": general(),
+        "agent": "claudeCode", "text": "Hello"
+    }});
+    let body = Envelope::new(Request::App { body: action }).encode();
+    let answer = mac
+        .mesh
+        .request(device(1), body, Duration::from_secs(5))
+        .await
+        .unwrap();
+    let answer: Envelope<Response> = serde_json::from_slice(&answer).unwrap();
+    assert!(matches!(answer.body, Response::Error { .. }));
+    assert_eq!(server.launcher.launched(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_presence_is_mutual_without_mirrors_and_expires() {
     use aitvaras_agents::{AgentEvent, ToolStatus};
@@ -1720,8 +1962,8 @@ fn model_of(server: &Peer, chat: &str) -> String {
         .model
 }
 
-/// Another device has no Model chip for the chat yet, so a model its CLI
-/// dropped must not block the chat for good (#282).
+/// The sending device may not know that the CLI dropped the model, or have
+/// no way to pick another, so it must not block the chat for good (#282).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_from_another_device_replaces_only_a_retired_model() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
@@ -1760,6 +2002,50 @@ async fn a_message_from_another_device_replaces_only_a_retired_model() {
         .await
         .unwrap();
     assert_eq!(model_of(&server, &chat), "new-2");
+}
+
+/// Sent while the server was offline, where no other model can be picked
+/// (so the Mac doesn't hold Send): it waits, then runs once on the CLI's
+/// default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_kept_while_offline_replaces_a_retired_model() {
+    use aitvaras_agents::TurnOutcome;
+    use aitvaras_testkit::agent::turn_ended;
+
+    let (server, mac, net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    lists(&server, &["old-1"]).await;
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let first = server.launcher.latest().await;
+    eventually("the first message", || first.sent().len() == 1).await;
+    first.emit(turn_ended(TurnOutcome::Completed));
+
+    net.set_online(device(1), false);
+    lists(&server, &["new-1"]).await;
+    // This contact finds it gone; from now on messages wait.
+    let contact = remote.list_folder(None, false).await;
+    assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
+    remote.send_message(&chat, "Still there?").await.unwrap();
+    assert_eq!(model_of(&server, &chat), "old-1");
+
+    net.set_online(device(1), true);
+    // Past the mesh's back-off after the failed contact (10 s).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
+        assert!(tokio::time::Instant::now() < deadline, "the server is back");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eventually("the kept message launches", || {
+        server.launcher.launched() == 2
+    })
+    .await;
+    assert_eq!(model_of(&server, &chat), "new-1");
+    let second = server.launcher.latest().await;
+    eventually("it is sent", || second.sent().len() == 1).await;
+    assert_eq!(first.sent().len(), 1);
 }
 
 /// The chip knows only concrete ids; the setting may name an alias.

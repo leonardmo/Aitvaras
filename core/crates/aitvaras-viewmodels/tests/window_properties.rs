@@ -50,6 +50,12 @@ proptest! {
             let mut request = WindowRequest::Tail { rows: 20 };
             let sub = h.core.subscribe_activity(request, mirror.clone());
             let mut last_seq = 0u64;
+            // Whether the core has surely applied the last window move. A
+            // move that changes nothing on screen sends nothing, so it can
+            // still be waiting when the next step starts. At most one update
+            // still runs with the old window, so after two batches it's done.
+            let mut move_applied = true;
+            let mut batches_at_move = 0;
             // An empty mirror already "matches" an empty log; start from the
             // core's first batch.
             mirror.deliveries.until(|| mirror.deliveries.count() >= 1).await;
@@ -105,6 +111,10 @@ proptest! {
                         w.total == total && w.seqs() == expected && w.newer == newer
                     })
                     .await;
+                if matches!(step, Step::Tail(_) | Step::Around { .. }) {
+                    move_applied = mirror.patches().len() > seen;
+                    batches_at_move = mirror.deliveries.count();
+                }
 
                 if matches!(step, Step::Clear(_)) {
                     let fresh = ActivityMirror::new();
@@ -114,8 +124,10 @@ proptest! {
                     fresh_sub.close().await;
                 }
 
-                // Appends never move a window that's scrolled back.
+                // Appends never move a window that's scrolled back. A move
+                // still waiting may reset it during the append.
                 if matches!(step, Step::Append(_))
+                    && move_applied
                     && last_seq == total
                     && matches!(request, WindowRequest::Around { .. })
                 {
@@ -129,6 +141,7 @@ proptest! {
                     });
                     assert!(!moved, "{:?}", &mirror.patches()[seen..]);
                 }
+                move_applied |= mirror.deliveries.count() >= batches_at_move + 2;
                 // Following: the newest entry is always the last row.
                 if matches!(request, WindowRequest::Tail { .. }) && total > 0 {
                     assert_eq!(mirror.window().rows.last().map(|r| r.seq), Some(last_seq));

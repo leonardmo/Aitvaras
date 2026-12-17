@@ -109,6 +109,7 @@ with tempfile.TemporaryDirectory() as tmp:
     case("a toolchain file runs everything", ["core/rust-toolchain.toml"], "all", mesh=True)
     case("the CI workflow runs everything", [".github/workflows/ci.yml"], "all", mesh=True)
     case("this selection script runs everything", ["scripts/ci-core-select.py"], "all", mesh=True)
+    case("the sandbox profile script runs everything", ["scripts/ci-sandbox-profile.sh"], "all", mesh=True)
     case("a path no crate claims runs everything",
          ["core/crates/aitvaras-gone/src/lib.rs"], "all", mesh=True)
     case("a quoted path runs everything",

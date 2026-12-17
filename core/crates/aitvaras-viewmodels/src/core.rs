@@ -566,14 +566,20 @@ impl Core {
         let mirrorer =
             crate::mirrors::Mirrorer::new(self, mesh.clone(), client.clone(), name.clone());
         let server = Arc::new(
-            PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
-                Arc::new(AppRouter {
-                    host: host.clone(),
-                    client: client.clone(),
-                    mover: mover.clone(),
-                    mirrorer: mirrorer.clone(),
+            PeerServer::new(
+                self.store.clone(),
+                self.engine.clone(),
+                Arc::new(crate::remote::models::ReportingHost {
+                    inner: setup.info.clone(),
+                    store: self.store.clone(),
                 }),
-            ),
+            )
+            .with_app(Arc::new(AppRouter {
+                host: host.clone(),
+                client: client.clone(),
+                mover: mover.clone(),
+                mirrorer: mirrorer.clone(),
+            })),
         );
         let mut inbox = setup.inbox;
         let (network, store) = (setup.network.clone(), self.store.clone());
@@ -2115,8 +2121,9 @@ impl Core {
             .collect())
     }
 
-    /// A message from another device, which can't pick a model there yet
-    /// (#282): one the CLI dropped becomes its default first.
+    /// A message from another device. Its chip asks for another model once
+    /// it knows this one is gone (#282); a message it sent without knowing,
+    /// or from a version without the chip, runs on the CLI's default.
     pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         self.chats.replace_retired_model(chat_id(chat)?).await?;
         self.send_message(chat, text).await
@@ -2834,6 +2841,76 @@ impl RemoteDevice {
             Reply::Created { id } => Ok(id),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Starts a chat there with a model and effort from its list
+    /// ([`Self::agent_models`]); `None` takes that device's own choice
+    /// (#282). The device checks them against its own list.
+    pub async fn start_chat_with(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let action = if model.is_none() && effort.is_none() {
+            // What an older device understands.
+            match mode {
+                Some(mode) => Action::StartChatInMode {
+                    project: project.to_owned(),
+                    agent,
+                    text: text.to_owned(),
+                    mode,
+                },
+                None => Action::StartChat {
+                    project: project.to_owned(),
+                    agent,
+                    text: text.to_owned(),
+                },
+            }
+        } else {
+            Action::StartChatWithModel {
+                project: project.to_owned(),
+                agent,
+                text: text.to_owned(),
+                mode,
+                model,
+                effort,
+            }
+        };
+        match self.act(action).await? {
+            Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The models `agent` offers on that device, from its last status
+    /// report, checked here; empty before one arrived or when its CLI
+    /// listed none (#282).
+    pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
+        self.client
+            .agent_models(&self.device, agent.kind())
+            .into_iter()
+            .map(ChatModel::from)
+            .collect()
+    }
+
+    /// Changes a chat's model and effort there from its next turn; refused
+    /// for one that device's CLI doesn't offer.
+    pub async fn set_chat_model(
+        &self,
+        chat: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), CoreError> {
+        self.done(Action::SetChatModel {
+            chat: chat.to_owned(),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+        })
+        .await
     }
 
     pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {

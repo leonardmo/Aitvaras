@@ -1381,17 +1381,19 @@ impl ClaudeProtocol {
 
 /// The account-wide limits; those of single models are left out.
 fn usage_limits(info: &Value) -> UsageLimits {
-    let window = |name: &str| {
+    // It names its windows by their length and reports no number for it.
+    let window = |name: &str, hours: u64| {
         let window = &info["unifiedWindows"][name];
         // Claude Code reports a share, 0 to 1.
         LimitWindow::new(
             window["utilization"].as_f64()? * 100.0,
             window["resetsAt"].as_u64(),
         )
+        .map(|window| window.lasting(hours * 3600))
     };
     UsageLimits {
-        five_hour: window("five_hour"),
-        weekly: window("seven_day"),
+        five_hour: window("five_hour", 5),
+        weekly: window("seven_day", 7 * 24),
     }
 }
 
