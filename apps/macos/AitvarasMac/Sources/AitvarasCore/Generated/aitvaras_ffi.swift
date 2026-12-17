@@ -871,6 +871,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
+     * The user's OK for a waiting device, as the group screen showed it.
+     * Call it only after the system's user check (Touch ID or password).
+     * Whether the device is in now.
+     */
+    func approveDevice(device: String, hasScreen: Bool) async throws  -> Bool
+    
+    /**
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     func approvePair(cardId: String) async throws 
@@ -1445,6 +1452,27 @@ open func approve(cardId: String, forProject: Bool)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user's OK for a waiting device, as the group screen showed it.
+     * Call it only after the system's user check (Touch ID or password).
+     * Whether the device is in now.
+     */
+open func approveDevice(device: String, hasScreen: Bool)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_device(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(hasScreen)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5430,6 +5458,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_device() != 16569) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
