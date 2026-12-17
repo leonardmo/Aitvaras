@@ -8,6 +8,10 @@ description: Supervise Codex CLI as the worker on a project goal - plan, impleme
 You own the outcome. Codex plans, implements, integrates and tests; you decide,
 review and verify. Never report Codex's claims as facts until you checked them.
 
+Any agent can supervise, but only from a session outside the worker sandbox,
+because the script needs the network, the Codex login and the git hooks. If you
+are the worker that `codex-task.sh` started, don't use this skill.
+
 All commands below are `scripts/codex-task.sh <command>`; run it with no
 arguments for the full list.
 
@@ -26,8 +30,9 @@ record the decision in the PR.
 
 1. `limits`: check the windows and estimate whether the goal fits.
 2. `prepare <branch>`: one branch per goal, usually `codex/<topic>`.
-3. Ask the host to keep the Mac awake (`mcp__ccd_host__request_keep_awake`) for
-   the length of the job.
+3. Keep the Mac awake for the length of the job: in the Claude desktop app with
+   `mcp__ccd_host__request_keep_awake`, elsewhere by starting
+   each `run` as `caffeinate -i scripts/codex-task.sh run …`, which ends with it.
 4. Keep run notes in your scratchpad: the plan, tasks, decisions, open items.
 
 ## 3. Plan with Codex
@@ -43,12 +48,12 @@ checkable. The plan must be right before any code is written.
 For each task:
 
 1. Write a prompt: the task, its acceptance check, and what is out of scope.
-2. Start `run <branch> <file>` with `run_in_background`. You are woken when it
-   exits; don't poll it. Follow up with `run` again, because it resumes the same
+2. Start `run <branch> <file>` in the background (`run_in_background` in Claude
+   Code) and wait for it to exit; don't poll it if your tool wakes you. Follow up with `run` again, because it resumes the same
    Codex session. Use `--new` only when the context has gone stale.
 3. Act on the exit code:
    - `0`: review.
-   - `75`: usage limit. Start `wait-limit` with `run_in_background`, then resume
+   - `75`: usage limit. Start `wait-limit` in the background, then resume
      with a prompt saying to continue. Never buy credits.
    - `124`: stalled. Read the log, then resume or narrow the task.
    - other: read the stderr shown, fix the cause, and retry once.
@@ -75,7 +80,7 @@ rather than repeating the prompt.
    skipped in the sandbox, the Node tests and the app build.
 3. For anything the app shows, run it in an isolated profile (`docs/TESTING.md`,
    `AITVARAS_STATE_DIR`, `AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1`).
-4. Run the `privacy-auditor` subagent if fixtures, docs, logs or screenshots
+4. Run the `privacy-auditor` subagent (`.claude/agents/privacy-auditor.md`) if fixtures, docs, logs or screenshots
    changed.
 5. Push the branch and open **one PR**, without auto-merge: the maintainer merges.
    The body says what changed, how it was verified, decisions you made, and what

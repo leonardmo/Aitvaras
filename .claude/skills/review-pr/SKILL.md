@@ -21,10 +21,28 @@ specific inputs or state", and it doesn't know the invariants in
 [dangers.md](dangers.md). Here the dangerous bugs are exactly guards that
 fail open on an input the recorded sessions never contain.
 
-In Claude Code this skill runs as a subagent of its own, always on the newest
-Fable model at high effort, whatever the session that started it runs on (set in the
-frontmatter above). It doesn't see that session's conversation, so anything it
-needs goes into the arguments. "You" below is that subagent.
+## Which model runs this
+
+- **Claude Code:** this skill runs as a subagent of its own, always on the
+  newest Fable model at high effort, whatever the session that started it runs
+  on (set in the frontmatter above). It doesn't see that session's
+  conversation, so anything it needs goes into the arguments. "You" below is
+  that subagent.
+- **Every other agent (Codex, others):** ignore `context`, `agent`, `model` and
+  `effort` in the frontmatter; they are Claude Code settings. "You" below is
+  your own session. Use only your own provider's models: never ask for a
+  Claude model, and never start another provider's CLI to get one. The reviewer
+  runs on the newest model your model list describes as the most capable, at
+  your session's reasoning effort. If you can't choose a model for a subagent,
+  let it inherit yours and say so in the report. If your session wrote the
+  change, don't drop or downgrade a reviewer finding silently: list it in the
+  report with the reason.
+
+`reviewer` and `privacy-auditor` are defined in `.claude/agents/`. If your tool
+doesn't know them by name, start a fresh subagent without your conversation
+and tell it to read and follow `.claude/agents/<name>.md`, ignoring the
+frontmatter. If you can't start subagents at all, say so and stop: a review by
+the session that wrote the change doesn't count.
 
 ## Shape: one reviewer, the whole diff
 
@@ -34,7 +52,7 @@ two changes that are fine alone and break together (see "Combinations" in
 `dangers.md`), and an agent that sees only half the diff can't find them.
 
 Extra agents only where they pay for themselves:
-- `privacy-auditor` (small model) when fixtures, docs, screenshots or
+- `privacy-auditor` (on a small, cheap model; its file says which) when fixtures, docs, screenshots or
   logs changed.
 - For a very large PR (over ~3,000 changed lines of code, fixtures and
   snapshots excluded), a second whole-diff reviewer with a different
@@ -64,8 +82,9 @@ Look at `git diff --stat $BASE..HEAD` only to pick the agent count above.
 on**: PR text that frames a change as safe measurably makes reviewers miss
 the bug it hides.
 
-Spawn the `reviewer` agent with `model: fable` and `effort: high` (a second
-whole-diff reviewer too), and wait for its report. Give it only this:
+Spawn the `reviewer` agent (a second whole-diff reviewer too) on the model from
+"Which model runs this", in Claude Code with `model: fable` and `effort: high`,
+and wait for its report. Give it only this:
 
 - the target (`git diff $BASE..HEAD` in the worktree path);
 - "Read `.claude/skills/review-pr/dangers.md` in full, then the diff.";

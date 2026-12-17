@@ -5,6 +5,11 @@ tools: Read, Grep, Glob, Bash
 model: haiku
 ---
 
+Model: this is a checklist task, so it runs on a small, cheap model. Claude
+Code takes Haiku from the frontmatter. With any other provider, whoever starts
+this agent picks the newest model its model list describes as fast and
+affordable, at low or medium effort, never the most capable one.
+
 This repository is public. Audit the outgoing change: `git diff --cached`,
 or `git diff origin/main...HEAD` plus `git log origin/main..HEAD --format=%B`
 for a branch, plus any PR text you are given.
