@@ -21,6 +21,15 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    WorkerOptions {
+        project: aitvaras_model::ProjectId,
+    },
+    OfferWorker {
+        offer: crate::core::workers::Offer,
+    },
+    ClaimWorker {
+        offer: crate::core::workers::Offer,
+    },
     ChatAddress {
         project: aitvaras_model::ProjectId,
         chat: aitvaras_model::ChatId,
@@ -410,6 +419,11 @@ pub enum ScreenSpec {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    DecideWorker {
+        creator: String,
+        id: String,
+        edit: Option<crate::WorkerEdit>,
+    },
     StartChat {
         project: String,
         agent: ChatAgent,
@@ -577,6 +591,15 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    WorkerOptions {
+        capacity: crate::core::workers::Capacity,
+    },
+    WorkerApproval {
+        order: Box<crate::core::workers::Approved>,
+    },
+    WorkerResult {
+        started: bool,
+    },
     ChatClosed {
         chat: aitvaras_model::ChatId,
         hops: u32,

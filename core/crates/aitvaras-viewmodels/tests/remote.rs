@@ -2194,6 +2194,7 @@ async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
 }
 
 mod conversations {
+    mod workers;
     use super::*;
     use aitvaras_agents::{
         TurnOutcome,

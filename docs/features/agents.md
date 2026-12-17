@@ -253,6 +253,10 @@ title generation, routine review, drafting a proposal, and the like.
   `aitvaras_project_chats` lists the other running chats and the files
   they changed, plus chats paused by the user or stopped at a usage limit.
   See [chat.md](chat.md#working-in-the-same-folder-304).
+- **Independent workers (D34).** `aitvaras_worker_options` lists device and
+  model choices separately from subscription observations. Explain the
+  choice, then call `aitvaras_propose_worker` with a clean brief. Only the
+  user can start it. See [Starting a worker](chat.md#starting-a-worker-307).
 - **Project conversations (D34).** `aitvaras_message_chat` queues information,
   requests and replies between connected chats. Each device checks access.
   Messages arrive as quoted data. Requests and replies can start a turn.

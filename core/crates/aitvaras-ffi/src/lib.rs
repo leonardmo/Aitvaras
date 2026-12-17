@@ -602,6 +602,17 @@ impl AitvarasCore {
     }
 
     /// Stops the running turn.
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
+            .await
+    }
+
     pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
         let target = self.core.clone();
         self.run(async move { target.cancel_message(&chat_id, &message).await })
@@ -1320,6 +1331,17 @@ impl RemoteCore {
     ) -> Result<String, CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.open_attachment(&chat_id, seq, &attachment_id).await })
+            .await
+    }
+
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
             .await
     }
 

@@ -360,6 +360,9 @@ pub struct TranscriptLive {
     /// older peer sends none.
     #[serde(default)]
     pub queue: Vec<QueuedMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub worker: Option<crate::WorkerCard>,
     /// Configuration cards wait independently of the running turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
@@ -1070,6 +1073,11 @@ impl Screen for TranscriptScreen {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
                 queue,
+                worker: if self.mirror {
+                    None
+                } else {
+                    crate::core::workers::load(conn, chat)?
+                },
                 proposals: if self.mirror {
                     Vec::new()
                 } else {

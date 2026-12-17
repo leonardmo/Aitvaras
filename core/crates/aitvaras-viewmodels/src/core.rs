@@ -2,7 +2,10 @@
 
 pub mod conversation;
 pub mod history;
+#[cfg(test)]
+mod live_workers;
 pub mod presence;
+pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
@@ -75,6 +78,8 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 
 #[derive(Clone)]
 pub struct CoreConfig {
+    #[cfg(test)]
+    recording_profile: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -149,6 +154,8 @@ impl Launcher for DisabledLauncher {
 impl CoreConfig {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         CoreConfig {
+            #[cfg(test)]
+            recording_profile: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -179,6 +186,10 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    installed_agents: bool,
+    worker_ready: Arc<tokio::sync::Notify>,
+    worker_start: tokio::sync::Mutex<()>,
+    worker_cache: tokio::sync::Mutex<BTreeMap<(ProjectId, String), workers::Capacity>>,
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
@@ -319,12 +330,24 @@ impl Core {
         let mcp_secrets = config
             .mcp_secrets
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
+        let installed_agents = matches!(&config.agents, AgentSource::Installed);
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
                     .with_attachments(attachments_dir.clone())
                     .with_memory(store.clone());
+                #[cfg(test)]
+                if let Some(home) = config.recording_profile.clone() {
+                    let profile = aitvaras_agents::launch::Profile {
+                        name: "recording".into(),
+                        home: Some(home),
+                        env: vec![],
+                        mcp: Default::default(),
+                    };
+                    launcher =
+                        launcher.with_profile(profile, aitvaras_testkit::record::CODEX_MODEL);
+                }
                 if let Some(helper) = config.gateway_helper {
                     let running = Arc::new(Gateway::new(
                         store.clone(),
@@ -378,6 +401,12 @@ impl Core {
                     aitvaras_agents::AgentKind::Claude,
                     aitvaras_agents::AgentKind::Codex,
                 ] {
+                    #[cfg(test)]
+                    if config.recording_profile.is_some()
+                        && kind != aitvaras_agents::AgentKind::Codex
+                    {
+                        continue;
+                    }
                     let _ = chats.refresh_models(kind, false).await;
                 }
             });
@@ -393,6 +422,10 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            installed_agents,
+            worker_ready: Default::default(),
+            worker_start: Default::default(),
+            worker_cache: Default::default(),
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
@@ -412,6 +445,9 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            for tool in workers::WorkerTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
@@ -423,6 +459,7 @@ impl Core {
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
         core.start_mail();
+        core.start_workers();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -3018,6 +3055,19 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn decide_worker(
+        &self,
+        creator: &str,
+        id: &str,
+        edit: Option<workers::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::DecideWorker {
+            creator: creator.into(),
+            id: id.into(),
+            edit,
+        })
+        .await
+    }
     pub async fn cancel_message(&self, chat: &str, message: &str) -> Result<(), CoreError> {
         self.done(Action::CancelMessage {
             chat: chat.into(),

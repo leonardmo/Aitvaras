@@ -612,23 +612,42 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
   attachments resumes the chat. Deliveries from an offline outbox join
   the queue without lifting a pause on the owner.
 
-### Starting a worker (#307, planned)
+### Starting a worker (#307)
 
-A project agent can propose a new independent worker in the same project.
-Explain the choice in chat. One editable Start card shows the brief,
-device, agent, model, effort, permissions, worktree choice and automatic
-connection to the creator. Project-wide messaging never skips this card.
-A worker starts with its brief, project instructions, applicable memories
-and creator identity. It has its own lifecycle, including after its creator
-is deleted. An offline start waits visibly and can be cancelled.
+A project agent can compare worker choices and propose an independent
+chat. It explains its choice and supplies a short, standalone brief.
+The creator's chat shows one editable card. Choose the device, agent,
+model and effort, edit the brief, choose Ask or Auto and, in a git
+project, decide whether to use a separate worktree. Ask cannot delegate
+Auto. Workers start sandboxed. Start approves this brief and two-way
+messaging with the creator. Full access and project-wide messaging
+never skip the card.
 
-Consider all eligible providers, task fit and remaining capacity. List
-subscriptions once with available models, efforts, five-hour and weekly
-usage and resets. Separately list devices, compatible accounts and agents,
-availability and local models. Flag stale or unknown usage and uncertain
-account matches. Revalidate choices on the target. Report a usage stop
-to the creator, keep ordinary auto-continue and require approval to switch
-the worker's model.
+The options separate devices from subscription limits. The CLI lists
+concrete models and efforts. Five-hour and weekly observations include
+resets when known. Passed resets and offline observations are stale.
+The CLIs expose no reliable shared account identifier here, so group
+observations by provider and never add capacity across devices.
+The local model list stays empty until a local agent can accept a chat.
+An offline device can be selected from its last response in this session.
+
+An approved start waits on the creator's device and can be cancelled
+until claimed. The target checks the project and its own model list.
+If the choice is no longer available, ask for a new proposal. A retry
+uses the same worker identity and returns the recorded outcome, including
+a rejection. The target queues the brief in the transaction that creates
+the worker, so an interruption before the first turn leaves the input in
+its queue. Dismiss removes a result from the card.
+It does not stop or delete the worker. Resolve pending starts before
+moving the creator. Workers stay on the approved device until Move can
+carry their pinned model and creator link.
+
+The worker starts with its approved brief, project instructions,
+applicable memories and creator identity. It has no copy of the
+creator's transcript. Deleting its creator leaves the worker running.
+A usage stop queues an informational message to the creator and keeps
+ordinary auto-continue. Only a user selection can replace a retired
+worker model.
 
 After M1 revisit groups (#301) and an overview in the shared card system.
 Manual message forwarding and semantic search are deferred.

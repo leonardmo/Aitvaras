@@ -104,9 +104,14 @@ pub fn dequeue(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, S
 
 /// Takes `id` out of the queue only if it's still the next to go out: the
 /// user may have started editing it, or one ahead of it, since it was
-/// read. False otherwise.
-pub fn dequeue_ready(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
-    if next_ready(ctx.conn(), chat)?.map(|q| q.id) != Some(id) {
+/// read. A saved edit keeps its ID, so compare the input as well.
+pub fn dequeue_ready(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    id: Uuid,
+    text: &str,
+) -> Result<bool, StoreError> {
+    if next_ready(ctx.conn(), chat)?.is_none_or(|q| q.id != id || q.text != text) {
         return Ok(false);
     }
     dequeue(ctx, chat, id)

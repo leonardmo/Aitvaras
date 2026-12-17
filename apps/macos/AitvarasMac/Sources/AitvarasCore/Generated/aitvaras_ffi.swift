@@ -875,9 +875,6 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func approvePair(cardId: String) async throws 
     
-    /**
-     * Stops the running turn.
-     */
     func cancelMessage(chatId: String, message: String) async throws 
     
     /**
@@ -922,6 +919,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Decides an in-chat configuration card from the native UI.
      */
     func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential]) async throws 
+    
+    /**
+     * Stops the running turn.
+     */
+    func decideWorker(creator: String, id: String, edit: WorkerEdit?) async throws 
     
     /**
      * Asks to delete a chat of this device; returns the approval card.
@@ -1468,9 +1470,6 @@ open func approvePair(cardId: String)async throws   {
         )
 }
     
-    /**
-     * Stops the running turn.
-     */
 open func cancelMessage(chatId: String, message: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1646,6 +1645,25 @@ open func decideProposal(id: String, revision: UInt32, approve: Bool, credential
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_proposal(
                         self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision),FfiConverterBool.lower(approve),FfiConverterSequenceTypeProposalCredential.lower(credentials)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stops the running turn.
+     */
+open func decideWorker(creator: String, id: String, edit: WorkerEdit?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_worker(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(creator),FfiConverterString.lower(id),FfiConverterOptionTypeWorkerEdit.lower(edit)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3689,6 +3707,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func decideProposal(id: String, revision: UInt32, approve: Bool, credentials: [ProposalCredential]) async throws 
     
+    func decideWorker(creator: String, id: String, edit: WorkerEdit?) async throws 
+    
     /**
      * Asks that device to delete one of its chats; returns the approval
      * card that waits there.
@@ -4003,6 +4023,22 @@ open func decideProposal(id: String, revision: UInt32, approve: Bool, credential
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_decide_proposal(
                         self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(revision),FfiConverterBool.lower(approve),FfiConverterSequenceTypeProposalCredential.lower(credentials)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func decideWorker(creator: String, id: String, edit: WorkerEdit?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_decide_worker(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(creator),FfiConverterString.lower(id),FfiConverterOptionTypeWorkerEdit.lower(edit)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5092,6 +5128,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeWorkerEdit: FfiConverterRustBuffer {
+    typealias SwiftType = WorkerEdit?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWorkerEdit.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWorkerEdit.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatMode: FfiConverterRustBuffer {
     typealias SwiftType = ChatMode?
 
@@ -5435,7 +5495,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() != 60721) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_message() != 14730) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_changes() != 60243) {
@@ -5463,6 +5523,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_proposal() != 20043) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker() != 13180) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 20221) {
@@ -5727,6 +5790,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_decide_proposal() != 37001) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_decide_worker() != 21684) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() != 37377) {
