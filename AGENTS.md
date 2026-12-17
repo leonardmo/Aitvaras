@@ -323,13 +323,18 @@ grade, and review ends when nothing graded Must fix is left:
 - Problems in code the diff doesn't touch become an issue, never part of the
   PR. Unless it is a realistic security hole, data loss or a crash, the issue
   gets the `later` label and doesn't hold up the current milestone.
-- A review ends with `Reviewed up to <sha>`. The next round reviews only
-  `git diff <sha>..HEAD`; from round three, Must fix only.
+- A review ends with `Reviewed up to <sha>`. The next round reviews only what came
+  after it; from round three, Must fix only. A PR that becomes critical (below)
+  starts again with a whole review.
 - **Every PR gets a `review-pr` run** (`.claude/skills/review-pr`) before it
-  merges, docs and small fixes included. Agents without Claude Code's skills
-  follow its steps with a fresh agent on their strongest model. When no Must
-  fix is open, put `Reviewed up to <sha>` on its own line in the PR
-  description. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
+  merges, docs and small fixes included. A change that affects security, could
+  lose data or touches the guards gets a **critical** review on the provider's
+  most capable model; everything else a **standard** one on its main coding
+  model. The skill decides the level and picks the model, the same way for
+  every provider; the author can ask for critical, never for standard. A critical
+  review waits while its model isn't available. After every completed round, put the
+  report's `Review level: …` on its own line in the PR description; when no Must
+  fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
   fails without it, and when commits came after that SHA. Clean merges of
   `main` and accepted screenshots (PNG only) don't need a new round, a
   conflict resolved by hand does. Dependabot's PRs are exempt while all
@@ -361,14 +366,23 @@ grade, and review ends when nothing graded Must fix is left:
     what the device or launch was granted, and a traffic capture checked for
     plaintext. Each attack tried becomes a regression test, and the PR lists
     them. Only what the PR touches, but when unsure, test more.
-  - Its `review-pr` run covers the security area.
+  - Its `review-pr` run is a critical one: ask for it (`review-pr <n> critical`).
+
+### Skills and subagents
+
+The skills live in `.claude/skills`; `.agents/skills` is a symlink to it, so
+Codex and other tools find the same files. Subagents live in `.claude/agents`;
+a tool that can't load them starts a fresh subagent that follows the file.
+Keep both usable with every provider: frontmatter may name a Claude model
+alias, but the text describes the model by what it must be good at, never only
+by one provider's name.
 
 ### Supervised Codex runs
 
-A Claude Code session can supervise Codex CLI as its worker with the `supervise`
+An agent session can supervise Codex CLI as its worker with the `supervise`
 skill (`.claude/skills/supervise/SKILL.md`) and `scripts/codex-task.sh`. Codex
 runs in a sandbox with no network, no access to the home folder, and read-only
-access to the guards (`.git`, `.githooks`, `.github`, `.claude`, the check and
+access to the guards (`.git`, `.githooks`, `.github`, `.claude`, `.agents`, the check and
 harness scripts). It leaves its work uncommitted, and the supervisor reviews,
 verifies and commits it through the hooks. Inside the sandbox, build and test
 with `scripts/codex-swift.sh`, because plain `swift` fails there.

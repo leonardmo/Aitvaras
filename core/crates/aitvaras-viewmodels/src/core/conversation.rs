@@ -220,7 +220,7 @@ impl Core {
         });
     }
 
-    async fn exchange(&self, peer: DeviceId, request: AppMessage) -> Option<Reply> {
+    pub(super) async fn exchange(&self, peer: DeviceId, request: AppMessage) -> Option<Reply> {
         let link = self.link.get()?;
         let timeout = Duration::from_secs(4);
         let client = aitvaras_peer::PeerClient::new(link.network.clone(), peer, timeout);
@@ -294,7 +294,7 @@ impl Core {
         .map_err(|_| "Unavailable".into())
     }
 
-    async fn peer_allowed(&self, from: DeviceId, project: ProjectId) -> bool {
+    pub(super) async fn peer_allowed(&self, from: DeviceId, project: ProjectId) -> bool {
         if !self
             .link
             .get()

@@ -12,6 +12,7 @@ pub mod client;
 pub mod devices;
 pub mod host;
 pub mod keys;
+pub(crate) mod models;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
 pub mod wire;
@@ -117,6 +118,16 @@ impl AppHandler for AppRouter {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
         let reply = match message {
+            m @ (AppMessage::WorkerOptions { .. }
+            | AppMessage::OfferWorker { .. }
+            | AppMessage::ClaimWorker { .. }) => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .serve_workers(from, m)
+                    .await?
+            }
             AppMessage::ChatAddress { project, chat } => {
                 self.client
                     .core

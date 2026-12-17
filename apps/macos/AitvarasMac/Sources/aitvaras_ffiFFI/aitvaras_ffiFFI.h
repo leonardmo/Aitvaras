@@ -421,6 +421,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_create_project(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_proposal(uint64_t ptr, RustBuffer id, uint32_t revision, int8_t approve, RustBuffer credentials
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DECIDE_WORKER
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_worker(uint64_t ptr, RustBuffer creator, RustBuffer id, RustBuffer edit
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(uint64_t ptr, RustBuffer chat_id
@@ -877,6 +882,11 @@ uint64_t uniffi_aitvaras_ffi_fn_clone_remotecore(uint64_t handle, RustCallStatus
 void uniffi_aitvaras_ffi_fn_free_remotecore(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_MODELS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_AGENT_MODELS
+RustBuffer uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(uint64_t ptr, RustBuffer agent, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ALLOW_PROPOSAL_AGAIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ALLOW_PROPOSAL_AGAIN
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_allow_proposal_again(uint64_t ptr, RustBuffer id, uint32_t revision
@@ -920,6 +930,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_create_project_folder(uint64_t
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_PROPOSAL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_PROPOSAL
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_decide_proposal(uint64_t ptr, RustBuffer id, uint32_t revision, int8_t approve, RustBuffer credentials
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_WORKER
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_decide_worker(uint64_t ptr, RustBuffer creator, RustBuffer id, RustBuffer edit
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DELETE_CHAT
@@ -1002,6 +1017,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_archived(uint64_t ptr
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_mode(uint64_t ptr, RustBuffer chat_id, RustBuffer mode
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_MODEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_MODEL
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_model(uint64_t ptr, RustBuffer chat_id, RustBuffer model, RustBuffer effort
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_project_folder(uint64_t ptr, RustBuffer project_id, RustBuffer folder
@@ -1020,6 +1040,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat(uint64_t ptr, RustB
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_IN_MODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_IN_MODE
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_in_mode(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_CHAT_WITH
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_start_chat_with(uint64_t ptr, RustBuffer project_id, RustBuffer agent, RustBuffer text, RustBuffer mode, RustBuffer model, RustBuffer effort
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_START_LOGIN
@@ -1504,6 +1529,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_proposal(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DECIDE_WORKER
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat(void
@@ -1972,6 +2003,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_notificationsink_post(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_MODELS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_AGENT_MODELS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ALLOW_PROPOSAL_AGAIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ALLOW_PROPOSAL_AGAIN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again(void
@@ -2023,6 +2060,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder(vo
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_PROPOSAL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_PROPOSAL
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_decide_proposal(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_WORKER
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_decide_worker(void
     
 );
 #endif
@@ -2122,6 +2165,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_mode(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_MODEL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_MODEL
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_model(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_PROJECT_FOLDER
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_project_folder(void
@@ -2143,6 +2192,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_IN_MODE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_IN_MODE
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_in_mode(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_WITH
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_START_CHAT_WITH
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_start_chat_with(void
     
 );
 #endif

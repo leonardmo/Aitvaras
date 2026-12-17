@@ -211,6 +211,21 @@ fn insert(
 
 // MARK: Source
 
+pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<(), StoreError> {
+    if crate::workers::pending(conn, chat)? {
+        return Err(StoreError::Refused(
+            "Resolve the worker start before moving its creator.",
+        ));
+    }
+    // Move does not yet carry a pinned worker model and its creator.
+    if crate::workers::started(conn, chat)? {
+        return Err(StoreError::Refused(
+            "A worker must stay on the device approved at Start.",
+        ));
+    }
+    Ok(())
+}
+
 /// Freezes an idle chat for a Move to `peer`. Refused while a turn runs or
 /// waits, or while another Move of it is open.
 pub fn freeze(
@@ -226,6 +241,7 @@ pub fn freeze(
     if record.status == ChatStatus::Moving {
         return Err(StoreError::Refused("the chat is already moving"));
     }
+    check_worker_move(ctx.conn(), chat)?;
     if crate::proposals::has_unresolved(ctx.conn(), chat)? {
         return Err(StoreError::Refused(
             "Resolve the chat's configuration proposal before moving it.",

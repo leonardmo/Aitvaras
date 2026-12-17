@@ -125,15 +125,28 @@ issues from that app that are still wanted.
     clock until then. A chat whose model is gone from its CLI's list shows
     a warning chip, and Send waits until another model is picked. Values
     that start with `-` or aren't in the list are refused. A message from
-    another device, which can't pick a model there yet, replaces a missing
-    model with the CLI's default instead of waiting. Retry, Continue and
+    another device that didn't know the model is gone (an old list, an
+    older version, or sent while offline) runs on the CLI's default
+    instead of waiting. Retry, Continue and
     messages already queued here don't wait either: the CLI itself refuses a
     model it no longer runs, and the chat shows that. "Continue with…"
     starts the other agent on its own model. The Model setting also takes
     the CLI's aliases (`opus`), pinned when a chat starts. Not built yet:
     switching the agent in a running chat (with the catch-up handover,
-    #282), accounts and local models, and the lists of other devices' CLIs
-    (a chat started on another device uses that device's defaults).
+    #282), and accounts and local models.
+  - For a chat on another device, the chip offers that device's lists:
+    the status report of a device that runs chats for others (the server)
+    carries the models of the CLIs it found, and
+    this device checks them on receipt (only values a chat could pass on,
+    at most 64 models and 12 efforts each, names shortened). The device
+    that runs the chat checks every choice against its own list again.
+    Unless the user picks, a new chat there starts with that device's own
+    choice (its project's model, or the last one picked there): the chip
+    says "Device's choice", and its menu has that row to go back to. While
+    the device is offline its chats' models can't be changed, and a model
+    that is gone doesn't hold Send. A device on an older version, or a Mac
+    (whose report lists no CLIs yet), reports no lists; there the chip
+    offers only "Device's choice", and a running chat's chip stays hidden.
   - **Mode:** Ask / Auto / Full access.
   - **How:** Plan today; goals and later ways of working go here.
   - A chip with only one possible choice is hidden. The exact look is
@@ -599,23 +612,42 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
   attachments resumes the chat. Deliveries from an offline outbox join
   the queue without lifting a pause on the owner.
 
-### Starting a worker (#307, planned)
+### Starting a worker (#307)
 
-A project agent can propose a new independent worker in the same project.
-Explain the choice in chat. One editable Start card shows the brief,
-device, agent, model, effort, permissions, worktree choice and automatic
-connection to the creator. Project-wide messaging never skips this card.
-A worker starts with its brief, project instructions, applicable memories
-and creator identity. It has its own lifecycle, including after its creator
-is deleted. An offline start waits visibly and can be cancelled.
+A project agent can compare worker choices and propose an independent
+chat. It explains its choice and supplies a short, standalone brief.
+The creator's chat shows one editable card. Choose the device, agent,
+model and effort, edit the brief, choose Ask or Auto and, in a git
+project, decide whether to use a separate worktree. Ask cannot delegate
+Auto. Workers start sandboxed. Start approves this brief and two-way
+messaging with the creator. Full access and project-wide messaging
+never skip the card.
 
-Consider all eligible providers, task fit and remaining capacity. List
-subscriptions once with available models, efforts, five-hour and weekly
-usage and resets. Separately list devices, compatible accounts and agents,
-availability and local models. Flag stale or unknown usage and uncertain
-account matches. Revalidate choices on the target. Report a usage stop
-to the creator, keep ordinary auto-continue and require approval to switch
-the worker's model.
+The options separate devices from subscription limits. The CLI lists
+concrete models and efforts. Five-hour and weekly observations include
+resets when known. Passed resets and offline observations are stale.
+The CLIs expose no reliable shared account identifier here, so group
+observations by provider and never add capacity across devices.
+The local model list stays empty until a local agent can accept a chat.
+An offline device can be selected from its last response in this session.
+
+An approved start waits on the creator's device and can be cancelled
+until claimed. The target checks the project and its own model list.
+If the choice is no longer available, ask for a new proposal. A retry
+uses the same worker identity and returns the recorded outcome, including
+a rejection. The target queues the brief in the transaction that creates
+the worker, so an interruption before the first turn leaves the input in
+its queue. Dismiss removes a result from the card.
+It does not stop or delete the worker. Resolve pending starts before
+moving the creator. Workers stay on the approved device until Move can
+carry their pinned model and creator link.
+
+The worker starts with its approved brief, project instructions,
+applicable memories and creator identity. It has no copy of the
+creator's transcript. Deleting its creator leaves the worker running.
+A usage stop queues an informational message to the creator and keeps
+ordinary auto-continue. Only a user selection can replace a retired
+worker model.
 
 After M1 revisit groups (#301) and an overview in the shared card system.
 Manual message forwarding and semantic search are deferred.

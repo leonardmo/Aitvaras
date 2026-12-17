@@ -107,6 +107,21 @@ impl ChatService {
         kind: AgentKind,
         force: bool,
     ) -> Result<Vec<ModelInfo>, ChatError> {
+        self.read_models(kind, force, true).await
+    }
+
+    /// Before dispatching a worker, require an answer from the target
+    /// CLI. A cached list can describe a model that was withdrawn.
+    pub async fn verify_worker_models(&self, kind: AgentKind) -> Result<(), ChatError> {
+        self.read_models(kind, true, false).await.map(|_| ())
+    }
+
+    async fn read_models(
+        &self,
+        kind: AgentKind,
+        force: bool,
+        allow_cached: bool,
+    ) -> Result<Vec<ModelInfo>, ChatError> {
         let _one_at_a_time = self.models_refresh.lock().await;
         let name = agent_name(kind);
         let stored = self
@@ -129,6 +144,9 @@ impl ChatService {
                     })
                     .await?;
                 Ok(models)
+            }
+            Err(_) if !allow_cached => {
+                Err(ChatError::Invalid("Cannot verify worker models.".into()))
             }
             // The last list stays; the chip offers it until a read works.
             Err(_) => Ok(stored
@@ -160,7 +178,7 @@ impl ChatService {
     }
 
     /// Gives a chat whose model is retired the CLI's default model, for a
-    /// message from a device that can't pick one. Not the user's choice, so
+    /// message from a device that didn't know or can't pick one. Not the user's choice, so
     /// the project doesn't remember it.
     pub async fn replace_retired_model(&self, chat: ChatId) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
@@ -168,6 +186,15 @@ impl ChatService {
         let models = self.agent_models(kind).await?;
         if model_state(&record, &models) == ModelState::Ok {
             return Ok(());
+        }
+        if !record.user_started
+            || self
+                .read(move |store| store.read(|c| aitvaras_store::workers::started(c, chat)))
+                .await?
+        {
+            return Err(ChatError::Invalid(
+                "Choose a replacement model for this worker before sending.".into(),
+            ));
         }
         let (model, effort) = pin_default(kind, &models, "", &record.effort);
         self.store

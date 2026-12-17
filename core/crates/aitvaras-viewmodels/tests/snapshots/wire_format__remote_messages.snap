@@ -154,5 +154,26 @@ expression: messages
       "id": "q",
       "text": "Kept while you were offline"
     }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "startChatWithModel",
+      "project": "p",
+      "agent": "claudeCode",
+      "text": "Hello",
+      "mode": null,
+      "model": "big-1",
+      "effort": "high"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "setChatModel",
+      "chat": "c",
+      "model": "big-1",
+      "effort": "low"
+    }
   }
 ]

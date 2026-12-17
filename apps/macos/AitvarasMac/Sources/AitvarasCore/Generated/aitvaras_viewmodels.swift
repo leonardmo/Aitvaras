@@ -8877,6 +8877,7 @@ public struct TranscriptLive: Equatable, Hashable {
      * older peer sends none.
      */
     public var queue: [QueuedMessage]
+    public var worker: WorkerCard?
     /**
      * Configuration cards wait independently of the running turn.
      */
@@ -8907,7 +8908,7 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * Messages waiting for their turn, pinned above the composer. An
          * older peer sends none.
-         */queue: [QueuedMessage], 
+         */queue: [QueuedMessage], worker: WorkerCard? = nil, 
         /**
          * Configuration cards wait independently of the running turn.
          */proposals: [ProposalView] = [], 
@@ -8928,6 +8929,7 @@ public struct TranscriptLive: Equatable, Hashable {
         self.state = state
         self.context = context
         self.queue = queue
+        self.worker = worker
         self.proposals = proposals
         self.queuePaused = queuePaused
         self.automationPaused = automationPaused
@@ -8955,6 +8957,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 state: FfiConverterTypeChatState.read(from: &buf), 
                 context: FfiConverterOptionTypeContextGauge.read(from: &buf), 
                 queue: FfiConverterSequenceTypeQueuedMessage.read(from: &buf), 
+                worker: FfiConverterOptionTypeWorkerCard.read(from: &buf), 
                 proposals: FfiConverterSequenceTypeProposalView.read(from: &buf), 
                 queuePaused: FfiConverterBool.read(from: &buf), 
                 automationPaused: FfiConverterBool.read(from: &buf), 
@@ -8968,6 +8971,7 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterTypeChatState.write(value.state, into: &buf)
         FfiConverterOptionTypeContextGauge.write(value.context, into: &buf)
         FfiConverterSequenceTypeQueuedMessage.write(value.queue, into: &buf)
+        FfiConverterOptionTypeWorkerCard.write(value.worker, into: &buf)
         FfiConverterSequenceTypeProposalView.write(value.proposals, into: &buf)
         FfiConverterBool.write(value.queuePaused, into: &buf)
         FfiConverterBool.write(value.automationPaused, into: &buf)
@@ -9320,6 +9324,11 @@ public struct UsageWindow: Equatable, Hashable {
      * Unix ms. Once it has passed, `used_percent` is out of date.
      */
     public var resetsMs: UInt64?
+    /**
+     * How long the window is; `None` when it isn't known (an agent that
+     * didn't say, or a device on an older version).
+     */
+    public var lengthMs: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9329,9 +9338,14 @@ public struct UsageWindow: Equatable, Hashable {
          */usedPercent: UInt8, 
         /**
          * Unix ms. Once it has passed, `used_percent` is out of date.
-         */resetsMs: UInt64?) {
+         */resetsMs: UInt64?, 
+        /**
+         * How long the window is; `None` when it isn't known (an agent that
+         * didn't say, or a device on an older version).
+         */lengthMs: UInt64?) {
         self.usedPercent = usedPercent
         self.resetsMs = resetsMs
+        self.lengthMs = lengthMs
     }
 
     
@@ -9351,13 +9365,15 @@ public struct FfiConverterTypeUsageWindow: FfiConverterRustBuffer {
         return
             try UsageWindow(
                 usedPercent: FfiConverterUInt8.read(from: &buf), 
-                resetsMs: FfiConverterOptionUInt64.read(from: &buf)
+                resetsMs: FfiConverterOptionUInt64.read(from: &buf), 
+                lengthMs: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: UsageWindow, into buf: inout [UInt8]) {
         FfiConverterUInt8.write(value.usedPercent, into: &buf)
         FfiConverterOptionUInt64.write(value.resetsMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.lengthMs, into: &buf)
     }
 }
 
@@ -9374,6 +9390,220 @@ public func FfiConverterTypeUsageWindow_lift(_ buf: RustBuffer) throws -> UsageW
 #endif
 @Sendable public func FfiConverterTypeUsageWindow_lower(_ value: UsageWindow) -> RustBuffer {
     return FfiConverterTypeUsageWindow.lower(value)
+}
+
+
+public struct WorkerCard: Equatable, Hashable {
+    public var id: String
+    public var creator: String
+    public var project: String
+    public var reason: String
+    public var choices: [WorkerChoice]
+    public var edit: WorkerEdit
+    public var state: WorkerState
+    public var allowAuto: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool) {
+        self.id = id
+        self.creator = creator
+        self.project = project
+        self.reason = reason
+        self.choices = choices
+        self.edit = edit
+        self.state = state
+        self.allowAuto = allowAuto
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkerCard: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkerCard {
+        return
+            try WorkerCard(
+                id: FfiConverterString.read(from: &buf), 
+                creator: FfiConverterString.read(from: &buf), 
+                project: FfiConverterString.read(from: &buf), 
+                reason: FfiConverterString.read(from: &buf), 
+                choices: FfiConverterSequenceTypeWorkerChoice.read(from: &buf), 
+                edit: FfiConverterTypeWorkerEdit.read(from: &buf), 
+                state: FfiConverterTypeWorkerState.read(from: &buf), 
+                allowAuto: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkerCard, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.creator, into: &buf)
+        FfiConverterString.write(value.project, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
+        FfiConverterSequenceTypeWorkerChoice.write(value.choices, into: &buf)
+        FfiConverterTypeWorkerEdit.write(value.edit, into: &buf)
+        FfiConverterTypeWorkerState.write(value.state, into: &buf)
+        FfiConverterBool.write(value.allowAuto, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkerCard_lift(_ buf: RustBuffer) throws -> WorkerCard {
+    return try FfiConverterTypeWorkerCard.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkerCard_lower(_ value: WorkerCard) -> RustBuffer {
+    return FfiConverterTypeWorkerCard.lower(value)
+}
+
+
+public struct WorkerChoice: Equatable, Hashable {
+    public var device: String
+    public var name: String
+    public var agent: ChatAgent
+    public var model: String
+    public var effort: String
+    public var worktrees: Bool
+    public var online: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(device: String, name: String, agent: ChatAgent, model: String, effort: String, worktrees: Bool, online: Bool) {
+        self.device = device
+        self.name = name
+        self.agent = agent
+        self.model = model
+        self.effort = effort
+        self.worktrees = worktrees
+        self.online = online
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkerChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkerChoice {
+        return
+            try WorkerChoice(
+                device: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                agent: FfiConverterTypeChatAgent.read(from: &buf), 
+                model: FfiConverterString.read(from: &buf), 
+                effort: FfiConverterString.read(from: &buf), 
+                worktrees: FfiConverterBool.read(from: &buf), 
+                online: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkerChoice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.device, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeChatAgent.write(value.agent, into: &buf)
+        FfiConverterString.write(value.model, into: &buf)
+        FfiConverterString.write(value.effort, into: &buf)
+        FfiConverterBool.write(value.worktrees, into: &buf)
+        FfiConverterBool.write(value.online, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkerChoice_lift(_ buf: RustBuffer) throws -> WorkerChoice {
+    return try FfiConverterTypeWorkerChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkerChoice_lower(_ value: WorkerChoice) -> RustBuffer {
+    return FfiConverterTypeWorkerChoice.lower(value)
+}
+
+
+public struct WorkerEdit: Equatable, Hashable {
+    public var brief: String
+    public var choice: UInt32
+    public var mode: ChatMode
+    public var worktree: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(brief: String, choice: UInt32, mode: ChatMode, worktree: Bool) {
+        self.brief = brief
+        self.choice = choice
+        self.mode = mode
+        self.worktree = worktree
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkerEdit: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkerEdit: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkerEdit {
+        return
+            try WorkerEdit(
+                brief: FfiConverterString.read(from: &buf), 
+                choice: FfiConverterUInt32.read(from: &buf), 
+                mode: FfiConverterTypeChatMode.read(from: &buf), 
+                worktree: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkerEdit, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.brief, into: &buf)
+        FfiConverterUInt32.write(value.choice, into: &buf)
+        FfiConverterTypeChatMode.write(value.mode, into: &buf)
+        FfiConverterBool.write(value.worktree, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkerEdit_lift(_ buf: RustBuffer) throws -> WorkerEdit {
+    return try FfiConverterTypeWorkerEdit.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkerEdit_lower(_ value: WorkerEdit) -> RustBuffer {
+    return FfiConverterTypeWorkerEdit.lower(value)
 }
 
 
@@ -15534,6 +15764,93 @@ public func FfiConverterTypeWindowRequest_lift(_ buf: RustBuffer) throws -> Wind
 
 
 
+
+public enum WorkerState: Equatable, Hashable {
+    
+    case draft
+    case waiting
+    case starting
+    case started
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WorkerState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkerState: FfiConverterRustBuffer {
+    typealias SwiftType = WorkerState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkerState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .draft
+        
+        case 2: return .waiting
+        
+        case 3: return .starting
+        
+        case 4: return .started
+        
+        case 5: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WorkerState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .draft:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .waiting:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .starting:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .started:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkerState_lift(_ buf: RustBuffer) throws -> WorkerState {
+    return try FfiConverterTypeWorkerState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkerState_lower(_ value: WorkerState) -> RustBuffer {
+    return FfiConverterTypeWorkerState.lower(value)
+}
+
+
+
 /**
  * What removing a chat's worktree did.
  */
@@ -16063,6 +16380,30 @@ fileprivate struct FfiConverterOptionTypeUsageWindow: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeUsageWindow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeWorkerCard: FfiConverterRustBuffer {
+    typealias SwiftType = WorkerCard?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWorkerCard.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWorkerCard.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -17180,6 +17521,31 @@ fileprivate struct FfiConverterSequenceTypeTranscriptRow: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTranscriptRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeWorkerChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [WorkerChoice]
+
+    public static func write(_ value: [WorkerChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeWorkerChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [WorkerChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [WorkerChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeWorkerChoice.read(from: &buf))
         }
         return seq
     }

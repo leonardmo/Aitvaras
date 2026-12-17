@@ -2,7 +2,10 @@
 
 pub mod conversation;
 pub mod history;
+#[cfg(test)]
+mod live_workers;
 pub mod presence;
+pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
@@ -75,6 +78,8 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 
 #[derive(Clone)]
 pub struct CoreConfig {
+    #[cfg(test)]
+    recording_profile: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -149,6 +154,8 @@ impl Launcher for DisabledLauncher {
 impl CoreConfig {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         CoreConfig {
+            #[cfg(test)]
+            recording_profile: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -179,6 +186,10 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    installed_agents: bool,
+    worker_ready: Arc<tokio::sync::Notify>,
+    worker_start: tokio::sync::Mutex<()>,
+    worker_cache: tokio::sync::Mutex<BTreeMap<(ProjectId, String), workers::Capacity>>,
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
@@ -319,12 +330,24 @@ impl Core {
         let mcp_secrets = config
             .mcp_secrets
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
+        let installed_agents = matches!(&config.agents, AgentSource::Installed);
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
                     .with_attachments(attachments_dir.clone())
                     .with_memory(store.clone());
+                #[cfg(test)]
+                if let Some(home) = config.recording_profile.clone() {
+                    let profile = aitvaras_agents::launch::Profile {
+                        name: "recording".into(),
+                        home: Some(home),
+                        env: vec![],
+                        mcp: Default::default(),
+                    };
+                    launcher =
+                        launcher.with_profile(profile, aitvaras_testkit::record::CODEX_MODEL);
+                }
                 if let Some(helper) = config.gateway_helper {
                     let running = Arc::new(Gateway::new(
                         store.clone(),
@@ -378,6 +401,12 @@ impl Core {
                     aitvaras_agents::AgentKind::Claude,
                     aitvaras_agents::AgentKind::Codex,
                 ] {
+                    #[cfg(test)]
+                    if config.recording_profile.is_some()
+                        && kind != aitvaras_agents::AgentKind::Codex
+                    {
+                        continue;
+                    }
                     let _ = chats.refresh_models(kind, false).await;
                 }
             });
@@ -393,6 +422,10 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            installed_agents,
+            worker_ready: Default::default(),
+            worker_start: Default::default(),
+            worker_cache: Default::default(),
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
@@ -412,6 +445,9 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            for tool in workers::WorkerTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
@@ -423,6 +459,7 @@ impl Core {
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
         core.start_mail();
+        core.start_workers();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -566,14 +603,20 @@ impl Core {
         let mirrorer =
             crate::mirrors::Mirrorer::new(self, mesh.clone(), client.clone(), name.clone());
         let server = Arc::new(
-            PeerServer::new(self.store.clone(), self.engine.clone(), setup.info.clone()).with_app(
-                Arc::new(AppRouter {
-                    host: host.clone(),
-                    client: client.clone(),
-                    mover: mover.clone(),
-                    mirrorer: mirrorer.clone(),
+            PeerServer::new(
+                self.store.clone(),
+                self.engine.clone(),
+                Arc::new(crate::remote::models::ReportingHost {
+                    inner: setup.info.clone(),
+                    store: self.store.clone(),
                 }),
-            ),
+            )
+            .with_app(Arc::new(AppRouter {
+                host: host.clone(),
+                client: client.clone(),
+                mover: mover.clone(),
+                mirrorer: mirrorer.clone(),
+            })),
         );
         let mut inbox = setup.inbox;
         let (network, store) = (setup.network.clone(), self.store.clone());
@@ -2121,8 +2164,9 @@ impl Core {
             .collect())
     }
 
-    /// A message from another device, which can't pick a model there yet
-    /// (#282): one the CLI dropped becomes its default first.
+    /// A message from another device. Its chip asks for another model once
+    /// it knows this one is gone (#282); a message it sent without knowing,
+    /// or from a version without the chip, runs on the CLI's default.
     pub(crate) async fn send_from_device(&self, chat: &str, text: &str) -> Result<(), CoreError> {
         self.chats.replace_retired_model(chat_id(chat)?).await?;
         self.send_message(chat, text).await
@@ -2842,6 +2886,76 @@ impl RemoteDevice {
         }
     }
 
+    /// Starts a chat there with a model and effort from its list
+    /// ([`Self::agent_models`]); `None` takes that device's own choice
+    /// (#282). The device checks them against its own list.
+    pub async fn start_chat_with(
+        &self,
+        project: &str,
+        agent: ChatAgent,
+        text: &str,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let action = if model.is_none() && effort.is_none() {
+            // What an older device understands.
+            match mode {
+                Some(mode) => Action::StartChatInMode {
+                    project: project.to_owned(),
+                    agent,
+                    text: text.to_owned(),
+                    mode,
+                },
+                None => Action::StartChat {
+                    project: project.to_owned(),
+                    agent,
+                    text: text.to_owned(),
+                },
+            }
+        } else {
+            Action::StartChatWithModel {
+                project: project.to_owned(),
+                agent,
+                text: text.to_owned(),
+                mode,
+                model,
+                effort,
+            }
+        };
+        match self.act(action).await? {
+            Reply::Created { id } => Ok(id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The models `agent` offers on that device, from its last status
+    /// report, checked here; empty before one arrived or when its CLI
+    /// listed none (#282).
+    pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
+        self.client
+            .agent_models(&self.device, agent.kind())
+            .into_iter()
+            .map(ChatModel::from)
+            .collect()
+    }
+
+    /// Changes a chat's model and effort there from its next turn; refused
+    /// for one that device's CLI doesn't offer.
+    pub async fn set_chat_model(
+        &self,
+        chat: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), CoreError> {
+        self.done(Action::SetChatModel {
+            chat: chat.to_owned(),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+        })
+        .await
+    }
+
     pub async fn set_chat_mode(&self, chat: &str, mode: ChatMode) -> Result<(), CoreError> {
         self.done(Action::SetChatMode {
             chat: chat.to_owned(),
@@ -2947,6 +3061,19 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn decide_worker(
+        &self,
+        creator: &str,
+        id: &str,
+        edit: Option<workers::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::DecideWorker {
+            creator: creator.into(),
+            id: id.into(),
+            edit,
+        })
+        .await
+    }
     pub async fn cancel_message(&self, chat: &str, message: &str) -> Result<(), CoreError> {
         self.done(Action::CancelMessage {
             chat: chat.into(),

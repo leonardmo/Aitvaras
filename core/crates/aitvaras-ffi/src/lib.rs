@@ -602,6 +602,17 @@ impl AitvarasCore {
     }
 
     /// Stops the running turn.
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
+            .await
+    }
+
     pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
         let target = self.core.clone();
         self.run(async move { target.cancel_message(&chat_id, &message).await })
@@ -1235,6 +1246,44 @@ impl RemoteCore {
         .await
     }
 
+    /// Starts a chat there with a model and effort from
+    /// [`Self::agent_models`]; `None` takes that device's own choice.
+    pub async fn start_chat_with(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .start_chat_with(&project_id, agent, &text, mode, model, effort)
+                .await
+        })
+        .await
+    }
+
+    /// The models an agent offers on that device, from its last status
+    /// report (#282).
+    pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
+        self.remote.agent_models(agent)
+    }
+
+    /// Sets a chat's model and effort there, from its next turn.
+    pub async fn set_chat_model(
+        &self,
+        chat_id: String,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
@@ -1282,6 +1331,17 @@ impl RemoteCore {
     ) -> Result<String, CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.open_attachment(&chat_id, seq, &attachment_id).await })
+            .await
+    }
+
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
             .await
     }
 

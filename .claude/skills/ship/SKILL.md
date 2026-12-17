@@ -16,7 +16,8 @@ Follow `AGENTS.md` → "How work flows". Steps:
    `git diff --cached` once in full.
 4. **Privacy.** If the diff touches fixtures, docs, logs, screenshots or
    connector configuration, run the `privacy-auditor` subagent and fix what
-   it reports.
+   it reports. If your tool doesn't know it by name, start a subagent on a
+   small, cheap model that follows `.claude/agents/privacy-auditor.md`.
 5. **Commit.** Write an imperative subject of 72 characters or fewer and a
    body that says why. Add no attribution trailers; the commit-msg hook
    rejects them. If the change can't affect the package tests or the app
@@ -30,10 +31,12 @@ Follow `AGENTS.md` → "How work flows". Steps:
    `git push -u origin HEAD`.
 7. **PR.** Run `gh pr create --fill` (edit the body: what changed, how it was
    verified, what wasn't verified).
-8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`). Fix every
-   Must fix, push, and review the new commits (`review-pr <n> since <sha>`).
-   Then put `Reviewed up to <sha>` on its own line in the PR description and
-   run `gh pr merge --auto --squash`.
+8. **Review.** Run the `review-pr` skill on it (`review-pr <n>`, or
+   `review-pr <n> critical` if the PR is security-relevant); otherwise it decides
+   the level, and it picks the model, for every provider. After each round, copy
+   its `Review level` line into the PR description. Fix every Must fix, push, and
+   run the same command again; it reviews what is left. With none open,
+   add its `Reviewed up to <sha>` line and run `gh pr merge --auto --squash`.
 9. **Report** the PR link and CI state. If CI goes red, read the failing
    job log (`gh run view --log-failed`) and fix it on the same branch.
 10. **Clean up** once the PR has merged: from another checkout, run

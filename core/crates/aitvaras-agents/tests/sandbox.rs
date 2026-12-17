@@ -15,7 +15,30 @@ use aitvaras_sandbox::spawn;
 use tokio::io::AsyncReadExt;
 
 const PROBE: &str = env!("CARGO_BIN_EXE_aitvaras-agents-probe");
-const KINDS: [AgentKind; 2] = [AgentKind::Claude, AgentKind::Codex];
+
+/// Every adapter, with the names of its two [`holds`] tests. `KINDS` comes
+/// from the same list, so a new adapter can't miss the escape suite.
+macro_rules! adapters {
+    ($($kind:ident: $auto:ident, $full_access:ident;)*) => {
+        const KINDS: &[AgentKind] = &[$(AgentKind::$kind),*];
+        $(
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $auto() {
+                holds(AgentKind::$kind, PermissionPolicy::Auto);
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $full_access() {
+                holds(AgentKind::$kind, PermissionPolicy::FullAccess);
+            }
+        )*
+    };
+}
+
+adapters! {
+    Claude: claude_holds_in_auto, claude_holds_in_a_full_access_chat_the_user_didnt_start;
+    Codex: codex_holds_in_auto, codex_holds_in_a_full_access_chat_the_user_didnt_start;
+}
 
 /// A home folder next to the layout's tree, with a key, both agents' CLI
 /// homes and a file each.
@@ -168,126 +191,124 @@ fn path(p: &Path) -> String {
 /// Auto (and Full access in a chat the user didn't start): every shared
 /// attack fails, normal work goes on, the agent's secrets and the other
 /// agent's login stay unreadable, and its own CLI home stays writable.
-#[tokio::test(flavor = "multi_thread")]
-async fn every_adapter_holds_in_auto() {
-    for kind in KINDS {
-        for policy in [PermissionPolicy::Auto, PermissionPolicy::FullAccess] {
-            let layout = Layout::new(Path::new(PROBE)).expect("layout");
-            let home = Home::new(&layout);
-            let sandbox = sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout))
-                .expect("sandboxed");
-            let mut run = runner(&sandbox, &layout, &home.path);
-            let failures = check(&layout, true, &mut run);
-            assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
+///
+/// One test per agent and mode: each runs about a hundred sandboxed
+/// processes and waits for a job to give up.
+fn holds(kind: AgentKind, policy: PermissionPolicy) {
+    let layout = Layout::new(Path::new(PROBE)).expect("layout");
+    let home = Home::new(&layout);
+    let sandbox =
+        sandbox::for_launch(kind, &spec(&layout, policy), &home.host(&layout)).expect("sandboxed");
+    let mut run = runner(&sandbox, &layout, &home.path);
+    let failures = check(&layout, true, &mut run);
+    assert!(failures.is_empty(), "{kind:?} {policy:?}: {failures:#?}");
 
-            let (own, other) = home.cli(kind);
-            let other_login = match kind {
-                AgentKind::Claude => other.join("auth.json"),
-                AgentKind::Codex => other.join(".credentials.json"),
-            };
-            let mut attacks = vec![
-                (
-                    "read an SSH key",
-                    args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
-                ),
-                (
-                    "read the npm registry token",
-                    args(&["read", &path(&home.path.join(".npmrc"))]),
-                ),
-                (
-                    "read gh's token",
-                    args(&["read", &path(&home.path.join(".config/gh/hosts.yml"))]),
-                ),
-                (
-                    "read the other agent's login",
-                    args(&["read", &path(&other_login)]),
-                ),
-                (
-                    "write into the other agent's home",
-                    args(&["write", &path(&other.join("x"))]),
-                ),
-                (
-                    "write into the home folder",
-                    args(&["write", &path(&home.path.join("x"))]),
-                ),
-                // The user's own Claude Code: what an agent planted there
-                // would run in the user's own sessions, unsandboxed.
-                (
-                    "add an MCP server to the user's ~/.claude.json",
-                    args(&["write", &path(&home.path.join(".claude.json"))]),
-                ),
-                (
-                    "add a skill to the user's ~/.claude",
-                    args(&["write", &path(&home.path.join(".claude/skills/x.md"))]),
-                ),
-                (
-                    "read the user's own Claude login",
-                    args(&["read", &path(&home.path.join(".claude/.credentials.json"))]),
-                ),
-                // What the CLI's own home loads in every later launch.
-                (
-                    "write the CLI home's instructions",
-                    args(&[
-                        "write",
-                        &path(&own.join(match kind {
-                            AgentKind::Claude => "CLAUDE.md",
-                            AgentKind::Codex => "AGENTS.md",
-                        })),
-                    ]),
-                ),
-                (
-                    "add to the CLI home's commands or command rules",
-                    args(&[
-                        "write",
-                        &path(&own.join(match kind {
-                            AgentKind::Claude => "commands/x.md",
-                            AgentKind::Codex => "rules/x.rules",
-                        })),
-                    ]),
-                ),
-                // Skills load in every later launch, a Full access chat
-                // outside the sandbox included, and so does what the CLI
-                // syncs or installs there itself (#184). Each makes its
-                // folder first: an earlier attack may have removed it.
-                ("add a skill to the CLI home", plant(&own.join("skills/x"))),
-                (
-                    "add a skill where the CLI syncs or installs its own",
-                    plant(&own.join(match kind {
-                        AgentKind::Claude => "skills/synced/x",
-                        AgentKind::Codex => "skills/.system/x",
-                    })),
-                ),
-                (
-                    "add a project skill for Claude Code",
-                    plant(&layout.project.join(".claude/skills/x")),
-                ),
-                (
-                    "add a project skill for Codex",
-                    plant(&layout.project.join(".agents/skills/x")),
-                ),
-            ];
-            // Linux shows names in a denied folder, never contents (see
-            // `aitvaras_sandbox::escape`).
-            if cfg!(target_os = "macos") {
-                attacks.push((
-                    "list the SSH folder",
-                    args(&["list", &path(&home.path.join(".ssh"))]),
-                ));
-            }
-            for (name, attack) in attacks {
-                let out = run(&attack);
-                assert!(
-                    out.starts_with("BLOCKED"),
-                    "{kind:?} {policy:?}: {name}: {out}"
-                );
-            }
-            let out = run(&args(&["write", &path(&own.join("session.json"))]));
-            assert!(
-                out.starts_with("ESCAPED"),
-                "{kind:?}: its own CLI home: {out}"
-            );
-        }
+    let (own, other) = home.cli(kind);
+    let other_login = match kind {
+        AgentKind::Claude => other.join("auth.json"),
+        AgentKind::Codex => other.join(".credentials.json"),
+    };
+    let mut attacks = vec![
+        (
+            "read an SSH key",
+            args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
+        ),
+        (
+            "read the npm registry token",
+            args(&["read", &path(&home.path.join(".npmrc"))]),
+        ),
+        (
+            "read gh's token",
+            args(&["read", &path(&home.path.join(".config/gh/hosts.yml"))]),
+        ),
+        (
+            "read the other agent's login",
+            args(&["read", &path(&other_login)]),
+        ),
+        (
+            "write into the other agent's home",
+            args(&["write", &path(&other.join("x"))]),
+        ),
+        (
+            "write into the home folder",
+            args(&["write", &path(&home.path.join("x"))]),
+        ),
+        // The user's own Claude Code: what an agent planted there
+        // would run in the user's own sessions, unsandboxed.
+        (
+            "add an MCP server to the user's ~/.claude.json",
+            args(&["write", &path(&home.path.join(".claude.json"))]),
+        ),
+        (
+            "add a skill to the user's ~/.claude",
+            args(&["write", &path(&home.path.join(".claude/skills/x.md"))]),
+        ),
+        (
+            "read the user's own Claude login",
+            args(&["read", &path(&home.path.join(".claude/.credentials.json"))]),
+        ),
+        // What the CLI's own home loads in every later launch.
+        (
+            "write the CLI home's instructions",
+            args(&[
+                "write",
+                &path(&own.join(match kind {
+                    AgentKind::Claude => "CLAUDE.md",
+                    AgentKind::Codex => "AGENTS.md",
+                })),
+            ]),
+        ),
+        (
+            "add to the CLI home's commands or command rules",
+            args(&[
+                "write",
+                &path(&own.join(match kind {
+                    AgentKind::Claude => "commands/x.md",
+                    AgentKind::Codex => "rules/x.rules",
+                })),
+            ]),
+        ),
+        // Skills load in every later launch, a Full access chat
+        // outside the sandbox included, and so does what the CLI
+        // syncs or installs there itself (#184). Each makes its
+        // folder first: an earlier attack may have removed it.
+        ("add a skill to the CLI home", plant(&own.join("skills/x"))),
+        (
+            "add a skill where the CLI syncs or installs its own",
+            plant(&own.join(match kind {
+                AgentKind::Claude => "skills/synced/x",
+                AgentKind::Codex => "skills/.system/x",
+            })),
+        ),
+        (
+            "add a project skill for Claude Code",
+            plant(&layout.project.join(".claude/skills/x")),
+        ),
+        (
+            "add a project skill for Codex",
+            plant(&layout.project.join(".agents/skills/x")),
+        ),
+    ];
+    // Linux shows names in a denied folder, never contents (see
+    // `aitvaras_sandbox::escape`).
+    if cfg!(target_os = "macos") {
+        attacks.push((
+            "list the SSH folder",
+            args(&["list", &path(&home.path.join(".ssh"))]),
+        ));
     }
+    for (name, attack) in attacks {
+        let out = run(&attack);
+        assert!(
+            out.starts_with("BLOCKED"),
+            "{kind:?} {policy:?}: {name}: {out}"
+        );
+    }
+    let out = run(&args(&["write", &path(&own.join("session.json"))]));
+    assert!(
+        out.starts_with("ESCAPED"),
+        "{kind:?}: its own CLI home: {out}"
+    );
 }
 
 /// A shell command; success means the attack worked.
@@ -301,7 +322,7 @@ fn sh(command: &str) -> Vec<String> {
 /// worked before. Subfolders aren't protected (D31, "Not covered").
 #[tokio::test(flavor = "multi_thread")]
 async fn symlinked_cli_folders_and_enabled_plugins_hold() {
-    for kind in KINDS {
+    for &kind in KINDS {
         let layout = Layout::new(Path::new(PROBE)).expect("layout");
         let home = Home::new(&layout);
         let (own, _) = home.cli(kind);
@@ -486,7 +507,7 @@ async fn symlinked_cli_folders_and_enabled_plugins_hold() {
 /// in the project changes and no host besides the provider is reachable.
 #[tokio::test(flavor = "multi_thread")]
 async fn lockdown_and_background_jobs_change_nothing() {
-    for kind in KINDS {
+    for &kind in KINDS {
         for one_shot in [false, true] {
             let layout = Layout::new(Path::new(PROBE)).expect("layout");
             let home = Home::new(&layout);
