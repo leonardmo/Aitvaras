@@ -473,3 +473,37 @@ pub fn host_name() -> String {
         })
         .unwrap_or_else(|| "Server".to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// During a change of keys the file is emptied before the old pairings
+    /// leave memory (D11). A save in between would put them back on file
+    /// under the new key, so none runs while the pairing lock is held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_save_while_a_change_of_keys_holds_the_pairing_lock() {
+        let dir = tempfile::tempdir().expect("dir");
+        let state = StateDir::open(dir.path()).expect("state");
+        let core = Core::open(CoreConfig::new(state.database()), Arc::new(NoNotifier))
+            .await
+            .expect("core");
+        let identity = DeviceIdentity::generate().expect("key");
+        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), 0)
+            .await
+            .expect("mesh");
+        let other = DeviceIdentity::generate().expect("key").id();
+        mesh.trust().pin(other);
+        let held = core.pairing_settled().await;
+        save_peers(&state, &mesh, &core).await;
+        assert!(
+            state.load_peers().pinned.is_empty(),
+            "saved during a change of keys"
+        );
+        drop(held);
+        save_peers(&state, &mesh, &core).await;
+        assert_eq!(state.load_peers().pinned, vec![other.to_hex()]);
+        mesh.close().await;
+        core.shutdown().await;
+    }
+}
