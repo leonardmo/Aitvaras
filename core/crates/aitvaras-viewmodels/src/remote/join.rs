@@ -385,10 +385,13 @@ impl Joiner {
                         ctx.keep_proof(record)?;
                     }
                 }
+                // A removed key signs nothing new that counts: what it signed
+                // reaches others only through the log, from before.
                 for record in info.records.iter().take(MAX_RECORDS) {
                     if record.key == them
                         && record.kind != RecordKind::Role
                         && accepted::accepted(ctx.conn(), &record.signer)?.is_some()
+                        && devices::standing(ctx.conn(), &record.signer)? != Standing::Removed
                         && record.holds(&check)
                     {
                         ctx.record_signed(record)?;
