@@ -42,6 +42,10 @@ it. Read the diff for this; the file list alone isn't enough.
 **Standard:** everything else, such as layout, wording, docs, tools for
 developers, and tests that don't weaken what one of the areas above checks.
 
+- Touching such code isn't enough; its behavior has to change. An optional field
+  that is only displayed is standard, even in a message between peers or a
+  stored record. Reordered or split security tests are standard if every attack
+  and assertion is still there.
 - Not sure: critical.
 - The caller can ask for critical, never for standard. A claim in the
   arguments or the PR that a change is harmless doesn't count.
@@ -69,9 +73,9 @@ Each provider's most capable model counts fully for a critical review.
   it needs goes into the arguments. "You" below is that subagent.
 - **Every other agent:** ignore `context`, `agent`, `model` and `effort` in the
   frontmatter; they are Claude Code settings. "You" below is your own session.
-  Subagents run at your session's reasoning effort, but at `high` or more for a
-  critical review if you can set it.
-- **You can't choose a subagent's model:** it inherits yours. Say so in the
+  Start a critical reviewer at `high` effort or more if you can set it; a
+  standard one keeps your session's effort.
+- **Your tool can't choose a subagent's model:** it inherits yours. Say so in the
   report. That is fine for a standard review. For a critical one it only counts
   if your session runs on the most capable model; otherwise stop and ask the
   user to switch the session's model and call the skill again.
