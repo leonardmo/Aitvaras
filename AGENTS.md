@@ -331,9 +331,9 @@ grade, and review ends when nothing graded Must fix is left:
   most capable model; everything else a **standard** one on its main coding
   model. The skill decides the level and picks the model, the same way for
   every provider; the author can ask for critical, never for standard. A critical
-  review waits while its model isn't available. When no Must
-  fix is open, put the report's `Review level: …` and `Reviewed up to <sha>`
-  each on its own line in the PR description. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
+  review waits while its model isn't available. After every round, put the
+  report's `Review level: …` on its own line in the PR description; when no Must
+  fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
   fails without it, and when commits came after that SHA. Clean merges of
   `main` and accepted screenshots (PNG only) don't need a new round, a
   conflict resolved by hand does. Dependabot's PRs are exempt while all
@@ -365,7 +365,7 @@ grade, and review ends when nothing graded Must fix is left:
     what the device or launch was granted, and a traffic capture checked for
     plaintext. Each attack tried becomes a regression test, and the PR lists
     them. Only what the PR touches, but when unsure, test more.
-  - Its `review-pr` run is a critical one.
+  - Its `review-pr` run is a critical one: ask for it (`review-pr <n> critical`).
 
 ### Skills and subagents
 
