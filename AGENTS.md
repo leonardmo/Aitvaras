@@ -323,15 +323,16 @@ grade, and review ends when nothing graded Must fix is left:
 - Problems in code the diff doesn't touch become an issue, never part of the
   PR. Unless it is a realistic security hole, data loss or a crash, the issue
   gets the `later` label and doesn't hold up the current milestone.
-- A review ends with `Reviewed up to <sha>`. The next round reviews only
-  `git diff <sha>..HEAD`; from round three, Must fix only.
+- A review ends with `Reviewed up to <sha>`. The next round reviews only what came
+  after it; from round three, Must fix only. A PR that becomes critical (below)
+  starts again with a whole review.
 - **Every PR gets a `review-pr` run** (`.claude/skills/review-pr`) before it
   merges, docs and small fixes included. A change that affects security, could
   lose data or touches the guards gets a **critical** review on the provider's
   most capable model; everything else a **standard** one on its main coding
   model. The skill decides the level and picks the model, the same way for
   every provider; the author can ask for critical, never for standard. A critical
-  review waits while its model isn't available. After every round, put the
+  review waits while its model isn't available. After every completed round, put the
   report's `Review level: …` on its own line in the PR description; when no Must
   fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
   fails without it, and when commits came after that SHA. Clean merges of

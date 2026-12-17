@@ -10,8 +10,8 @@
 
 ## Review
 
-<!-- After the review-pr skill, with no Must fix open, copy both lines from its report (full SHA). CI checks the second. -->
-Review level: <standard or critical> (<model>), <why>
+<!-- Copy both lines from the review-pr report (full SHA): the first after every round, the second once no Must fix is open. CI checks the second. -->
+Review level: <standard or critical>, round <n>, up to <sha> (<model>), <why>
 Reviewed up to <sha>
 
 ## Not verified / follow-ups

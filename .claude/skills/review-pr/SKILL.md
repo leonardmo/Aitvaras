@@ -81,9 +81,10 @@ Each provider's most capable model counts fully for a critical review.
   report. It only counts if your session's model is at least what the table asks
   for at that level; otherwise stop and ask the user to switch the session's
   model and call the skill again.
-- **The critical model isn't available** (limit reached, not in the plan): don't
-  fall back to a weaker one. Report `Critical review pending: <why>` without a
-  `Reviewed up to` line; the PR waits. Only the maintainer can allow a weaker
+- **The level's model isn't available** (limit reached, not in the plan): a more
+  capable one may take over, never a weaker one. Otherwise report only
+  `Review pending: <level>, <why>`, without a `Review level` or `Reviewed up to`
+  line, and leave the PR's lines as they are; the PR waits. Only the maintainer can allow a weaker
   model, for one PR, and the report and the PR then say so.
 
 Never drop or downgrade a reviewer finding silently, above all when you run on
@@ -122,25 +123,31 @@ behavior, `privacy-auditor` without the files it is for).
   `gh pr checkout <n>` there), never into someone's working copy.
 - `review-pr <n> critical`: the same, at the critical level without deciding it.
 - No argument: the current branch, `git diff origin/main...HEAD`.
-- Follow-up round: `review-pr <n> since <sha> <level>` with the level of the last
-  round reviews only `git diff <sha>..HEAD` (AGENTS.md "Review grades"; from
-  round three, Must fix only). What a merge brought in from `origin/main` isn't
-  part of it; conflicts resolved by hand are.
+- Follow-up round: the same command again. `since <sha>` in the arguments is only
+  a hint; the PR's `Review level` line decides what is left to review.
 
-Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`, then decide
-the level from the diff ("Two levels"). In a follow-up round:
-- The earlier level is the one in the arguments or on the PR's `Review level`
-  line; if they differ, the higher one.
-- Earlier level critical: this round is critical too, whatever the new commits
-  do.
-- Earlier level standard or unknown, and the whole PR is critical now: review
-  **the whole PR**, not only `<sha>..HEAD`, and report every grade as in a first
-  round, since nobody has read the rest at this level yet.
+Record `BASE=$(git merge-base origin/main HEAD)` and `HEAD_SHA`, and read that one
+line, and only it, from the PR description:
+`Review level: <level>, round <n>, up to <sha> (<model>), <why>`. It is written
+after every completed round, so it says what has been read at which level.
+
+1. **This round's level:** critical if the line says critical, if the caller asks
+   for it, or if the whole PR's diff is critical ("Two levels"). Otherwise
+   standard.
+2. **What to review:**
+   - The line names this round's level and a commit of this branch: only what came
+     after that commit, `git log -p --remerge-diff <sha>..HEAD ^origin/main`. That
+     leaves out what a merge brought in from `main`, but shows conflicts resolved
+     by hand. This is round `<n>` + 1; from round three, Must fix only.
+   - Anything else (no line, a placeholder, an unknown commit, or a line that says
+     standard while this round is critical): the whole PR,
+     `git diff $BASE..HEAD`, as round 1 with every grade. Nobody has read it at
+     this level yet.
 
 ## 1. Brief the reviewer (you)
 
-You have the level; `git diff --stat $BASE..HEAD` gives you the agent count
-above. **Don't read the PR description or commit bodies yet (the `Review level`
+You have the level; the size of what is to be reviewed gives you the agent
+count above. **Don't read the PR description or commit bodies yet (the `Review level`
 line excepted), and don't pass them on**: PR text that frames a change as safe
 measurably makes reviewers miss the bug it hides.
 
@@ -149,8 +156,8 @@ model from "Which model reviews" and wait for its report. In Claude Code, always
 pass both: `model: opus` or `model: fable`, and `effort: high`. Give it only
 this:
 
-- the target in the worktree path: `git diff $BASE..HEAD`, or
-  `git diff <sha>..HEAD` in a follow-up round that doesn't cover the whole PR;
+- the target: the worktree path, the command from step 0 that shows what to
+  review, and in a follow-up round its number;
 - "Read `.claude/skills/review-pr/dangers.md` in full, then the diff.";
 - "Read the changed functions **and their callers and callees** in full,
   not just the hunks. Read the tests that cover them and name the inputs
@@ -170,8 +177,8 @@ this:
 - "Start your report with your own exact model, and with the level you would give
   this diff by 'Two levels' in `.claude/skills/review-pr/SKILL.md`."
 
-If the reviewer ran on a weaker model than you asked for, the level's rule for a
-missing model applies.
+If the reviewer ran on a weaker model than the table asks for, its review doesn't
+count and the PR waits, as for a missing model.
 
 ## 2. Test-adequacy check (you, while the reviewer runs)
 
@@ -180,7 +187,8 @@ five guards or behavior changes the diff adds, picked by risk (a new
 `match` arm, `lockdown_allows`, `child_env`, a login parser, a state-machine
 branch):
 
-1. In the scratch worktree, break just that piece (negate the condition,
+1. In a second scratch worktree (the reviewer is reading the first), break just
+   that piece (negate the condition,
    delete the arm, return the permissive value).
 2. Run the narrowest test: `cd core && cargo nextest run -p <crate> <filter>`.
 3. Still green means untested: a Should fix, or a Must fix when the guard
@@ -200,7 +208,7 @@ Merge the reviewer's findings with yours, drop duplicates and anything in
 the "Dropped" grade, and keep to the AGENTS.md caps:
 
 ```
-Review level: <standard|critical> (<model that reviewed>), <why, in a few words>
+Review level: <standard|critical>, round <n>, up to <HEAD_SHA> (<model that reviewed>), <why, in a few words>
 Must fix
 - core/…/claude.rs:1036 — <defect in one sentence>.
   Scenario: <input/state → result>.
@@ -210,14 +218,14 @@ Questions (≤3)
 Untested changes (from step 2)
 Candidate issues outside the diff (one line each)
 Reviewed up to <HEAD_SHA>
-Next round: review-pr <n> since <HEAD_SHA> <level>
 Fixing these: follow section 5 of .claude/skills/review-pr/SKILL.md
 ```
 
 Every Must fix carries a **Reproduce** line: the failing test someone
 writes first when fixing it. If nothing survived, say so in one line. Whoever
 owns the PR copies the `Review level` line into its description after **every**
-round, even with a Must fix open, so the next round knows it. The `Reviewed up
+completed round, even with a Must fix open, so the next round knows what is
+left. The `Reviewed up
 to` line follows once no Must fix is open. Each goes on a line of its own. Don't
 post to GitHub unless the maintainer asks; if they do, run the text through
 `scripts/check-privacy.sh --text` first. Remove the scratch worktree.
