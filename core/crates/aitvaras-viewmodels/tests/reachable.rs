@@ -224,3 +224,94 @@ async fn a_mac_that_stays_connected_gets_in() {
         mac.core.shutdown().await;
     }
 }
+
+/// The other way round: a new Mac shows its link, a Mac of the user's
+/// pastes it, and the new one waits for the OK on a third. It stays
+/// reachable while it waits, so it hears the answer also after the
+/// connection dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_mac_that_showed_its_link_hears_the_answer() {
+    let first = mac("First").await;
+    let second = mac("Second").await;
+    let offer = first.core.open_pairing().await.unwrap();
+    second.core.pair(&offer.link).await.unwrap();
+    joined(&first.core).await;
+    joined(&second.core).await;
+
+    let new = mac("New").await;
+    let offer = new.core.open_pairing().await.unwrap();
+    first.core.pair(&offer.link).await.unwrap();
+    let GroupState::Waiting { code, .. } = new.core.group_state().await.unwrap() else {
+        panic!("it doesn't wait: {:?}", new.core.group_state().await);
+    };
+    let new_id = new.id.clone();
+    let device = shown(&second.core, &code).await;
+
+    // The first restarts (sleep, an update): the connection is gone.
+    let (name, keys, dir) = (first.name, first.keys.clone(), first.dir.clone());
+    first.core.shutdown().await;
+    drop(first);
+    let first = start(name, keys, dir).await;
+
+    assert!(
+        second
+            .core
+            .approve_device(&device.id, device.has_screen)
+            .await
+            .unwrap()
+    );
+    eventually("the first accepts it", || first.accepts(&new_id)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    loop {
+        let state = new.core.group_state().await.unwrap();
+        if state == GroupState::Member {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the new one never got in: {state:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    for mac in [&first, &second, &new] {
+        mac.core.shutdown().await;
+    }
+}
+
+/// A device turned down elsewhere keeps no Mac listening for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turned_down_device_keeps_no_mac_listening() {
+    let first = mac("First").await;
+    let second = mac("Second").await;
+    let offer = first.core.open_pairing().await.unwrap();
+    second.core.pair(&offer.link).await.unwrap();
+    joined(&first.core).await;
+    joined(&second.core).await;
+    let server = "5e".repeat(32);
+    for mac in [&first, &second] {
+        let server = server.clone();
+        mac.core
+            .store()
+            .write(move |ctx| ctx.accept_device(&server, Some(DeviceRole::Server), "Server", false))
+            .await
+            .unwrap();
+    }
+    eventually("the first stops", || first.addrs(&first).is_empty()).await;
+
+    let third = mac("Third").await;
+    let offer = first.core.open_pairing().await.unwrap();
+    third.core.pair(&offer.link).await.unwrap();
+    let GroupState::Waiting { code, .. } = third.core.group_state().await.unwrap() else {
+        panic!("it doesn't wait");
+    };
+    third.core.shutdown().await;
+    drop(third);
+    let device = shown(&second.core, &code).await;
+    second.core.unpair(&device.id).await.unwrap();
+    // The link is used up and nothing waits here any more.
+    first.core.close_pairing();
+    eventually("the first stops again", || first.addrs(&first).is_empty()).await;
+    for mac in [&first, &second] {
+        mac.core.shutdown().await;
+    }
+}

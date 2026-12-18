@@ -786,9 +786,9 @@ impl Core {
     }
 
     /// A Mac listens only while other devices need to reach it (D9): while
-    /// it shows a pairing link, while a device that paired here hasn't
-    /// heard yet whether it is in, and as long as none of the user's
-    /// devices is a server.
+    /// it shows a pairing link, while it waits for the user's OK itself,
+    /// while a device that paired here hasn't heard yet whether it is in,
+    /// and as long as none of the user's devices is a server.
     async fn listen_if_needed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
         if !mesh.network.listens_on_demand() {
@@ -801,7 +801,15 @@ impl Core {
             // One that didn't say yet what it is may be a server.
             let no_server =
                 others.peek().is_some() && others.all(|d| d.role == Some(DeviceRole::Screen));
-            Ok((no_server, !accepted::to_tell(conn)?.is_empty()))
+            // One that was removed hears nothing from here any more.
+            let mut to_tell = false;
+            for device in accepted::to_tell(conn)? {
+                to_tell |= devices::standing(conn, &device)? != devices::Standing::Removed;
+            }
+            // While it waits itself: the device it paired with may have
+            // dialed in and has no address to dial again.
+            let waits = accepted::joining(conn)?.is_some();
+            Ok((no_server, to_tell || waits))
         })?;
         let shows_link = mesh.network.pairing_window().borrow().is_some();
         let needed = no_server || shows_link || to_tell;

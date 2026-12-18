@@ -609,6 +609,7 @@ impl WriteCtx<'_> {
         self.conn().execute("DELETE FROM device_proofs", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
+        self.set_meta(TO_TELL, None)?;
         // What the old key trusted never counts as an upgrade again.
         self.set_meta(UPGRADED, Some("1"))?;
         self.set_meta(OWN, Some(&new.to_ascii_lowercase()))?;
