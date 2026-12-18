@@ -540,7 +540,7 @@ mod tests {
             .await
             .expect("core");
         let identity = DeviceIdentity::generate().expect("key");
-        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), 0)
+        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), None, 0)
             .await
             .expect("mesh");
         let other = DeviceIdentity::generate().expect("key").id();

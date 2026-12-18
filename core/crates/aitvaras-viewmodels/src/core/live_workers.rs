@@ -8,7 +8,7 @@ use crate::{
     WorkerState,
 };
 use aitvaras_agents::transcript::Row;
-use aitvaras_mesh::{DeviceId, MemoryMesh, MemoryNetwork};
+use aitvaras_mesh::{DeviceIdentity, MemoryMesh, MemoryNetwork, Mesh};
 use aitvaras_model::{
     ChatId, NoNotifier, ProjectId,
     conversation::{Kind, Status},
@@ -36,10 +36,7 @@ struct Peer {
     mesh: MemoryMesh,
     _dir: tempfile::TempDir,
 }
-fn device(n: u8) -> DeviceId {
-    DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
-}
-async fn peer(net: &MemoryNetwork, n: u8) -> Peer {
+async fn peer(net: &MemoryNetwork) -> Peer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.recording_profile =
@@ -49,12 +46,14 @@ async fn peer(net: &MemoryNetwork, n: u8) -> Peer {
         args: vec![],
     });
     let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
-    let (mesh, inbox) = net.join(device(n));
+    // Pairing signs records with the device's key (D9).
+    let (mesh, inbox) = net.join_identity(DeviceIdentity::generate().unwrap());
     core.attach_mesh(MeshSetup {
         network: Arc::new(mesh.clone()),
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(Info),
+        role: crate::DeviceRole::Screen,
         serve_screens: true,
     })
     .unwrap();
@@ -105,8 +104,8 @@ impl Peer {
 #[ignore = "uses the official Codex CLI and subscription"]
 async fn live_worker_reconnects_and_replies() {
     let net = MemoryNetwork::new();
-    let creator = peer(&net, 1).await;
-    let target = peer(&net, 2).await;
+    let creator = peer(&net).await;
+    let target = peer(&net).await;
     let device_id = creator
         .core
         .pair(&target.mesh.open_pairing().encode())
@@ -148,10 +147,10 @@ async fn live_worker_reconnects_and_replies() {
                 && v.effort == "low"
         })
         .unwrap();
-    net.set_online(device(2), false);
+    net.set_online(target.mesh.local_id(), false);
     creator.core.decide_worker(&a.to_string(),&c.id,Some(WorkerEdit{brief:"Wait for a project request. End the first turn with Ready. When a project message asks for two plus three, call aitvaras_message_chat with kind reply, replyTo set to the message id, chat set to the creator id and text Five. Use no other tools.".into(),mode:ChatMode::Ask,worktree:false,choice:choice as u32})).await.unwrap();
     assert_eq!(creator.card(a).unwrap().state, WorkerState::Waiting);
-    net.set_online(device(2), true);
+    net.set_online(target.mesh.local_id(), true);
     target.until("independent worker", || target.idle(b)).await;
     creator
         .until("connection", || {
