@@ -470,3 +470,30 @@ async fn removed_devices_pair_again_with_a_new_key() {
     let later = PairingLink::parse(&env.pairing_link()).expect("link");
     assert_eq!(later.listener.to_hex(), second);
 }
+
+/// Another writer of the file of paired devices can land last with an
+/// outdated list: the server's next save puts right what a restart would
+/// load, for a pairing that went missing and for one from before a new key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outdated_list_of_paired_devices_is_put_right() {
+    let env = Env::new();
+    let _server = env.start();
+    let mac = device("test mac").await;
+    mac.core.pair(&env.pairing_link()).await.expect("pair");
+    let mac_key = mac.core.device_id().expect("id");
+    let file = env.root.path().join("state/peers.json");
+    let pinned = || aitvaras_peer::Peers::load(&file).pinned;
+    eventually("the pairing is saved", || pinned() == [mac_key.clone()]).await;
+    let before = std::fs::read(&file).expect("peers");
+
+    std::fs::write(&file, r#"{"pinned":[]}"#).expect("write");
+    eventually("the lost pairing is back", || pinned() == [mac_key.clone()]).await;
+
+    env.pairing_link_with(&["--new-key"]);
+    eventually("the new key has no pairings", || pinned().is_empty()).await;
+    std::fs::write(&file, before).expect("write");
+    eventually("the old key's pairing is gone again", || {
+        pinned().is_empty()
+    })
+    .await;
+}

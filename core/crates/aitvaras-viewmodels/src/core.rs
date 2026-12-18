@@ -825,6 +825,12 @@ impl Core {
         self.ready_key(new_key).await
     }
 
+    /// Waits for a pairing or change of keys under way. None starts while
+    /// the guard is held, so the pairings in memory are settled.
+    pub async fn pairing_settled(&self) -> impl Drop + '_ {
+        self.pairing.lock().await
+    }
+
     /// Makes sure this device's key can pair: a new one if it was removed,
     /// or with `renew` in any case (D11). Whether the key changed. The
     /// caller holds `pairing`.
