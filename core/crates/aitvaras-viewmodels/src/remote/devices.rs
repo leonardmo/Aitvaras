@@ -46,12 +46,11 @@ pub struct DeviceRow {
 pub const UNNAMED: &str = "Unnamed device";
 
 /// Says for every device that can't be reached directly which server it
-/// syncs through: one that's online if there is any.
+/// syncs through: one that's online. With none online, nothing syncs.
 pub(crate) fn with_routes(mut rows: Vec<DeviceRow>) -> Vec<DeviceRow> {
     let server = rows
         .iter()
-        .filter(|r| r.has_screen == Some(false))
-        .max_by_key(|r| r.link == DeviceLink::Online)
+        .find(|r| r.has_screen == Some(false) && r.link == DeviceLink::Online)
         .map(|r| r.name.clone());
     for row in &mut rows {
         row.syncs_through = server
@@ -191,4 +190,36 @@ pub enum DevicePatch {
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
 pub trait DeviceListener: Send + Sync {
     fn on_patches(&self, patches: Vec<DevicePatch>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(name: &str, has_screen: bool, link: DeviceLink) -> DeviceRow {
+        DeviceRow {
+            id: name.into(),
+            name: name.into(),
+            has_screen: Some(has_screen),
+            link,
+            app_version: None,
+            newer: false,
+            syncs_through: None,
+        }
+    }
+
+    #[test]
+    fn devices_sync_through_a_server_only_while_it_is_online() {
+        let rows = |server| {
+            with_routes(vec![
+                row("Server", false, server),
+                row("Laptop", true, DeviceLink::Offline),
+            ])
+        };
+        assert_eq!(
+            rows(DeviceLink::Online)[1].syncs_through.as_deref(),
+            Some("Server")
+        );
+        assert_eq!(rows(DeviceLink::Offline)[1].syncs_through, None);
+    }
 }
