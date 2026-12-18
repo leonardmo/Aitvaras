@@ -868,3 +868,38 @@ async fn a_waiting_server_removes_nobody() {
         assert!(device.accepts(&phone), "the phone was removed");
     }
 }
+
+/// A device that was removed itself doesn't belong either: what it
+/// removes after that doesn't count once it's let in again with a new key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_removes_nobody_when_let_in_again() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    mac.core.unpair(&server.id()).await.unwrap();
+    eventually(async || matches!(server.state().await, GroupState::Removed { .. })).await;
+    server.core.unpair(&phone.id()).await.unwrap();
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    mac.core.pair(&server.link()).await.unwrap();
+    let_in(&phone.core, &server.core).await;
+    for device in [&server, &mac, &phone] {
+        device.catch_up().await;
+    }
+    for device in [&server, &mac] {
+        device.catch_up().await;
+        assert!(device.accepts(&phone), "the phone was removed");
+    }
+}
+
+/// A device that doesn't belong any more forgets a key that waits there
+/// too: it isn't offered again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forgotten_waiting_key_stops_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let second = peer(&net, "Server 2").await;
+    second.core.pair(&server.link()).await.unwrap();
+    eventually(async || !server.waiting().await.is_empty()).await;
+    server.core.unpair(&mac.id()).await.unwrap();
+    server.core.unpair(&second.id()).await.unwrap();
+    assert!(server.waiting().await.is_empty());
+}

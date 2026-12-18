@@ -640,6 +640,8 @@ fn introduce(
     by_user: bool,
 ) -> Result<(), StoreError> {
     let refused = StoreError::Refused("this device can't sign");
+    // Paired again: it's offered again if it waits.
+    ctx.set_forgotten(them, false)?;
     let own = proofs_about(ctx.conn(), them)?;
     let said = own
         .iter()

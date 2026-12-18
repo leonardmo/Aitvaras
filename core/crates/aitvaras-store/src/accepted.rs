@@ -332,8 +332,10 @@ pub fn proofs_about(conn: &Connection, mesh_id: &str) -> Result<Vec<Signed>, Sto
 /// first introduction that wasn't by a removed device says.
 pub fn waiting(conn: &Connection) -> Result<Vec<Waiting>, StoreError> {
     let mut out: Vec<Waiting> = Vec::new();
+    let forgotten = forgotten(conn)?;
     for proof in proofs(conn, None)? {
         if proof.kind != RecordKind::Introduce
+            || forgotten.contains(&proof.key)
             || devices::standing(conn, &proof.key)? != Standing::Unknown
             || devices::standing(conn, &proof.signer)? != Standing::Paired
             || out
@@ -427,6 +429,17 @@ const JOINING: &str = "deviceJoining";
 const REMOVED_BY: &str = "deviceRemovedBy";
 /// The key this device's list of accepted ones belongs to.
 const OWN: &str = "deviceOwnKey";
+/// Local: keys this device forgot while it didn't belong to the user's
+/// devices (it records no removal then).
+const FORGOTTEN: &str = "devicesForgotten";
+
+/// The keys this device forgot without removing them
+/// ([`WriteCtx::set_forgotten`]).
+pub fn forgotten(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    Ok(meta(conn, FORGOTTEN)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
 
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     let value: Option<Vec<u8>> = conn
@@ -454,6 +467,27 @@ pub fn removed_by(conn: &Connection) -> Result<Option<String>, StoreError> {
 }
 
 impl WriteCtx<'_> {
+    /// Notes that this device forgot `device` (or no longer does, once it
+    /// pairs with it again): a key that waits here isn't offered then. Only
+    /// on this device; nothing goes into the log.
+    pub fn set_forgotten(&mut self, device: &str, forgotten: bool) -> Result<(), StoreError> {
+        let device = device.to_ascii_lowercase();
+        let mut all = self::forgotten(self.conn())?;
+        if all.contains(&device) == forgotten {
+            return Ok(());
+        }
+        if forgotten {
+            if all.len() >= MAX_GROUP {
+                all.remove(0);
+            }
+            all.push(device);
+        } else {
+            all.retain(|d| *d != device);
+        }
+        let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
+        self.set_meta(FORGOTTEN, Some(&json))
+    }
+
     fn set_meta(&mut self, key: &str, value: Option<&str>) -> Result<(), StoreError> {
         match value {
             Some(value) => self.conn().execute(
@@ -565,6 +599,7 @@ impl WriteCtx<'_> {
         self.conn().execute("DELETE FROM device_proofs", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
+        self.set_meta(FORGOTTEN, None)?;
         // What the old key trusted never counts as an upgrade again.
         self.set_meta(UPGRADED, Some("1"))?;
         self.set_meta(OWN, Some(&new.to_ascii_lowercase()))?;

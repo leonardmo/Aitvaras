@@ -1093,17 +1093,15 @@ impl Core {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         let mesh = self.mesh_link()?;
         let me = mesh.network.local_id().to_hex();
-        if !self
-            .store
-            .read(move |conn| accepted::is_grouped(conn, &me))?
-        {
+        if !self.store.read(move |conn| belongs(conn, &me))? {
             return self.forget_here(&id).await;
         }
         let name = mesh.joiner.own_name().await;
         self.cut_off(&id, Some(&name)).await
     }
 
-    /// For a device that doesn't belong to the user's devices yet: forgets
+    /// For a device that doesn't belong to the user's devices, yet or any
+    /// more: forgets
     /// `id` on this one only. A removal in its log would reach the others
     /// once it's let in, and it was never this device's to make; the key
     /// may be paired again later.
@@ -1121,7 +1119,10 @@ impl Core {
         };
         let peer = id.to_hex();
         self.store
-            .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &peer))
+            .write(move |ctx| {
+                ctx.set_forgotten(&peer, true)?;
+                crate::remote::join::stop_waiting_for(ctx, &peer)
+            })
             .await?;
         removed
     }
@@ -3535,4 +3536,10 @@ fn trust_paired(
         result = result.and(client.learn_device(id, &name).map(drop));
     }
     result
+}
+
+/// Whether this device belongs to the user's devices: it accepts another
+/// one and wasn't told it was removed. Only such a device removes others.
+fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store::StoreError> {
+    Ok(accepted::is_grouped(conn, me)? && accepted::removed_by(conn)?.is_none())
 }
