@@ -693,6 +693,8 @@ fn introduce(
         let record = Signed::new(RecordKind::Introduce, them, info.role, &info.name, me, at);
         let record = sign(network, record).ok_or(refused)?;
         ctx.record_signed(&record)?;
+        // It hears whether it's in from here, maybe days later.
+        ctx.set_to_tell(them, true)?;
         (record.role, record.name)
     };
     if by_user
@@ -713,6 +715,8 @@ impl JoinHandler for Joiner {
         match self.absorb(from, &info, false).await {
             Ok(()) => {}
             Err(JoinError::Refused(why)) => {
+                // It hears now that it's out.
+                self.told(from).await;
                 // After the answer is out.
                 let network = self.network.clone();
                 tokio::spawn(async move {
@@ -725,8 +729,24 @@ impl JoinHandler for Joiner {
             }
             Err(_) => return Err("the answer couldn't be stored".into()),
         }
-        self.info_for(from, Some(&info))
+        let answer = self
+            .info_for(from, Some(&info))
             .await
-            .map_err(|_| "the list of devices couldn't be read".into())
+            .map_err(|_| "the list of devices couldn't be read".to_owned())?;
+        if answer.accepts {
+            self.told(from).await;
+        }
+        Ok(answer)
+    }
+}
+
+impl Joiner {
+    /// `device` has heard from this one whether it is in.
+    async fn told(&self, device: DeviceId) {
+        let device = device.to_hex();
+        let _ = self
+            .store
+            .write(move |ctx| ctx.set_to_tell(&device, false))
+            .await;
     }
 }

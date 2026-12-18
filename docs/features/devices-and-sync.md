@@ -112,7 +112,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Listening.** Phones only connect outward. The server listens, and a Mac
   listens only while other devices need to reach it: while the user's
   devices are known to include no server, while its pairing window is open,
-  and while a device that paired there waits.
+  and while a device that paired there hasn't heard yet whether it is in
+  or out (it may be away when the user answers on another device).
   - By default a listener is reachable on all networks, with no setup. Only
     paired keys get past the handshake.
   - **Reachable on** (device settings): all networks, or only chosen

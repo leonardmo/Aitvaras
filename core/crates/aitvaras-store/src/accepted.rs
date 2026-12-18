@@ -429,6 +429,9 @@ const REMOVED_BY: &str = "deviceRemovedBy";
 const ANNOUNCED: &str = "devices_announced";
 /// The key this device's list of accepted ones belongs to.
 const OWN: &str = "deviceOwnKey";
+/// Local: the devices that paired here and haven't heard since whether
+/// they are in.
+const TO_TELL: &str = "devicesToTell";
 
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     let value: Option<Vec<u8>> = conn
@@ -437,6 +440,14 @@ fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
         })
         .optional()?;
     Ok(value.and_then(|bytes| String::from_utf8(bytes).ok()))
+}
+
+/// The devices that paired with this one and haven't asked it since
+/// whether they are in: this device stays reachable for them (D9).
+pub fn to_tell(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    Ok(meta(conn, TO_TELL)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
 }
 
 /// The device whose group this one asked to join, as the caller stored it.
@@ -461,6 +472,27 @@ pub fn announced(conn: &Connection) -> Result<Option<String>, StoreError> {
 }
 
 impl WriteCtx<'_> {
+    /// Notes whether `device`, which paired here, still has to hear whether
+    /// it is in.
+    pub fn set_to_tell(&mut self, device: &str, pending: bool) -> Result<(), StoreError> {
+        let device = device.to_ascii_lowercase();
+        let mut all = to_tell(self.conn())?;
+        let had = all.contains(&device);
+        if pending == had {
+            return Ok(());
+        }
+        if pending {
+            if all.len() >= MAX_GROUP {
+                all.remove(0);
+            }
+            all.push(device);
+        } else {
+            all.retain(|d| *d != device);
+        }
+        let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
+        self.set_meta(TO_TELL, Some(&json))
+    }
+
     /// Notes what the user was told about their devices.
     pub fn set_announced(&mut self, text: &str) -> Result<(), StoreError> {
         self.set_meta(ANNOUNCED, Some(text))
