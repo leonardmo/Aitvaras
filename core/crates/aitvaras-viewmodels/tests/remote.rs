@@ -715,6 +715,23 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// Starts the callback relay on a free port and returns the port. Another
+/// process can take the port before the relay listens, so then it tries
+/// the next one.
+async fn relay_login(
+    remote: &aitvaras_viewmodels::RemoteDevice,
+    login: &str,
+) -> Result<u16, CoreError> {
+    let mut tries = 0;
+    loop {
+        let port = free_port();
+        match remote.relay_login(login, port).await {
+            Err(error) if tries < 20 && error.to_string().contains("is taken") => tries += 1,
+            other => return other.map(|()| port),
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code() {
     let scratch = tempfile::tempdir().unwrap();
@@ -794,8 +811,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
 
     // The Mac relays the browser's callback (its own port here, because
     // both ends share one machine in this test).
-    let mac_port = free_port();
-    remote.relay_login(&request.login, mac_port).await.unwrap();
+    let mac_port = relay_login(&remote, &request.login).await.unwrap();
     let wrong = browser(mac_port, "/callback?code=c0de&state=WRONG").await;
     assert!(wrong.starts_with("HTTP/1.1 400"), "{wrong}");
     let page = browser(mac_port, "/callback?code=c0de&state=st4te").await;
@@ -850,8 +866,7 @@ trait Replay {
 impl Replay for aitvaras_viewmodels::RemoteDevice {
     async fn core_replay(&self, login: &str, target: &str) -> Result<(), CoreError> {
         // Through the same relay a browser would use, on a fresh port.
-        let port = free_port();
-        self.relay_login(login, port).await?;
+        let port = relay_login(self, login).await?;
         let page = browser(port, target).await;
         if page.starts_with("HTTP/1.1 200") {
             Ok(())
@@ -886,8 +901,7 @@ async fn a_denied_or_expired_sign_in_never_reaches_the_cli() {
     cards.deliveries.until(|| cards.cards().len() == 1).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     remote.approve(&late.card, false).await.unwrap();
-    let mac_port = free_port();
-    remote.relay_login(&late.login, mac_port).await.unwrap();
+    let mac_port = relay_login(&remote, &late.login).await.unwrap();
     let page = browser(mac_port, "/callback?code=c0de&state=st4te").await;
     assert!(page.starts_with("HTTP/1.1 400"), "{page}");
 }
@@ -907,8 +921,7 @@ async fn a_callback_is_relayed_once_even_while_the_cli_still_waits() {
     remote.approve(&request.card, false).await.unwrap();
 
     let target = "/callback?code=c0de&state=st4te";
-    let mac_port = free_port();
-    remote.relay_login(&request.login, mac_port).await.unwrap();
+    let mac_port = relay_login(&remote, &request.login).await.unwrap();
     // The link may not be there yet: retry until the first relay lands.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -2217,6 +2230,7 @@ async fn overlap_matches_linked_folders_and_ignores_independent_clones() {
 }
 
 mod conversations {
+    mod workers;
     use super::*;
     use aitvaras_agents::{
         TurnOutcome,

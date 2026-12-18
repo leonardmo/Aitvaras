@@ -251,6 +251,7 @@ impl MergeState {
             state: crate::chats::ChatState::Seen,
             context: None,
             queue: Vec::new(),
+            worker: None,
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,
@@ -362,6 +363,7 @@ mod tests {
                     waiting_on: None,
                 })
                 .collect(),
+            worker: None,
             proposals: Vec::new(),
             queue_paused: false,
             automation_paused: false,

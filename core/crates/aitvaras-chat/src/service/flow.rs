@@ -169,7 +169,7 @@ impl TurnStart {
         }
         if let Some(id) = self.dequeue {
             let taken = if self.next_only {
-                turns::dequeue_ready(ctx, chat, id)?
+                turns::dequeue_ready(ctx, chat, id, text)?
             } else {
                 turns::dequeue_unheld(ctx, chat, id)?
             };
@@ -1072,6 +1072,41 @@ mod tests {
 
     fn start(store: &Store, chat: ChatId, start: TurnStart) -> Result<(), StoreError> {
         store.write_blocking(move |ctx| start.store(ctx, chat, "hello"))
+    }
+
+    #[test]
+    fn worker_first_turn_preserves_a_brief_edited_before_dequeue() {
+        use aitvaras_store::{turns, workers};
+        let (_dir, store, chat) = store();
+        let id = store
+            .write_blocking(move |ctx| {
+                let creator = ChatId::new(ctx.ids());
+                workers::record_start(ctx, ProjectId::GENERAL, creator, chat, "hello")
+            })
+            .unwrap();
+        let first = TurnStart {
+            dequeue: Some(id),
+            next_only: true,
+            from_user: true,
+            ..Default::default()
+        };
+        // While repository preparation is running the user saves an edit under the same ID.
+        store
+            .write_blocking(move |ctx| {
+                turns::set_held(ctx, chat, id, true)?;
+                turns::edit(ctx, chat, id, "Edited brief")
+            })
+            .unwrap();
+        assert!(matches!(
+            start(&store, chat, first.clone()),
+            Err(StoreError::Refused(_))
+        ));
+        let next = store.read(|c| turns::next_ready(c, chat)).unwrap().unwrap();
+        assert_eq!(next.text, "Edited brief");
+        store
+            .write_blocking(move |ctx| first.store(ctx, chat, &next.text))
+            .unwrap();
+        assert!(store.read(|c| turns::queue(c, chat)).unwrap().is_empty());
     }
 
     /// Review of #216: two deliveries of the same message that both passed
