@@ -1048,8 +1048,39 @@ impl Core {
     /// it now, every other one as soon as it hears of it.
     pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
-        let name = self.mesh_link()?.joiner.own_name().await;
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id().to_hex();
+        if !self
+            .store
+            .read(move |conn| accepted::is_grouped(conn, &me))?
+        {
+            return self.forget_here(&id).await;
+        }
+        let name = mesh.joiner.own_name().await;
         self.cut_off(&id, Some(&name)).await
+    }
+
+    /// For a device that doesn't belong to the user's devices yet: forgets
+    /// `id` on this one only. A removal in its log would reach the others
+    /// once it's let in, and it was never this device's to make; the key
+    /// may be paired again later.
+    async fn forget_here(&self, id: &DeviceId) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        mesh.network.revoke(id);
+        mesh.mirrorer.forget(id);
+        if let Some(host) = &mesh.host {
+            host.forget(id);
+        }
+        let removed = if mesh.client.paired().contains(id) {
+            mesh.client.remove_device(id)
+        } else {
+            Ok(())
+        };
+        let peer = id.to_hex();
+        self.store
+            .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &peer))
+            .await?;
+        removed
     }
 
     /// Drops the device's screens, records its removal for every device

@@ -55,6 +55,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     with a new key ("Coming back"). A device that knows of a removal answers
     nothing from that key, and chat mirrors are taken only from accepted
     devices (see "Mirrors"), so a removed device's new chats reach no one.
+  - Only a device that belongs to the user's devices can remove one. A
+    device that waits for the OK, or has none yet, that removes a device
+    only forgets it on itself: nothing goes into the log, so nothing counts
+    for the others, also after it's let in, and it can pair with that
+    device again later.
   - A key the removed device introduced, before its removal or through a
     device that hasn't heard of it, only waits, and stops showing once its
     only introducer is removed.

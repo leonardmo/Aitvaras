@@ -19,7 +19,7 @@ use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
     AgentSource, Core, CoreConfig, DeviceRole, GroupState, MeshSetup, Network, WaitingDevice,
 };
-use approving::{joined, let_in, shown};
+use approving::{joined, let_in, let_in_by_any, shown};
 
 #[derive(Debug)]
 struct Info(&'static str);
@@ -787,4 +787,84 @@ async fn a_key_planted_before_a_removal_stays_out() {
     mac.core.unpair(&phone.id()).await.unwrap();
     nobody_accepts(&[&server, &mac], &evil).await;
     assert!(mac.waiting().await.is_empty(), "nobody left introduced it");
+}
+
+/// A device that doesn't belong to the user's devices yet forgets on
+/// itself only: it unpairs the device it paired with while it waits, pairs
+/// again elsewhere and is let in, and removes nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_stopped_waiting_removes_nobody_later() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    laptop.core.unpair(&server.id()).await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+
+    laptop.core.pair(&mac.link()).await.unwrap();
+    let_in_by_any(&[&mac.core, &server.core], &laptop.core).await;
+    for device in [&server, &mac, &laptop] {
+        eventually(async || {
+            device.catch_up().await;
+            device.accepts(&laptop)
+        })
+        .await;
+    }
+    for device in [&mac, &laptop] {
+        device.catch_up().await;
+        assert!(device.accepts(&server), "the server was removed");
+    }
+    assert_eq!(server.state().await, GroupState::Member);
+}
+
+/// The same while it stays paired: what it removed while it waited doesn't
+/// count once it's let in, and what it removes after does, at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_removals_made_after_being_let_in_count() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    laptop.core.unpair(&phone.id()).await.unwrap();
+    let_in(&mac.core, &laptop.core).await;
+    for device in [&server, &mac, &phone, &laptop] {
+        device.catch_up().await;
+    }
+    for device in [&server, &mac, &laptop] {
+        assert!(device.accepts(&phone), "the phone was removed");
+    }
+
+    laptop.core.unpair(&phone.id()).await.unwrap();
+    for device in [&server, &mac] {
+        eventually(async || {
+            device.catch_up().await;
+            device.standing(&phone) == Standing::Removed
+        })
+        .await;
+    }
+}
+
+/// A server with a new key that waits removes nobody either (`aitvarasd
+/// unpair` is the same core call).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_server_removes_nobody() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    mac.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(server.state().await, GroupState::Waiting { .. }));
+    server.core.unpair(&phone.id()).await.unwrap();
+    phone.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    eventually(async || mac.accepts(&server) && phone.accepts(&server)).await;
+    for device in [&server, &mac, &phone] {
+        device.catch_up().await;
+    }
+    for device in [&server, &mac] {
+        assert!(device.accepts(&phone), "the phone was removed");
+    }
 }
