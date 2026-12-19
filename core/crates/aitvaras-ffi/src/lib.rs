@@ -17,14 +17,14 @@ use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
-    ChangesView, ChatAgent, ChatMode, ChatModel, ChatsListener, Core, CoreConfig, CoreError,
-    DemoAction, DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper,
-    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
-    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
-    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core,
+    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
+    FolderListing, GatewayHelper, LoginRequest, McpServerInput, McpServersListener,
+    MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription,
+    MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn,
+    NewMemoryInput, OpenError, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener,
+    PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
+    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -1019,6 +1019,12 @@ impl AitvarasCore {
                 .await
         })
         .await
+    }
+
+    pub async fn search_chats(&self, request: ChatSearch) -> Result<Vec<ChatMatches>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.search_chats(request).await })
+            .await
     }
 
     pub async fn search_activity(

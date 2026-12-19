@@ -33,6 +33,7 @@ pub mod chats;
 pub mod conversation;
 pub mod devices;
 mod error;
+pub mod find;
 pub mod history;
 pub mod mcp;
 pub mod memory;

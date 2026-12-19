@@ -21,9 +21,10 @@ struct SidebarView: View {
                 selection: session.selection,
                 waiting: session.allApprovals.count,
                 outdatedDevices: session.devices.filter { $0.row.link == .updateNeeded }.count,
-                marks: marks),
+                marks: marks, search: session.search),
             actions: SidebarActions(
                 select: { session.select($0) },
+                openMatch: { session.openMatch($0, seq: $1) },
                 createProject: { session.createProject(named: $0) },
                 rename: { session.rename($0.chat.id, on: $0.place, title: $1) },
                 archive: { session.setArchived($1, for: $0.chat.id, on: $0.place) },
@@ -80,10 +81,12 @@ struct SidebarModel {
     var outdatedDevices = 0
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
+    var search: ChatFinder?
 }
 
 struct SidebarActions {
     var select: (SidebarSelection) -> Void = { _ in }
+    var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
     var createProject: (String) -> Void = { _ in }
     var rename: (PlacedChat, String) -> Void = { _, _ in }
     var archive: (PlacedChat, Bool) -> Void = { _, _ in }
@@ -116,6 +119,10 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             .frame(height: PaneHeader<EmptyView>.height)
             .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
 
+            if let search = model.search {
+                ChatSearchField(finder: search, sidebar: true)
+                    .padding(.bottom, AitvarasTokens.Space.s)
+            }
             Button { actions.select(.newChat(project: nil)) } label: {
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     Image(systemName: "square.and.pencil")
@@ -129,7 +136,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 
             ScrollView {
                 LazyVStack(spacing: AitvarasTokens.Space.xxs) {
-                    ForEach(model.projects, content: folder)
+                    if let search = model.search, search.active {
+                        results(search)
+                    } else {
+                        ForEach(model.projects, content: folder)
+                    }
                     if naming {
                         InlineName("Project name") {
                             naming = false
@@ -148,6 +159,40 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         .padding(.bottom, AitvarasTokens.Space.sm)
         .font(.system(size: AitvarasTokens.Text.body))
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
+    }
+
+    @ViewBuilder
+    private func results(_ search: ChatFinder) -> some View {
+        if let error = search.error {
+            Text(error)
+        } else if search.hits.isEmpty {
+            Text(search.searching ? "Searching…" : "No matching chats")
+                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                .padding(.top, AitvarasTokens.Space.md)
+        } else {
+            ForEach(model.projects) { project in
+                let matches = project.chats.filter { search.hits[$0.chat.id] != nil }
+                if !matches.isEmpty {
+                    Label(project.row.name, systemImage: "folder")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AitvarasTokens.Space.sm)
+                    ForEach(matches) { placed in
+                        if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
+                            Button { actions.openMatch(placed, first) } label: {
+                                HStack {
+                                    ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
+                                    Text(String(hit.count)).monospacedDigit()
+                                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                }
+                            }
+                            .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
+                            .accessibilityValue("\(hit.count) matching rows")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Folders

@@ -47,6 +47,58 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    func testFindAndSidebarUseStoredRowsAndOnlyJumpOnRequest() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        let project = try XCTUnwrap(session.generalProjectId)
+        _ = await session.startChat(in: nil, agent: .codex, text: "Café notes")
+        let first = try XCTUnwrap(session.openChat)
+        try await until("first message") { first.transcript.window.rows.count == 2 }
+        window.contentView = first.transcript.scrollView
+        let find = session.find
+        find.open(first)
+        find.query = "older query"
+        find.query = "CAFE"
+        try await until("initial hit") { find.rows == [1] }
+        XCTAssertNil(first.transcript.findSeq)
+        XCTAssertTrue(first.transcript.state.isFollowing)
+        _ = await session.send("Another café")
+        try await until("second hit") { find.rows == [1, 3] }
+        XCTAssertTrue(first.transcript.state.isFollowing)
+        XCTAssertNil(first.transcript.findSeq)
+        find.step(back: true)
+        try await until("previous wraps") { first.transcript.findSeq == 3 }
+        XCTAssertEqual(find.position, "2 of 2")
+        find.step()
+        try await until("next wraps") { first.transcript.findSeq == 1 }
+        XCTAssertEqual(find.position, "1 of 2")
+        session.select(.newChat(project: nil))
+        XCTAssertNil(first.transcript.findSeq)
+        _ = await session.startChat(in: nil, agent: .codex, text: "Another topic")
+        let second = try XCTUnwrap(session.openChat)
+        find.open(second)
+        find.query = "cafe"
+        try await until("no hit in the second chat") { !find.searching }
+        XCTAssertTrue(find.rows.isEmpty)
+        session.search.query = "cafe"
+        try await until("sidebar results") { session.search.hits[first.id]?.count == 2 }
+        XCTAssertEqual(session.search.hits.count, 1)
+        let placed = try XCTUnwrap(session.chats(in: project).first { $0.chat.id == first.id })
+        session.openMatch(placed, seq: 1)
+        try await until("jump from sidebar") { self.session.openChat?.transcript.findSeq == 1 }
+        XCTAssertEqual(session.openChat?.id, first.id)
+        XCTAssertEqual(find.position, "1 of 2")
+        let controls = HStack(alignment: .top, spacing: 0) {
+            SidebarView(session: session, appearance: .shared).frame(width: 248, height: 360)
+            ChatFindBar(finder: find).frame(width: 420)
+        }
+        for dark in [false, true] {
+            let picture = try Snapshots.render(controls, width: 668, dark: dark)
+            XCTAssertEqual(picture.pixelsHigh, 720, "controls fit beside a short sidebar")
+        }
+        find.close()
+        XCTAssertNil(session.openChat?.transcript.findSeq)
+    }
+
     /// When a device goes offline or comes back, its open chat changes
     /// between the live chat and the copy, which have the same ID: the
     /// pane shows the new transcript, and an unsent message survives.

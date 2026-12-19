@@ -92,6 +92,18 @@ public final class AppController: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    @objc func findInChat(_ sender: Any?) {
+        guard let session, let chat = session.openChat else { return }
+        session.find.open(chat)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func searchChats(_ sender: Any?) {
+        Appearance.shared.sidebarShown = true
+        session?.search.focusRequest += 1
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     @objc func showSettings(_ sender: Any?) {
         session?.select(.settings)
         window?.makeKeyAndOrderFront(nil)
@@ -173,6 +185,13 @@ enum MainMenu {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Find in Chat…", action: #selector(AppController.findInChat(_:)),
+                     keyEquivalent: "f").target = settingsTarget
+        let search = edit.addItem(withTitle: "Search All Chats…", action: #selector(AppController.searchChats(_:)),
+                                  keyEquivalent: "f")
+        search.keyEquivalentModifierMask = [.command, .shift]
+        search.target = settingsTarget
         menu.addItem(submenu(edit, title: "Edit"))
 
         let view = NSMenu(title: "View")

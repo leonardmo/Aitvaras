@@ -1995,3 +1995,66 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     assert!(card.summary.contains("rm -rf src"), "{}", card.summary);
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
 }
+
+#[tokio::test]
+async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates() {
+    use aitvaras_store::find::{self, Options};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "considering".into(),
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Read".into(),
+        input: serde_json::json!({"path":"note"}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::json!("complete"),
+    });
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "partial".into(),
+    });
+    let found = |query, thinking| {
+        s.store
+            .read(|conn| {
+                find::search(
+                    conn,
+                    Some(chat),
+                    query,
+                    Options {
+                        output: true,
+                        thinking,
+                        names: true,
+                    },
+                    None,
+                )
+            })
+            .unwrap()
+    };
+    s.wait_until("indexed tool while streaming", |s| {
+        (s.service.live(chat).streaming == "partial" && !found("complete", false).is_empty())
+            .then_some(())
+    })
+    .await;
+    assert!(found("considering", false).is_empty());
+    assert_eq!(
+        found("considering", true)[0].rows,
+        found("complete", false)[0].rows
+    );
+    assert!(found("partial", false).is_empty());
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+}
