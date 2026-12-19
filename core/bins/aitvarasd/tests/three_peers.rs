@@ -390,7 +390,7 @@ async fn three_peers_pair_through_any_device_sync_without_one_and_remove_everywh
 }
 
 /// `aitvarasd stop-waiting` while the server itself waits for the user's
-/// OK: it forgets the device it paired with, on itself only, and records
+/// OK: it forgets the devices it paired with, on itself only, and records
 /// no removal. Refused when it doesn't wait.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_server_stops_waiting_from_its_terminal() {

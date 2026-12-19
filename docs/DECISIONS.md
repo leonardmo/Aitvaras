@@ -197,7 +197,7 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   that paired there hasn't heard yet that it is in. A device turned down
   while offline never hears it and keeps waiting until the user stops the
   waiting there: every app offers Stop Waiting on a device that waits,
-  which forgets the device it paired with on itself only and records no
+  which forgets the devices it paired with on itself only and records no
   removal. By default a listener is reachable on all networks with no
   setup (safe, see above).
   The user can restrict it to chosen addresses: the app lists the device's

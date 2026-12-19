@@ -1281,7 +1281,7 @@ impl Core {
     }
 
     /// Stop Waiting: this device no longer waits for the user's OK. It
-    /// forgets the device it paired with on itself only, and records no
+    /// forgets the devices it paired with on itself only, and records no
     /// removal, so the user's devices never hear of it; it can pair again.
     /// Refused unless it waits.
     pub async fn stop_waiting(&self) -> Result<(), CoreError> {
@@ -1292,7 +1292,21 @@ impl Core {
                 message: "This device isn't waiting for an OK.".into(),
             });
         };
-        self.forget_here(&on).await
+        // One that doesn't belong yet knows only the devices it paired
+        // with, trusted or let in to wait: all of them go, or another one's
+        // answer makes it wait again, whichever links it pasted.
+        let me = mesh.network.local_id().to_hex();
+        let mut forget = vec![on];
+        if !self.store.read(move |conn| belongs(conn, &me))? {
+            forget.extend(mesh.network.pinned());
+            forget.extend(mesh.network.waiting());
+        }
+        forget.sort_unstable();
+        forget.dedup();
+        for device in forget {
+            self.forget_here(&device).await?;
+        }
+        Ok(())
     }
 
     /// For a device that doesn't belong to the user's devices, yet or any

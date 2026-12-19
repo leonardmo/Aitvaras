@@ -30,7 +30,7 @@ Decisions: D1, D5, D7, D8, D9, D11.
     it and stops waiting. One turned down while it was offline never hears
     it, and keeps waiting until the user stops the waiting there.
   - **Every app, on every platform:** a device that waits always offers
-    Stop Waiting, with a confirmation. It forgets the device it paired with,
+    Stop Waiting, with a confirmation. It forgets the devices it paired with,
     on itself only: nothing goes into the log, the user's other devices
     aren't told and still list it as waiting until it is turned down there,
     and it can pair again. On a Mac it is the Stop Waiting button under

@@ -1122,7 +1122,7 @@ impl AitvarasCore {
         self.run(async move { core.unpair(&device).await }).await
     }
 
-    /// Stop Waiting: forgets the device this one paired with, here only,
+    /// Stop Waiting: forgets the devices this one paired with, here only,
     /// and stops waiting for the user's OK. Refused unless it waits.
     pub async fn stop_waiting(&self) -> Result<(), CoreError> {
         let core = self.core.clone();

@@ -1363,6 +1363,57 @@ async fn stop_waiting_forgets_on_this_device_only() {
     joined(&laptop.core).await;
 }
 
+/// Paired with two of the user's devices, Stop Waiting leaves it waiting
+/// on nobody: it forgets both, so neither can reach it, make it wait again
+/// or bring it in, even when the user says yes where it still shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_every_device_it_paired_with() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    laptop.core.pair(&mac.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let before = removals(&laptop);
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(
+        laptop.mesh.trust().pinned().is_empty(),
+        "it still trusts a device it paired with"
+    );
+    let names = |ids: Vec<DeviceId>| {
+        ids.iter()
+            .map(|id| {
+                [&server, &mac, &phone]
+                    .iter()
+                    .find(|d| d.mesh.local_id() == *id)
+                    .map_or("other", |d| d.name)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        laptop.mesh.trust().waiting().is_empty(),
+        "lets {:?} connect",
+        names(laptop.mesh.trust().waiting())
+    );
+    let file = Peers::load(&laptop.dir.path().join("peers.json"));
+    assert!(file.pinned.is_empty(), "saved as paired");
+    assert_eq!(removals(&laptop), before, "a removal in the log");
+    assert!(laptop.core.stop_waiting().await.is_err(), "it still waits");
+
+    // The user says yes on the phone, where it still shows: nothing
+    // reaches the laptop.
+    phone.catch_up().await;
+    let code = accepted::short_code(&laptop.id());
+    let device = shown(&phone.core, &code).await;
+    let _ = phone
+        .core
+        .approve_device(&device.id, device.has_screen)
+        .await;
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(laptop.mesh.trust().pinned().is_empty());
+}
+
 /// Stop Waiting is refused, and changes nothing, on a device that doesn't
 /// wait: alone, or in the group.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

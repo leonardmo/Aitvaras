@@ -61,7 +61,7 @@ enum Command {
     Status,
     /// Unpair a device by its id.
     Unpair { device: String },
-    /// Stop waiting for your OK after pairing: forgets the device it paired
+    /// Stop waiting for your OK after pairing: forgets the devices it paired
     /// with, here only. Your other devices aren't told.
     StopWaiting,
     /// Sign an agent CLI in right here, in this terminal, with the same

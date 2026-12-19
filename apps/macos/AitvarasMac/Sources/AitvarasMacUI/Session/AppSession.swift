@@ -1024,7 +1024,7 @@ public final class AppSession {
     }
 
     /// Stop Waiting: this Mac no longer waits for the user's OK. It forgets
-    /// the device it paired with, here only; the user's other devices aren't
+    /// the devices it paired with, here only; the user's other devices aren't
     /// told. The core refuses it unless this Mac waits.
     public func stopWaiting() async {
         do {

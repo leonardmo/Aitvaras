@@ -1180,7 +1180,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func stopChat(chatId: String) async throws 
     
     /**
-     * Stop Waiting: forgets the device this one paired with, here only,
+     * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
      */
     func stopWaiting() async throws 
@@ -2719,7 +2719,7 @@ open func stopChat(chatId: String)async throws   {
 }
     
     /**
-     * Stop Waiting: forgets the device this one paired with, here only,
+     * Stop Waiting: forgets the devices this one paired with, here only,
      * and stops waiting for the user's OK. Refused unless it waits.
      */
 open func stopWaiting()async throws   {
@@ -5815,7 +5815,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() != 56697) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() != 63774) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity() != 7) {
