@@ -355,12 +355,17 @@ impl Joiner {
             .store
             .write(move |ctx| {
                 let standing = devices::standing(ctx.conn(), &them)?;
+                let grouped = is_grouped(ctx.conn(), &me)?;
+                // Told it was removed, a device with a group lets nobody
+                // into it: its list is out of date. One turned down while
+                // it waited has none, and may start one.
+                let told = grouped && accepted::removed_by(ctx.conn())?.is_some();
                 if standing == Standing::Removed
+                    || told
                     || devices::standing(ctx.conn(), &me)? == Standing::Removed
                 {
                     return Err(StoreError::Refused("this device was removed"));
                 }
-                let grouped = is_grouped(ctx.conn(), &me)?;
                 let introduces = standing == Standing::Unknown
                     && match (grouped, info.grouped) {
                         // Of the same group if it accepts this one.

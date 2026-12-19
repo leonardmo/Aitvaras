@@ -920,23 +920,6 @@ async fn a_forgotten_key_paired_again_is_trusted_again() {
     eventually(async || server.accepts(&laptop) && server.mesh.trust().is_pinned(&id)).await;
 }
 
-/// A device that doesn't belong offers a key it forgot again once that key
-/// pairs there again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_forgotten_waiting_key_paired_again_waits_again() {
-    let net = MemoryNetwork::new();
-    let (_server, mac, phone) = three(&net).await;
-    phone.core.unpair(&mac.id()).await.unwrap();
-    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
-    let tablet = peer(&net, "Tablet").await;
-    tablet.core.pair(&mac.link()).await.unwrap();
-    eventually(async || !mac.waiting().await.is_empty()).await;
-    mac.core.unpair(&tablet.id()).await.unwrap();
-    assert!(mac.waiting().await.is_empty());
-    let _ = tablet.core.pair(&mac.link()).await;
-    eventually(async || !mac.waiting().await.is_empty()).await;
-}
-
 /// A device that was told it was removed and then removes another one
 /// there: that one stays cut off on it, also after the list of devices
 /// changes again.
@@ -1011,4 +994,24 @@ async fn a_device_its_log_calls_removed_removes_nobody() {
         .unwrap();
     server.core.unpair(&phone.id()).await.unwrap();
     assert_ne!(server.standing(&phone), Standing::Removed);
+}
+
+/// Pairing with a device that was told it was removed joins nothing: its
+/// list of devices is out of date, and it can't let anyone in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_with_a_removed_device_joins_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    server.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+    let tablet = peer(&net, "Tablet").await;
+    assert!(tablet.core.pair(&mac.link()).await.is_err());
+    assert!(!matches!(tablet.state().await, GroupState::Member));
+    assert!(!tablet.accepts(&server) && !tablet.accepts(&mac));
+    assert!(!mac.accepts(&tablet));
+    // The other way round too.
+    let laptop = peer(&net, "Laptop").await;
+    assert!(mac.core.pair(&laptop.link()).await.is_err());
+    assert!(!matches!(laptop.state().await, GroupState::Member));
+    assert!(!laptop.accepts(&server) && !mac.accepts(&laptop));
 }
