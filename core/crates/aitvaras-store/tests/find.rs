@@ -29,7 +29,7 @@ fn find_scopes_fields_and_rebuilds_from_the_transcript() {
         chats::write_rows(ctx,other,&[(1,json!({"row":"assistant","text":"cafe"}).to_string())])?;
         let rows = [
             json!({"row":"user","text":"CAFÉ","accepted":true,"attachments":[{"name":"résumé.pdf","id":"hidden"}]}),
-            json!({"row":"tool","name":"Read","input":{"path":"ginger\nsecondline"},"output":"folded result","thinking":"ponder","state":"succeeded"}),
+            json!({"row":"tool","name":"Read","input":{"path":format!("ginger\nsecondline {} pasttoken","x".repeat(600))},"output":"folded result","thinking":"ponder","state":"succeeded"}),
             json!({"row":"assistant","text":"another café","commentary":false}),
         ];
         chats::write_rows(ctx,chat,&rows.iter().enumerate().map(|(i,row)|(i as u64+1,row.to_string())).collect::<Vec<_>>())?;
@@ -83,6 +83,9 @@ fn find_scopes_fields_and_rebuilds_from_the_transcript() {
             assert_eq!(run("resume pdf", DEFAULT)[0].rows, [1]);
             assert_eq!(run("re\u{301}sume", DEFAULT)[0].rows, [1]);
             assert_eq!(run("secondline", DEFAULT)[0].rows, [2]);
+            let preview = &run("pasttoken", DEFAULT)[0].preview;
+            assert!(preview.contains("pasttoken"));
+            assert!(preview.chars().count() <= 400);
             assert_eq!(
                 run(
                     "read ginger",

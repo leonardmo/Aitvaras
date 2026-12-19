@@ -86,7 +86,7 @@ final class ChatFinder {
         searching = true
         let request = ChatSearch(
             query: query, chatId: chatID, toolOutput: toolOutput,
-            thinking: thinking, attachmentNames: names, selected: jump ? selected : nil)
+            thinking: thinking, attachmentNames: names, selected: selected)
         task = Task { [weak self, core] in
             do {
                 if debounce { try await Task.sleep(for: .milliseconds(100)) }
@@ -100,6 +100,8 @@ final class ChatFinder {
                         transcript?.clearMatch()
                     } else if jump {
                         transcript?.showMatch(selected, preview: results.first?.preview ?? "")
+                    } else {
+                        transcript?.refreshMatch(selected, preview: results.first?.preview ?? "")
                     }
                 }
             } catch {

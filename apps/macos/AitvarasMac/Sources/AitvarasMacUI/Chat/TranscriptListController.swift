@@ -384,6 +384,11 @@ public final class TranscriptListController: NSObject {
         }
     }
 
+    /// A running tool can change its output while the same row still matches.
+    func refreshMatch(_ seq: UInt64, preview: String) {
+        if findSeq == seq { setMatch(seq, preview: preview) }
+    }
+
     private func finishFindJump() {
         guard let seq = findSeq, let index = window.index(of: seq) else { return }
         pendingJump = false

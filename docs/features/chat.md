@@ -489,8 +489,11 @@ issues from that app that are still wanted.
   row. The index updates with stored rows and rebuilds on open if missing.
   A partial answer stays live until it becomes a row. New rows keep the
   activity panel's thinking summary (up to 1,200 bytes) alongside the
-  following tool, request or answer. Older rows without summaries stay as
-  they are.
+  following tool, plan, request or answer. Memory, project history,
+  inter-chat message and configuration proposal calls can contain text
+  that the transcript omits. From such a call or approval through the end
+  of that turn, thinking stays live only. Older rows without summaries
+  stay as they are.
 - **⌘F in a chat** searches only that chat, including unloaded history, with
   "3 of 12", next/previous, and options for tool output, thinking (off by
   default) and attachment names. Jumping unfolds a folded row while it's

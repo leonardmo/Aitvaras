@@ -71,6 +71,14 @@ final class SessionTests: XCTestCase {
         find.step()
         try await until("next wraps") { first.transcript.findSeq == 1 }
         XCTAssertEqual(find.position, "1 of 2")
+        // Simulate an earlier excerpt while the selected row still matches.
+        first.transcript.showMatch(1, preview: "Café pending")
+        find.refresh()
+        try await until("refreshed excerpt") { !find.searching }
+        guard case .text(let excerpt) = first.transcript.layout(ofRow: 0).parts.first else {
+            return XCTFail("missing excerpt")
+        }
+        XCTAssertTrue(excerpt.string.contains("Café notes"))
         session.select(.newChat(project: nil))
         XCTAssertNil(first.transcript.findSeq)
         _ = await session.startChat(in: nil, agent: .codex, text: "Another topic")

@@ -120,7 +120,7 @@ pub fn search(
     }
     let expression = format!("{{{}}} : ({words})", fields.join(" "));
     let mut stmt = conn.prepare_cached(
-        "SELECT d.chat,d.seq,CASE WHEN d.seq=?3 THEN substr(snippet(history_fts,-1,'','','…',14),1,400) ELSE '' END
+        "SELECT d.chat,d.seq,CASE WHEN d.seq=?3 THEN snippet(history_fts,-1,char(1),'','…',14) ELSE '' END
          FROM history_fts JOIN find_docs d ON d.id=-history_fts.rowid
          WHERE history_fts MATCH ?1 AND (?2 IS NULL OR d.chat=?2)
          AND CASE WHEN d.mirror THEN
@@ -153,7 +153,16 @@ pub fn search(
                 hit.rows.push(seq);
             }
             if Some(seq) == selected {
-                hit.preview = row.get(2)?;
+                // FTS limits tokens, not characters. Keep the match visible
+                // even after a very long token in a tool argument.
+                let snippet: String = row.get(2)?;
+                let before = snippet.split_once('\x01').map_or("", |(text, _)| text);
+                let start = before.char_indices().rev().nth(99).map_or(0, |(i, _)| i);
+                hit.preview = snippet[start..]
+                    .chars()
+                    .filter(|c| *c != '\x01')
+                    .take(400)
+                    .collect();
             }
         }
     }

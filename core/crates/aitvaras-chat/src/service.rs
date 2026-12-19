@@ -329,6 +329,8 @@ struct SessionState {
     started: HashMap<usize, u64>,
     /// Retain the displayed summary through later writes of the same tool.
     thinking: HashMap<usize, String>,
+    /// Summaries may quote a redacted call or its result for the rest of the turn.
+    private_thinking: bool,
     /// First row, input and permission mode for the active turn.
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
@@ -338,10 +340,23 @@ struct SessionState {
 
 impl SessionState {
     fn apply_with_summary(&mut self, event: &AgentEvent, summary: String) {
+        if let AgentEvent::ToolStarted {
+            name: tool, input, ..
+        }
+        | AgentEvent::Request {
+            kind: RequestKind::Approval { tool, input },
+            ..
+        } = event
+        {
+            self.private_thinking |= aitvaras_model::is_memory_call(tool, input)
+                || aitvaras_model::history_call(tool, input).is_some()
+                || aitvaras_model::is_configuration_proposal_call(tool, input);
+        }
         let before = self.transcript.rows().len();
         self.transcript.apply(event);
         let rows = self.transcript.rows();
-        if !summary.is_empty()
+        if !self.private_thinking
+            && !summary.is_empty()
             && rows.len() > before
             && matches!(
                 rows.last(),
@@ -2158,6 +2173,7 @@ impl ChatService {
             event,
             AgentEvent::TurnStarted { .. }
                 | AgentEvent::Message { .. }
+                | AgentEvent::PlanUpdated { .. }
                 | AgentEvent::ToolStarted { .. }
                 | AgentEvent::Request { .. }
                 | AgentEvent::TurnEnded { .. }
@@ -2978,6 +2994,7 @@ impl ChatService {
             state.pending_context = None;
             {
                 let mut live = lock(&session.live);
+                live.thinking.clear();
                 live.context = None;
                 live.compact_queued = false;
                 live.compacting = false;
@@ -3046,6 +3063,7 @@ impl ChatService {
         }
         session.allow_tool_calls(&audit.input);
         lock(&session.overlaps).seen.clear();
+        state.private_thinking = false;
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -3176,6 +3194,7 @@ impl ChatService {
                         unsaved: BTreeSet::new(),
                         started: HashMap::new(),
                         thinking: HashMap::new(),
+                        private_thinking: false,
                         edit_turn: None,
                         unsaved_activity: None,
                         pending_context: None,
