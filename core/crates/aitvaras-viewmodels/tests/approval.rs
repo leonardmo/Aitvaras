@@ -1420,16 +1420,36 @@ async fn stop_waiting_forgets_every_device_it_paired_with() {
     assert!(laptop.core.stop_waiting().await.is_err(), "it still waits");
 
     // The user says yes on the phone, where it still shows: nothing
-    // reaches the laptop.
+    // reaches the laptop, also once the devices it paired with have it.
     phone.catch_up().await;
     let code = accepted::short_code(&laptop.id());
     let device = shown(&phone.core, &code).await;
-    let _ = phone
-        .core
-        .approve_device(&device.id, device.has_screen)
+    assert!(
+        phone
+            .core
+            .approve_device(&device.id, device.has_screen)
+            .await
+            .unwrap()
+    );
+    for device in [&server, &mac] {
+        eventually(async || {
+            device.catch_up().await;
+            device.accepts(&laptop)
+        })
         .await;
-    assert_eq!(laptop.state().await, GroupState::Alone);
-    assert!(laptop.mesh.trust().pinned().is_empty());
+    }
+    stays_alone(&laptop).await;
+}
+
+/// Checks for a while that `device` stays alone and trusts nobody: a
+/// device that would still hear an OK is in within a fraction of this.
+async fn stays_alone(device: &Peer) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < until {
+        assert_eq!(device.state().await, GroupState::Alone);
+        assert!(device.mesh.trust().pinned().is_empty(), "trusts a device");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// Stop Waiting is refused, and changes nothing, on a device that doesn't
@@ -1833,4 +1853,48 @@ async fn a_key_forgotten_while_the_keys_are_brought_in_line_stays_forgotten() {
     assert!(!mac.mesh.trust().is_pinned(&phone_id), "still trusted");
     let file = Peers::load(&mac.dir.path().join("peers.json"));
     assert!(!file.pinned.contains(&phone.id()), "saved as trusted");
+}
+
+/// A device that already belongs and waits on one of the group's devices
+/// (one whose list was behind answered that it doesn't accept it yet, and
+/// is away since): Stop Waiting records no removal and tells nobody, and
+/// it stays in the group, trusting that device again like every other one
+/// of the group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_on_a_device_that_belongs_keeps_it_in() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    // What an answer from the Mac leaves when its list is behind
+    // (`absorb`). It's away now, so no newer answer ends the waiting.
+    let mac_id = mac.mesh.local_id();
+    net.set_online(mac_id, false);
+    let waits = format!(r#"{{"device":"{}","on":[]}}"#, mac.id());
+    phone
+        .core
+        .store()
+        .write(move |ctx| ctx.set_joining(Some(&waits)))
+        .await
+        .unwrap();
+    assert!(matches!(phone.state().await, GroupState::Waiting { .. }));
+    let before = removals(&phone);
+    phone.core.stop_waiting().await.unwrap();
+    assert_eq!(phone.state().await, GroupState::Member);
+    assert_eq!(removals(&phone), before, "a removal in the log");
+    // It forgets the device it waited on only, not the rest of its group.
+    let forgotten = phone.core.store().read(accepted::forgotten).unwrap();
+    assert!(
+        !forgotten.contains(&server.id()),
+        "forgot the server: {forgotten:?}"
+    );
+    eventually(async || phone.mesh.trust().is_pinned(&mac_id)).await;
+    net.set_online(mac_id, true);
+    for device in [&server, &mac] {
+        device.catch_up().await;
+        assert!(device.accepts(&phone), "{} was told", device.name);
+    }
+    phone.catch_up().await;
+    assert!(phone.accepts(&server) && phone.accepts(&mac));
+    assert_eq!(phone.state().await, GroupState::Member);
+    // Nothing waits any more: a second time is refused.
+    assert!(phone.core.stop_waiting().await.is_err());
 }
