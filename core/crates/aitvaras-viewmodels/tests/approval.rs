@@ -1431,25 +1431,27 @@ async fn stop_waiting_forgets_every_device_it_paired_with() {
             .await
             .unwrap()
     );
+    // Both have it and trust the laptop now; the laptop lets neither
+    // connect, so neither can tell it, and it can't ask them.
+    let laptop_id = laptop.mesh.local_id();
     for device in [&server, &mac] {
         eventually(async || {
             device.catch_up().await;
-            device.accepts(&laptop)
+            device.accepts(&laptop) && device.mesh.trust().is_pinned(&laptop_id)
         })
         .await;
+        assert!(
+            matches!(
+                device.client(&laptop).status().await,
+                Err(ProtocolError::Mesh(aitvaras_mesh::MeshError::NotPaired(_)))
+            ),
+            "the laptop lets {} connect",
+            device.name
+        );
     }
-    stays_alone(&laptop).await;
-}
-
-/// Checks for a while that `device` stays alone and trusts nobody: a
-/// device that would still hear an OK is in within a fraction of this.
-async fn stays_alone(device: &Peer) {
-    let until = tokio::time::Instant::now() + Duration::from_secs(3);
-    while tokio::time::Instant::now() < until {
-        assert_eq!(device.state().await, GroupState::Alone);
-        assert!(device.mesh.trust().pinned().is_empty(), "trusts a device");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(laptop.mesh.trust().pinned().is_empty());
+    assert!(laptop.mesh.trust().waiting().is_empty());
 }
 
 /// Stop Waiting is refused, and changes nothing, on a device that doesn't
