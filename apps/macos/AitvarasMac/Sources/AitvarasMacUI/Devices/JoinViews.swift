@@ -46,6 +46,8 @@ struct OwnStateContent: Equatable {
     let title: String
     let text: String
     let code: String?
+    /// It can stop waiting, here only.
+    let stops: Bool
 
     init?(_ state: GroupState) {
         switch state {
@@ -55,10 +57,12 @@ struct OwnStateContent: Equatable {
             title = "Waiting for your OK on \(JoinCardContent.list(on) ?? "another of your devices")"
             text = "Say yes there if it shows this code. Nothing syncs with this Mac before."
             self.code = code
+            stops = true
         case .removed(let by):
             title = by.map { "This Mac was removed on \($0)" } ?? "This Mac was removed"
             text = "It no longer syncs with your other devices. What's on it stays. To bring it back, pair it again."
             code = nil
+            stops = false
         }
     }
 }
@@ -126,6 +130,10 @@ struct JoinCardView: View {
 /// This Mac waits, or was removed.
 struct OwnStateBox: View {
     let state: GroupState
+    /// Stops waiting; none in the gallery.
+    var stopWaiting: (() async -> Void)?
+    @State private var asking = false
+    @State private var stopping = false
 
     var body: some View {
         if let content = OwnStateContent(state) {
@@ -137,6 +145,22 @@ struct OwnStateBox: View {
                     .font(.system(size: AitvarasTokens.Text.body))
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 if let code = content.code { CodeWell(code: code) }
+                if content.stops, stopWaiting != nil {
+                    Button("Stop Waiting…") { asking = true }
+                        .buttonStyle(.aitvaras(.secondary))
+                        .disabled(stopping)
+                }
+            }
+            .confirmationDialog("Stop waiting for your OK?", isPresented: $asking) {
+                Button("Stop Waiting", role: .destructive) {
+                    stopping = true
+                    Task {
+                        await stopWaiting?()
+                        stopping = false
+                    }
+                }
+            } message: {
+                Text("This Mac forgets the device it paired with. Your other devices aren't told, and still show it waiting until you turn it down there. To join later, pair again.")
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +182,7 @@ struct AddDevicePage: View {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AitvarasTokens.Color.State.failed)
             }
-            OwnStateBox(state: session.group.state)
+            OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
             SettingsGroup(title: "Pair a device or server") { PasteLink(session: session) }
             SettingsGroup(title: "Or show a link on this Mac") { ShowLink(session: session) }
         }

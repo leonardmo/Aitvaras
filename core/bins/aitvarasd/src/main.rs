@@ -61,6 +61,9 @@ enum Command {
     Status,
     /// Unpair a device by its id.
     Unpair { device: String },
+    /// Stop waiting for your OK after pairing: forgets the device it paired
+    /// with, here only. Your other devices aren't told.
+    StopWaiting,
     /// Sign an agent CLI in right here, in this terminal, with the same
     /// environment the service gives it. Paired apps can do this without
     /// typing on the server (Devices, Sign In).
@@ -301,6 +304,13 @@ fn main() -> ExitCode {
         Command::Unpair { device } => match control(&state_dir, &Control::Unpair { device }) {
             Ok(ControlReply::Unpaired) => {
                 println!("Unpaired.");
+                ExitCode::SUCCESS
+            }
+            other => fail(other),
+        },
+        Command::StopWaiting => match control(&state_dir, &Control::StopWaiting) {
+            Ok(ControlReply::StoppedWaiting) => {
+                println!("Stopped waiting. Pair again to join your devices.");
                 ExitCode::SUCCESS
             }
             other => fail(other),

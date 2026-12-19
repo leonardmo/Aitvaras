@@ -26,6 +26,16 @@ Decisions: D1, D5, D7, D8, D9, D11.
   which device paired it. It asks again by itself, after a restart too.
   - A server shows waiting devices in `aitvarasd status`, can remove them,
     and can't approve them. An agent can't either, and can't propose it.
+  - Turned down on another device: a waiting device that is online hears
+    it and stops waiting. One turned down while it was offline never hears
+    it, and keeps waiting until the user stops the waiting there.
+  - **Every app, on every platform:** a device that waits always offers
+    Stop Waiting, with a confirmation. It forgets the device it paired with,
+    on itself only: nothing goes into the log, the user's other devices
+    aren't told and still list it as waiting until it is turned down there,
+    and it can pair again. On a Mac it is the Stop Waiting button under
+    "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
+    nothing waits, it is refused and changes nothing.
   - Pairing a device on a second device with a screen is an OK too: the
     user did the same check there. That's how a server with a new key gets
     back in between two devices that reach each other only through it.
@@ -129,8 +139,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
   listens only while other devices need to reach it: while the user's
   devices are known to include no server, while its pairing window is open,
   while it waits for the user's OK itself, and while a device that paired
-  there hasn't heard yet whether it is in or out (it may be away when the
-  user answers on another device).
+  there hasn't heard yet that it is in (it may be away when the user
+  answers on another device). For a device turned down, it stops listening
+  at once: one that is offline then keeps waiting until the user stops it.
   - By default a listener is reachable on all networks, with no setup. Only
     paired keys get past the handshake.
   - **Reachable on** (device settings): all networks, or only chosen

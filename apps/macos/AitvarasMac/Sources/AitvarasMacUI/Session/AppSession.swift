@@ -1023,6 +1023,17 @@ public final class AppSession {
         }
     }
 
+    /// Stop Waiting: this Mac no longer waits for the user's OK. It forgets
+    /// the device it paired with, here only; the user's other devices aren't
+    /// told. The core refuses it unless this Mac waits.
+    public func stopWaiting() async {
+        do {
+            try await core.stopWaiting()
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     /// Stops trusting a paired device on this Mac.
     public func unpair(_ device: PairedDevice) {
         Task {

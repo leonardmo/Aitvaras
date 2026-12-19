@@ -1323,3 +1323,80 @@ async fn a_turn_down_after_joining_elsewhere_removes_nothing() {
         assert_eq!(laptop.state().await, GroupState::Member, "away: {away}");
     }
 }
+
+/// Fields of the log that say a device was removed.
+fn removals(peer: &Peer) -> usize {
+    peer.core
+        .store()
+        .read(ops::all_ops)
+        .unwrap()
+        .iter()
+        .filter(|op| op.field == "revokedMs" || op.field == "removedBy")
+        .count()
+}
+
+/// Stop Waiting forgets the device it waited for on this one only: no
+/// removal reaches the log, the others still show it waiting, and it can
+/// pair again later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_on_this_device_only() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let before = removals(&laptop);
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(!laptop.mesh.trust().is_pinned(&server.mesh.local_id()));
+    let file = Peers::load(&laptop.dir.path().join("peers.json"));
+    assert!(!file.pinned.contains(&server.id()), "saved as paired");
+    assert_eq!(removals(&laptop), before, "a removal in the log");
+    // The others never hear of it: it still waits there.
+    for device in [&server, &mac] {
+        device.catch_up().await;
+        assert_ne!(device.standing(&laptop), Standing::Removed);
+    }
+    assert!(!server.waiting().await.is_empty());
+    // And it can pair again: the Mac is the only screen, so it's in.
+    laptop.core.pair(&mac.link()).await.unwrap();
+    joined(&laptop.core).await;
+}
+
+/// Stop Waiting is refused, and changes nothing, on a device that doesn't
+/// wait: alone, or in the group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_is_refused_unless_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let alone = peer(&net, "Laptop").await;
+    assert!(alone.core.stop_waiting().await.is_err());
+    assert_eq!(alone.state().await, GroupState::Alone);
+    let before = removals(&mac);
+    assert!(mac.core.stop_waiting().await.is_err());
+    assert_eq!(mac.state().await, GroupState::Member);
+    assert!(mac.mesh.trust().is_pinned(&server.mesh.local_id()));
+    assert_eq!(removals(&mac), before);
+}
+
+/// A server with a new key that waits stops waiting the same way, and
+/// removes nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_server_stops_waiting_and_removes_nobody() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    mac.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(server.state().await, GroupState::Waiting { .. }));
+    let before = removals(&server);
+    server.core.stop_waiting().await.unwrap();
+    assert_eq!(server.state().await, GroupState::Alone);
+    assert!(!server.mesh.trust().is_pinned(&mac.mesh.local_id()));
+    assert_eq!(removals(&server), before);
+    for device in [&mac, &phone] {
+        device.catch_up().await;
+        assert!(device.accepts(&phone) && mac.accepts(device));
+    }
+}

@@ -1179,6 +1179,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func stopChat(chatId: String) async throws 
     
+    /**
+     * Stop Waiting: forgets the device this one paired with, here only,
+     * and stops waiting for the user's OK. Refused unless it waits.
+     */
+    func stopWaiting() async throws 
+    
     func subscribeActivity(window: WindowRequest, listener: ActivityListener)  -> WindowScreenSubscription
     
     func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
@@ -2702,6 +2708,26 @@ open func stopChat(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Stop Waiting: forgets the device this one paired with, here only,
+     * and stops waiting for the user's OK. Refused unless it waits.
+     */
+open func stopWaiting()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_stop_waiting(
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -5787,6 +5813,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() != 56697) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_activity() != 7) {

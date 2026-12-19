@@ -1122,6 +1122,13 @@ impl AitvarasCore {
         self.run(async move { core.unpair(&device).await }).await
     }
 
+    /// Stop Waiting: forgets the device this one paired with, here only,
+    /// and stops waiting for the user's OK. Refused unless it waits.
+    pub async fn stop_waiting(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_waiting().await }).await
+    }
+
     /// The paired devices and how they're reached.
     pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Arc<ScreenSubscription> {
         let _guard = self.runtime.enter();

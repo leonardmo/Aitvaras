@@ -176,6 +176,33 @@ final class JoiningTests: XCTestCase {
         XCTAssertFalse(second.session.devices.contains { $0.id == asked.id })
     }
 
+    /// Stop Waiting forgets the Mac it paired with, on this Mac only: the
+    /// others still show it waiting. Refused on a Mac that doesn't wait.
+    func testAWaitingMacStopsWaitingOnItselfOnly() async throws {
+        let (first, second, third) = try await waiting()
+        try await until("the third Mac waiting") {
+            if case .waiting = third.session.group.state { return true }
+            return false
+        }
+        await third.session.stopWaiting()
+        XCTAssertNil(third.session.lastError)
+        try await until("the third Mac alone") { third.session.group.state == .alone }
+        XCTAssertTrue(third.session.devices.isEmpty)
+        // The others were never told: it still waits there.
+        XCTAssertEqual(second.session.devicesToLetIn.count, 1)
+        XCTAssertEqual(first.session.group.waiting.count, 1)
+
+        // Refused, and nothing changes, where nothing waits.
+        for mac in [first, third] {
+            let before = mac.session.group.state
+            mac.session.lastError = nil
+            await mac.session.stopWaiting()
+            XCTAssertNotNil(mac.session.lastError)
+            XCTAssertEqual(mac.session.group.state, before)
+        }
+        XCTAssertEqual(first.session.devices.count, 1)
+    }
+
     // MARK: What the cards say
 
     private func device(
@@ -205,6 +232,8 @@ final class JoiningTests: XCTestCase {
             "Waiting for your OK on Mac or Phone")
         XCTAssertEqual(OwnStateContent(.removed(by: "Phone"))?.title, "This Mac was removed on Phone")
         XCTAssertEqual(OwnStateContent(.removed(by: nil))?.title, "This Mac was removed")
+        XCTAssertTrue(OwnStateContent(.waiting(on: [], code: "ABCD-EFGH"))?.stops == true)
+        XCTAssertTrue(OwnStateContent(.removed(by: nil))?.stops == false)
         XCTAssertNil(OwnStateContent(.member))
         XCTAssertNil(OwnStateContent(.alone))
     }

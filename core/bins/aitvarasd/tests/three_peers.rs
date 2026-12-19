@@ -138,7 +138,14 @@ impl Env {
 
     /// A pairing link aimed at loopback, as the user would paste it.
     fn pairing_link(&self) -> PairingLink {
-        let text = self.cli(&["pair"]);
+        self.pairing_link_with(&[])
+    }
+
+    /// The same, with more options for `aitvarasd pair`.
+    fn pairing_link_with(&self, options: &[&str]) -> PairingLink {
+        let mut args = vec!["pair"];
+        args.extend_from_slice(options);
+        let text = self.cli(&args);
         let line = text
             .lines()
             .find(|l| l.starts_with("aitvaras"))
@@ -380,4 +387,47 @@ async fn three_peers_pair_through_any_device_sync_without_one_and_remove_everywh
     }
     phone.stop().await;
     stranger.stop().await;
+}
+
+/// `aitvarasd stop-waiting` while the server itself waits for the user's
+/// OK: it forgets the device it paired with, on itself only, and records
+/// no removal. Refused when it doesn't wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_stops_waiting_from_its_terminal() {
+    let env = Env::new();
+    let _server = env.start();
+    let refused = env.command().arg("stop-waiting").output().expect("run");
+    assert!(!refused.status.success(), "it didn't wait");
+
+    let mac = Device::new("Mac").await;
+    let first = mac.pair(&env.pairing_link()).await;
+    let phone = Device::new("Phone").await;
+    phone.pair(&env.pairing_link()).await;
+    approving::let_in(&mac.core, &phone.core).await;
+    // With a new key, paired on the Mac, it waits for the phone's OK.
+    let new = mac.pair(&env.pairing_link_with(&["--new-key"])).await;
+    assert_ne!(new, first);
+    let status = || -> serde_json::Value {
+        serde_json::from_str(&env.cli(&["status"])).expect("status json")
+    };
+    eventually("the server waits", CONVERGE, async || {
+        status()["waits_for"] == serde_json::json!(["Phone"])
+    })
+    .await;
+    let removals = || {
+        aitvaras_store::ops::all_ops(&env.db())
+            .expect("ops")
+            .iter()
+            .filter(|op| op.field == "revokedMs" || op.field == "removedBy")
+            .count()
+    };
+    let before = removals();
+    let out = env.cli(&["stop-waiting"]);
+    assert!(out.contains("Stopped waiting"), "{out}");
+    assert_eq!(removals(), before, "a removal in its log");
+    assert_ne!(env.standing(&mac.id()), Standing::Removed);
+    let now = status();
+    assert_eq!(now["waits_for"], serde_json::json!([]), "{now}");
+    let again = env.command().arg("stop-waiting").output().expect("run");
+    assert!(!again.status.success(), "it doesn't wait any more");
 }

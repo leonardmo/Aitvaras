@@ -1280,6 +1280,21 @@ impl Core {
         self.cut_off(&id, Some(&name)).await
     }
 
+    /// Stop Waiting: this device no longer waits for the user's OK. It
+    /// forgets the device it paired with on itself only, and records no
+    /// removal, so the user's devices never hear of it; it can pair again.
+    /// Refused unless it waits.
+    pub async fn stop_waiting(&self) -> Result<(), CoreError> {
+        let _one = self.pairing.lock().await;
+        let mesh = self.mesh_link()?;
+        let Some(on) = mesh.joiner.asked().await else {
+            return Err(CoreError::Invalid {
+                message: "This device isn't waiting for an OK.".into(),
+            });
+        };
+        self.forget_here(&on).await
+    }
+
     /// For a device that doesn't belong to the user's devices, yet or any
     /// more: forgets
     /// `id` on this one only. A removal in its log would reach the others
