@@ -1123,3 +1123,37 @@ async fn check_later_owner(change: Change) {
         eventually(async || received()).await;
     }
 }
+
+/// A server that heard of its removal takes a new key for its next link by
+/// itself (plain `aitvarasd pair`); one that didn't keeps its key until
+/// it's asked for a new one (`pair --new-key`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_server_takes_a_new_key_only_once_it_heard() {
+    for heard in [true, false] {
+        let (server, mac, _phone, net, _project) = three().await;
+        let old = server.id();
+        net.set_online(server.mesh.local_id(), heard);
+        mac.core.unpair(&old).await.unwrap();
+        net.set_online(server.mesh.local_id(), true);
+        if heard {
+            eventually(async || {
+                server
+                    .store()
+                    .read(aitvaras_store::accepted::removed_by)
+                    .unwrap()
+                    .is_some()
+            })
+            .await;
+        }
+        assert_eq!(
+            server.core.prepare_pairing(false).await.unwrap(),
+            heard,
+            "heard: {heard}"
+        );
+        assert_eq!(server.id() != old, heard, "heard: {heard}");
+        if !heard {
+            assert!(server.core.prepare_pairing(true).await.unwrap());
+            assert_ne!(server.id(), old);
+        }
+    }
+}
