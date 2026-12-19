@@ -1015,3 +1015,23 @@ async fn pairing_with_a_removed_device_joins_nothing() {
     assert!(!matches!(laptop.state().await, GroupState::Member));
     assert!(!laptop.accepts(&server) && !mac.accepts(&laptop));
 }
+
+/// What a hacked device can do with a goodbye alone (D9): another device
+/// shows "Removed" and removes nobody for the others, while every other
+/// device still lists it. Pairing it again is the way out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_goodbye_without_a_removal_only_silences_the_device_it_reaches() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let _ = phone.client(&mac).status().await;
+    let _ = mac.client(&phone).status().await;
+    phone.mesh.dismiss(&mac.mesh.local_id(), "Server");
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+    mac.core.unpair(&phone.id()).await.unwrap();
+    for device in [&server, &mac] {
+        device.catch_up().await;
+    }
+    assert!(server.accepts(&mac), "the others still list it");
+    assert!(server.accepts(&phone), "its removal stayed on it");
+    assert_eq!(server.standing(&phone), Standing::Paired);
+}

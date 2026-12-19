@@ -64,6 +64,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     key it introduced or approved, before its removal or through a device
     that hasn't heard of it, only waits, and stops showing once its only
     introducer is removed. Keys let in before the removal stay.
+  - So when a phone is replaced, remove the old one only after the others
+    have synced: a device that was offline while the old phone let the new
+    one in and was removed doesn't accept the new phone until it is paired
+    again.
   - Removing needs no second OK. A lost device is removed first; then the
     one left is enough to add the next.
   - A removed device is told which device removed it, once and only if it's

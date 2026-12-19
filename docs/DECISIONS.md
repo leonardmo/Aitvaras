@@ -256,7 +256,10 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     device that pairs with it a wrong first set of keys, overwrite records
     in the log that others haven't read yet (the new device then waits and
     is approved again), lie about who removed a device, and, if it was
-    trusted before the upgrade, claim then to have a screen.
+    trusted before the upgrade, claim then to have a screen. It can tell
+    another device that it was removed without removing it: that device
+    then shows "Removed" and its own removals stay on it, while every other
+    device still lists it. Pairing it again brings it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
