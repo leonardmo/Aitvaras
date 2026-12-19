@@ -465,8 +465,10 @@ impl Joiner {
         DeviceId::from_hex(&joining.device)
     }
 
-    /// A device said that this one was removed, and by which. Only for the
-    /// user to read: it may be wrong about it. Counts only from a device
+    /// A device said that this one was removed, and by which. It may be
+    /// wrong about it (D9, "What a hacked device can still do"), but from
+    /// then on this device records no removals, lets nobody into its group
+    /// and takes a new key when it pairs again. Counts only from a device
     /// this one belongs with or waits for, and not once this one has a new
     /// key.
     pub(crate) async fn dismissed(&self, said: Dismissal) -> Result<(), StoreError> {

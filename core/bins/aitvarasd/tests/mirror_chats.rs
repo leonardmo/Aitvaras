@@ -399,8 +399,9 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
 }
 
 /// A removed Mac, then a removed server, come back with new keys (D11):
-/// pairing again is enough on the Mac, `pair --new-key` on the server, and
-/// each one's copies keep updating on the other.
+/// pairing again is enough on the Mac, and plain `pair` on a server that
+/// heard of its removal (`rejoin::a_removed_server_comes_back` covers one
+/// that didn't), and each one's copies keep updating on the other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removed_devices_pair_again_with_a_new_key() {
     let env = Env::new();
@@ -442,13 +443,21 @@ async fn removed_devices_pair_again_with_a_new_key() {
     assert_ne!(mac_new, mac_key);
     eventually("the copy follows the new key", || from(&mac_new)).await;
 
-    // The Mac removes the server, which can't know: it's told to make a
-    // new key, and does.
+    // The Mac removes the server, which hears of it: its next link is for
+    // a new key.
     mac.core.unpair(&first).await.expect("unpair");
-    let refused = mac.core.pair(&env.pairing_link()).await.unwrap_err();
-    assert!(refused.to_string().contains("pair --new-key"), "{refused}");
-    let link = env.pairing_link_with(&["--new-key"]);
-    let second = mac.core.pair(&link).await.expect("pair the new key");
+    eventually("the server hears of its removal", || {
+        aitvaras_store::accepted::removed_by(&env.db())
+            .ok()
+            .flatten()
+            .is_some()
+    })
+    .await;
+    let second = mac
+        .core
+        .pair(&env.pairing_link())
+        .await
+        .expect("pair the new key");
     assert_ne!(second, first);
     let more: ChatId = chat_on(&mac, &project, "Naples").await.parse().expect("id");
     eventually("the server's copies go on", || env.mirror(more).is_some()).await;
