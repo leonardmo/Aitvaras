@@ -412,6 +412,18 @@ async fn bad_ids_and_messages_are_refused() {
     let core = &c.h.core;
     let mirror = TranscriptMirror::new();
     assert!(matches!(
+        core.search_chats(aitvaras_viewmodels::ChatSearch {
+            query: "example".into(),
+            chat_id: Some("not-a-chat".into()),
+            tool_output: true,
+            thinking: false,
+            attachment_names: true,
+            selected: None,
+        })
+        .await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
         core.subscribe_transcript("not-a-chat", TAIL, mirror.clone()),
         Err(CoreError::NotFound { .. })
     ));

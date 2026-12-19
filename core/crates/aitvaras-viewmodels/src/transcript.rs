@@ -42,7 +42,7 @@ use crate::window::{self, Range, WindowPlan};
 
 /// Tool output kept per row, from the end (the newest output matters most
 /// while a command runs). The full output stays with the agent.
-pub const MAX_TOOL_OUTPUT: usize = 16 * 1024;
+pub const MAX_TOOL_OUTPUT: usize = aitvaras_store::find::MAX_TOOL_OUTPUT;
 
 /// Longest approval detail (the tool's input).
 const MAX_DETAIL: usize = 4 * 1024;

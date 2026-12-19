@@ -80,8 +80,12 @@ public final class TranscriptListController: NSObject {
     private var lastFrame: CFTimeInterval?
     /// Row measurements so far (cache misses), for the resize budget.
     private(set) var measurements = 0
-    /// Answers being typed in question cards, by row.
+    /// The one row temporarily unfolded for Find.
+    private(set) var findSeq: UInt64?
+    private var findPreview = ""
+    private var pendingJump = false
     private var expandedMessages: Set<UInt64> = []
+    /// Answers being typed in question cards, by row.
     private var inputs: [UInt64: CardInputs] = [:]
     /// Activity panels, by the row they belong to.
     private(set) var panels: [UInt64: TurnPanelModel] = [:]
@@ -231,7 +235,9 @@ public final class TranscriptListController: NSObject {
                 setTop(tableView.rect(ofRow: index).minY + anchor.offset)
             }
         }
-        if state.isFollowing {
+        if pendingJump {
+            finishFindJump()
+        } else if state.isFollowing {
             fillViewport()
         } else {
             loadMoreIfNearEdge()
@@ -308,17 +314,24 @@ public final class TranscriptListController: NSObject {
         }
         if row < window.rows.count {
             let entry = window.rows[row]
-            var layout = entry.grouped
+            let selected = entry.seq == findSeq
+            var layout = entry.grouped && !selected
                 ? RowLayout(parts: [])
                 : TranscriptLayouts.layout(
                     entry.item, actions: actions, inputs: inputs(for: entry.seq), seq: entry.seq,
-                    expanded: expandedMessages.contains(entry.seq)
+                    expanded: selected || expandedMessages.contains(entry.seq)
                 ) { [weak self] in
                     guard let self, let index = window.index(of: entry.seq) else { return }
                     expandedMessages.formSymmetricDifference([entry.seq])
                     panelResized(entry.seq)
                     tableView.reloadData(forRowIndexes: [index], columnIndexes: [0])
                 }
+            if selected, !findPreview.isEmpty {
+                // Some hits are in a long argument, a panel lead or a
+                // reasoning summary that the ordinary row abbreviates.
+                layout.parts.insert(.text(RowStyle.caption(
+                    "Match · " + findPreview, color: AitvarasTokens.Color.Text.link)), at: 0)
+            }
             layout.panel = panels[entry.seq]
             return layout
         }
@@ -357,8 +370,64 @@ public final class TranscriptListController: NSObject {
 
     // MARK: User actions
 
+    /// Only explicit navigation moves the viewport. An arriving window
+    /// completes the jump once, even when streaming keeps updating it.
+    func showMatch(_ seq: UInt64, preview: String) {
+        setMatch(seq, preview: preview)
+        pendingJump = true
+        if window.index(of: seq) == nil {
+            send(.around(seq: seq, before: Self.span, after: Self.span))
+        } else {
+            finishFindJump()
+        }
+    }
+
+    private func finishFindJump() {
+        guard let seq = findSeq, let index = window.index(of: seq) else { return }
+        pendingJump = false
+        adjust { setTop(tableView.rect(ofRow: index).minY) }
+        state.isFollowing = isAtBottom && window.reachesEnd
+        if state.isFollowing {
+            send(.tail(rows: Self.tailRows))
+        } else {
+            send(.around(seq: seq, before: Self.span, after: Self.span))
+        }
+    }
+
+    func clearMatch() {
+        if pendingJump {
+            pendingJump = false
+            if state.isFollowing {
+                send(.tail(rows: Self.tailRows))
+            } else if let seq = firstVisibleSeq {
+                requestAround(seq)
+            }
+        }
+        setMatch(nil, preview: "")
+    }
+
+    private func setMatch(_ seq: UInt64?, preview: String) {
+        guard seq != findSeq || preview != findPreview else { return }
+        let anchor = state.isFollowing ? nil : captureAnchorForReveal()
+        let changed = IndexSet([findSeq, seq].compactMap { $0 }.compactMap { window.index(of: $0) })
+        if let old = findSeq { heights[old] = nil }
+        if let seq {
+            heights[seq] = nil
+            if revealing?.seq == seq { endReveal() }
+        }
+        findSeq = seq
+        findPreview = preview
+        guard !changed.isEmpty else { return }
+        adjust {
+            tableView.noteHeightOfRows(withIndexesChanged: changed)
+            tableView.reloadData(forRowIndexes: changed, columnIndexes: [0])
+            restoreAfterReveal(anchor)
+        }
+    }
+
     /// "Jump to latest": follow the end again.
     public func jumpToLatest() {
+        pendingJump = false
         state.isFollowing = true
         send(.tail(rows: Self.tailRows))
         adjust { scrollToBottom() }

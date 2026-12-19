@@ -175,6 +175,19 @@ fn history_legacy_archive_state_requires_explicit_access_until_refreshed() {
         .unwrap();
     peer.store
         .read(|conn| {
+            let hits = aitvaras_store::find::search(
+                conn,
+                None,
+                "older",
+                aitvaras_store::find::Options {
+                    output: true,
+                    thinking: false,
+                    names: true,
+                },
+                None,
+            )?;
+            assert_eq!(hits[0].chat, chat);
+            assert_eq!(hits[0].rows, [1]);
             assert!(history::search(conn, project, true, false, "older", "")?.is_empty());
             assert!(history::read(conn, project, true, false, chat, 1, 0)?.is_none());
             assert!(history::read(conn, project, true, true, chat, 1, 0)?.is_some());

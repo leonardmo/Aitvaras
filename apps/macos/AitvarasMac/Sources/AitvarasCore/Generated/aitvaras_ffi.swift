@@ -1062,6 +1062,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
+    func searchChats(request: ChatSearch) async throws  -> [ChatMatches]
+    
     /**
      * Settings and pages matching `query`.
      */
@@ -2244,6 +2246,22 @@ open func searchActivity(query: String, limit: UInt32)async throws  -> ActivityS
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeActivitySearch_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func searchChats(request: ChatSearch)async throws  -> [ChatMatches]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_search_chats(
+                        self.uniffiCloneHandle(),FfiConverterTypeChatSearch_lower(request)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeChatMatches.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5225,6 +5243,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatMatches: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatMatches]
+
+    public static func write(_ value: [ChatMatches], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatMatches.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatMatches] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatMatches]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatMatches.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
     typealias SwiftType = [ChatModel]
 
@@ -5625,6 +5668,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity() != 23544) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_chats() != 10061) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_settings() != 51829) {

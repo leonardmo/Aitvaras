@@ -327,11 +327,30 @@ struct SessionState {
     unsaved: BTreeSet<usize>,
     /// When each row of the transcript was first stored.
     started: HashMap<usize, u64>,
+    /// Retain the displayed summary through later writes of the same tool.
+    thinking: HashMap<usize, String>,
     /// First row, input and permission mode for the active turn.
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
     unsaved_activity: Option<PendingEditLog>,
     pending_context: Option<(u64, u64)>,
+}
+
+impl SessionState {
+    fn apply_with_summary(&mut self, event: &AgentEvent, summary: String) {
+        let before = self.transcript.rows().len();
+        self.transcript.apply(event);
+        let rows = self.transcript.rows();
+        if !summary.is_empty()
+            && rows.len() > before
+            && matches!(
+                rows.last(),
+                Some(Row::Tool { .. } | Row::Assistant { .. } | Row::Card { .. })
+            )
+        {
+            self.thinking.insert(rows.len() - 1, summary);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -2128,8 +2147,8 @@ impl ChatService {
         {
             self.acknowledge(session, *input).await;
         }
-        // The next action, or the turn's end, replaces the thinking.
-        if matches!(
+        // Keep the panel's bounded summary with the action that replaces it.
+        let summary = if matches!(
             event,
             AgentEvent::TurnStarted { .. }
                 | AgentEvent::Message { .. }
@@ -2138,8 +2157,10 @@ impl ChatService {
                 | AgentEvent::TurnEnded { .. }
                 | AgentEvent::Exited { .. }
         ) {
-            lock(&session.live).thinking.clear();
-        }
+            std::mem::take(&mut lock(&session.live).thinking)
+        } else {
+            String::new()
+        };
         match &event {
             AgentEvent::SessionStarted { session: native } => {
                 let native = native.clone();
@@ -2304,7 +2325,7 @@ impl ChatService {
                 };
                 let seq = {
                     let mut state = session.state.lock().await;
-                    state.transcript.apply(&event);
+                    state.apply_with_summary(&event, summary);
                     state.transcript.warn(&event, &warnings);
                     let base = state.base;
                     state
@@ -2466,7 +2487,7 @@ impl ChatService {
                 self.observe_edit(session, name, input).await;
                 session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
-                state.transcript.apply(&event);
+                state.apply_with_summary(&event, summary);
                 state.transcript.warn(&event, &warnings);
                 return true;
             }
@@ -2483,7 +2504,11 @@ impl ChatService {
             }
             _ => {}
         }
-        session.state.lock().await.transcript.apply(&event);
+        session
+            .state
+            .lock()
+            .await
+            .apply_with_summary(&event, summary);
         true
     }
 
@@ -3056,7 +3081,9 @@ impl ChatService {
                 started_ms: *state.started.entry(*index).or_insert(now),
                 changed_ms: now,
             };
-            let json = times.write(row).map_err(StoreError::from)?;
+            let json = times
+                .write_with_thinking(row, state.thinking.get(index).map(String::as_str))
+                .map_err(StoreError::from)?;
             rows.push((state.base + 1 + *index as u64, json));
         }
         let chat = session.chat;
@@ -3145,6 +3172,7 @@ impl ChatService {
                         base: record.rows,
                         unsaved: BTreeSet::new(),
                         started: HashMap::new(),
+                        thinking: HashMap::new(),
                         edit_turn: None,
                         unsaved_activity: None,
                         pending_context: None,
