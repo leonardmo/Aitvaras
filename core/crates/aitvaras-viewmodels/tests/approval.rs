@@ -1440,18 +1440,31 @@ async fn stop_waiting_forgets_every_device_it_paired_with() {
             device.accepts(&laptop) && device.mesh.trust().is_pinned(&laptop_id)
         })
         .await;
+    }
+    refuses_all(&laptop, &[&server, &mac]).await;
+    // Also once everything that widens its trust ran again: a restart
+    // loads what it trusts and brings it in line with its devices.
+    let laptop = laptop.restart(&net).await;
+    refuses_all(&laptop, &[&server, &mac]).await;
+}
+
+/// `device` is alone, trusts nobody and refuses a call from each of
+/// `others`.
+async fn refuses_all(device: &Peer, others: &[&Peer]) {
+    for other in others {
         assert!(
             matches!(
-                device.client(&laptop).status().await,
+                other.client(device).status().await,
                 Err(ProtocolError::Mesh(aitvaras_mesh::MeshError::NotPaired(_)))
             ),
-            "the laptop lets {} connect",
-            device.name
+            "{} lets {} connect",
+            device.name,
+            other.name
         );
     }
-    assert_eq!(laptop.state().await, GroupState::Alone);
-    assert!(laptop.mesh.trust().pinned().is_empty());
-    assert!(laptop.mesh.trust().waiting().is_empty());
+    assert_eq!(device.state().await, GroupState::Alone);
+    assert!(device.mesh.trust().pinned().is_empty());
+    assert!(device.mesh.trust().waiting().is_empty());
 }
 
 /// Stop Waiting is refused, and changes nothing, on a device that doesn't
