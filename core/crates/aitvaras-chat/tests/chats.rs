@@ -2023,6 +2023,10 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
         status: aitvaras_agents::ToolStatus::Succeeded,
         output: serde_json::json!("complete"),
     });
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "synthesizing".into(),
+    });
     agent.emit(AgentEvent::TextDelta {
         item: None,
         text: "partial".into(),
@@ -2055,6 +2059,19 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
         found("complete", false)[0].rows
     );
     assert!(found("partial", false).is_empty());
+    assert!(s.service.live(chat).thinking.is_empty());
+    agent.emit(AgentEvent::Message {
+        item: "answer".into(),
+        role: aitvaras_agents::Role::Assistant,
+        text: "partial answer".into(),
+        input: None,
+        commentary: false,
+    });
     agent.end_turn();
     s.finish_turn(chat, None).await;
+    assert!(found("synthesizing", false).is_empty());
+    assert_eq!(
+        found("synthesizing", true)[0].rows,
+        found("answer", false)[0].rows
+    );
 }

@@ -369,7 +369,13 @@ impl Session {
     }
 
     fn live(&self) -> Live {
-        lock(&self.live).clone()
+        let mut snapshot = lock(&self.live).clone();
+        // Streaming replaces the summary on screen. Keep it in the
+        // session until the completed message supplies its row number.
+        if !snapshot.streaming.is_empty() {
+            snapshot.thinking.clear();
+        }
+        snapshot
     }
 
     fn is_current(&self, turn: u64) -> bool {
@@ -3134,9 +3140,6 @@ impl ChatService {
         let changed = {
             let mut live = lock(&session.live);
             let changed = live.streaming != streaming || live.streaming_after != after;
-            if !streaming.is_empty() {
-                live.thinking.clear();
-            }
             live.streaming = streaming;
             live.streaming_after = after;
             changed

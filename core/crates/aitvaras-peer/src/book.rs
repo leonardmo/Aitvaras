@@ -1,6 +1,7 @@
 //! Paired devices (public pins) and where they were last seen, kept in a
-//! small 0600 file next to the database on every peer. Pins move into
-//! replicated pairing data later (D9, #159); until then this file.
+//! small 0600 file next to the database on every peer. Which keys count is
+//! decided by the database (`aitvaras_store::accepted`, D9): a pin here
+//! that isn't accepted there is dropped when the mesh starts.
 
 use std::collections::BTreeMap;
 use std::fs;

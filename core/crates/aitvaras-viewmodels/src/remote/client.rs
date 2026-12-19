@@ -88,6 +88,10 @@ pub struct RemoteClient {
     /// What each device last said about itself: OS and agent CLIs found.
     reports: Mutex<HashMap<DeviceId, Report>>,
     pub(super) kick: Notify,
+    /// Devices that answered that they don't accept this one (yet).
+    refused_by: Mutex<std::collections::BTreeSet<DeviceId>>,
+    /// Wakes whoever asks them again.
+    pub(crate) ask_again: Notify,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -133,6 +137,8 @@ impl RemoteClient {
             devices: watch::channel(rows).0,
             reports: Mutex::new(HashMap::new()),
             kick: Notify::new(),
+            refused_by: Mutex::default(),
+            ask_again: Notify::new(),
         })
     }
 
@@ -203,26 +209,72 @@ impl RemoteClient {
         self.peers().devices()
     }
 
-    /// Records a newly paired device and where it was reached.
-    pub(crate) fn add_device(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
+    /// The devices that said they don't accept this one since the last
+    /// call.
+    pub(crate) fn take_refused(&self) -> Vec<DeviceId> {
+        self.refused_by
+            .lock()
+            .map(|mut ids| std::mem::take(&mut *ids).into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Keeps where a device was reached when it paired, for once it's
+    /// trusted ([`RemoteClient::learn_device`]).
+    pub(crate) fn keep_addrs(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let hex = id.to_hex();
-        if !peers.pinned.contains(&hex) {
-            peers.pinned.push(hex.clone());
-            peers.pinned.sort();
-        }
-        peers.addrs.insert(hex.clone(), addrs);
+        peers.addrs.insert(hex, addrs);
         peers
             .save(&self.peers_file)
             .map_err(|e| CoreError::Storage {
                 message: e.to_string(),
-            })?;
+            })
+    }
+
+    /// Takes on a device this one accepts (D9), whichever paired it: this
+    /// one syncs with it from now on. Addresses it was reached at stay.
+    /// `name` is what it called itself when it was let in, until it says
+    /// so itself. Whether it was new.
+    pub(crate) fn learn_device(&self, id: DeviceId, name: &str) -> Result<bool, CoreError> {
+        let hex = id.to_hex();
+        let name = if name.is_empty() {
+            short(&id)
+        } else {
+            name.to_owned()
+        };
+        if name != short(&id) {
+            self.devices.send_if_modified(|rows| {
+                match rows
+                    .iter_mut()
+                    .find(|r| r.id == hex && r.name == short(&id))
+                {
+                    Some(row) => {
+                        row.name.clone_from(&name);
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if peers.pinned.contains(&hex) {
+            return Ok(false);
+        }
+        peers.pinned.push(hex.clone());
+        peers.pinned.sort();
+        // The file can hold pairings this copy lacks (see remove_device).
+        let mut saved = Peers::load(&self.peers_file);
+        if !saved.pinned.contains(&hex) {
+            saved.pinned.push(hex.clone());
+            saved.pinned.sort();
+        }
+        let saved = saved.save(&self.peers_file);
         drop(peers);
         self.devices.send_modify(|rows| {
             if !rows.iter().any(|r| r.id == hex) {
                 rows.push(DeviceRow {
                     id: hex.clone(),
-                    name: short(&id),
+                    name: name.clone(),
                     link: DeviceLink::Connecting,
                     app_version: None,
                     newer: false,
@@ -230,7 +282,9 @@ impl RemoteClient {
             }
         });
         self.kick.notify_one();
-        Ok(())
+        saved.map(|()| true).map_err(|e| CoreError::Storage {
+            message: e.to_string(),
+        })
     }
 
     pub(crate) fn remove_device(&self, id: &DeviceId) -> Result<(), CoreError> {
@@ -335,6 +389,14 @@ impl RemoteClient {
             ProtocolError::UpdateNeeded(_) => {
                 self.set_link(device, DeviceLink::UpdateNeeded);
                 format!("{name} needs an update first.")
+            }
+            ProtocolError::NotAccepted => {
+                self.set_link(device, DeviceLink::Offline);
+                if let Ok(mut ids) = self.refused_by.lock() {
+                    ids.insert(*device);
+                }
+                self.ask_again.notify_one();
+                format!("{name} is waiting for your OK to let this device in.")
             }
             ProtocolError::Mesh(MeshError::NotPaired(_)) => {
                 format!("{name} isn't paired with this device any more.")
@@ -528,6 +590,10 @@ impl RemoteClient {
             return;
         }
         let report = client.status().await;
+        if let Err(e @ ProtocolError::NotAccepted) = &report {
+            let _ = self.unreachable(&device, e);
+            return;
+        }
         if let Ok(report) = &report {
             self.remember_report(device, report);
         }
@@ -535,7 +601,7 @@ impl RemoteClient {
             && !report.name.trim().is_empty()
         {
             let hex = device.to_hex();
-            let name: String = report.name.trim().chars().take(64).collect();
+            let name = aitvaras_store::accepted::clean_name(&report.name);
             self.devices.send_modify(|rows| {
                 if let Some(row) = rows.iter_mut().find(|r| r.id == hex) {
                     row.name = name.clone();

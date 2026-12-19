@@ -44,7 +44,7 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Screenshot | gallery screens vs. the app's own checked-in screenshots, light and dark, minimum and default sizes; the PR shows them next to the catalog's, approved by eye | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
 | UI drive | real app, isolated profile, scripted scenarios | in-process self-drive (Mac), instrumented tests (Android emulator) | weekly; on demand |
 | Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
-| End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
+| End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices; two `aitvarasd` processes that pair only through a third device, sync while one is down and refuse a device removed on either (#159) | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
 | Server image | build the optional Docker image, start it and pair a test peer | `deploy/` | release workflow; manual run |
 | Upgrade | open a database from every earlier released schema version and the Swift-app import fixture | fixtures | every PR touching `store` |
 | Security | attacks on what the PR touches: unpaired or revoked keys, replay, downgrade, tokens from ended launches, calls outside a grant, plaintext in a traffic capture; each attack stays as a regression test | in-memory mesh, real two-process runs, packet capture | PRs touching pairing, transport, keys, gateway auth, policy or remote calls (AGENTS.md, "Definition of done") |
@@ -220,6 +220,14 @@ cargo-deny`) to run exactly what CI runs.
   at each step, and a thief with the old key behind a paired device that
   relays for it; over QUIC in `aitvaras-mesh/tests/quic.rs` and
   `aitvarasd/tests/mirror_chats.rs`.
+- **Letting a device in** (D9) runs in `aitvaras-store/tests/accepted.rs`
+  (the rule itself, with a property test that no key gets in without a
+  signature from a second device with a screen),
+  `aitvaras-viewmodels/tests/approval.rs` (real keys, in-memory mesh) and
+  both `aitvarasd` process tests. The attacks: forged, replayed and
+  cut-and-pasted approvals, a server or the introducer approving, backdated
+  introductions, removed approvers, keys planted before a removal, waiting
+  devices that sync or call, and a peer on the old protocol.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

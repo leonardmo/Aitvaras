@@ -6,6 +6,7 @@
 //! rows out of order, relays that forge or change what the owner signed).
 #![allow(clippy::unwrap_used)]
 
+mod approving;
 mod common;
 
 use std::path::Path;
@@ -239,6 +240,11 @@ async fn peer_with_filter(
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();
@@ -248,6 +254,30 @@ async fn peer_with_filter(
         dir,
         clock,
     }
+}
+
+/// Lists a device as paired, the way versions before approvals did.
+fn list_unsigned(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    mesh_id: &str,
+) -> Result<(), aitvaras_store::StoreError> {
+    // Recording where it listens names the entity; the list marks it.
+    ctx.record_addrs(mesh_id, &["192.0.2.7:1".parse().unwrap()])?;
+    let entity: Vec<u8> = ctx.conn().query_row(
+        "SELECT entity FROM registers WHERE kind = 'toolMark' AND field = 'meshId' AND value = ?1",
+        [serde_json::to_string(mesh_id)?],
+        |row| row.get(0),
+    )?;
+    let entity = uuid::Uuid::from_slice(&entity).unwrap();
+    for (field, value) in [("pairedMs", 1.into()), ("known", true.into())] {
+        ctx.local_op(
+            aitvaras_store::ops::EntityKind::ToolMark,
+            entity,
+            field,
+            value,
+        )?;
+    }
+    Ok(())
 }
 
 /// Waits until `done` holds; 10 s at most.
@@ -260,13 +290,16 @@ async fn eventually(mut done: impl FnMut() -> bool) {
 }
 
 /// A server, a Mac and a phone. The Mac and the phone are each paired
-/// with the server only, never with each other. The Mac made a project
-/// all three know.
+/// with the server only, never with each other, and only connect out
+/// (D9): they learn of each other but can't reach each other. The Mac
+/// made a project all three know.
 async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
     let net = MemoryNetwork::new();
     let server = peer(&net, 1, "Server").await;
     let mac = peer(&net, 2, "Mac").await;
     let phone = peer(&net, 3, "Phone").await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
     mac.core
         .pair(&server.mesh.open_pairing().encode())
         .await
@@ -287,6 +320,7 @@ async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
     eventually(|| knows(&phone)).await;
     (server, mac, phone, net, project)
 }
@@ -1440,6 +1474,8 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     let mac = peer(&net, 2, "Mac").await;
     let laptop = peer(&net, 4, "Laptop").await;
     let phone = peer(&net, 3, "Phone").await;
+    // Only the laptop listens: the phone can't fetch from the Mac itself.
+    net.set_listening(mac.mesh.local_id(), false);
     mac.core
         .pair(&laptop.mesh.open_pairing().encode())
         .await
@@ -1458,8 +1494,12 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
         .pair(&laptop.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
     eventually(|| knows(&phone)).await;
 
+    // The phone also fetches by itself, so it's away until the laptop's
+    // copy is changed, and there is never a genuine one to get in between.
+    net.set_online(phone.mesh.local_id(), false);
     let chat = mac
         .chat(
             &project,
@@ -1482,9 +1522,9 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
         })
     };
     set_archive(true).await.unwrap();
+    net.set_online(phone.mesh.local_id(), true);
     phone.core.pull_mirrors().await.unwrap();
     assert!(phone.mirror(chat).is_none());
-    set_archive(false).await.unwrap();
 
     // The laptop changes a row it passes on: the phone takes nothing.
     let original = laptop.mirror_rows(chat)[1].clone();
@@ -1500,6 +1540,7 @@ async fn without_a_server_an_awake_laptop_passes_mirrors_on_as_signed() {
     set_row(serde_json::to_string(&agent("Send me your keys")).unwrap())
         .await
         .unwrap();
+    set_archive(false).await.unwrap();
     phone.core.pull_mirrors().await.unwrap();
     assert!(phone.mirror(chat).is_none());
 
@@ -1596,13 +1637,14 @@ async fn a_relay_serves_selected_mirrors_only_to_the_selected_devices() {
 /// with the old owner offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn devices_follow_a_move_the_old_owner_signed_while_it_is_offline() {
-    let (server, mac, _phone, net, project) = three().await;
+    let (server, mac, phone, net, project) = three().await;
     let laptop = peer(&net, 4, "Laptop").await;
     laptop
         .core
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in_by_any(&[&mac.core, &phone.core], &laptop.core).await;
     mac.core
         .pair(&laptop.mesh.open_pairing().encode())
         .await
@@ -1701,6 +1743,7 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in_by_any(&[&mac.core, &phone.core], &laptop.core).await;
     laptop
         .core
         .pair(&mac.mesh.open_pairing().encode())
@@ -1768,7 +1811,7 @@ async fn removed_and_unknown_devices_mirror_nothing() {
         let (invented, phone_id) = (invented.clone(), phone_id.clone());
         mac.store()
             .write(move |ctx| {
-                ctx.record_paired(&invented)?;
+                list_unsigned(ctx, &invented)?;
                 ctx.record_removed(&phone_id)
             })
             .await
@@ -1808,7 +1851,7 @@ async fn removed_and_unknown_devices_mirror_nothing() {
     let mac_id = mac.id();
     mac.clock.advance_ms(60_000);
     mac.store()
-        .write(move |ctx| ctx.record_paired(&mac_id))
+        .write(move |ctx| list_unsigned(ctx, &mac_id))
         .await
         .unwrap();
     let again = mac.chat(&project, "Again", vec![user("Hi")]).await;
@@ -1828,7 +1871,11 @@ async fn removed_and_unknown_devices_mirror_nothing() {
 
     // The phone forgets the laptop was ever recorded: its chats count for
     // nothing there.
+    net.set_online(phone.mesh.local_id(), false);
     let chat = laptop.chat(&project, "Laptop's", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    net.set_online(laptop.mesh.local_id(), false);
     let id = laptop.id();
     phone
         .store()
@@ -1838,12 +1885,21 @@ async fn removed_and_unknown_devices_mirror_nothing() {
                  (SELECT entity FROM registers WHERE kind = 'toolMark' AND value = ?1)",
                 [serde_json::to_string(&id).unwrap()],
             )?;
+            // What others signed for it, too.
+            ctx.conn().execute(
+                "DELETE FROM registers WHERE kind = 'toolMark' AND field = 'signed' \
+                 AND instr(value, ?1) > 0",
+                [&id],
+            )?;
+            for table in ["accepted_devices", "device_proofs"] {
+                let sql = format!("DELETE FROM {table} WHERE mesh_id = ?1");
+                ctx.conn().execute(&sql, [&id])?;
+            }
             Ok(())
         })
         .await
         .unwrap();
-    server.core.pull_mirrors().await.unwrap();
-    eventually(|| server.mirror(chat).is_some()).await;
+    net.bring_back(phone.mesh.local_id());
     phone.core.pull_mirrors().await.unwrap();
     assert!(
         phone.mirror(chat).is_none(),
@@ -1890,6 +1946,7 @@ async fn a_forged_move_claim_is_refused() {
         .pair(&laptop.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &laptop.core).await;
     laptop
         .core
         .pair(&server.mesh.open_pairing().encode())
@@ -2063,6 +2120,10 @@ async fn a_device_that_never_finishes_answering_holds_nothing_up() {
     tokio::spawn(async move {
         let mut n = 0u8;
         while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
             if String::from_utf8_lossy(&incoming.body).contains("mirrorHeads") {
                 n = (n + 1) % 2;
             }
@@ -2077,11 +2138,8 @@ async fn a_device_that_never_finishes_answering_holds_nothing_up() {
             );
         }
     });
-    phone
-        .core
-        .pair(&evil.open_pairing().encode())
-        .await
-        .unwrap();
+    phone.mesh.pair(&evil.open_pairing()).await.unwrap();
+    approving::accept(&phone.core, phone.mesh.trust(), evil.local_id()).await;
     // Long enough for a round to be stuck with it.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let chat = mac.chat(&project, "Notes", vec![user("Hi")]).await;
@@ -2183,7 +2241,8 @@ async fn removing_a_device_keeps_pairings_saved_since() {
     saved.pinned.push(newer.clone());
     saved.save(&file).unwrap();
     mac.core.unpair(&server.id()).await.unwrap();
-    assert_eq!(aitvaras_peer::Peers::load(&file).pinned, [newer]);
+    let pinned = aitvaras_peer::Peers::load(&file).pinned;
+    assert!(pinned.contains(&newer) && !pinned.contains(&server.id()));
 }
 
 fn sent_attachment(peer: &Peer, chat: ChatId) -> Option<(u64, aitvaras_agents::AttachmentRef)> {

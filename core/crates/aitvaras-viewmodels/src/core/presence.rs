@@ -196,8 +196,12 @@ impl Core {
         let mut requests = JoinSet::new();
         // A newly paired listener can receive calls before its background
         // device directory has refreshed. Use the mesh pins in both directions.
-        let removed = self.read_blocking(devices::removed).await?;
-        for peer in link.network.pinned() {
+        let pinned = link.network.pinned();
+        let known: Vec<String> = pinned.iter().map(|id| id.to_hex()).collect();
+        let removed = self
+            .read_blocking(move |conn| devices::removed_with(conn, &known))
+            .await?;
+        for peer in pinned {
             if removed.contains(&peer.to_hex()) {
                 continue;
             }

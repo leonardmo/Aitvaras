@@ -92,6 +92,28 @@ final class TranscriptHarness {
 
 @MainActor
 final class TranscriptScrollTests: XCTestCase {
+    func testFindKeepsAnUnsentAnswerAcrossDistantWindows() {
+        let h = TranscriptHarness()
+        let question = QuestionView(id: "q", prompt: "Which?", options: [], multiple: false, freeText: true)
+        let card = TranscriptRow(seq: 1000, item: .questions(
+            request: "question", questions: [question], answered: false, actionable: true))
+        let tail = TranscriptPatch.reset(rows: messages(851...999) + [card], total: 1000,
+                                         newer: 0, live: idle, streaming: nil)
+        h.apply([tail])
+        guard case .card(_, let inputs) = h.controller.layout(ofRow: 149).parts.first else {
+            return XCTFail("missing question")
+        }
+        inputs.type("Draft", in: question)
+        h.controller.showMatch(15, preview: "message")
+        h.apply([.reset(rows: messages(1...60), total: 1000, newer: 940, live: idle, streaming: nil)])
+        h.controller.jumpToLatest()
+        h.apply([tail])
+        guard case .card(_, let returned) = h.controller.layout(ofRow: 149).parts.first else {
+            return XCTFail("missing question")
+        }
+        XCTAssertEqual(returned.values(for: question), ["Draft"])
+    }
+
     func testFindRequestsUnloadedHistoryAndTemporarilyUnfoldsTheWholeTool() throws {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(851...1000), total: 1000, newer: 0, live: idle, streaming: nil)])

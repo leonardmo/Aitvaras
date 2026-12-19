@@ -159,7 +159,9 @@ public final class TranscriptListController: NSObject {
 
         if change.reset {
             heights.removeAll()
-            inputs.removeAll()
+            // A distant Find jump replaces the window, not the chat.
+            // Row numbers stay stable, including a question still being answered.
+            inputs = inputs.filter { !$0.value.typed.isEmpty || !$0.value.picks.isEmpty || $0.value.sent }
             panels.removeAll()
         }
         // A panel's news redraws the panel, not its row.

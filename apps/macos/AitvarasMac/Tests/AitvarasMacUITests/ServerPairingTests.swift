@@ -187,10 +187,22 @@ final class ServerPairingTests: XCTestCase {
         await connect(second, MemoryKeyStore(), folder: "mac2", name: "Second Mac")
         let secondPaired = await second.pair(link: try newPairingLink())
         XCTAssertTrue(secondPaired, second.lastError ?? "")
+        // It waits for the user's OK on a device with a screen: the server
+        // can't give it. The first Mac does, once the server told it.
+        let waiting = try XCTUnwrap(second.deviceId)
+        let deadline = ContinuousClock.now + .seconds(30)
+        while (try? await first.core.approveDevice(device: waiting, hasScreen: true)) != true {
+            guard ContinuousClock.now < deadline else { return XCTFail("the first Mac never let it in") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try await until("both online") {
             first.devices.first?.isOnline == true && second.devices.first?.isOnline == true
         }
-        XCTAssertEqual(second.devices.count, 1, "the Macs aren't paired with each other")
+        // Each lists the other too: they belong to the same devices, even
+        // without having paired with each other (D9).
+        try await until("each Mac lists the other") {
+            first.devices.count == 2 && second.devices.count == 2
+        }
 
         first.createProject(named: "Garden")
         try await until("the project on the first Mac") { first.projects.rows.count == 2 }

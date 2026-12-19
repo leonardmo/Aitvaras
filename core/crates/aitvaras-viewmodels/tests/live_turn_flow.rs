@@ -90,7 +90,7 @@ async fn stop(peer: &Peer, chat: &str) {
 
 async fn turn_flow(agent: ChatAgent) {
     let net = MemoryNetwork::new();
-    let mac = peer(&net, 2, "Mac").await;
+    let mac = peer(&net, "Mac").await;
     let project = mac.core.create_project("Live").await.unwrap().id;
     let folder = mac.dir.path().join("live");
     std::fs::create_dir_all(&folder).unwrap();

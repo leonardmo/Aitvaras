@@ -11,8 +11,8 @@ use aitvaras_store::replication::{observe, ops_missing, version_vector};
 use uuid::Uuid;
 
 use crate::protocol::{
-    Compatibility, Envelope, ProtocolError, Request, Response, StatusReport, WireOp,
-    vector_from_wire, vector_to_wire,
+    Compatibility, Envelope, JoinInfo, PROTOCOL, ProtocolError, ProtocolVersion, Request, Response,
+    StatusReport, WireOp, compatibility, vector_from_wire, vector_to_wire,
 };
 
 /// Ops per push.
@@ -44,7 +44,22 @@ impl PeerClient {
         PeerClient { mesh, to, deadline }
     }
 
+    /// Sends `request`, after making sure that the other device's version
+    /// fits: one with another major version gets nothing but the `Hello`.
     async fn call(&self, request: Request) -> Result<Response, ProtocolError> {
+        if !self.mesh.is_checked(&self.to) {
+            let (_, compat, theirs) = self.greet("").await?;
+            if compat == Compatibility::UpdateNeeded {
+                return Err(ProtocolError::UpdateNeeded(theirs));
+            }
+        }
+        self.exchange(request).await.map(|(response, _)| response)
+    }
+
+    async fn exchange(
+        &self,
+        request: Request,
+    ) -> Result<(Response, ProtocolVersion), ProtocolError> {
         let reply = self
             .mesh
             .request(self.to, Envelope::new(request).encode(), self.deadline)
@@ -53,23 +68,41 @@ impl PeerClient {
             serde_json::from_slice(&reply).map_err(|_| ProtocolError::Malformed("reply".into()))?;
         match envelope.body {
             Response::UpdateNeeded { protocol } => Err(ProtocolError::UpdateNeeded(protocol)),
+            Response::NotAccepted => Err(ProtocolError::NotAccepted),
             Response::Error { message } => Err(ProtocolError::Remote(message)),
-            other => Ok(other),
+            other => Ok((other, envelope.protocol)),
         }
+    }
+
+    async fn greet(
+        &self,
+        app_version: &str,
+    ) -> Result<(String, Compatibility, ProtocolVersion), ProtocolError> {
+        let hello = Request::Hello {
+            app_version: app_version.to_owned(),
+        };
+        let (Response::Hello { app_version, .. }, theirs) = self.exchange(hello).await? else {
+            return Err(ProtocolError::Unexpected);
+        };
+        // Judged here, not by what the other device says.
+        let compat = compatibility(PROTOCOL, theirs);
+        if compat != Compatibility::UpdateNeeded {
+            self.mesh.mark_checked(&self.to);
+        }
+        Ok((app_version, compat, theirs))
     }
 
     /// Exchanges versions. Call first on a new connection.
     pub async fn hello(&self, app_version: &str) -> Result<(String, Compatibility), ProtocolError> {
-        match self
-            .call(Request::Hello {
-                app_version: app_version.to_owned(),
-            })
-            .await?
-        {
-            Response::Hello {
-                app_version,
-                compatibility,
-            } => Ok((app_version, compatibility)),
+        let (version, compat, _) = self.greet(app_version).await?;
+        Ok((version, compat))
+    }
+
+    /// Tells the other device where this one stands with it, and hears the
+    /// same from it.
+    pub async fn join(&self, info: JoinInfo) -> Result<JoinInfo, ProtocolError> {
+        match self.call(Request::Join(info)).await? {
+            Response::Join(info) => Ok(info),
             _ => Err(ProtocolError::Unexpected),
         }
     }

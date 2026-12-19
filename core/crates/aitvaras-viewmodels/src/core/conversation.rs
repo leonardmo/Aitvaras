@@ -304,7 +304,7 @@ impl Core {
         }
         self.read_blocking(move |conn| {
             Ok(
-                devices::standing(conn, &from.to_hex())? != devices::Standing::Removed
+                devices::standing(conn, &from.to_hex())? == devices::Standing::Paired
                     && matches!(
                         ops::presence_storage(conn, project)?,
                         Some(StorageMode::LinkedFolder | StorageMode::Git)

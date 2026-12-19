@@ -38,7 +38,10 @@ fn find_scopes_fields_and_rebuilds_from_the_transcript() {
     peer.store
         .read(|conn| {
             let run = |q, options| find::search(conn, Some(chat), q, options, Some(2)).unwrap();
-            assert_eq!(run("cafe", DEFAULT)[0].rows, [1, 3]);
+            let scoped = run("cafe", DEFAULT);
+            assert_eq!(scoped.len(), 1);
+            assert_eq!(scoped[0].chat, chat);
+            assert_eq!(scoped[0].rows, [1, 3]);
             let all = find::search(conn, None, "café", DEFAULT, None)?;
             assert_eq!(all.len(), 2);
             let hit = all.iter().find(|h| h.chat == chat).unwrap();

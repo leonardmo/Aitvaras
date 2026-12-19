@@ -3,6 +3,7 @@
 //! sign-ins, and the attacks on that path fail.
 #![allow(clippy::unwrap_used)]
 
+mod approving;
 mod common;
 
 use std::os::unix::fs::PermissionsExt;
@@ -29,8 +30,23 @@ use tokio::sync::mpsc;
 
 const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
 
+/// A real key, so pairing can sign: the same one for the same number.
+fn key(n: u8) -> aitvaras_mesh::DeviceIdentity {
+    static KEYS: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<u8, Arc<aitvaras_mesh::MemorySecretStore>>>,
+    > = std::sync::OnceLock::new();
+    let store = KEYS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap()
+        .entry(n)
+        .or_default()
+        .clone();
+    aitvaras_mesh::DeviceIdentity::load_or_create(store.as_ref()).unwrap()
+}
+
 fn device(n: u8) -> DeviceId {
-    DeviceId::from_hex(&format!("{n:02x}").repeat(32)).unwrap()
+    key(n).id()
 }
 
 #[derive(Debug)]
@@ -142,7 +158,7 @@ async fn peer_with(
             .unwrap();
         assert!(!stored.is_empty());
     }
-    let (mesh, mut inbox) = net.join(device(n));
+    let (mesh, mut inbox) = net.join_identity(key(n));
     if older {
         let (forward, received) = tokio::sync::mpsc::channel(32);
         let mut all = std::mem::replace(&mut inbox, received);
@@ -165,6 +181,11 @@ async fn peer_with(
         inbox,
         peers_file: dir.path().join("peers.json"),
         info,
+        role: if serve {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: serve,
     })
     .unwrap();
@@ -774,6 +795,7 @@ async fn a_remote_sign_in_asks_first_then_relays_one_callback_and_keeps_no_code(
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &other.core).await;
     let from_other = other
         .core
         .on(&device(1).to_hex())
@@ -933,6 +955,7 @@ async fn another_paired_device_cant_answer_a_sign_in_the_mac_started() {
         .pair(&server.mesh.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &other.core).await;
 
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let details = Arc::new(Mutex::new(None::<DeviceDetails>));

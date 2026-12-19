@@ -352,9 +352,9 @@ impl Mirrorer {
         if self
             .read(move |conn| devices::standing(conn, &asker))
             .await?
-            == devices::Standing::Removed
+            != devices::Standing::Paired
         {
-            return Err(invalid("this device was removed"));
+            return Err(invalid("this device isn't accepted here"));
         }
         if let Ok(mut seen) = self.seen.lock() {
             seen.insert(from);

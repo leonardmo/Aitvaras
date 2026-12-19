@@ -1,0 +1,663 @@
+//! Which keys a device accepts (D9): only through records signed by
+//! devices it already accepts, whatever the replicated list says. The
+//! signatures here are stand-ins; the real ones are tested with the
+//! devices' keys in `aitvaras-viewmodels/tests/approval.rs`.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use aitvaras_store::WriteCtx;
+use aitvaras_store::accepted::{
+    Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, forgotten, group, is_grouped,
+    proofs_about, short_code, waiting,
+};
+use aitvaras_store::devices::paired;
+use aitvaras_store::ops::{EntityKind, Op, all_ops};
+use common::{Peer, open};
+use proptest::prelude::*;
+use rusqlite::params;
+
+use DeviceRole::{Screen, Server};
+use RecordKind::{Approve, Introduce, Role};
+
+/// A device's mesh ID in these tests.
+fn id(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+const MAC: u8 = 1;
+const PHONE: u8 = 2;
+const SERVER: u8 = 3;
+const NEW: u8 = 9;
+const OTHER: u8 = 10;
+
+fn verify(signer: &str, cert: &[u8], message: &[u8], sig: &[u8]) -> bool {
+    cert == signer.as_bytes() && sig == [signer.as_bytes(), message].concat()
+}
+
+fn sign(record: Signed) -> Signed {
+    let signer = record.signer.clone();
+    let sig = [signer.as_bytes(), &record.message()].concat();
+    record.sign_with(signer.as_bytes(), &sig)
+}
+
+fn record(kind: RecordKind, key: u8, role: DeviceRole, signer: u8, at_ms: u64) -> Signed {
+    sign(Signed::new(
+        kind,
+        &id(key),
+        role,
+        "New one",
+        &id(signer),
+        at_ms,
+    ))
+}
+
+/// A device that is `me` and accepts `others`.
+fn device(
+    dir: &tempfile::TempDir,
+    seed: u64,
+    me: (u8, DeviceRole),
+    others: &[(u8, DeviceRole)],
+) -> Peer {
+    let peer = open(dir.path(), seed);
+    let others = others.to_vec();
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.start_accepting(&id(me.0), me.1, &[])?;
+            for (n, role) in others {
+                ctx.accept_device(&id(n), Some(role), &format!("Device {n}"), false)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    peer
+}
+
+/// Writes records into the log as a device that syncs would, unchecked.
+fn plant(ctx: &mut WriteCtx<'_>, records: &[Signed]) {
+    for record in records {
+        ctx.local_op(
+            EntityKind::ToolMark,
+            uuid::Uuid::new_v4(),
+            "signed",
+            serde_json::to_value(record).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn arrive(peer: &Peer, records: &[Signed]) -> Vec<String> {
+    let records = records.to_vec();
+    peer.store
+        .write_blocking(move |ctx| {
+            plant(ctx, &records);
+            ctx.settle_devices(&verify)
+        })
+        .unwrap()
+}
+
+fn remove(peer: &Peer, n: u8) {
+    peer.store
+        .write_blocking(move |ctx| ctx.record_removed(&id(n)))
+        .unwrap();
+}
+
+fn accepts(peer: &Peer, n: u8) -> bool {
+    peer.store.read(paired).unwrap().contains(&id(n))
+}
+
+#[test]
+fn a_key_needs_an_introduction_and_the_ok_of_another_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 1, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+    assert!(arrive(&mac, &[record(Introduce, NEW, Screen, SERVER, 5)]).is_empty());
+    let shown = mac.store.read(waiting).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        (shown[0].mesh_id.clone(), shown[0].introduced_by.clone()),
+        (id(NEW), id(SERVER))
+    );
+    assert_eq!(
+        arrive(&mac, &[record(Approve, NEW, Screen, PHONE, 6)]),
+        vec![id(NEW)]
+    );
+    assert!(accepts(&mac, NEW));
+    assert!(mac.store.read(waiting).unwrap().is_empty());
+    let new = mac.store.read(|c| accepted(c, &id(NEW))).unwrap().unwrap();
+    assert_eq!((new.role, new.name.as_str()), (Some(Screen), "New one"));
+    // Whatever happens to who signed for it, it stays.
+    remove(&mac, PHONE);
+    remove(&mac, SERVER);
+    arrive(&mac, &[]);
+    assert!(accepts(&mac, NEW));
+    remove(&mac, NEW);
+    arrive(
+        &mac,
+        &[
+            record(Introduce, NEW, Screen, MAC, 7),
+            record(Approve, NEW, Screen, MAC, 7),
+        ],
+    );
+    assert!(!accepts(&mac, NEW), "a removal is final");
+}
+
+/// Attacks on a group with two screens and a server: none of these
+/// records lets the key in, in one go or after the thief was removed.
+#[test]
+fn nothing_short_of_two_signatures_lets_a_key_in() {
+    let forged = |mut r: Signed, change: fn(&mut Signed)| {
+        change(&mut r);
+        r
+    };
+    let intro = || record(Introduce, NEW, Screen, SERVER, 5);
+    let yes = || record(Approve, NEW, Screen, PHONE, 6);
+    let cases: Vec<(&str, Vec<Signed>)> = vec![
+        (
+            "the introducer approves itself",
+            vec![
+                record(Introduce, NEW, Screen, PHONE, 5),
+                record(Approve, NEW, Screen, PHONE, 6),
+            ],
+        ),
+        (
+            "a server approves",
+            vec![
+                record(Introduce, NEW, Screen, PHONE, 5),
+                record(Approve, NEW, Screen, SERVER, 6),
+            ],
+        ),
+        (
+            "a backdated introduction",
+            vec![record(Introduce, NEW, Screen, PHONE, 0)],
+        ),
+        (
+            "two introductions and no approval",
+            vec![intro(), record(Introduce, NEW, Screen, PHONE, 5)],
+        ),
+        ("an approval and no introduction", vec![yes()]),
+        (
+            "an approval for another key",
+            vec![intro(), record(Approve, OTHER, Screen, PHONE, 6)],
+        ),
+        (
+            "an approval for another role",
+            vec![intro(), record(Approve, NEW, Server, PHONE, 6)],
+        ),
+        (
+            "an approval pasted onto this key",
+            vec![
+                intro(),
+                forged(record(Approve, OTHER, Screen, PHONE, 6), |r| {
+                    r.key = id(NEW)
+                }),
+            ],
+        ),
+        (
+            "an approval pasted onto this role",
+            vec![
+                intro(),
+                forged(record(Approve, NEW, Server, PHONE, 6), |r| r.role = Screen),
+            ],
+        ),
+        (
+            "an approval in another device's name",
+            vec![
+                record(Introduce, NEW, Screen, PHONE, 5),
+                forged(record(Approve, NEW, Screen, SERVER, 6), |r| {
+                    r.signer = id(MAC);
+                }),
+            ],
+        ),
+        (
+            "an introduction passed off as an approval",
+            vec![
+                intro(),
+                forged(record(Introduce, NEW, Screen, PHONE, 6), |r| {
+                    r.kind = Approve;
+                }),
+            ],
+        ),
+        (
+            "another time",
+            vec![intro(), forged(yes(), |r| r.at_ms = 1)],
+        ),
+        (
+            "no signature",
+            vec![intro(), forged(yes(), |r| r.sig.clear())],
+        ),
+        (
+            "signed by a key nobody accepted",
+            vec![
+                record(Introduce, NEW, Screen, OTHER, 5),
+                record(Approve, NEW, Screen, OTHER, 6),
+            ],
+        ),
+        (
+            "the key signs for itself",
+            vec![
+                record(Introduce, NEW, Screen, NEW, 5),
+                record(Approve, NEW, Screen, NEW, 6),
+                record(Role, NEW, Screen, NEW, 6),
+            ],
+        ),
+    ];
+    for (what, records) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mac = device(&dir, 2, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+        arrive(&mac, &records);
+        assert!(!accepts(&mac, NEW), "{what}");
+        assert!(!accepts(&mac, OTHER), "{what}");
+        // Removing the phone (the thief's) doesn't make them enough.
+        remove(&mac, PHONE);
+        arrive(&mac, &[]);
+        assert!(!accepts(&mac, NEW), "{what}, then the phone is removed");
+    }
+}
+
+/// The unsigned fields of the list, however they are dated or ordered,
+/// never count: both ways a key was planted before records were signed.
+#[test]
+fn unsigned_entries_never_count() {
+    const DAY: u64 = 86_400_000;
+    for ahead in ["meshId", "pairedMs", "both", "none"] {
+        for removal_first in [false, true] {
+            let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+            let mac = device(
+                &dirs[0],
+                3,
+                (MAC, Screen),
+                &[(PHONE, Screen), (SERVER, Server)],
+            );
+            let thief = open(dirs[1].path(), 4);
+            thief
+                .store
+                .write_blocking(|ctx| ctx.record_addrs(&id(NEW), &["192.0.2.7:1".parse().unwrap()]))
+                .unwrap();
+            let template: Op = thief
+                .store
+                .read(all_ops)
+                .unwrap()
+                .into_iter()
+                .find(|op| op.field == "meshId")
+                .unwrap();
+            let op = |field: &str, value: serde_json::Value| {
+                let mut op = template.clone();
+                op.id = uuid::Uuid::new_v4();
+                op.field = field.into();
+                op.value = value;
+                if ahead == field || ahead == "both" {
+                    op.ts.wall_ms += DAY;
+                }
+                op
+            };
+            let planted = vec![
+                op("meshId", id(NEW).into()),
+                op("pairedMs", 1.into()),
+                op("known", true.into()),
+            ];
+            let steps: [&dyn Fn(); 2] = [&|| remove(&mac, PHONE), &|| {
+                let ops = planted.clone();
+                mac.store
+                    .write_blocking(move |ctx| ctx.merge_remote(&ops))
+                    .unwrap();
+            }];
+            let order = if removal_first { [0, 1] } else { [1, 0] };
+            for step in order {
+                steps[step]();
+                arrive(&mac, &[]);
+            }
+            mac.clock.advance_ms(DAY + 1_000);
+            mac.store
+                .write_blocking(|ctx| ctx.retry_quarantined())
+                .unwrap();
+            arrive(&mac, &[]);
+            assert!(!accepts(&mac, NEW), "{ahead} {removal_first}");
+            assert!(mac.store.read(waiting).unwrap().is_empty());
+        }
+    }
+}
+
+/// Once a device is removed, nothing it signed counts for a key that isn't
+/// in yet, its introductions and its OKs alike. Keys it helped in before
+/// stay in.
+#[test]
+fn a_removed_device_signs_nothing_that_counts() {
+    let records = [
+        record(Introduce, NEW, Server, SERVER, 5),
+        record(Approve, NEW, Server, PHONE, 6),
+    ];
+    for gone in [&[PHONE][..], &[SERVER][..], &[PHONE, SERVER][..]] {
+        let dir = tempfile::tempdir().unwrap();
+        let mac = device(&dir, 5, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+        for n in gone {
+            remove(&mac, *n);
+        }
+        arrive(&mac, &records);
+        assert!(!accepts(&mac, NEW), "{gone:?} removed");
+        // Removed after the key got in: it stays in.
+        let dir = tempfile::tempdir().unwrap();
+        let mac = device(&dir, 5, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+        arrive(&mac, &records);
+        assert!(accepts(&mac, NEW));
+        for n in gone {
+            remove(&mac, *n);
+        }
+        arrive(&mac, &[]);
+        assert!(accepts(&mac, NEW), "{gone:?} removed later");
+    }
+}
+
+#[test]
+fn the_only_screen_is_enough_by_itself_until_there_is_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = device(&dir, 6, (SERVER, Server), &[(MAC, Screen)]);
+    // Two keys at once: the first gets in, and with it there's a second
+    // screen, so the next one needs its OK.
+    let got = arrive(
+        &server,
+        &[
+            record(Introduce, OTHER, Screen, MAC, 8),
+            record(Introduce, NEW, Screen, MAC, 7),
+        ],
+    );
+    assert_eq!(got, vec![id(NEW)]);
+    assert!(!accepts(&server, OTHER));
+    arrive(&server, &[record(Approve, OTHER, Screen, NEW, 9)]);
+    assert!(accepts(&server, OTHER));
+}
+
+/// Two screens each add a device at the same moment: each needs the
+/// other's OK, and both orders end the same.
+#[test]
+fn two_devices_added_at_the_same_moment() {
+    let records = [
+        record(Introduce, NEW, Screen, MAC, 5),
+        record(Introduce, OTHER, Screen, PHONE, 5),
+        record(Approve, NEW, Screen, PHONE, 6),
+        record(Approve, OTHER, Screen, MAC, 6),
+    ];
+    for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+        let dir = tempfile::tempdir().unwrap();
+        let server = device(&dir, 7, (SERVER, Server), &[(MAC, Screen), (PHONE, Screen)]);
+        for at in order {
+            arrive(&server, &[records[at].clone()]);
+        }
+        assert!(
+            accepts(&server, NEW) && accepts(&server, OTHER),
+            "{order:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_lets_in_only_the_first_screen() {
+    // The very first one.
+    let dir = tempfile::tempdir().unwrap();
+    let server = device(&dir, 8, (SERVER, Server), &[]);
+    arrive(&server, &[record(Introduce, OTHER, Server, SERVER, 5)]);
+    assert!(!accepts(&server, OTHER), "another server");
+    arrive(&server, &[record(Introduce, NEW, Screen, SERVER, 5)]);
+    assert!(accepts(&server, NEW));
+    // With one there, no more.
+    let dir = tempfile::tempdir().unwrap();
+    let server = device(&dir, 9, (SERVER, Server), &[(MAC, Screen)]);
+    arrive(&server, &[record(Introduce, NEW, Screen, SERVER, 5)]);
+    assert!(!accepts(&server, NEW));
+    // Once it's removed, the server can let in a first one again. A
+    // removed device's introduction doesn't do.
+    arrive(&server, &[record(Introduce, OTHER, Screen, MAC, 5)]);
+    let only_removed = accepts(&server, OTHER);
+    assert!(
+        only_removed,
+        "the only screen was enough while it was there"
+    );
+    remove(&server, OTHER);
+    remove(&server, MAC);
+    let third = id(11);
+    arrive(
+        &server,
+        &[sign(Signed::new(
+            Introduce,
+            &third,
+            Screen,
+            "",
+            &id(MAC),
+            9,
+        ))],
+    );
+    assert!(!server.store.read(paired).unwrap().contains(&third));
+    arrive(&server, &[]);
+    assert!(accepts(&server, NEW), "recovery, as documented");
+}
+
+#[test]
+fn devices_trusted_before_stay_and_say_once_what_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = open(dir.path(), 10);
+    // The devices it pinned before approvals; the synced list counts for
+    // nothing (`the_upgrade_takes_only_this_devices_own_pins`).
+    let signs = mac
+        .store
+        .write_blocking(|ctx| {
+            ctx.start_accepting(&id(MAC), Screen, &[id(PHONE), id(SERVER), "garbage".into()])
+        })
+        .unwrap();
+    assert!(signs, "it tells the others its role");
+    assert!(accepts(&mac, PHONE) && accepts(&mac, SERVER) && accepts(&mac, MAC));
+    // Both could have a screen, so the Mac alone isn't enough, and their
+    // own OK doesn't count yet.
+    arrive(
+        &mac,
+        &[
+            record(Introduce, NEW, Screen, MAC, 5),
+            record(Approve, NEW, Screen, PHONE, 5),
+        ],
+    );
+    assert!(!accepts(&mac, NEW));
+    // Attack: somebody else says the server has a screen.
+    arrive(
+        &mac,
+        &[sign(Signed::new(
+            Role,
+            &id(SERVER),
+            Screen,
+            "",
+            &id(PHONE),
+            5,
+        ))],
+    );
+    let role = |n: u8| {
+        mac.store
+            .read(|c| accepted(c, &id(n)))
+            .unwrap()
+            .unwrap()
+            .role
+    };
+    assert_eq!(role(SERVER), None);
+    arrive(&mac, &[record(Role, SERVER, Server, SERVER, 6)]);
+    assert_eq!(role(SERVER), Some(Server));
+    // It can't turn into a screen later.
+    arrive(&mac, &[record(Role, SERVER, Screen, SERVER, 7)]);
+    assert_eq!(role(SERVER), Some(Server));
+    // The phone says it has one, and its OK counts from then on.
+    arrive(&mac, &[record(Role, PHONE, Screen, PHONE, 8)]);
+    assert!(accepts(&mac, NEW));
+    // Never for a key accepted by the new rules.
+    arrive(&mac, &[record(Role, NEW, Server, NEW, 9)]);
+    assert_eq!(role(NEW), Some(Screen));
+    // The upgrade happens once: what is trusted elsewhere later, isn't.
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(MAC), Screen, &[id(OTHER)]))
+        .unwrap();
+    assert!(!accepts(&mac, OTHER));
+}
+
+#[test]
+fn only_a_device_without_a_group_takes_one_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = device(&dir, 11, (NEW, Screen), &[]);
+    let set: Vec<Accepted> = [(MAC, Screen), (SERVER, Server), (OTHER, Screen)]
+        .map(|(n, role)| Accepted {
+            mesh_id: id(n),
+            role: Some(role),
+            name: "A\u{202e}b".into(),
+            upgraded: false,
+        })
+        .to_vec();
+    remove(&new, OTHER);
+    let given = set.clone();
+    new.store
+        .write_blocking(move |ctx| ctx.join_group(&id(NEW), &given))
+        .unwrap();
+    assert!(accepts(&new, MAC) && accepts(&new, SERVER));
+    assert!(!accepts(&new, OTHER), "removed here");
+    let mac = new.store.read(|c| accepted(c, &id(MAC))).unwrap().unwrap();
+    assert_eq!(mac.name, "Ab");
+    assert!(new.store.read(|c| is_grouped(c, &id(NEW))).unwrap());
+    // Attack: another device offers its own set.
+    let more = vec![Accepted {
+        mesh_id: id(12),
+        role: Some(Screen),
+        name: String::new(),
+        upgraded: false,
+    }];
+    assert!(
+        new.store
+            .write_blocking(move |ctx| ctx.join_group(&id(NEW), &more))
+            .is_err()
+    );
+    assert!(!accepts(&new, 12));
+}
+
+/// A checked record stays known when another device overwrites it in the
+/// log, and one that arrives garbled changes nothing.
+#[test]
+fn an_overwritten_record_still_counts_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(
+        &dir,
+        12,
+        (MAC, Screen),
+        &[(PHONE, Screen), (SERVER, Server)],
+    );
+    arrive(&mac, &[record(Introduce, NEW, Screen, SERVER, 5)]);
+    mac.store
+        .write_blocking(|ctx| {
+            ctx.conn().execute(
+                "UPDATE registers SET value = ?1 WHERE field = 'signed'",
+                params!["{\"kind\":\"introduce\"}"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    arrive(&mac, &[record(Approve, NEW, Screen, PHONE, 6)]);
+    assert!(accepts(&mac, NEW));
+    assert_eq!(
+        mac.store.read(|c| proofs_about(c, &id(NEW))).unwrap().len(),
+        2
+    );
+}
+
+#[test]
+fn names_are_plain_text_and_codes_are_short() {
+    assert_eq!(clean_name("  Mac\n\u{202e}evil\u{200b} "), "Macevil");
+    assert_eq!(clean_name(&"x".repeat(500)).len(), 64);
+    let code = short_code(&id(1));
+    assert_eq!(code.len(), 9);
+    assert_eq!(code, short_code(&id(1)));
+    assert_ne!(code, short_code(&id(2)));
+    // Printed on both devices: a change would make them differ.
+    assert!(code.chars().enumerate().all(|(at, c)| if at == 4 {
+        c == '-'
+    } else {
+        c.is_ascii_alphanumeric()
+    }));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Whatever records arrive in whatever order: a device that accepts
+    /// another screen never takes a key without the signature of a screen
+    /// other than its introducer.
+    #[test]
+    fn another_screen_always_signed(
+        steps in proptest::collection::vec(
+            (0..4u8, 20..24u8, any::<bool>(), 1..5u8, 0..10u64), 1..24),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        // 1 and 2 have a screen, 3 and 4 are servers.
+        let mac = device(&dir, 13, (MAC, Screen), &[(PHONE, Screen), (3, Server), (4, Server)]);
+        let mut seen: Vec<Signed> = Vec::new();
+        for (what, key, screen, signer, at) in steps {
+            if what == 3 {
+                // Only servers go, so two screens are always left.
+                remove(&mac, 3 + signer % 2);
+                arrive(&mac, &[]);
+                continue;
+            }
+            let kind = if what == 0 { Approve } else { Introduce };
+            let r = record(kind, key, if screen { Screen } else { Server }, signer, at);
+            seen.push(r.clone());
+            arrive(&mac, &[r]);
+        }
+        for device in mac.store.read(group).unwrap() {
+            if [1, 2, 3, 4].map(id).contains(&device.mesh_id) {
+                continue;
+            }
+            let about = |kind| seen.iter()
+                .filter(move |r| r.kind == kind)
+                .filter(|r| r.key == device.mesh_id && Some(r.role) == device.role);
+            let signed = about(Approve).any(|yes| {
+                (yes.signer == id(MAC) || yes.signer == id(PHONE))
+                    && about(Introduce).any(|by| by.signer != yes.signer)
+            });
+            prop_assert!(signed, "{device:?} {seen:?}");
+        }
+    }
+}
+
+/// The upgrade keeps the devices this one trusted itself (its pins), not
+/// any key the unsigned list names: a key planted there before stays out.
+#[test]
+fn the_upgrade_takes_only_this_devices_own_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = open(dir.path(), 21);
+    mac.store
+        .write_blocking(|ctx| {
+            // What a version before approvals wrote for a paired device.
+            ctx.record_addrs(&id(NEW), &["192.0.2.7:1".parse().unwrap()])?;
+            let entity = all_ops(ctx.conn())?
+                .into_iter()
+                .find(|op| op.field == "meshId")
+                .unwrap()
+                .entity;
+            for (field, value) in [
+                ("meshId", serde_json::json!(id(NEW))),
+                ("pairedMs", 1.into()),
+                ("known", true.into()),
+            ] {
+                ctx.local_op(EntityKind::ToolMark, entity, field, value)?;
+            }
+            ctx.start_accepting(&id(MAC), Screen, &[id(SERVER)])
+        })
+        .unwrap();
+    assert!(accepts(&mac, SERVER));
+    assert!(!accepts(&mac, NEW), "a key planted in the list came in");
+}
+
+/// A new key starts with nothing forgotten: what the old one forgot is
+/// offered again.
+#[test]
+fn a_new_key_forgets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 22, (MAC, Screen), &[(PHONE, Screen)]);
+    mac.store
+        .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+        .unwrap();
+    assert_eq!(mac.store.read(forgotten).unwrap(), vec![id(NEW)]);
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
+        .unwrap();
+    assert!(mac.store.read(forgotten).unwrap().is_empty());
+}
