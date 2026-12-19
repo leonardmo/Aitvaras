@@ -23,7 +23,26 @@ Offline: a bar says since when, and its settings are greyed.
 
 Two groups: paste another device's pairing link, or show one from this Mac as a
 code to scan and a link to copy. A link works once, for 10 minutes, and the time
-left counts down in tabular digits.
+left counts down in tabular digits. Both ask for Touch ID or the password
+first, so their buttons end in "…".
+
+## A device that waits
+
+Its own entry in the sidebar, with a page that holds one card (a card that
+needs the user, `transcript-and-cards.md`):
+
+- **Title:** "Let “Phone” join your devices?". Below it whether it has a
+  screen and which device paired it.
+- **The code** both devices show, large and mono in a well, after one line
+  that says when to say yes.
+- **Foot:** Don't Allow and Allow… (Touch ID).
+- Where this device can't say yes, the card is quiet, names the devices that
+  can, and has only Remove.
+
+The waiting device shows "Waiting for your OK on Mac or Phone" with the same
+code on its own page and on Add device; a removed one names the device that
+removed it.
+A waiting device counts in the Dock badge only where the user can say yes.
 
 ## Signing in an agent on another device
 

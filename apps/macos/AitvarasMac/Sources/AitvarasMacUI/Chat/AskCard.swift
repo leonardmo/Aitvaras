@@ -64,6 +64,8 @@ struct CardContent {
         case request(RequestContent)
         case plan(Markdown)
         case questions([QuestionView])
+        /// A code to compare with another device's, and what to do with it.
+        case code(String, note: String)
     }
 
     enum Tone { case needsYou, risk, quiet }
@@ -144,7 +146,7 @@ struct AskCard: View {
     private var hasBody: Bool {
         switch content.body {
         case .request(let request): request.command != nil || request.detail != nil || request.risky
-        case .plan, .questions: true
+        case .plan, .questions, .code: true
         }
     }
 
@@ -152,6 +154,14 @@ struct AskCard: View {
         switch content.body {
         case .request(let request): RequestBody(content: request)
         case .plan(let plan): MarkdownBlocks(markdown: plan)
+        case .code(let code, let note):
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
+                Text(verbatim: note)
+                    .font(.system(size: AitvarasTokens.Text.body))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                CodeWell(code: code)
+            }
         case .questions(let questions):
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
                 ForEach(questions, id: \.id) { question in

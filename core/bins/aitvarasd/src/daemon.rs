@@ -339,6 +339,8 @@ pub enum Control {
     Unpair {
         device: String,
     },
+    /// Stop waiting for the user's OK, on this device only.
+    StopWaiting,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -364,6 +366,7 @@ pub enum ControlReply {
         report: Box<StatusReport>,
     },
     Unpaired,
+    StoppedWaiting,
     Error {
         message: String,
     },
@@ -469,6 +472,15 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
             }
             _ => ControlReply::Error {
                 message: "no paired device with that id".into(),
+            },
+        },
+        Control::StopWaiting => match core.stop_waiting().await {
+            Ok(()) => {
+                tracing::info!("stopped waiting for an OK");
+                ControlReply::StoppedWaiting
+            }
+            Err(error) => ControlReply::Error {
+                message: error.to_string(),
             },
         },
     }

@@ -97,6 +97,7 @@ pub use remote::devices::{
     DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,
     DevicesListener, DevicesPatch, ToolRow,
 };
+pub use remote::group::{GroupListener, GroupPatch, GroupView, PairingOffer};
 pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};

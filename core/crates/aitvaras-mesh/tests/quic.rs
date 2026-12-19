@@ -912,3 +912,59 @@ async fn a_waiting_device_connects_untrusted_and_hears_who_removed_it() {
     phone.close().await;
     gone.close().await;
 }
+
+/// A Mac listens only now and then (D9): nothing answers before it starts
+/// and after it stops, also with a new key, and open connections stay.
+#[tokio::test]
+async fn a_mac_answers_only_while_it_listens() {
+    let start = async || {
+        let id = DeviceIdentity::generate().expect("identity");
+        QuicMesh::start(id, TrustStore::new(), QuicConfig::on_demand(loopback()))
+            .await
+            .expect("start mac")
+    };
+    let (mac, rx) = start().await;
+    let _seen = echo(rx);
+    let (phone, _rx) = phone().await;
+    assert!(mac.listens_on_demand() && !mac.is_listening());
+
+    // A link alone opens nothing.
+    let early = phone.pair(&link_for(&mac)).await;
+    assert!(matches!(early, Err(MeshError::Offline(_))), "{early:?}");
+
+    mac.set_listening(true).expect("listen");
+    let mut window = mac.pairing_window();
+    let link = link_for(&mac);
+    assert!(window.borrow_and_update().is_some());
+    phone.pair(&link).await.expect("pair");
+    window.changed().await.expect("window");
+    assert!(window.borrow_and_update().is_none(), "used");
+
+    mac.set_listening(false).expect("stop");
+    let over_the_open_one = phone
+        .request(mac.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(over_the_open_one.expect("still connected"), b"echo:hi");
+    let (late, _rx) = start().await;
+    mac.trust().pin(late.local_id());
+    late.trust().pin(mac.local_id());
+    late.set_peer_addrs(mac.local_id(), vec![mac.local_addr().expect("addr")]);
+    let refused = late.request(mac.local_id(), b"hi".to_vec(), DEADLINE).await;
+    assert!(matches!(refused, Err(MeshError::Offline(_))), "{refused:?}");
+
+    // A new key doesn't start it either.
+    let port = mac.local_addr().expect("addr").port();
+    mac.replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("new key");
+    assert!(!mac.is_listening());
+    let (other, _rx) = start().await;
+    let again = other.pair(&link_for(&mac)).await;
+    assert!(matches!(again, Err(MeshError::Offline(_))), "{again:?}");
+    mac.set_listening(true).expect("listen");
+    let (other, _rx) = start().await;
+    other.pair(&link_for(&mac)).await.expect("pair");
+    assert_eq!(mac.local_addr().expect("addr").port(), port);
+
+    let (server, _rx) = listener().await;
+    assert!(server.set_listening(false).is_err(), "a server always does");
+}
