@@ -81,10 +81,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     before is updated on the server itself.
 - **Coming back.** A removed device can be paired again; it gets a new
   device key when it is, with a fresh link as for any device.
-  - Until then, a device that was told it was removed lets nobody into
-    its old group: pairing with it, either way, is refused. Its list of
-    devices is out of date. A device turned down while it waited has no
-    group, and may start one of its own.
+  - A device that was told it was removed lets nobody into its old group,
+    since its list of devices is out of date: pairing with it is refused,
+    and when it pairs itself, it does so under a new key, as above. A device
+    turned down while it waited has no group, and may start one of its own;
+    one that got into a group through another device by then stays in it.
   - On a Mac nothing more is needed: it makes the key itself, because its
     own list says it was removed, or because the other device says so once
     the Mac proved that it has the link. On the server, the user runs

@@ -968,9 +968,14 @@ impl Core {
         let mesh = self.mesh_link()?;
         let me = mesh.network.local_id();
         let hex = me.to_hex();
+        // Removed, as its own log says, or as another device told it while
+        // it has a group: that group is out of date, and only a new key
+        // comes back to the user's devices.
         let renew = renew
-            || self.store.read(move |conn| devices::standing(conn, &hex))?
-                == devices::Standing::Removed;
+            || self.store.read(move |conn| {
+                Ok(devices::standing(conn, &hex)? == devices::Standing::Removed
+                    || accepted::is_grouped(conn, &hex)? && accepted::removed_by(conn)?.is_some())
+            })?;
         let Some(secrets) = self.device_keys.get().cloned() else {
             return if renew {
                 Err(CoreError::Invalid {

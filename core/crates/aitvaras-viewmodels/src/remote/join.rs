@@ -481,7 +481,12 @@ impl Joiner {
                     waits || unnamed || devices::standing(ctx.conn(), &from)? == Standing::Paired;
                 if said.to == me && counts {
                     stop_waiting_for(ctx, &from)?;
-                    ctx.set_removed_by(Some(&said.by))?;
+                    // Turned down where it waited, but in a group through
+                    // another device by now: nothing was removed.
+                    let elsewhere = waits && is_grouped(ctx.conn(), &me.to_hex())?;
+                    if !elsewhere {
+                        ctx.set_removed_by(Some(&said.by))?;
+                    }
                 }
                 Ok(())
             })
@@ -500,12 +505,15 @@ impl Joiner {
     /// `peer` doesn't know this device any more. If this one waits for it,
     /// the user turned it down while it was away.
     async fn refused(&self, peer: DeviceId) -> Result<(), StoreError> {
+        let me = self.me();
         self.store
             .write(move |ctx| {
                 let from = peer.to_hex();
                 if joining(ctx.conn())?.is_some_and(|j| j.device == from) {
                     stop_waiting_for(ctx, &from)?;
-                    ctx.set_removed_by(Some(""))?;
+                    if !is_grouped(ctx.conn(), &me)? {
+                        ctx.set_removed_by(Some(""))?;
+                    }
                 }
                 Ok(())
             })

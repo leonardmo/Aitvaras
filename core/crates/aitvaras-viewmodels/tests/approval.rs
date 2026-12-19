@@ -1009,11 +1009,13 @@ async fn pairing_with_a_removed_device_joins_nothing() {
     assert!(!matches!(tablet.state().await, GroupState::Member));
     assert!(!tablet.accepts(&server) && !tablet.accepts(&mac));
     assert!(!mac.accepts(&tablet));
-    // The other way round too.
+    // The other way round, the Mac pairs under a new key, with nothing of
+    // its old group.
     let laptop = peer(&net, "Laptop").await;
-    assert!(mac.core.pair(&laptop.link()).await.is_err());
-    assert!(!matches!(laptop.state().await, GroupState::Member));
-    assert!(!laptop.accepts(&server) && !mac.accepts(&laptop));
+    let old = mac.id();
+    mac.core.pair(&laptop.link()).await.unwrap();
+    assert_ne!(mac.id(), old);
+    assert!(!laptop.accepts(&server));
 }
 
 /// What a hacked device can do with a goodbye alone (D9): another device
@@ -1034,4 +1036,65 @@ async fn a_goodbye_without_a_removal_only_silences_the_device_it_reaches() {
     assert!(server.accepts(&mac), "the others still list it");
     assert!(server.accepts(&phone), "its removal stayed on it");
     assert_eq!(server.standing(&phone), Standing::Paired);
+}
+
+/// A device told it was removed, by a goodbye alone, comes back by
+/// pairing again: it gets a new key, which waits for the user's OK.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_told_it_was_removed_comes_back_by_pairing_again() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let _ = phone.client(&mac).status().await;
+    let _ = mac.client(&phone).status().await;
+    let old = mac.id();
+    phone.mesh.dismiss(&mac.mesh.local_id(), "Server");
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+    mac.core.pair(&server.link()).await.unwrap();
+    assert_ne!(mac.id(), old, "a new key");
+    assert!(matches!(mac.state().await, GroupState::Waiting { .. }));
+}
+
+/// A goodbye to every other device leaves each a way out: they pair with
+/// each other again under new keys, and remove from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_goodbye_to_every_device_leaves_a_way_out() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    for other in [&server, &mac] {
+        let _ = phone.client(other).status().await;
+        let _ = other.client(&phone).status().await;
+        phone.mesh.dismiss(&other.mesh.local_id(), "Phone");
+    }
+    for told in [&server, &mac] {
+        eventually(async || matches!(told.state().await, GroupState::Removed { .. })).await;
+    }
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    mac.core.pair(&server.link()).await.unwrap();
+    eventually(async || mac.accepts(&server) && server.accepts(&mac)).await;
+    assert!(matches!(mac.state().await, GroupState::Member));
+    mac.core.unpair(&server.id()).await.unwrap();
+    assert_eq!(mac.standing(&server), Standing::Removed);
+}
+
+/// A device that waited on one device but got into a group through
+/// another isn't removed when the first one turns it down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_down_after_joining_elsewhere_removes_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    for away in [false, true] {
+        let other = peer(&net, "Server 2").await;
+        let laptop = peer(&net, "Laptop").await;
+        laptop.core.pair(&server.link()).await.unwrap();
+        assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+        laptop.core.pair(&other.link()).await.unwrap();
+        eventually(async || laptop.accepts(&other)).await;
+        // Turned down while it hears of it, or while it's away.
+        let id = laptop.mesh.local_id();
+        net.set_online(id, !away);
+        server.core.unpair(&laptop.id()).await.unwrap();
+        net.set_online(id, true);
+        eventually(async || !matches!(laptop.state().await, GroupState::Waiting { .. })).await;
+        assert_eq!(laptop.state().await, GroupState::Member, "away: {away}");
+    }
 }
