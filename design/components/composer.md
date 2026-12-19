@@ -96,6 +96,10 @@ breakpoints; SwiftUI `ViewThatFits`, a measuring row on Android):
 
 Glass menus above their chip. **Device:** this Mac and the paired ones, what
 each can run, offline ones greyed. **Model:** grouped by agent, then Effort.
+An agent (later each account) that already has a session in this chat has a
+small dot (6 pt, secondary text color) after its name; the one the chat runs
+on has none. Its tooltip says what switching does: "Has a session · 12 new"
+or "Starts fresh · 212 messages".
 **Mode:** each with one line saying what it does; Full access in the risk
 color. **Context pill:** the share used, what Aitvaras added, and Compact Now.
 
@@ -107,6 +111,11 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   a stopped turn it says it is paused.
 - **Usage limit:** when it resets, Move to another device, Continue with another
   agent, a switch to continue then, a switch to keep this Mac awake.
+- **Catch-up:** while a switch to another agent is pending, one quiet line
+  (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
+  tokens) with your next message", and ", more than it takes at once" when
+  the handover is over its budget. The choice comes as a card at Send
+  (`transcript-and-cards.md`).
 
 ## Instead of the composer
 

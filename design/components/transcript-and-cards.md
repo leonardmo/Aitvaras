@@ -70,6 +70,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
 | Memory: one quiet line in the chat (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
+| Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 "Allowed: …" in secondary text; the same line says Denied, Answered on another
@@ -106,7 +107,9 @@ Everything that isn't an answer or a card stays on one line in secondary text:
   have stopped: under its row, in the warnings' color, "⚠︎ The reviewer
   would have stopped this:" and the reason. The call already ran; the line
   only informs.
-- **Notes:** Context compacted; Caught up on N messages (Show); Started on its
+- **Notes:** Context compacted; Caught up on N messages (Show, which expands
+  the exact handover sent, with the transcript file as a link; "Shortened" or
+  "Summarized by Claude Code" after the count when so); Started on its
   own; another chat edits the same file; new git hooks appeared; a message from
   a newer version can't be shown.
 - **Progress text** of the agent is quieter than its answer.
