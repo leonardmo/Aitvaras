@@ -9,18 +9,20 @@
 //! accepted:
 //!
 //! - an introduction and an approval by two different accepted devices, the
-//!   approving one with a screen, at least one of the two not removed; or
+//!   approving one with a screen; or
 //! - one record by the only device with a screen there is; or
 //! - if no device with a screen is left, an introduction of one by any
-//!   device that wasn't removed.
+//!   accepted device.
+//!
+//! Nothing a removed device signed counts for a key that isn't in yet.
 //!
 //! An accepted key stays accepted until it's removed, whatever happens to
 //! the devices that signed for it. A removal (`devices`) wins over
 //! everything. A device that joins takes the keys its group accepted from
 //! the device it paired with ([`WriteCtx::join_group`]).
 //!
-//! **Upgrade.** Devices trusted before records were signed stay accepted.
-//! Their role is unknown until they sign it themselves, which counts once
+//! **Upgrade.** The devices this one pinned before records were signed
+//! stay accepted; the unsigned list never counts. Their role is unknown until they sign it themselves, which counts once
 //! and only for them; until then such a device counts as one that may have
 //! a screen, but its approval doesn't count.
 

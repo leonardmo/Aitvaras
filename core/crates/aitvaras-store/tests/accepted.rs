@@ -8,7 +8,7 @@ mod common;
 
 use aitvaras_store::WriteCtx;
 use aitvaras_store::accepted::{
-    Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, group, is_grouped,
+    Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, forgotten, group, is_grouped,
     proofs_about, short_code, waiting,
 };
 use aitvaras_store::devices::paired;
@@ -644,4 +644,20 @@ fn the_upgrade_takes_only_this_devices_own_pins() {
         .unwrap();
     assert!(accepts(&mac, SERVER));
     assert!(!accepts(&mac, NEW), "a key planted in the list came in");
+}
+
+/// A new key starts with nothing forgotten: what the old one forgot is
+/// offered again.
+#[test]
+fn a_new_key_forgets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 22, (MAC, Screen), &[(PHONE, Screen)]);
+    mac.store
+        .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+        .unwrap();
+    assert_eq!(mac.store.read(forgotten).unwrap(), vec![id(NEW)]);
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
+        .unwrap();
+    assert!(mac.store.read(forgotten).unwrap().is_empty());
 }

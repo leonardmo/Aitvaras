@@ -3501,7 +3501,17 @@ fn trust_paired(
     let me = network.local_id();
     let known = store.read(|conn| {
         let mut out = Vec::new();
+        // A key the user removed here while this device didn't belong
+        // stays forgotten here while it doesn't, until it pairs here again.
+        let forgotten = if belongs(conn, &me.to_hex())? {
+            Vec::new()
+        } else {
+            accepted::forgotten(conn)?
+        };
         for device in accepted::group(conn)? {
+            if forgotten.contains(&device.mesh_id) {
+                continue;
+            }
             let addrs = devices::addresses(conn, &device.mesh_id)?;
             if let Some(id) = DeviceId::from_hex(&device.mesh_id).filter(|id| *id != me) {
                 out.push((id, device.name, addrs));
@@ -3539,7 +3549,10 @@ fn trust_paired(
 }
 
 /// Whether this device belongs to the user's devices: it accepts another
-/// one and wasn't told it was removed. Only such a device removes others.
+/// one, and neither its log nor another device said it was removed. Only
+/// such a device removes others.
 fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store::StoreError> {
-    Ok(accepted::is_grouped(conn, me)? && accepted::removed_by(conn)?.is_none())
+    Ok(accepted::is_grouped(conn, me)?
+        && accepted::removed_by(conn)?.is_none()
+        && devices::standing(conn, me)? != devices::Standing::Removed)
 }

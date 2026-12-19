@@ -903,3 +903,112 @@ async fn a_forgotten_waiting_key_stops_waiting() {
     server.core.unpair(&second.id()).await.unwrap();
     assert!(server.waiting().await.is_empty());
 }
+
+/// A key forgotten on a device counts again once it pairs there again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forgotten_key_paired_again_is_trusted_again() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    eventually(async || !server.waiting().await.is_empty()).await;
+    server.core.unpair(&mac.id()).await.unwrap();
+    server.core.unpair(&laptop.id()).await.unwrap();
+    // The server is alone now, so the laptop is the first screen again.
+    laptop.core.pair(&server.link()).await.unwrap();
+    let id = laptop.mesh.local_id();
+    eventually(async || server.accepts(&laptop) && server.mesh.trust().is_pinned(&id)).await;
+}
+
+/// A device that doesn't belong offers a key it forgot again once that key
+/// pairs there again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forgotten_waiting_key_paired_again_waits_again() {
+    let net = MemoryNetwork::new();
+    let (_server, mac, phone) = three(&net).await;
+    phone.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&mac.link()).await.unwrap();
+    eventually(async || !mac.waiting().await.is_empty()).await;
+    mac.core.unpair(&tablet.id()).await.unwrap();
+    assert!(mac.waiting().await.is_empty());
+    let _ = tablet.core.pair(&mac.link()).await;
+    eventually(async || !mac.waiting().await.is_empty()).await;
+}
+
+/// A device that was told it was removed and then removes another one
+/// there: that one stays cut off on it, also after the list of devices
+/// changes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_forgotten_on_a_removed_device_stays_forgotten() {
+    let net = MemoryNetwork::new();
+    let (_server, mac, phone) = three(&net).await;
+    phone.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+    mac.core.unpair(&phone.id()).await.unwrap();
+    let phone_id = phone.mesh.local_id();
+    // Any change to the devices brings the trusted keys in line again.
+    mac.core
+        .store()
+        .write(|ctx| ctx.set_joining(None))
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        assert!(!mac.mesh.trust().is_pinned(&phone_id), "trusted again");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let file = Peers::load(&mac.dir.path().join("peers.json"));
+    assert!(!file.pinned.contains(&phone.id()), "saved as trusted again");
+    // And the phone's key gets no answer from the Mac.
+    let client = PeerClient::new(
+        Arc::new(phone.mesh.clone()),
+        mac.mesh.local_id(),
+        Duration::from_secs(2),
+    );
+    assert!(client.status().await.is_err());
+}
+
+/// A device turned down while it waited, that then starts a group of its
+/// own with a new device, can remove that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_turned_down_can_remove_in_a_group_of_its_own() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    server.core.unpair(&laptop.id()).await.unwrap();
+    eventually(async || matches!(laptop.state().await, GroupState::Removed { .. })).await;
+    let tablet = peer(&net, "Tablet").await;
+    laptop.core.pair(&tablet.link()).await.unwrap();
+    eventually(async || laptop.accepts(&tablet) && tablet.accepts(&laptop)).await;
+    laptop.core.unpair(&tablet.id()).await.unwrap();
+    assert_eq!(laptop.standing(&tablet), Standing::Removed);
+    laptop
+        .core
+        .store()
+        .write(|ctx| ctx.set_joining(None))
+        .await
+        .unwrap();
+    for _ in 0..25 {
+        assert!(!laptop.mesh.trust().is_pinned(&tablet.mesh.local_id()));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A device whose own log says it was removed records no removal, also
+/// when it never got the goodbye.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_its_log_calls_removed_removes_nobody() {
+    let net = MemoryNetwork::new();
+    let (server, _mac, phone) = three(&net).await;
+    let me = server.id();
+    server
+        .core
+        .store()
+        .write(move |ctx| ctx.record_removed(&me))
+        .await
+        .unwrap();
+    server.core.unpair(&phone.id()).await.unwrap();
+    assert_ne!(server.standing(&phone), Standing::Removed);
+}

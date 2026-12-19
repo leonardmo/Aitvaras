@@ -640,8 +640,13 @@ fn introduce(
     by_user: bool,
 ) -> Result<(), StoreError> {
     let refused = StoreError::Refused("this device can't sign");
-    // Paired again: it's offered again if it waits.
+    // Paired again: it's offered again if it waits, and trusted if it's in.
     ctx.set_forgotten(them, false)?;
+    // A device turned down while it waited starts a group of its own: it
+    // belongs to that one.
+    if !is_grouped(ctx.conn(), me)? {
+        ctx.set_removed_by(None)?;
+    }
     let own = proofs_about(ctx.conn(), them)?;
     let said = own
         .iter()
