@@ -211,6 +211,10 @@ pub struct Core {
     device_keys: OnceLock<Arc<dyn aitvaras_mesh::SecretStore>>,
     /// One pairing (and change of keys) at a time.
     pairing: tokio::sync::Mutex<()>,
+    /// Bringing the trusted keys in line, or forgetting one here: one at a
+    /// time, so a list read before a key was forgotten never trusts it
+    /// again.
+    trusting: tokio::sync::Mutex<()>,
     /// Where Moves keep what they send and receive.
     moves_dir: PathBuf,
     move_timeout: Duration,
@@ -443,6 +447,7 @@ impl Core {
             link: OnceLock::new(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
+            trusting: tokio::sync::Mutex::new(()),
             home,
             moves_dir,
             move_timeout,
@@ -793,7 +798,10 @@ impl Core {
         // Read before they are trusted: those hear of it at once.
         let waiting = mesh.network.waiting();
         let removed = self.drop_removed().await;
-        let trusted = trust_paired(&self.store, mesh.network.as_ref(), &mesh.client);
+        let trusted = {
+            let _trusting = self.trusting.lock().await;
+            trust_paired(&self.store, mesh.network.as_ref(), &mesh.client)
+        };
         let told = self.tell_addrs().await;
         settled.map(drop).and(removed).and(trusted).and(told)?;
         Ok(waiting)
@@ -1112,6 +1120,7 @@ impl Core {
     /// may be paired again later.
     async fn forget_here(&self, id: &DeviceId) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
+        let _trusting = self.trusting.lock().await;
         mesh.network.revoke(id);
         mesh.mirrorer.forget(id);
         if let Some(host) = &mesh.host {

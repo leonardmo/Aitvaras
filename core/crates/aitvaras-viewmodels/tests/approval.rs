@@ -52,6 +52,17 @@ async fn start(
     keys: Arc<MemorySecretStore>,
     dir: Arc<tempfile::TempDir>,
 ) -> Peer {
+    start_with(net, name, keys, dir, None).await
+}
+
+/// [`start`], with `gate` between the core and its mesh.
+async fn start_with(
+    net: &MemoryNetwork,
+    name: &'static str,
+    keys: Arc<MemorySecretStore>,
+    dir: Arc<tempfile::TempDir>,
+    gate: Option<Arc<PinGate>>,
+) -> Peer {
     let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
     config.frame = Duration::from_millis(1);
     config.clock = Some(ManualClock::new());
@@ -70,8 +81,15 @@ async fn start(
         mesh.trust().pin(DeviceId::from_hex(&id).unwrap());
     }
     let server = name.starts_with("Server");
+    let network: Arc<dyn Network> = match gate {
+        Some(gate) => Arc::new(Gated {
+            inner: mesh.clone(),
+            gate,
+        }),
+        None => Arc::new(mesh.clone()),
+    };
     core.attach_mesh(MeshSetup {
-        network: Arc::new(mesh.clone()),
+        network,
         inbox,
         peers_file,
         info: Arc::new(Info(name)),
@@ -1097,4 +1115,360 @@ async fn a_turn_down_after_joining_elsewhere_removes_nothing() {
         eventually(async || !matches!(laptop.state().await, GroupState::Waiting { .. })).await;
         assert_eq!(laptop.state().await, GroupState::Member, "away: {away}");
     }
+}
+
+/// Holds `peer`'s store writer until the returned sender is dropped or
+/// sends, so a write queued meanwhile runs only after what the test does.
+async fn hold_writer(
+    peer: &Peer,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    tokio::task::JoinHandle<Result<(), aitvaras_store::StoreError>>,
+) {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (started, running) = tokio::sync::oneshot::channel::<()>();
+    let store = peer.core.store().clone();
+    let block = tokio::spawn(async move {
+        store
+            .write(move |_| {
+                let _ = started.send(());
+                let _ = held.recv();
+                Ok(())
+            })
+            .await
+    });
+    running.await.unwrap();
+    (release, block)
+}
+
+/// A pairing answer from the server that is stored after the user unpaired
+/// it on the waiting laptop (`laptop`'s writer is held meanwhile) changes
+/// nothing there. Returns once the laptop has handled it.
+async fn answer_after_unpairing(server: &Peer, laptop: &Peer, info: aitvaras_peer::JoinInfo) {
+    let (release, block) = hold_writer(laptop).await;
+    let client = server.client(laptop);
+    let late = tokio::spawn(async move { client.join(info).await });
+    // Only lets code that reads before its write do so before the unpair;
+    // what the laptop ends with doesn't depend on it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let server_id = server.mesh.local_id();
+    let (core, hex) = (laptop.core.clone(), server.id());
+    let unpair = tokio::spawn(async move { core.unpair(&hex).await });
+    eventually(async || !laptop.mesh.trust().is_waiting(&server_id)).await;
+    release.send(()).unwrap();
+    block.await.unwrap().unwrap();
+    unpair.await.unwrap().unwrap();
+    // Answered only after the laptop handled it.
+    let _ = late.await;
+}
+
+/// "You're in", stored after the user unpaired the server on the waiting
+/// laptop: it joins nothing and trusts nobody again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_stored_after_unpairing_joins_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let entry = |p: &Peer, role| accepted::Accepted {
+        mesh_id: p.id(),
+        role: Some(role),
+        name: p.name.into(),
+        upgraded: false,
+    };
+    let info = aitvaras_peer::JoinInfo {
+        role: DeviceRole::Server,
+        name: "Server".into(),
+        grouped: true,
+        accepts: true,
+        approvers: Vec::new(),
+        records: Vec::new(),
+        yours: Vec::new(),
+        group: vec![
+            entry(&server, DeviceRole::Server),
+            entry(&mac, DeviceRole::Screen),
+            entry(&laptop, DeviceRole::Screen),
+        ],
+    };
+    answer_after_unpairing(&server, &laptop, info).await;
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(
+        !laptop.accepts(&server),
+        "joined the group after the unpair"
+    );
+    assert!(
+        !laptop.mesh.trust().is_pinned(&server.mesh.local_id()),
+        "trusted again"
+    );
+}
+
+/// "I have no group" (the laptop would introduce the server), stored
+/// after the user unpaired it there: it introduces nobody, and the key
+/// stays forgotten.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_stored_after_unpairing_introduces_nobody() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let info = aitvaras_peer::JoinInfo {
+        role: DeviceRole::Server,
+        name: "Server".into(),
+        grouped: false,
+        accepts: false,
+        approvers: Vec::new(),
+        records: Vec::new(),
+        yours: Vec::new(),
+        group: Vec::new(),
+    };
+    answer_after_unpairing(&server, &laptop, info).await;
+    let id = server.id();
+    let forgotten = laptop
+        .core
+        .store()
+        .read(move |conn| Ok(accepted::forgotten(conn)?.contains(&id)))
+        .unwrap();
+    assert!(forgotten, "the key isn't forgotten any more");
+    assert!(
+        !laptop.accepts(&server),
+        "accepted the server after the unpair"
+    );
+    assert!(
+        !laptop.mesh.trust().is_pinned(&server.mesh.local_id()),
+        "trusted again"
+    );
+    assert_eq!(laptop.state().await, GroupState::Alone);
+}
+
+/// A pin held back: says when it waits, waits to be let go, says when it
+/// is done.
+struct Held {
+    waits: tokio::sync::oneshot::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+    done: tokio::sync::oneshot::Sender<()>,
+}
+
+/// Watches one key's trust on a device: every pin and revoke of it, in
+/// order, and it can hold the next pin of it until the test lets it go.
+#[derive(Default)]
+struct PinGate {
+    key: std::sync::Mutex<Option<DeviceId>>,
+    events: std::sync::Mutex<Vec<&'static str>>,
+    held: std::sync::Mutex<Option<Held>>,
+}
+
+impl PinGate {
+    fn watch(&self, key: DeviceId) {
+        *self.key.lock().unwrap() = Some(key);
+    }
+
+    /// The next pin of the key waits until the returned sender sends.
+    /// The receivers say when one waits, and when it is done.
+    fn hold_next_pin(
+        &self,
+    ) -> (
+        std::sync::mpsc::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let (let_go, release) = std::sync::mpsc::channel();
+        let (waits, waiting) = tokio::sync::oneshot::channel();
+        let (done, finished) = tokio::sync::oneshot::channel();
+        *self.held.lock().unwrap() = Some(Held {
+            waits,
+            release,
+            done,
+        });
+        (let_go, waiting, finished)
+    }
+
+    fn watches(&self, id: &DeviceId) -> bool {
+        *self.key.lock().unwrap() == Some(*id)
+    }
+
+    fn saw(&self, id: &DeviceId, what: &'static str) {
+        if self.watches(id) {
+            self.events.lock().unwrap().push(what);
+        }
+    }
+
+    fn events(&self) -> Vec<&'static str> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+#[derive(Clone)]
+struct Gated {
+    inner: MemoryMesh,
+    gate: Arc<PinGate>,
+}
+
+impl std::fmt::Debug for Gated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gated")
+    }
+}
+
+#[async_trait::async_trait]
+impl Mesh for Gated {
+    fn local_id(&self) -> DeviceId {
+        self.inner.local_id()
+    }
+    async fn request(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Vec<u8>, aitvaras_mesh::MeshError> {
+        self.inner.request(to, body, deadline).await
+    }
+    async fn send(
+        &self,
+        to: DeviceId,
+        body: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<(), aitvaras_mesh::MeshError> {
+        self.inner.send(to, body, deadline).await
+    }
+    fn is_checked(&self, to: &DeviceId) -> bool {
+        self.inner.is_checked(to)
+    }
+    fn mark_checked(&self, to: &DeviceId) {
+        self.inner.mark_checked(to);
+    }
+    fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
+        self.inner.sign(message)
+    }
+}
+
+#[async_trait::async_trait]
+impl Network for Gated {
+    async fn pair(
+        &self,
+        link: &aitvaras_mesh::PairingLink,
+    ) -> Result<(), aitvaras_mesh::MeshError> {
+        Network::pair(&self.inner, link).await
+    }
+    fn revoke(&self, id: &DeviceId) {
+        self.gate.saw(id, "revoke");
+        Network::revoke(&self.inner, id);
+    }
+    fn remove(&self, id: &DeviceId) {
+        self.gate.saw(id, "revoke");
+        Network::remove(&self.inner, id);
+    }
+    fn dismiss(&self, id: &DeviceId, by: &str) {
+        self.gate.saw(id, "revoke");
+        Network::dismiss(&self.inner, id, by);
+    }
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        Network::farewells(&self.inner)
+    }
+    fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), aitvaras_mesh::MeshError> {
+        Network::replace_identity(&self.inner, identity)
+    }
+    fn hold_pairings(&self) {
+        Network::hold_pairings(&self.inner);
+    }
+    fn wait(&self, id: DeviceId) {
+        Network::wait(&self.inner, id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        Network::waiting(&self.inner)
+    }
+    fn pin(&self, id: DeviceId) {
+        let held = if self.gate.watches(&id) {
+            self.gate.held.lock().unwrap().take()
+        } else {
+            None
+        };
+        let done = held.map(|held| {
+            let _ = held.waits.send(());
+            let _ = held.release.recv();
+            held.done
+        });
+        // Recorded as it happens, after any hold.
+        self.gate.saw(&id, "pin");
+        Network::pin(&self.inner, id);
+        if let Some(done) = done {
+            let _ = done.send(());
+        }
+    }
+    fn pinned(&self) -> Vec<DeviceId> {
+        Network::pinned(&self.inner)
+    }
+    fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
+        Network::set_addrs(&self.inner, id, addrs);
+    }
+}
+
+/// A device told it was removed forgets a key the user removes there
+/// while the step that brings its trusted keys in line has read the list
+/// with that key in it: the key is never pinned again after it was
+/// dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_forgotten_while_the_keys_are_brought_in_line_stays_forgotten() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let gate = Arc::new(PinGate::default());
+    let mac = start_with(
+        &net,
+        "Mac",
+        Arc::default(),
+        Arc::new(tempfile::tempdir().unwrap()),
+        Some(gate.clone()),
+    )
+    .await;
+    mac.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &phone.core).await;
+    eventually(async || {
+        mac.catch_up().await;
+        mac.accepts(&phone)
+    })
+    .await;
+    phone.core.unpair(&mac.id()).await.unwrap();
+    eventually(async || matches!(mac.state().await, GroupState::Removed { .. })).await;
+
+    let phone_id = phone.mesh.local_id();
+    gate.watch(phone_id);
+    let (release, waiting, finished) = gate.hold_next_pin();
+    // Any change to the devices brings the trusted keys in line again.
+    mac.core
+        .store()
+        .write(|ctx| ctx.set_joining(None))
+        .await
+        .unwrap();
+    waiting.await.unwrap();
+    let (core, hex) = (mac.core.clone(), phone.id());
+    let mut unpair = tokio::spawn(async move { core.unpair(&hex).await });
+    // Only gives an unpair that doesn't wait for that step the time to
+    // finish first; what the Mac ends with doesn't depend on it.
+    let early = tokio::time::timeout(Duration::from_millis(200), &mut unpair)
+        .await
+        .ok();
+    release.send(()).unwrap();
+    match early {
+        Some(done) => done,
+        None => unpair.await,
+    }
+    .unwrap()
+    .unwrap();
+    finished.await.unwrap();
+    let events = gate.events();
+    let dropped = events
+        .iter()
+        .position(|e| *e == "revoke")
+        .expect("never dropped");
+    assert!(
+        !events[dropped..].contains(&"pin"),
+        "trusted again after it was dropped: {events:?}"
+    );
+    assert!(!mac.mesh.trust().is_pinned(&phone_id), "still trusted");
+    let file = Peers::load(&mac.dir.path().join("peers.json"));
+    assert!(!file.pinned.contains(&phone.id()), "saved as trusted");
 }
