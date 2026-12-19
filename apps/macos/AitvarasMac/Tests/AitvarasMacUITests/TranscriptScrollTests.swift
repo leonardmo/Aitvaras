@@ -92,6 +92,53 @@ final class TranscriptHarness {
 
 @MainActor
 final class TranscriptScrollTests: XCTestCase {
+    func testFindKeepsAnUnsentAnswerAcrossDistantWindows() {
+        let h = TranscriptHarness()
+        let question = QuestionView(id: "q", prompt: "Which?", options: [], multiple: false, freeText: true)
+        let card = TranscriptRow(seq: 1000, item: .questions(
+            request: "question", questions: [question], answered: false, actionable: true))
+        let tail = TranscriptPatch.reset(rows: messages(851...999) + [card], total: 1000,
+                                         newer: 0, live: idle, streaming: nil)
+        h.apply([tail])
+        guard case .card(_, let inputs) = h.controller.layout(ofRow: 149).parts.first else {
+            return XCTFail("missing question")
+        }
+        inputs.type("Draft", in: question)
+        h.controller.showMatch(15, preview: "message")
+        h.apply([.reset(rows: messages(1...60), total: 1000, newer: 940, live: idle, streaming: nil)])
+        h.controller.jumpToLatest()
+        h.apply([tail])
+        guard case .card(_, let returned) = h.controller.layout(ofRow: 149).parts.first else {
+            return XCTFail("missing question")
+        }
+        XCTAssertEqual(returned.values(for: question), ["Draft"])
+    }
+
+    func testFindRequestsUnloadedHistoryAndTemporarilyUnfoldsTheWholeTool() throws {
+        let h = TranscriptHarness()
+        h.apply([.reset(rows: messages(851...1000), total: 1000, newer: 0, live: idle, streaming: nil)])
+        h.controller.showMatch(15, preview: "output 2")
+        XCTAssertEqual(h.requests, [.around(seq: 15, before: 300, after: 300)])
+        var earlier = messages(1...60)
+        var folded = tool(15, outputLines: 40)
+        folded.grouped = true
+        earlier[14] = folded
+        h.apply([.reset(rows: earlier, total: 1000, newer: 940, live: idle, streaming: nil)])
+        XCTAssertFalse(h.controller.state.isFollowing)
+        XCTAssertEqual(try XCTUnwrap(h.position(of: 15)), 0, accuracy: 1)
+        let layout = h.controller.layout(ofRow: 14)
+        guard case .text(let output) = layout.parts.last else { return XCTFail("missing tool output") }
+        XCTAssertTrue(output.string.hasPrefix("output 0\n"))
+        XCTAssertTrue(output.string.hasSuffix("output 39"))
+        h.userScroll(toTop: h.table.rect(ofRow: 20).minY)
+        let before = try XCTUnwrap(h.position(of: 21))
+        h.apply([.counts(total: 1001, newer: 941)])
+        XCTAssertEqual(try XCTUnwrap(h.position(of: 21)), before, accuracy: 1)
+        h.controller.clearMatch()
+        XCTAssertTrue(h.controller.layout(ofRow: 14).parts.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(h.position(of: 21)), before, accuracy: 1)
+    }
+
     func testFollowingKeepsAGrowingToolRowVisible() {
         let h = TranscriptHarness()
         h.apply([.reset(rows: messages(1...40) + [tool(41, outputLines: 1)], total: 41, newer: 0, live: idle, streaming: nil)])

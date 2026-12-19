@@ -4672,6 +4672,74 @@ public func FfiConverterTypeChatLink_lift(_ buf: RustBuffer) throws -> ChatLink 
 }
 
 
+public struct ChatMatches: Equatable, Hashable {
+    public var chatId: String
+    public var count: UInt64
+    /**
+     * All matching row numbers in Find, just the first in the sidebar.
+     */
+    public var rows: [UInt64]
+    public var preview: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(chatId: String, count: UInt64, 
+        /**
+         * All matching row numbers in Find, just the first in the sidebar.
+         */rows: [UInt64], preview: String) {
+        self.chatId = chatId
+        self.count = count
+        self.rows = rows
+        self.preview = preview
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatMatches: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatMatches: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatMatches {
+        return
+            try ChatMatches(
+                chatId: FfiConverterString.read(from: &buf), 
+                count: FfiConverterUInt64.read(from: &buf), 
+                rows: FfiConverterSequenceUInt64.read(from: &buf), 
+                preview: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatMatches, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.chatId, into: &buf)
+        FfiConverterUInt64.write(value.count, into: &buf)
+        FfiConverterSequenceUInt64.write(value.rows, into: &buf)
+        FfiConverterString.write(value.preview, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatMatches_lift(_ buf: RustBuffer) throws -> ChatMatches {
+    return try FfiConverterTypeChatMatches.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatMatches_lower(_ value: ChatMatches) -> RustBuffer {
+    return FfiConverterTypeChatMatches.lower(value)
+}
+
+
 /**
  * One model an agent CLI offers on this device (#282), for the Model chip.
  */
@@ -4770,6 +4838,88 @@ public func FfiConverterTypeChatModel_lift(_ buf: RustBuffer) throws -> ChatMode
 #endif
 @Sendable public func FfiConverterTypeChatModel_lower(_ value: ChatModel) -> RustBuffer {
     return FfiConverterTypeChatModel.lower(value)
+}
+
+
+public struct ChatSearch: Equatable, Hashable {
+    public var query: String
+    /**
+     * None for the sidebar.
+     */
+    public var chatId: String?
+    public var toolOutput: Bool
+    public var thinking: Bool
+    public var attachmentNames: Bool
+    /**
+     * Fetch an excerpt only on an explicit jump.
+     */
+    public var selected: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(query: String, 
+        /**
+         * None for the sidebar.
+         */chatId: String?, toolOutput: Bool, thinking: Bool, attachmentNames: Bool, 
+        /**
+         * Fetch an excerpt only on an explicit jump.
+         */selected: UInt64?) {
+        self.query = query
+        self.chatId = chatId
+        self.toolOutput = toolOutput
+        self.thinking = thinking
+        self.attachmentNames = attachmentNames
+        self.selected = selected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatSearch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatSearch: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatSearch {
+        return
+            try ChatSearch(
+                query: FfiConverterString.read(from: &buf), 
+                chatId: FfiConverterOptionString.read(from: &buf), 
+                toolOutput: FfiConverterBool.read(from: &buf), 
+                thinking: FfiConverterBool.read(from: &buf), 
+                attachmentNames: FfiConverterBool.read(from: &buf), 
+                selected: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatSearch, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.query, into: &buf)
+        FfiConverterOptionString.write(value.chatId, into: &buf)
+        FfiConverterBool.write(value.toolOutput, into: &buf)
+        FfiConverterBool.write(value.thinking, into: &buf)
+        FfiConverterBool.write(value.attachmentNames, into: &buf)
+        FfiConverterOptionUInt64.write(value.selected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatSearch_lift(_ buf: RustBuffer) throws -> ChatSearch {
+    return try FfiConverterTypeChatSearch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatSearch_lower(_ value: ChatSearch) -> RustBuffer {
+    return FfiConverterTypeChatSearch.lower(value)
 }
 
 
@@ -17232,6 +17382,31 @@ fileprivate struct FfiConverterOptionTypeToolRowState: FfiConverterRustBuffer {
         case 1: return try FfiConverterTypeToolRowState.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt64]
+
+    public static func write(_ value: [UInt64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt64.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt64] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt64]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt64.read(from: &buf))
+        }
+        return seq
     }
 }
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
     let ready: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v1')
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v2')
          AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='history_fts')",
         [],
         |r| r.get(0),
@@ -19,14 +19,14 @@ pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
     }
     let tx = conn.transaction()?;
     tx.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
-      body,files,content='history_docs',content_rowid='id',tokenize='unicode61 remove_diacritics 2');
+      body,files,message,output,thinking,names,content='history_content',content_rowid='id',tokenize='unicode61 remove_diacritics 2');
       INSERT INTO history_fts(history_fts,rank) VALUES('secure-delete',1);
       INSERT INTO history_fts(history_fts) VALUES('rebuild');
       INSERT OR IGNORE INTO history_dirty SELECT 0,id,0 FROM chats;
       INSERT OR IGNORE INTO history_dirty SELECT 1,id,0 FROM mirrors;
       INSERT OR IGNORE INTO history_dirty SELECT 0,chat,seq FROM transcript;
       INSERT OR IGNORE INTO history_dirty SELECT 1,chat,seq FROM mirror_rows;
-      INSERT OR REPLACE INTO meta(key,value) VALUES ('history_index_v1',x'01');")?;
+      INSERT OR REPLACE INTO meta(key,value) VALUES ('history_index_v2',x'01');")?;
     refresh(&tx)?;
     tx.commit()?;
     Ok(())
@@ -41,6 +41,8 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
         let mirror: bool = row.get(0)?;
         let chat: Vec<u8> = row.get(1)?;
         let seq: i64 = row.get(2)?;
+        conn.prepare_cached("DELETE FROM find_docs WHERE mirror=? AND chat=? AND seq=?")?
+            .execute(params![mirror, chat, seq])?;
         conn.prepare_cached("DELETE FROM history_docs WHERE mirror=? AND chat=? AND seq=?")?
             .execute(params![mirror, chat, seq])?;
         conn.prepare_cached("DELETE FROM history_attachments WHERE mirror=? AND chat=? AND seq=?")?
@@ -64,6 +66,7 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
             let Ok(row) = serde_json::from_str::<Value>(&raw) else {
                 continue;
             };
+            crate::find::index(conn, mirror, &chat, seq, &row)?;
             if row["row"] == "user" && row["attachments"].as_array().is_some_and(|a| !a.is_empty())
             {
                 conn.prepare_cached("INSERT INTO history_attachments VALUES(?,?,?)")?
@@ -125,7 +128,8 @@ fn project_row(row: &Value) -> Option<(&'static str, String, String)> {
                 files.clear();
             }
             let output = row["output"].as_str()?;
-            let output = &output[output.ceil_char_boundary(output.len().saturating_sub(16384))..];
+            let output = &output[output
+                .ceil_char_boundary(output.len().saturating_sub(crate::find::MAX_TOOL_OUTPUT))..];
             let body =
                 serde_json::json!({"name":name,"input":input,"output":output,"state":row["state"]})
                     .to_string();

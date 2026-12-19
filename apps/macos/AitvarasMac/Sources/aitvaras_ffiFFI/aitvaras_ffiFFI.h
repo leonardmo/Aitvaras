@@ -606,6 +606,11 @@ RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_run_demo(uint64_t ptr, Rus
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_search_activity(uint64_t ptr, RustBuffer query, uint32_t limit
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_CHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_CHATS
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_search_chats(uint64_t ptr, RustBuffer request
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_SETTINGS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEARCH_SETTINGS
 RustBuffer uniffi_aitvaras_ffi_fn_method_aitvarascore_search_settings(uint64_t ptr, RustBuffer query, RustCallStatus *_Nonnull out_status
@@ -1773,6 +1778,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_run_demo(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEARCH_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEARCH_ACTIVITY
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_activity(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEARCH_CHATS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEARCH_CHATS
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_search_chats(void
     
 );
 #endif

@@ -49,6 +49,7 @@ pub mod usage;
 mod window;
 
 pub use crate::core::conversation::MessageTool;
+pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;
 pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
