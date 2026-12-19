@@ -1279,6 +1279,43 @@ async fn a_continued_full_access_chat_starts_in_auto() {
     assert_eq!(record.mode, Mode::Auto);
 }
 
+/// The project was deleted on another device, and its tombstone reached
+/// this one: a copy of the project's chat stays readable but doesn't
+/// continue here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_doesnt_continue_in_a_deleted_project() {
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = mac.chat(&project, "Gone soon", vec![user("Hi")]).await;
+    server.core.pull_mirrors().await.unwrap();
+    eventually(|| server.mirror(chat).is_some()).await;
+    let p: ProjectId = project.parse().unwrap();
+    server
+        .store()
+        .write(move |ctx| ctx.delete_project(p))
+        .await
+        .unwrap();
+    net.set_online(mac.mesh.local_id(), false);
+    let chats_here = || {
+        server
+            .store()
+            .read(
+                |c| Ok(c.query_row("SELECT COUNT(*) FROM chats", [], |row| row.get::<_, i64>(0))?),
+            )
+            .unwrap()
+    };
+    let before = chats_here();
+    let continued = server.core.continue_from_mirror(&chat.to_string()).await;
+    assert!(
+        matches!(
+            &continued,
+            Err(aitvaras_viewmodels::CoreError::NotFound { .. })
+        ),
+        "{continued:?}"
+    );
+    assert_eq!(chats_here(), before);
+    assert!(server.mirror(chat).is_some());
+}
+
 /// A tombstone relayed for a chat this device owns never marks it deleted
 /// here, so its own heads keep going out as live chats.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -20,7 +20,9 @@ use aitvaras_model::{
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
 use aitvaras_testkit::agent::turn_ended;
-use common::{FakeLauncher, GatedLauncher, Missing, ReplayLauncher, reopen, sent_text, setup};
+use common::{
+    FakeLauncher, GatedLauncher, Missing, ReplayLauncher, Setup, reopen, sent_text, setup,
+};
 
 const CLAUDE: AgentKind = AgentKind::Claude;
 const CODEX: AgentKind = AgentKind::Codex;
@@ -313,6 +315,79 @@ async fn busy_compaction_refuses_a_project_deleted_elsewhere() {
     agent.end_turn();
     s.finish_turn(chat, None).await;
     assert_eq!(agent.sent(), ["Hello"]);
+}
+
+/// A chat whose project another device deleted while this one was offline.
+async fn chat_in_a_project_deleted_elsewhere(
+    launcher: Arc<FakeLauncher>,
+) -> (Setup, ChatId, aitvaras_model::ProjectId) {
+    let s = setup(launcher).await;
+    let path = s.dir.path().to_str().unwrap().to_owned();
+    let project = s
+        .store
+        .write(move |ctx| {
+            let project = ctx.create_project("Example")?;
+            aitvaras_store::chats::set_folder(ctx, project.id, Some(&path))?;
+            Ok(project.id)
+        })
+        .await
+        .unwrap();
+    let chat = s.service.start_chat(project, CODEX, "Hello").await.unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+    (s, chat, project)
+}
+
+#[tokio::test]
+async fn a_busy_chat_queues_nothing_for_a_project_deleted_elsewhere() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let (s, chat, project) = chat_in_a_project_deleted_elsewhere(launcher.clone()).await;
+    s.store
+        .write(move |ctx| ctx.delete_project(project))
+        .await
+        .unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    let sent = s.service.send(chat, "One more thing").await;
+    assert!(
+        matches!(
+            sent,
+            Err(ChatError::Store(aitvaras_store::StoreError::NotFound(
+                "project"
+            )))
+        ),
+        "{sent:?}"
+    );
+    assert!(s.queue(chat).is_empty());
+
+    let agent = launcher.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(agent.sent(), ["Hello"]);
+    assert!(s.queue(chat).is_empty());
+}
+
+#[tokio::test]
+async fn an_idle_chat_starts_no_turn_in_a_project_deleted_elsewhere() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let (s, chat, project) = chat_in_a_project_deleted_elsewhere(launcher.clone()).await;
+    let agent = launcher.latest();
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    let before = s.rows(chat).len();
+
+    s.store
+        .write(move |ctx| ctx.delete_project(project))
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.service.send(chat, "Next").await,
+        Err(ChatError::NotFound("project"))
+    ));
+    assert_eq!(s.rows(chat).len(), before);
+    assert_eq!(agent.sent(), ["Hello"]);
+    assert!(s.queue(chat).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
