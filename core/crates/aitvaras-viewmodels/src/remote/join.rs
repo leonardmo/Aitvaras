@@ -413,16 +413,21 @@ impl Joiner {
                 {
                     ctx.join_group(&me, &info.group)?;
                 }
-                let waits = (info.grouped && !info.accepts && !introduces).then(|| Joining {
-                    device: them.clone(),
-                    on: info
-                        .approvers
-                        .iter()
-                        .take(MAX_NAMES)
-                        .map(|name| clean_name(name))
-                        .filter(|name| !name.is_empty())
-                        .collect(),
-                });
+                // An answer that arrives after the user unpaired `peer` here
+                // (Stop Waiting, Unpair) makes nothing wait again: the
+                // unpair revokes the key before it clears the waiting.
+                let trusted = network.pinned().contains(&peer) || network.waiting().contains(&peer);
+                let waits =
+                    (trusted && info.grouped && !info.accepts && !introduces).then(|| Joining {
+                        device: them.clone(),
+                        on: info
+                            .approvers
+                            .iter()
+                            .take(MAX_NAMES)
+                            .map(|name| clean_name(name))
+                            .filter(|name| !name.is_empty())
+                            .collect(),
+                    });
                 let now = joining(ctx.conn())?;
                 let done = now.as_ref().is_some_and(|j| j.device == them);
                 if waits.is_some() && waits != now || waits.is_none() && done {
