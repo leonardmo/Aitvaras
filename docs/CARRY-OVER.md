@@ -72,7 +72,7 @@ marked `→ #n` moved into a new issue for the rewrite.
   filler words ("can you", "please", "bitte"), then a 2–4 word model title
   with a calm fade. Wait for real text if the first message is only a command
   or attachment. Manual rename stays.
-- → #206 **Find in chat and search across chats** (#84): search stored entries,
+- [x] **Find in chat and search across chats** (#84, #206): search stored entries,
   not views. Options for tool output, thinking and attachment names. Case and
   diacritic insensitive by default. Unfold a folded match while it's
   selected. Don't move the reading position until the user jumps, and don't
@@ -80,7 +80,7 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [x] **Live project activity** (#85, #302): running chats and files changed
   this turn, including across paired devices.
 - [x] **Find earlier project work** (#85, #303): index chat history, search
-  across devices and read permitted entries in pages. Search UI stays in #206.
+  across devices and read permitted entries in pages. See #206 for the Mac controls.
 - [x] **Concurrent edits** (#85, #304) include live project facts, the
   running chats tool and advisory same-file warnings.
 - [x] **Conversations** (#85, #305) connect pairs or whole projects and

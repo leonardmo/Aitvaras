@@ -29,6 +29,9 @@ struct ChatPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if !displaysChanges, session.find.focusRequest > 0 {
+                ChatFindBar(finder: session.find)
+            }
             if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil, !projectUnavailable,
                let chat = session.openChat {
                 GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
@@ -64,6 +67,9 @@ struct ChatPane: View {
             get: { session.attachmentPreview },
             set: { session.attachmentPreview = $0 }
         ))
+        .onChange(of: session.find.focusRequest) {
+            if session.find.focusRequest > 0 { showingChanges = false }
+        }
         .onChange(of: session.selection) { clearChanges() }
         .onChange(of: hasChanges) { _, available in
             if !available { clearChanges() }

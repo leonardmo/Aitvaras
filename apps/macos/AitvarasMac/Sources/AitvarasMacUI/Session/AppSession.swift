@@ -9,6 +9,8 @@ import Observation
 @Observable
 public final class AppSession {
     public let core: AitvarasCore
+    let find: ChatFinder
+    let search: ChatFinder
     public let projects = KeyedList<ProjectsPatch>()
     public let approvals = KeyedList<ApprovalsPatch>()
     public let chats = KeyedList<ChatsPatch>()
@@ -92,6 +94,8 @@ public final class AppSession {
 
     init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
         self.core = core
+        find = ChatFinder(core: core)
+        search = ChatFinder(core: core)
         self.notifier = notifier
         self.userCheck = userCheck
         var requestWindow: (WindowRequest) -> Void = { _ in }
@@ -121,6 +125,8 @@ public final class AppSession {
         subscriptions.append(core.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
             guard let self else { return }
             chats.apply($0)
+            find.refresh()
+            search.refresh()
             markLoaded(.chats)
             markOpenChatSeen()
             // Only this Mac's own chats keep it awake.
@@ -130,6 +136,8 @@ public final class AppSession {
         subscriptions.append(core.subscribeMirrors(listener: PatchFeed<MirrorsPatch> { [weak self] in
             guard let self else { return }
             mirrors.apply($0)
+            find.refresh()
+            search.refresh()
             followSelection()
         }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
@@ -168,6 +176,8 @@ public final class AppSession {
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
         await closeProjectDeletion()
+        find.close()
+        search.close()
         await settings.flush()
         await memory.close()
         keepAwake.set(false)
@@ -402,9 +412,21 @@ public final class AppSession {
         return others
     }
 
+    func openMatch(_ placed: PlacedChat, seq: UInt64) {
+        select(placed.selection)
+        guard let openChat, openChat.id == placed.chat.id else { return }
+        find.open(openChat)
+        find.toolOutput = search.toolOutput
+        find.thinking = search.thinking
+        find.names = search.names
+        find.query = search.query
+        find.jump(seq)
+    }
+
     /// Shows a chat, a new-chat composer, the activity log, the devices or the settings.
     public func select(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
+        find.close()
         self.selection = selection
         attachmentPreview = nil
         let previous = openChat

@@ -2034,3 +2034,217 @@ async fn a_known_read_runs_without_a_card_in_ask() {
     assert!(card.summary.contains("rm -rf src"), "{}", card.summary);
     assert!(!agent.answers().iter().any(|(id, _)| id == "change"));
 }
+
+#[tokio::test]
+async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates() {
+    use aitvaras_store::find::{self, Options};
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "considering".into(),
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Read".into(),
+        input: serde_json::json!({"path":"note"}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::json!("readresult"),
+    });
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "organizing".into(),
+    });
+    agent.emit(AgentEvent::PlanUpdated {
+        steps: vec![aitvaras_agents::PlanStep {
+            text: "outline".into(),
+            status: aitvaras_agents::StepStatus::Pending,
+        }],
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "plan".into(),
+        name: "TodoWrite".into(),
+        input: serde_json::json!({"todos":[]}),
+    });
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "rechecking".into(),
+    });
+    agent.emit(AgentEvent::PlanUpdated {
+        steps: vec![aitvaras_agents::PlanStep {
+            text: "outline".into(),
+            status: aitvaras_agents::StepStatus::Completed,
+        }],
+    });
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "synthesizing".into(),
+    });
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "partial".into(),
+    });
+    let found = |query, thinking| {
+        s.store
+            .read(|conn| {
+                find::search(
+                    conn,
+                    Some(chat),
+                    query,
+                    Options {
+                        output: true,
+                        thinking,
+                        names: true,
+                    },
+                    None,
+                )
+            })
+            .unwrap()
+    };
+    s.wait_until("indexed tool while streaming", |s| {
+        (s.service.live(chat).streaming == "partial" && !found("readresult", false).is_empty())
+            .then_some(())
+    })
+    .await;
+    assert!(found("considering", false).is_empty());
+    assert_eq!(
+        found("considering", true)[0].rows,
+        found("readresult", false)[0].rows
+    );
+    assert!(found("partial", false).is_empty());
+    assert!(s.service.live(chat).thinking.is_empty());
+    agent.emit(AgentEvent::Message {
+        item: "answer".into(),
+        role: aitvaras_agents::Role::Assistant,
+        text: "partial answer".into(),
+        input: None,
+        commentary: false,
+    });
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(
+        found("organizing", true)[0].rows,
+        found("outline", false)[0].rows
+    );
+    assert_eq!(
+        found("rechecking", true)[0].rows,
+        found("outline", false)[0].rows
+    );
+    assert!(found("synthesizing", false).is_empty());
+    assert_eq!(
+        found("synthesizing", true)[0].rows,
+        found("answer", false)[0].rows
+    );
+}
+
+#[tokio::test]
+async fn find_omits_thinking_around_redacted_calls_and_approvals() {
+    use aitvaras_agents::{RequestId, ToolStatus};
+    use aitvaras_store::{chats, find};
+    use serde_json::json;
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    for (name, input, approval) in [
+        (
+            "aitvaras_memory_update",
+            json!({"text":"omittedword"}),
+            false,
+        ),
+        (
+            "mcp__aitvaras__call_tool",
+            json!({"name":"aitvaras_memory_trash","arguments":{"reason":"omittedword"}}),
+            true,
+        ),
+        (
+            "aitvaras_read_project_chat",
+            json!({"query":"omittedword"}),
+            false,
+        ),
+        (
+            "aitvaras_propose_configuration",
+            json!({"reason":"omittedword"}),
+            false,
+        ),
+    ] {
+        let launched = fake.launched();
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+            .await
+            .unwrap();
+        s.wait_until("the agent", |_| (fake.launched() > launched).then_some(()))
+            .await;
+        let agent = fake.latest();
+        let think = || {
+            agent.emit(AgentEvent::ThinkingDelta {
+                item: None,
+                text: "omittedword".into(),
+            })
+        };
+        think();
+        if approval {
+            agent.emit(AgentEvent::Request {
+                id: RequestId("request".into()),
+                call: Some("one".into()),
+                kind: RequestKind::Approval {
+                    tool: name.into(),
+                    input,
+                },
+            });
+        } else {
+            agent.emit(AgentEvent::ToolStarted {
+                call: "one".into(),
+                name: name.into(),
+                input,
+            });
+        }
+        agent.emit(AgentEvent::ToolFinished {
+            call: "one".into(),
+            status: ToolStatus::Succeeded,
+            output: json!("omittedword"),
+        });
+        think();
+        agent.emit(AgentEvent::Message {
+            item: "answer".into(),
+            role: aitvaras_agents::Role::Assistant,
+            text: "finished".into(),
+            input: None,
+            commentary: false,
+        });
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+        s.store
+            .read(|conn| {
+                let rows = chats::range(conn, chat, 1, i64::MAX as u64)?;
+                assert!(rows.iter().any(|r| r.json.contains("finished")));
+                assert!(rows.iter().any(|r| r.json.contains(if approval {
+                    "\"card\""
+                } else {
+                    "\"tool\""
+                })));
+                let options = find::Options {
+                    output: true,
+                    thinking: true,
+                    names: true,
+                };
+                let hits = find::search(conn, Some(chat), "omittedword", options, None)?;
+                assert!(
+                    hits.is_empty() && rows.iter().all(|r| !r.json.contains("omittedword")),
+                    "{name}: {hits:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+}

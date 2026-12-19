@@ -65,7 +65,7 @@ Order decided as it starts:
   Workspace, CalDAV, mail triage.
 - **Mac app:** overlay, the rest of notifications, voice conversation and
   dictation.
-- **Chats:** find and search (#206), Plan (#133), the rest of the MCP
+- **Chats:** Plan (#133), the rest of the MCP
   gateway (#123), remote file browsing; split view and pop-out windows,
   looping chats, PR Auto-fix.
 - **Data import:** a one-time script from the Swift app's database

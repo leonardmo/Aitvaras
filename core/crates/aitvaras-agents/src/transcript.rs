@@ -124,11 +124,24 @@ pub struct RowTimes {
 impl RowTimes {
     /// The row's JSON with these times.
     pub fn write(self, row: &Row) -> serde_json::Result<String> {
+        self.write_with_thinking(row, None)
+    }
+
+    /// Keep a displayed reasoning summary beside the row, outside the
+    /// message or tool payload that can be replayed to an agent.
+    pub fn write_with_thinking(
+        self,
+        row: &Row,
+        thinking: Option<&str>,
+    ) -> serde_json::Result<String> {
         let mut json = serde_json::to_value(row)?;
         // A marker's JSON is read as a map with one key besides its tag.
         if !matches!(row, Row::Marker(_))
             && let Value::Object(fields) = &mut json
         {
+            if let Some(summary) = thinking {
+                fields.insert("thinking".into(), Value::from(summary));
+            }
             fields.insert(
                 "at".into(),
                 Value::from(vec![self.started_ms, self.changed_ms]),
@@ -270,6 +283,11 @@ impl Transcript {
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// The current turn's plan is updated in place.
+    pub fn plan_index(&self) -> Option<usize> {
+        self.plan
     }
 
     pub fn streaming(&self) -> &str {

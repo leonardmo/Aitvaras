@@ -103,8 +103,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0025_accepted_devices.sql"),
     ),
     (
-        "0026_memory_keywords",
-        include_str!("../migrations/0026_memory_keywords.sql"),
+        "0026_chat_find",
+        include_str!("../migrations/0026_chat_find.sql"),
+    ),
+    (
+        "0027_memory_keywords",
+        include_str!("../migrations/0027_memory_keywords.sql"),
     ),
 ];
 
@@ -149,7 +153,7 @@ pub(crate) fn migrate_list(
         }
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        if *name == "0026_memory_keywords" {
+        if *name == "0027_memory_keywords" {
             crate::memory::backfill_keywords(&tx)?;
         }
         tx.pragma_update(None, "user_version", version)?;

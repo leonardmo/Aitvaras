@@ -309,7 +309,7 @@ enum TranscriptLayouts {
             let memory
         ):
             if let memory { return memoryLine(memory, actions: actions) }
-            var layout = tool(name, summary, state, reason, output, outputCut, warnings)
+            var layout = tool(name, summary, state, reason, output, outputCut, warnings, expanded: expanded)
             if let flagged { layout.parts.insert(flaggedPart(flagged), at: min(1, layout.parts.count)) }
             return layout
         case .conversation(let id, let summary, let detail, let cancellable):
@@ -328,7 +328,7 @@ enum TranscriptLayouts {
             return layout
         case .command(let command, let output):
             var parts: [RowLayout.Part] = [.text(RowStyle.mono("$ " + command, color: text.terminal))]
-            let shown = lastLines(output, cut: false)
+            let shown = expanded ? output : lastLines(output, cut: false)
             if !shown.isEmpty { parts.append(.text(RowStyle.mono(shown, color: text.terminal))) }
             return RowLayout(style: .block(background: AitvarasTokens.Color.Surface.terminal), parts: parts)
         case .approval(
@@ -407,10 +407,10 @@ enum TranscriptLayouts {
         return layout
     }
 
-    /// A tool call: one line, with the output only when it failed.
+    /// A tool call: one line, with output on failure or when selected in Find.
     private static func tool(
         _ name: String, _ summary: String, _ state: ToolRowState, _ reason: String?, _ output: String,
-        _ outputCut: Bool, _ warnings: [String]
+        _ outputCut: Bool, _ warnings: [String], expanded: Bool
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         func note(_ words: String, _ color: SwiftUI.Color = AitvarasTokens.Color.Text.secondary) -> NSAttributedString {
@@ -430,8 +430,8 @@ enum TranscriptLayouts {
         if let reason, !reason.isEmpty {
             layout.parts.append(.text(note(reason)))
         }
-        if state == .failed {
-            let shown = lastLines(output, cut: outputCut)
+        if expanded || state == .failed {
+            let shown = expanded ? output : lastLines(output, cut: outputCut)
             if !shown.isEmpty { layout.parts.append(.text(RowStyle.mono(shown, color: text.secondary))) }
         }
         return layout

@@ -485,14 +485,25 @@ issues from that app that are still wanted.
 - **One full-text index** (SQLite FTS5 in the core) over user messages,
   answers, tool calls with their arguments, tool output (the up to 16 KB a
   row shows), thinking and attachment names. Matching ignores case and
-  accents.
+  accents. Each word matches a prefix, and all words must match the same
+  row. The index updates with stored rows and rebuilds on open if missing.
+  A partial answer stays live until it becomes a row. New rows keep the
+  activity panel's thinking summary (up to 1,200 bytes) alongside the
+  following tool, plan, request or answer. Memory, project history,
+  inter-chat message and configuration proposal calls can contain text
+  that the transcript omits. From such a call or approval through the end
+  of that turn, thinking stays live only. Older rows without summaries
+  stay as they are.
 - **⌘F in a chat** searches only that chat, including unloaded history, with
   "3 of 12", next/previous, and options for tool output, thinking (off by
   default) and attachment names. Jumping unfolds a folded row while it's
   selected, and the reading position moves only when the user jumps.
+  Return goes to the next matching row. Escape closes Find.
 - **Search all chats** (⌘⇧F and a search field at the top of the sidebar)
-  uses the same index, including mirrored chats from other devices, so a
-  chat on the server is found from the Mac.
+  groups results by project and chat. Picking a chat jumps to its first
+  match and opens Find with the same options. Both searches run on this
+  device, including archived chats and local copies of other devices’
+  chats. They never send a query to an agent or another device.
 - A Spotlight-like command field (⌥Space) comes with the overlay (#200).
 
 ## Chats in one project know about each other
@@ -522,13 +533,13 @@ Archived chats and older mirrors with unknown archive status require
 `includeArchived` on both search and read. In
 General, access is off until the user enables it in Settings > Chats.
 
-Each device builds a SQLite FTS5 index from stored chat titles, accepted
+The agent-facing part of the shared SQLite FTS5 index covers titles, accepted
 user messages, final assistant messages and selected native tool calls.
 It includes arguments and the last 16 KiB of output for those tools.
 Thinking, commentary, cards, memory and gateway calls stay out of the
-index and reads. Native tool rows that mention attachment paths or follow
-a message with attachments are excluded because they may contain files
-private to that chat. No model generates summaries or embeddings. A search
+agent-facing index columns and reads. Native tool rows that mention
+attachment paths or follow a message with attachments are excluded
+because they may contain files private to that chat. No model generates summaries or embeddings. A search
 matches word prefixes, ignoring case and diacritics. Title hits, successful
 file edits and matching rows contribute to the score. More recent activity
 breaks ties. Each hit reports the match counts and first matching row
@@ -540,7 +551,7 @@ Search returns up to 15 hits per page and 100 total. Results report
 incomplete coverage when a peer cannot answer, a mirror substitutes for
 its owner or the search exceeds the limit. Reads return up to 20 entries
 or 24 KiB of text with a cursor to continue inside long entries.
-User-facing search remains in #206.
+The user’s search fields are separate from the fields these tools can query.
 
 ### Working in the same folder (#304)
 

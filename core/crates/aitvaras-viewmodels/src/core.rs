@@ -1,6 +1,7 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
 pub mod conversation;
+pub mod find;
 pub mod history;
 #[cfg(test)]
 mod live_workers;
