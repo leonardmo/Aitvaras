@@ -60,16 +60,18 @@ Decisions: D1, D5, D7, D8, D9, D11.
     only forgets it on itself: nothing goes into the log, so nothing counts
     for the others, also after it's let in, and it can pair with that
     device again later.
-  - A key the removed device introduced, before its removal or through a
-    device that hasn't heard of it, only waits, and stops showing once its
-    only introducer is removed.
+  - Nothing a removed device signed counts for a key that isn't in yet: a
+    key it introduced or approved, before its removal or through a device
+    that hasn't heard of it, only waits, and stops showing once its only
+    introducer is removed. Keys let in before the removal stay.
   - Removing needs no second OK. A lost device is removed first; then the
     one left is enough to add the next.
   - A removed device is told which device removed it, once and only if it's
     connected; the removal doesn't wait for that. Otherwise it just can't
     connect any more.
-  - Devices that trusted each other before approvals existed stay. Each
-    says once, signed, whether it has a screen.
+  - Devices that paired with each other before approvals existed stay,
+    each as far as its own pins say; the old synced list of devices counts
+    for nothing. Each says once, signed, whether it has a screen.
   - A device with a version from before approvals syncs with none that has
     them: both show that an update is needed (D9, "Versions"). A server from
     before is updated on the server itself.

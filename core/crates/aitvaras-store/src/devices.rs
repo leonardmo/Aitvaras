@@ -135,41 +135,6 @@ pub fn paired(conn: &Connection) -> Result<Vec<String>, StoreError> {
         .collect())
 }
 
-/// Every device the replicated list names as paired and not as removed, as
-/// versions before approvals read it. Nothing there is signed, so it only
-/// counts once, for the upgrade ([`WriteCtx::start_accepting`]).
-pub(crate) fn listed(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT entity, value FROM registers WHERE kind = 'toolMark' AND field = ?1",
-    )?;
-    let mut rows = statement.query(params![field::MESH_ID])?;
-    let mut named = Vec::new();
-    while let Some(row) = rows.next()? {
-        let (id, value): (Vec<u8>, String) = (row.get(0)?, row.get(1)?);
-        let Ok(mesh_id) = serde_json::from_str::<String>(&value) else {
-            continue;
-        };
-        // Same check as in `removed`: a record must be about its own key,
-        // and a key is 32 bytes of hex.
-        if mesh_id.len() == 64
-            && mesh_id.bytes().all(|b| b.is_ascii_hexdigit())
-            && entity(&mesh_id).as_bytes().as_slice() == id
-        {
-            named.push(mesh_id.to_ascii_lowercase());
-        }
-    }
-    drop(rows);
-    let mut out = Vec::new();
-    for mesh_id in named {
-        if fields(conn, &mesh_id)? == (true, false) {
-            out.push(mesh_id);
-        }
-    }
-    out.sort();
-    out.dedup();
-    Ok(out)
-}
-
 /// The most addresses kept for one device.
 pub const MAX_ADDRS: usize = 16;
 

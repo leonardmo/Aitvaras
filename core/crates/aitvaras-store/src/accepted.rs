@@ -369,7 +369,8 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
         records
             .iter()
             .filter(move |r| r.kind == kind && r.role == role)
-            .filter(|r| find(&r.signer).is_some())
+            // Nothing a removed device signed counts.
+            .filter(|r| !removed(&r.signer))
     };
     for role in [DeviceRole::Screen, DeviceRole::Server] {
         let introduced = || of(RecordKind::Introduce, role);
@@ -377,7 +378,7 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
         // Two devices, the approving one with a screen.
         for yes in approved().filter(|r| has_screen(&r.signer)) {
             for by in introduced() {
-                if by.signer != yes.signer && !(removed(&by.signer) && removed(&yes.signer)) {
+                if by.signer != yes.signer {
                     return Some((role, by.name.clone()));
                 }
             }
@@ -394,7 +395,7 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
             }
             // None left: any device may bring in the first one again.
             (None, _) if role == DeviceRole::Screen => {
-                if let Some(record) = introduced().find(|r| !removed(&r.signer)) {
+                if let Some(record) = introduced().next() {
                     return Some((role, record.name.clone()));
                 }
             }
@@ -547,8 +548,8 @@ impl WriteCtx<'_> {
 
     /// Gets the accepted keys ready when this device's mesh starts: this
     /// device is one of them, and on the first start with approvals, so are
-    /// the keys it trusted until then: `pinned`, and those its list of
-    /// devices names. Returns whether this device has to sign its own role
+    /// the keys it pinned until then. The synced list of devices is never
+    /// trusted: any device that syncs could have written it. Returns whether this device has to sign its own role
     /// for others that trusted it before.
     pub fn start_accepting(
         &mut self,
@@ -560,8 +561,8 @@ impl WriteCtx<'_> {
         if let Some(old) = other_key(self.conn(), &me)? {
             self.restart_accepting(&old, &me)?;
         } else if meta(self.conn(), UPGRADED)?.is_none() {
-            let mut trusted = devices::listed(self.conn())?;
-            trusted.extend(pinned.iter().map(|id| id.to_ascii_lowercase()));
+            let mut trusted: Vec<String> =
+                pinned.iter().map(|id| id.to_ascii_lowercase()).collect();
             trusted.retain(|id| *id != me && is_mesh_id(id));
             let before = !trusted.is_empty();
             for id in trusted {

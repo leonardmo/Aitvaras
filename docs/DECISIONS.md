@@ -232,17 +232,20 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     log, but each device checks them itself and keeps its own set of
     accepted keys. Anything unsigned in the log counts for nothing,
     whatever its date. Once accepted, a key stays until it is removed,
-    whatever happens to its signers; of the two signers at least one must
-    not have been removed.
+    whatever happens to its signers. Once a device is removed, nothing it
+    signed counts for a key that isn't in yet, neither its introductions
+    nor its OKs.
   - A new device takes its first set of keys from the device it paired
     with. Two devices that each have others can't be joined: one has to
     leave its group first.
   - Removing needs no second OK and is immediate. Any device can remove any
     other, so a lost one can be removed first, and then the device left is
     enough again.
-  - **Upgrading** to this rule keeps the devices that trusted each other
-    before. Each signs once what it is (screen or server). Until a device
-    did, it counts as a possible screen that can't approve.
+  - **Upgrading** to this rule keeps only the devices each one paired with
+    itself (its pins), never what the old synced list of devices names,
+    since any device that synced could have written it. Each signs once
+    what it is (screen or server). Until a device did, it counts as a
+    possible screen that can't approve.
   - **What a hacked device can still do** until it's removed: act as the
     user's device it is (read and change what is synced); remove other
     devices, which every device shows, and which the server's terminal can
