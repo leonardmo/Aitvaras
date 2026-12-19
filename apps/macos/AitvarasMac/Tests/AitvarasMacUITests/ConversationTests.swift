@@ -6,6 +6,37 @@ import XCTest
 
 @MainActor
 final class ConversationTests: XCTestCase {
+    func testWorkerChoicesDistinguishDevicesSharingAName() {
+        let choices = ["abcdef01", "abcdef02"].map {
+            WorkerChoice(device: $0, name: "Laptop", agent: .codex, model: "Example",
+                         effort: "high", worktrees: true, online: true)
+        }
+        let labels = choices.map { WorkerStartCard.deviceLabel($0, among: choices) }
+        XCTAssertEqual(Set(labels).count, 2)
+        XCTAssertEqual(WorkerStartCard.deviceLabel(choices[0], among: [choices[0]]), "Laptop")
+    }
+
+    func testWorkerStartCardDoesNotSubmitOnDisplay() throws {
+        let choice = WorkerChoice(device: "test", name: "Laptop", agent: .codex, model: "Example",
+                                  effort: "high", worktrees: true, online: false)
+        let edit = WorkerEdit(brief: "Check the totals", choice: 0, mode: .ask, worktree: true)
+        for state in [WorkerState.draft, .waiting, .starting, .started, .failed] {
+            let card = WorkerCard(id: "worker", creator: "creator", project: "project",
+                                  reason: "The project is available on this device.",
+                                  choices: [choice], edit: edit, state: state, allowAuto: false)
+            let view = WorkerStartCard(card: card) { _ in XCTFail("No click") }
+                .background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 460, dark: state == .waiting)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+            if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
+                let output = URL(fileURLWithPath: dir, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("worker-\(state).png"))
+            }
+        }
+    }
+
     func testAutomationPauseRow() throws {
         var resumed = false
         let row = AutomationPauseRow { resumed = true }

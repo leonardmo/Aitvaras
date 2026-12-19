@@ -13,8 +13,9 @@ before you start. For the Rust core, read
 lists where mistakes hide that the tests don't catch.
 
 Scope: `git diff origin/main...HEAD` unless you are given another target.
-In a follow-up round you are given the SHA you reviewed up to; review only
-`git diff <sha>..HEAD`, and from round three report Must fix only.
+In a follow-up round you are given the command that shows what is left to
+review and the round's number; review only that, and from round three report
+Must fix only.
 
 `make rules` already checks cloud LLM endpoints, mail-sending APIs and edits
 to existing migrations; run it rather than searching for those by hand, and

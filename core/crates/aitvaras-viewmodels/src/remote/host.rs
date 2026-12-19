@@ -471,6 +471,11 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::DecideWorker { creator, id, edit } => {
+                core.worker_decision(&creator, &id, edit, Some(from))
+                    .await?;
+                Reply::Done
+            }
             Action::DecideProposal {
                 id,
                 revision,

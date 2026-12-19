@@ -369,12 +369,17 @@ impl Joiner {
             .store
             .write(move |ctx| {
                 let standing = devices::standing(ctx.conn(), &them)?;
+                let grouped = is_grouped(ctx.conn(), &me)?;
+                // Told it was removed, a device with a group lets nobody
+                // into it: its list is out of date. One turned down while
+                // it waited has none, and may start one.
+                let told = grouped && accepted::removed_by(ctx.conn())?.is_some();
                 if standing == Standing::Removed
+                    || told
                     || devices::standing(ctx.conn(), &me)? == Standing::Removed
                 {
                     return Err(StoreError::Refused("this device was removed"));
                 }
-                let grouped = is_grouped(ctx.conn(), &me)?;
                 let introduces = standing == Standing::Unknown
                     && match (grouped, info.grouped) {
                         // Of the same group if it accepts this one.
@@ -474,8 +479,11 @@ impl Joiner {
         DeviceId::from_hex(&joining.device)
     }
 
-    /// A device said that this one was removed, and by which. Only for the
-    /// user to read: it may be wrong about it. Counts only from a device
+    /// A device said that this one was removed, and by which. It may be
+    /// wrong about it (D9, "What a hacked device can still do"), but from
+    /// then on this device records no removals; one with a group lets
+    /// nobody into it and takes a new key when it pairs again, while one
+    /// turned down as it waited may start a group. Counts only from a device
     /// this one belongs with or waits for, and not once this one has a new
     /// key.
     pub(crate) async fn dismissed(&self, said: Dismissal) -> Result<(), StoreError> {
@@ -490,7 +498,12 @@ impl Joiner {
                     waits || unnamed || devices::standing(ctx.conn(), &from)? == Standing::Paired;
                 if said.to == me && counts {
                     stop_waiting_for(ctx, &from)?;
-                    ctx.set_removed_by(Some(&said.by))?;
+                    // Turned down where it waited, but in a group through
+                    // another device by now: nothing was removed.
+                    let elsewhere = waits && is_grouped(ctx.conn(), &me.to_hex())?;
+                    if !elsewhere {
+                        ctx.set_removed_by(Some(&said.by))?;
+                    }
                 }
                 Ok(())
             })
@@ -509,12 +522,15 @@ impl Joiner {
     /// `peer` doesn't know this device any more. If this one waits for it,
     /// the user turned it down while it was away.
     async fn refused(&self, peer: DeviceId) -> Result<(), StoreError> {
+        let me = self.me();
         self.store
             .write(move |ctx| {
                 let from = peer.to_hex();
                 if joining(ctx.conn())?.is_some_and(|j| j.device == from) {
                     stop_waiting_for(ctx, &from)?;
-                    ctx.set_removed_by(Some(""))?;
+                    if !is_grouped(ctx.conn(), &me)? {
+                        ctx.set_removed_by(Some(""))?;
+                    }
                 }
                 Ok(())
             })
@@ -681,6 +697,13 @@ fn introduce(
     by_user: bool,
 ) -> Result<(), StoreError> {
     let refused = StoreError::Refused("this device can't sign");
+    // Paired again: it's offered again if it waits, and trusted if it's in.
+    ctx.set_forgotten(them, false)?;
+    // A device turned down while it waited starts a group of its own: it
+    // belongs to that one.
+    if !is_grouped(ctx.conn(), me)? {
+        ctx.set_removed_by(None)?;
+    }
     let own = proofs_about(ctx.conn(), them)?;
     let said = own
         .iter()

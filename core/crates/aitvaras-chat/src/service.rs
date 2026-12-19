@@ -682,13 +682,30 @@ impl ChatService {
             blocking(move || store.commit(id, &ids, NATIVE)).await?
         };
         let result = self
-            .create_and_send(id, project, kind, text, &options, &attachments)
+            .create_and_send(id, project, kind, text, &options, (&attachments, None))
             .await;
         if result.is_err() && !attachments.is_empty() {
             let store = self.attachments().clone();
             let _ = tokio::task::spawn_blocking(move || store.restore(id, &attachments)).await;
         }
         result.map(|()| id)
+    }
+
+    /// Only the approved worker path supplies an identity. Never inherit
+    /// the last model, effort or permissions from the project.
+    pub async fn start_worker(
+        self: &Arc<Self>,
+        id: ChatId,
+        creator: ChatId,
+        project: ProjectId,
+        kind: AgentKind,
+        brief: &str,
+        options: StartOptions,
+    ) -> Result<(), ChatError> {
+        self.check_runs_here(project).await?;
+        let text = validate_message(brief, false)?;
+        self.create_and_send(id, project, kind, text, &options, (&[], Some(creator)))
+            .await
     }
 
     async fn create_and_send(
@@ -698,53 +715,85 @@ impl ChatService {
         kind: AgentKind,
         text: String,
         options: &StartOptions,
-        attachments: &[AttachmentRef],
+        input: (&[AttachmentRef], Option<ChatId>),
     ) -> Result<(), ChatError> {
+        let (attachments, creator) = input;
         let mode = options.mode;
         let (model, effort) = self.new_chat_model(project, kind, options).await?;
+        if creator.is_some()
+            && (mode.is_none()
+                || model.is_empty()
+                || options.model.as_ref() != Some(&model)
+                || options.effort.as_ref() != Some(&effort))
+        {
+            return Err(ChatError::Invalid(
+                "Worker choices changed. Review the start again.".into(),
+            ));
+        }
         let worktree = if options.worktree {
             Some(self.create_worktree(id, project).await?.0)
         } else {
             None
         };
-        let title = if has_title_text(&text) {
+        let title = if creator.is_some() || has_title_text(&text) {
             placeholder_title(&text)
         } else if text.is_empty() {
             "Attachment".to_owned()
         } else {
             "New chat".to_owned()
         };
+        let text = if let Some(creator) = creator {
+            format!(
+                "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
+            )
+        } else {
+            text
+        };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
+        chat.user_started = creator.is_none();
         chat.mode = mode;
         chat.model = model;
         chat.effort = effort;
         let registered = worktree.clone();
+        let brief = creator.map(|source| (source, text.clone()));
         let created = self
             .store
             .write(move |ctx| {
                 chats::create(ctx, &chat)?;
                 chats::request_initial_title(ctx, id)?;
-                if let Some(mode) = mode {
-                    chats::set_mode(ctx, id, mode)?;
-                }
+                let queued = if let Some((source, brief)) = brief {
+                    Some(aitvaras_store::workers::record_start(
+                        ctx, project, source, id, &brief,
+                    )?)
+                } else {
+                    if let Some(mode) = mode {
+                        chats::set_mode(ctx, id, mode)?;
+                    }
+                    None
+                };
                 if let Some(worktree) = &registered {
                     aitvaras_store::worktrees::insert(ctx, worktree)?;
                 }
-                Ok(())
+                Ok(queued)
             })
             .await;
-        if let Err(error) = created {
-            if let Some(worktree) = &worktree {
-                self.drop_worktree(worktree).await;
+        let dequeue = match created {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(worktree) = &worktree {
+                    self.drop_worktree(worktree).await;
+                }
+                return Err(error.into());
             }
-            return Err(error.into());
-        }
+        };
         let start = TurnStart {
             from_user: true,
+            dequeue,
+            next_only: dequeue.is_some(),
             attachments: Attaching::Committed(attachments.to_vec()),
             ..TurnStart::default()
         };
-        self.start_turn(id, text, Opening::User, start, true)
+        self.start_turn(id, text, Opening::User, start, dequeue.is_none())
             .await
             .map(|_| ())
     }
@@ -2346,6 +2395,9 @@ impl ChatService {
                     let mut live = lock(&session.live);
                     live.open_requests.clear();
                     live.reviewing_tools.clear();
+                }
+                if matches!(outcome, TurnOutcome::UsageLimit { .. }) {
+                    self.worker_limit(chat).await;
                 }
                 let status = match outcome {
                     TurnOutcome::Completed => ChatStatus::Idle,

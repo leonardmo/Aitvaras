@@ -2,7 +2,10 @@
 
 pub mod conversation;
 pub mod history;
+#[cfg(test)]
+mod live_workers;
 pub mod presence;
+pub mod workers;
 
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
@@ -82,6 +85,8 @@ pub const MAX_SEARCH_HITS: u32 = 500;
 
 #[derive(Clone)]
 pub struct CoreConfig {
+    #[cfg(test)]
+    recording_profile: Option<PathBuf>,
     /// The database file. Its directory must exist.
     pub db_path: PathBuf,
     /// The shortest gap between two batches to one screen. One display
@@ -156,6 +161,8 @@ impl Launcher for DisabledLauncher {
 impl CoreConfig {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         CoreConfig {
+            #[cfg(test)]
+            recording_profile: None,
             db_path: db_path.into(),
             frame: Duration::from_millis(8),
             clock: None,
@@ -186,6 +193,10 @@ impl fmt::Debug for CoreConfig {
 pub struct Core {
     store: Store,
     engine: Arc<Engine>,
+    installed_agents: bool,
+    worker_ready: Arc<tokio::sync::Notify>,
+    worker_start: tokio::sync::Mutex<()>,
+    worker_cache: tokio::sync::Mutex<BTreeMap<(ProjectId, String), workers::Capacity>>,
     mail_ready: Arc<tokio::sync::Notify>,
     offers: tokio::sync::Mutex<BTreeMap<uuid::Uuid, (DeviceId, conversation::Offer)>>,
     chats: Arc<ChatService>,
@@ -344,12 +355,24 @@ impl Core {
         let mcp_secrets = config
             .mcp_secrets
             .unwrap_or_else(|| Arc::new(MemorySecrets::new()));
+        let installed_agents = matches!(&config.agents, AgentSource::Installed);
         let (launcher, input_ids): (Arc<dyn Launcher>, Arc<dyn IdSource>) = match config.agents {
             AgentSource::Installed => {
                 let mut launcher = CliLauncher::from_environment()
                     .with_denied(state_dir.iter().cloned().collect())
                     .with_attachments(attachments_dir.clone())
                     .with_memory(store.clone());
+                #[cfg(test)]
+                if let Some(home) = config.recording_profile.clone() {
+                    let profile = aitvaras_agents::launch::Profile {
+                        name: "recording".into(),
+                        home: Some(home),
+                        env: vec![],
+                        mcp: Default::default(),
+                    };
+                    launcher =
+                        launcher.with_profile(profile, aitvaras_testkit::record::CODEX_MODEL);
+                }
                 if let Some(helper) = config.gateway_helper {
                     let running = Arc::new(Gateway::new(
                         store.clone(),
@@ -403,6 +426,12 @@ impl Core {
                     aitvaras_agents::AgentKind::Claude,
                     aitvaras_agents::AgentKind::Codex,
                 ] {
+                    #[cfg(test)]
+                    if config.recording_profile.is_some()
+                        && kind != aitvaras_agents::AgentKind::Codex
+                    {
+                        continue;
+                    }
                     let _ = chats.refresh_models(kind, false).await;
                 }
             });
@@ -418,6 +447,10 @@ impl Core {
             metrics: Arc::new(Metrics::default()),
             demo_count: AtomicU64::new(0),
             logins,
+            installed_agents,
+            worker_ready: Default::default(),
+            worker_start: Default::default(),
+            worker_cache: Default::default(),
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
@@ -437,6 +470,9 @@ impl Core {
             for tool in crate::proposals::ConfigurationTool::all(&core.store, &core.mcp_secrets) {
                 gateway.add_tool(Arc::new(tool));
             }
+            for tool in workers::WorkerTool::all(&core) {
+                gateway.add_tool(Arc::new(tool));
+            }
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
             for tool in history::HistoryTool::all(&core) {
@@ -448,6 +484,7 @@ impl Core {
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
         core.start_mail();
+        core.start_workers();
         core.keep_memories_tidy();
         // Wake-ups and auto-continue fire from here (chat.md).
         core.chats.start_triggers();
@@ -1008,6 +1045,12 @@ impl Core {
         self.ready_key(new_key).await
     }
 
+    /// Waits for a pairing or change of keys under way. None starts while
+    /// the guard is held, so the pairings in memory are settled.
+    pub async fn pairing_settled(&self) -> impl Drop + '_ {
+        self.pairing.lock().await
+    }
+
     /// Makes sure this device's key can pair: a new one if it was removed,
     /// or with `renew` in any case (D11). Whether the key changed. The
     /// caller holds `pairing`.
@@ -1015,9 +1058,14 @@ impl Core {
         let mesh = self.mesh_link()?;
         let me = mesh.network.local_id();
         let hex = me.to_hex();
+        // Removed, as its own log says, or as another device told it while
+        // it has a group: that group is out of date, and only a new key
+        // comes back to the user's devices.
         let renew = renew
-            || self.store.read(move |conn| devices::standing(conn, &hex))?
-                == devices::Standing::Removed;
+            || self.store.read(move |conn| {
+                Ok(devices::standing(conn, &hex)? == devices::Standing::Removed
+                    || accepted::is_grouped(conn, &hex)? && accepted::removed_by(conn)?.is_some())
+            })?;
         let Some(secrets) = self.device_keys.get().cloned() else {
             return if renew {
                 Err(CoreError::Invalid {
@@ -1223,8 +1271,40 @@ impl Core {
     /// it now, every other one as soon as it hears of it.
     pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
-        let name = self.mesh_link()?.joiner.own_name().await;
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id().to_hex();
+        if !self.store.read(move |conn| belongs(conn, &me))? {
+            return self.forget_here(&id).await;
+        }
+        let name = mesh.joiner.own_name().await;
         self.cut_off(&id, Some(&name)).await
+    }
+
+    /// For a device that doesn't belong to the user's devices, yet or any
+    /// more: forgets
+    /// `id` on this one only. A removal in its log would reach the others
+    /// once it's let in, and it was never this device's to make; the key
+    /// may be paired again later.
+    async fn forget_here(&self, id: &DeviceId) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        mesh.network.revoke(id);
+        mesh.mirrorer.forget(id);
+        if let Some(host) = &mesh.host {
+            host.forget(id);
+        }
+        let removed = if mesh.client.paired().contains(id) {
+            mesh.client.remove_device(id)
+        } else {
+            Ok(())
+        };
+        let peer = id.to_hex();
+        self.store
+            .write(move |ctx| {
+                ctx.set_forgotten(&peer, true)?;
+                crate::remote::join::stop_waiting_for(ctx, &peer)
+            })
+            .await?;
+        removed
     }
 
     /// Drops the device's screens, records its removal for every device
@@ -3349,6 +3429,19 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn decide_worker(
+        &self,
+        creator: &str,
+        id: &str,
+        edit: Option<workers::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::DecideWorker {
+            creator: creator.into(),
+            id: id.into(),
+            edit,
+        })
+        .await
+    }
     pub async fn cancel_message(&self, chat: &str, message: &str) -> Result<(), CoreError> {
         self.done(Action::CancelMessage {
             chat: chat.into(),
@@ -3598,7 +3691,17 @@ fn trust_paired(
     let me = network.local_id();
     let known = store.read(|conn| {
         let mut out = Vec::new();
+        // A key the user removed here while this device didn't belong
+        // stays forgotten here while it doesn't, until it pairs here again.
+        let forgotten = if belongs(conn, &me.to_hex())? {
+            Vec::new()
+        } else {
+            accepted::forgotten(conn)?
+        };
         for device in accepted::group(conn)? {
+            if forgotten.contains(&device.mesh_id) {
+                continue;
+            }
             let addrs = devices::addresses(conn, &device.mesh_id)?;
             if let Some(id) = DeviceId::from_hex(&device.mesh_id).filter(|id| *id != me) {
                 let has_screen = device.role.map(|role| role == DeviceRole::Screen);
@@ -3634,6 +3737,15 @@ fn trust_paired(
         result = result.and(client.learn_device(id, &name, has_screen).map(drop));
     }
     result
+}
+
+/// Whether this device belongs to the user's devices: it accepts another
+/// one, and neither its log nor another device said it was removed. Only
+/// such a device removes others.
+fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store::StoreError> {
+    Ok(accepted::is_grouped(conn, me)?
+        && accepted::removed_by(conn)?.is_none()
+        && devices::standing(conn, me)? != devices::Standing::Removed)
 }
 
 #[cfg(test)]

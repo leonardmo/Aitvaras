@@ -431,6 +431,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_create_project(uint64_t ptr,
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_proposal(uint64_t ptr, RustBuffer id, uint32_t revision, int8_t approve, RustBuffer credentials
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DECIDE_WORKER
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_decide_worker(uint64_t ptr, RustBuffer creator, RustBuffer id, RustBuffer edit
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_CHAT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(uint64_t ptr, RustBuffer chat_id
@@ -945,6 +950,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_create_project_folder(uint64_t
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_PROPOSAL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_PROPOSAL
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_decide_proposal(uint64_t ptr, RustBuffer id, uint32_t revision, int8_t approve, RustBuffer credentials
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DECIDE_WORKER
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_decide_worker(uint64_t ptr, RustBuffer creator, RustBuffer id, RustBuffer edit
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_DELETE_CHAT
@@ -1551,6 +1561,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_proposal(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DECIDE_WORKER
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_decide_worker(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_CHAT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat(void
@@ -2088,6 +2104,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_create_project_folder(vo
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_PROPOSAL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_PROPOSAL
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_decide_proposal(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_DECIDE_WORKER
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_decide_worker(void
     
 );
 #endif

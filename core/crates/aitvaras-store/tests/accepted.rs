@@ -8,7 +8,7 @@ mod common;
 
 use aitvaras_store::WriteCtx;
 use aitvaras_store::accepted::{
-    Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, group, is_grouped,
+    Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, forgotten, group, is_grouped,
     proofs_about, short_code, to_tell, waiting,
 };
 use aitvaras_store::devices::paired;
@@ -317,24 +317,33 @@ fn unsigned_entries_never_count() {
     }
 }
 
+/// Once a device is removed, nothing it signed counts for a key that isn't
+/// in yet, its introductions and its OKs alike. Keys it helped in before
+/// stay in.
 #[test]
-fn a_removed_approver_counts_only_with_a_signer_that_is_still_there() {
+fn a_removed_device_signs_nothing_that_counts() {
     let records = [
         record(Introduce, NEW, Server, SERVER, 5),
         record(Approve, NEW, Server, PHONE, 6),
     ];
-    for (gone, lets_in) in [
-        (&[PHONE][..], true),
-        (&[SERVER][..], true),
-        (&[PHONE, SERVER][..], false),
-    ] {
+    for gone in [&[PHONE][..], &[SERVER][..], &[PHONE, SERVER][..]] {
         let dir = tempfile::tempdir().unwrap();
         let mac = device(&dir, 5, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
         for n in gone {
             remove(&mac, *n);
         }
         arrive(&mac, &records);
-        assert_eq!(accepts(&mac, NEW), lets_in, "{gone:?} removed");
+        assert!(!accepts(&mac, NEW), "{gone:?} removed");
+        // Removed after the key got in: it stays in.
+        let dir = tempfile::tempdir().unwrap();
+        let mac = device(&dir, 5, (MAC, Screen), &[(PHONE, Screen), (SERVER, Server)]);
+        arrive(&mac, &records);
+        assert!(accepts(&mac, NEW));
+        for n in gone {
+            remove(&mac, *n);
+        }
+        arrive(&mac, &[]);
+        assert!(accepts(&mac, NEW), "{gone:?} removed later");
     }
 }
 
@@ -425,26 +434,12 @@ fn a_server_lets_in_only_the_first_screen() {
 fn devices_trusted_before_stay_and_say_once_what_they_are() {
     let dir = tempfile::tempdir().unwrap();
     let mac = open(dir.path(), 10);
-    // An entry of the old list, and a pin only the peers file had.
-    let old = id(PHONE);
+    // The devices it pinned before approvals; the synced list counts for
+    // nothing (`the_upgrade_takes_only_this_devices_own_pins`).
     let signs = mac
         .store
-        .write_blocking(move |ctx| {
-            let entity = {
-                ctx.record_addrs(&old, &["192.0.2.7:1".parse().unwrap()])?;
-                ctx.conn().query_row(
-                    "SELECT entity FROM registers WHERE field = 'meshId'",
-                    [],
-                    |row| row.get::<_, Vec<u8>>(0),
-                )?
-            };
-            ctx.local_op(
-                EntityKind::ToolMark,
-                uuid::Uuid::from_slice(&entity).unwrap(),
-                "pairedMs",
-                1.into(),
-            )?;
-            ctx.start_accepting(&id(MAC), Screen, &[id(SERVER), "garbage".into()])
+        .write_blocking(|ctx| {
+            ctx.start_accepting(&id(MAC), Screen, &[id(PHONE), id(SERVER), "garbage".into()])
         })
         .unwrap();
     assert!(signs, "it tells the others its role");
@@ -637,4 +632,49 @@ fn a_new_key_has_nobody_to_tell() {
         .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]))
         .unwrap();
     assert!(list(&mac).is_empty());
+}
+
+/// The upgrade keeps the devices this one trusted itself (its pins), not
+/// any key the unsigned list names: a key planted there before stays out.
+#[test]
+fn the_upgrade_takes_only_this_devices_own_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = open(dir.path(), 21);
+    mac.store
+        .write_blocking(|ctx| {
+            // What a version before approvals wrote for a paired device.
+            ctx.record_addrs(&id(NEW), &["192.0.2.7:1".parse().unwrap()])?;
+            let entity = all_ops(ctx.conn())?
+                .into_iter()
+                .find(|op| op.field == "meshId")
+                .unwrap()
+                .entity;
+            for (field, value) in [
+                ("meshId", serde_json::json!(id(NEW))),
+                ("pairedMs", 1.into()),
+                ("known", true.into()),
+            ] {
+                ctx.local_op(EntityKind::ToolMark, entity, field, value)?;
+            }
+            ctx.start_accepting(&id(MAC), Screen, &[id(SERVER)])
+        })
+        .unwrap();
+    assert!(accepts(&mac, SERVER));
+    assert!(!accepts(&mac, NEW), "a key planted in the list came in");
+}
+
+/// A new key starts with nothing forgotten: what the old one forgot is
+/// offered again.
+#[test]
+fn a_new_key_forgets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 22, (MAC, Screen), &[(PHONE, Screen)]);
+    mac.store
+        .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+        .unwrap();
+    assert_eq!(mac.store.read(forgotten).unwrap(), vec![id(NEW)]);
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]).map(drop))
+        .unwrap();
+    assert!(mac.store.read(forgotten).unwrap().is_empty());
 }

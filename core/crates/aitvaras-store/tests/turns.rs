@@ -63,18 +63,18 @@ fn a_message_held_after_it_was_read_does_not_go_out() {
     assert_eq!(next.map(|q| q.id), Some(a));
 
     write(&peer, move |ctx| turns::set_held(ctx, chat, a, true)).unwrap();
-    assert!(!write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a)).unwrap());
-    assert!(!write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, b)).unwrap());
+    assert!(!write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a, "a")).unwrap());
+    assert!(!write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, b, "b")).unwrap());
     assert_eq!(texts(&peer, chat), ["a", "b"]);
 
     write(&peer, move |ctx| turns::set_held(ctx, chat, a, false)).unwrap();
     assert!(
-        !write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, b)).unwrap(),
+        !write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, b, "b")).unwrap(),
         "b is behind a"
     );
-    assert!(write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a)).unwrap());
+    assert!(write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a, "a")).unwrap());
     assert!(
-        !write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a)).unwrap(),
+        !write(&peer, move |ctx| turns::dequeue_ready(ctx, chat, a, "a")).unwrap(),
         "gone"
     );
     assert_eq!(texts(&peer, chat), ["b"]);

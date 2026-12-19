@@ -48,6 +48,7 @@ pub mod settings;
 mod store;
 pub mod turns;
 pub mod usage;
+pub mod workers;
 pub mod worktrees;
 mod writer;
 

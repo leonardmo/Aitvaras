@@ -9,18 +9,20 @@
 //! accepted:
 //!
 //! - an introduction and an approval by two different accepted devices, the
-//!   approving one with a screen, at least one of the two not removed; or
+//!   approving one with a screen; or
 //! - one record by the only device with a screen there is; or
 //! - if no device with a screen is left, an introduction of one by any
-//!   device that wasn't removed.
+//!   accepted device.
+//!
+//! Nothing a removed device signed counts for a key that isn't in yet.
 //!
 //! An accepted key stays accepted until it's removed, whatever happens to
 //! the devices that signed for it. A removal (`devices`) wins over
 //! everything. A device that joins takes the keys its group accepted from
 //! the device it paired with ([`WriteCtx::join_group`]).
 //!
-//! **Upgrade.** Devices trusted before records were signed stay accepted.
-//! Their role is unknown until they sign it themselves, which counts once
+//! **Upgrade.** The devices this one pinned before records were signed
+//! stay accepted; the unsigned list never counts. Their role is unknown until they sign it themselves, which counts once
 //! and only for them; until then such a device counts as one that may have
 //! a screen, but its approval doesn't count.
 
@@ -332,8 +334,10 @@ pub fn proofs_about(conn: &Connection, mesh_id: &str) -> Result<Vec<Signed>, Sto
 /// first introduction that wasn't by a removed device says.
 pub fn waiting(conn: &Connection) -> Result<Vec<Waiting>, StoreError> {
     let mut out: Vec<Waiting> = Vec::new();
+    let forgotten = forgotten(conn)?;
     for proof in proofs(conn, None)? {
         if proof.kind != RecordKind::Introduce
+            || forgotten.contains(&proof.key)
             || devices::standing(conn, &proof.key)? != Standing::Unknown
             || devices::standing(conn, &proof.signer)? != Standing::Paired
             || out
@@ -367,7 +371,8 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
         records
             .iter()
             .filter(move |r| r.kind == kind && r.role == role)
-            .filter(|r| find(&r.signer).is_some())
+            // Nothing a removed device signed counts.
+            .filter(|r| !removed(&r.signer))
     };
     for role in [DeviceRole::Screen, DeviceRole::Server] {
         let introduced = || of(RecordKind::Introduce, role);
@@ -375,7 +380,7 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
         // Two devices, the approving one with a screen.
         for yes in approved().filter(|r| has_screen(&r.signer)) {
             for by in introduced() {
-                if by.signer != yes.signer && !(removed(&by.signer) && removed(&yes.signer)) {
+                if by.signer != yes.signer {
                     return Some((role, by.name.clone()));
                 }
             }
@@ -392,7 +397,7 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
             }
             // None left: any device may bring in the first one again.
             (None, _) if role == DeviceRole::Screen => {
-                if let Some(record) = introduced().find(|r| !removed(&r.signer)) {
+                if let Some(record) = introduced().next() {
                     return Some((role, record.name.clone()));
                 }
             }
@@ -432,6 +437,17 @@ const OWN: &str = "deviceOwnKey";
 /// Local: the devices that paired here and haven't heard since whether
 /// they are in.
 const TO_TELL: &str = "devicesToTell";
+/// Local: keys this device forgot while it didn't belong to the user's
+/// devices (it records no removal then).
+const FORGOTTEN: &str = "devicesForgotten";
+
+/// The keys this device forgot without removing them
+/// ([`WriteCtx::set_forgotten`]).
+pub fn forgotten(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    Ok(meta(conn, FORGOTTEN)?
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
 
 fn meta(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     let value: Option<Vec<u8>> = conn
@@ -498,6 +514,27 @@ impl WriteCtx<'_> {
         self.set_meta(ANNOUNCED, Some(text))
     }
 
+    /// Notes that this device forgot `device` (or no longer does, once it
+    /// pairs with it again): a key that waits here isn't offered then. Only
+    /// on this device; nothing goes into the log.
+    pub fn set_forgotten(&mut self, device: &str, forgotten: bool) -> Result<(), StoreError> {
+        let device = device.to_ascii_lowercase();
+        let mut all = self::forgotten(self.conn())?;
+        if all.contains(&device) == forgotten {
+            return Ok(());
+        }
+        if forgotten {
+            if all.len() >= MAX_GROUP {
+                all.remove(0);
+            }
+            all.push(device);
+        } else {
+            all.retain(|d| *d != device);
+        }
+        let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
+        self.set_meta(FORGOTTEN, Some(&json))
+    }
+
     fn set_meta(&mut self, key: &str, value: Option<&str>) -> Result<(), StoreError> {
         match value {
             Some(value) => self.conn().execute(
@@ -557,8 +594,8 @@ impl WriteCtx<'_> {
 
     /// Gets the accepted keys ready when this device's mesh starts: this
     /// device is one of them, and on the first start with approvals, so are
-    /// the keys it trusted until then: `pinned`, and those its list of
-    /// devices names. Returns whether this device has to sign its own role
+    /// the keys it pinned until then. The synced list of devices is never
+    /// trusted: any device that syncs could have written it. Returns whether this device has to sign its own role
     /// for others that trusted it before.
     pub fn start_accepting(
         &mut self,
@@ -570,8 +607,8 @@ impl WriteCtx<'_> {
         if let Some(old) = other_key(self.conn(), &me)? {
             self.restart_accepting(&old, &me)?;
         } else if meta(self.conn(), UPGRADED)?.is_none() {
-            let mut trusted = devices::listed(self.conn())?;
-            trusted.extend(pinned.iter().map(|id| id.to_ascii_lowercase()));
+            let mut trusted: Vec<String> =
+                pinned.iter().map(|id| id.to_ascii_lowercase()).collect();
             trusted.retain(|id| *id != me && is_mesh_id(id));
             let before = !trusted.is_empty();
             for id in trusted {
@@ -610,6 +647,7 @@ impl WriteCtx<'_> {
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;
         self.set_meta(TO_TELL, None)?;
+        self.set_meta(FORGOTTEN, None)?;
         // What the old key trusted never counts as an upgrade again.
         self.set_meta(UPGRADED, Some("1"))?;
         self.set_meta(OWN, Some(&new.to_ascii_lowercase()))?;
