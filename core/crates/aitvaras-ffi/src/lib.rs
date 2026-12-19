@@ -1084,6 +1084,19 @@ impl AitvarasCore {
         self.run(async move { core.pair(&link).await }).await
     }
 
+    /// The user's OK for a waiting device, as the group screen showed it.
+    /// Call it only after the system's user check (Touch ID or password).
+    /// Whether the device is in now.
+    pub async fn approve_device(
+        &self,
+        device: String,
+        has_screen: bool,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.approve_device(&device, has_screen).await })
+            .await
+    }
+
     /// Stops trusting a paired device on this one.
     pub async fn unpair(&self, device: String) -> Result<(), CoreError> {
         let core = self.core.clone();

@@ -366,6 +366,7 @@ async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
             inbox,
             peers_file: mac.dir.path().join("peers.json"),
             info: Arc::new(Info("Mac")),
+            role: aitvaras_viewmodels::DeviceRole::Screen,
             serve_screens: true,
         })
         .unwrap();

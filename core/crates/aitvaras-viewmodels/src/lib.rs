@@ -61,6 +61,7 @@ pub use activity::{
     WindowRequest,
 };
 pub use aitvaras_chat::Helper as GatewayHelper;
+pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use changes::{
@@ -96,6 +97,7 @@ pub use remote::devices::{
     DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,
     DevicesListener, DevicesPatch, ToolRow,
 };
+pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{

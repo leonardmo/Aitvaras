@@ -204,13 +204,62 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   a fresh 256-bit secret. The joining device connects, pinning the
   fingerprint, and proves the secret with an HMAC bound to the TLS exporter
   of that connection (RFC 8446), so a proof can't be replayed or relayed.
-  The listener proves it back, then both pin each other. While a window is
+  The listener proves it back, then both may connect; whether they trust
+  each other is the next point. While a window is
   open an unknown key may finish the handshake, but that connection can
   only run this one exchange. Wrong proofs don't close the window (the
   secret can't be guessed, and a limit would only let others block
   pairing). Re-pairing a device that is still pinned on one side works the
   same way. There is no typed short code: a 6-digit code
   would need a PAKE, more crypto to get right for little gain.
+- **Letting a device in** (#159). Pairing proves that two devices belong
+  together; it doesn't decide that a new one belongs to the user. A new key
+  counts only with two signatures: an introduction by the device that
+  paired with it, and the user's OK on another of their devices that has a
+  screen, confirmed there with Touch ID or the password. Any one is enough.
+  - If no other device has a screen, the one that runs the pairing is
+    enough. If no accepted device with a screen is left at all, any device
+    can let in the first one, the server too.
+  - The server has no screen. It can start a pairing and remove devices,
+    never approve, not in its terminal either. Agents can't approve or
+    propose it: it's a call of the app only, after the system's check.
+  - Until then the new device gets nothing: no sync, no calls, no list of
+    devices, only the names of the devices where the user can say yes. Both
+    sides show the same short code, made from its key.
+  - Each signature is made with the signer's device key and covers a domain
+    tag, the kind of record, the new key, its role (screen or server), its
+    name, the signer and the time. The records travel in the replicated
+    log, but each device checks them itself and keeps its own set of
+    accepted keys. Anything unsigned in the log counts for nothing,
+    whatever its date. Once accepted, a key stays until it is removed,
+    whatever happens to its signers. Once a device is removed, nothing it
+    signed counts for a key that isn't in yet, neither its introductions
+    nor its OKs.
+  - A new device takes its first set of keys from the device it paired
+    with. Two devices that each have others can't be joined: one has to
+    leave its group first.
+  - Removing needs no second OK and is immediate. Any device can remove any
+    other, so a lost one can be removed first, and then the device left is
+    enough again.
+  - **Upgrading** to this rule keeps only the devices each one paired with
+    itself (its pins), never what the old synced list of devices names,
+    since any device that synced could have written it. Each signs once
+    what it is (screen or server). Until a device did, it counts as a
+    possible screen that can't approve.
+  - **What a hacked device can still do** until it's removed: act as the
+    user's device it is (read and change what is synced); remove other
+    devices, which every device shows, and which the server's terminal can
+    answer by removing it; introduce keys, which then wait; as the only
+    device with a screen, let in keys alone. If it removes the others with a
+    screen first, it is that only one. A hacked server that removes every
+    device with a screen can let in one of its own. It can also give a
+    device that pairs with it a wrong first set of keys, overwrite records
+    in the log that others haven't read yet (the new device then waits and
+    is approved again), lie about who removed a device, and, if it was
+    trusted before the upgrade, claim then to have a screen. It can tell
+    another device that it was removed without removing it: that device
+    then shows "Removed" and its own removals stay on it, while every other
+    device still lists it. Pairing it again brings it back.
 - **No discovery.** Addresses come from the pairing link, a manual entry or
   the user's VPN, and paired devices tell each other new addresses over the
   mesh. Nothing announces Aitvaras or a device name to the network, not on
@@ -224,10 +273,17 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   available". Different major: they connect only to say "update needed",
   sync nothing, and the Devices page offers the update (D32). The
   exchange is a `Hello` in the peer protocol (`aitvaras-peer`), and every
-  request carries the version too.
+  request carries the version too. A device sends another one nothing else
+  before it knows its version. Protocol 2 is the one with approvals: an
+  older version would trust any key in the list, so it gets no data. Its
+  own update button can't reach a device on the other major version, so a
+  server from before is updated on the server itself.
 - **Keys** live in the OS secret store behind a trait each app implements
-  (a 0600 file on the server). Pins are public and become replicated
-  pairing data.
+  (a 0600 file on the server). Pins are public and are replicated
+  pairing data: every device trusts the keys it accepted ("Letting a device
+  in"), whichever device paired them, and a listening device records its own
+  addresses in the replicated list of devices, so devices paired through any
+  one of them reach each other directly (#159).
 - **Dependencies stay current.** TLS, QUIC and crypto crates follow their
   maintained releases; a security advisory comes first (AGENTS.md).
 - The core uses the `Mesh` trait. `iroh` (NAT traversal, self-hostable
@@ -254,13 +310,16 @@ format (UUIDv7) and ownership and version fields from the start.
   them. The owner signs its mirrors and the old owner signs each Move's
   handover, so any paired device can pass them on (the server, or an awake
   Mac when there is none) and no device, the server included, is trusted
-  to speak for another device's chats. Pairing and removing devices are
-  recorded in the replicated log, and mirrors count only from devices that
-  are paired and weren't removed. Removing a device (Unpair) is final for
+  to speak for another device's chats. Approvals and removals of devices are
+  recorded in the replicated log, and mirrors count only from devices this
+  one accepts (D9). Removing a device (Unpair) is final for
   its key: every other device also stops trusting it as soon as it hears of
   the removal, and it can come back only with a new device key, which it
   gets when it's paired again. Its chats and settings then follow the new key;
-  the old one stays removed.
+  the old one stays removed. Until a device hears of the removal, the removed
+  one can still act there as a paired device. A key it introduces meanwhile
+  only waits for the user's OK (D9). The removed device is told once which
+  device removed it, if it's connected.
 - **Move** hands a chat over completely (transcript, files, ownership) while
   both devices are online and the chat is idle. The source stays the owner
   until the target confirms it has everything, so a failure leaves the chat

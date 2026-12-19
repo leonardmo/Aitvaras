@@ -25,6 +25,7 @@ use aitvaras_model::{
     RandomIds, Trigger,
 };
 use aitvaras_policy::{Engine, ToolCall, ToolRegistry};
+use aitvaras_store::accepted::{self, DeviceRole};
 use aitvaras_store::{SharedClock, Store, StoreConfig, StoreError, activity, devices, memory};
 use aitvaras_sync::SystemClock;
 use aitvaras_tools::devices::DevicesTool;
@@ -58,6 +59,7 @@ use crate::projects::{
 use crate::remote::client::RemoteClient;
 use crate::remote::devices::{DeviceListener, DevicePatch, DevicesListener, DevicesPatch};
 use crate::remote::host::ScreenHost;
+use crate::remote::join::{GroupState, Joiner, WaitingDevice};
 use crate::remote::rekey;
 use crate::remote::wire::{Action, Reply, ScreenSpec};
 use crate::remote::{AppRouter, Network};
@@ -217,6 +219,11 @@ pub struct Core {
     pub(crate) attachment_receives: tokio::sync::Semaphore,
 }
 
+/// How soon a device that waits for the user's OK asks again, at first
+/// and at the slowest. The other one also says it at once when it can.
+const ASK_FIRST: Duration = Duration::from_secs(5);
+const ASK_SLOWEST: Duration = Duration::from_secs(60);
+
 pub(crate) struct MeshLink {
     /// What this device calls itself and the agent CLIs it has, once its
     /// status said.
@@ -226,6 +233,7 @@ pub(crate) struct MeshLink {
     host: Option<Arc<ScreenHost>>,
     mover: Arc<crate::moves::Mover>,
     mirrorer: Arc<crate::mirrors::Mirrorer>,
+    joiner: Arc<Joiner>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -245,6 +253,9 @@ pub struct MeshSetup {
     pub peers_file: PathBuf,
     /// This device's version and status, for other devices.
     pub info: Arc<dyn PeerHost>,
+    /// Whether this device has a screen, where the user can approve other
+    /// devices (D9). A server never can.
+    pub role: DeviceRole,
     /// Serve this device's screens and actions to paired devices (the
     /// server does; the Mac doesn't need to yet, #159).
     pub serve_screens: bool,
@@ -254,6 +265,7 @@ impl fmt::Debug for MeshSetup {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MeshSetup")
             .field("peers_file", &self.peers_file)
+            .field("role", &self.role)
             .field("serve_screens", &self.serve_screens)
             .finish_non_exhaustive()
     }
@@ -578,8 +590,34 @@ impl Core {
             setup.info.app_version(),
             setup.peers_file,
         );
+        // With a new key because the old one was lost, this device starts
+        // over: nobody accepts it, and it accepts nobody.
+        let me = setup.network.local_id().to_hex();
+        if self
+            .store
+            .read(move |conn| accepted::other_key(conn, &me))?
+            .is_some()
+        {
+            for id in setup.network.pinned() {
+                setup.network.revoke(&id);
+            }
+            client.forget_all()?;
+        }
+        // Which keys count, from before the first connection.
+        let pinned = trusted_ids(setup.network.as_ref(), &client);
+        let joiner = Joiner::start(
+            self.store.clone(),
+            setup.network.clone(),
+            setup.info.clone(),
+            setup.role,
+            pinned,
+        )?;
         // Removed keys never pair again, from before the first connection.
-        for id in self.store.read(devices::removed)? {
+        let trusted = trusted_ids(setup.network.as_ref(), &client);
+        for id in self
+            .store
+            .read(move |conn| devices::removed_with(conn, &trusted))?
+        {
             if let Some(id) = DeviceId::from_hex(&id) {
                 setup.network.remove(&id);
             }
@@ -589,6 +627,8 @@ impl Core {
                 setup.network.set_addrs(id, addrs.clone());
             }
         }
+        // Before the first sync round, so it reaches every device it knows.
+        let _ = trust_paired(&self.store, setup.network.as_ref(), &client);
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), setup.info.clone(), self.logins.clone()));
@@ -611,6 +651,7 @@ impl Core {
                     store: self.store.clone(),
                 }),
             )
+            .with_join(joiner.clone())
             .with_app(Arc::new(AppRouter {
                 host: host.clone(),
                 client: client.clone(),
@@ -635,10 +676,10 @@ impl Core {
                     .await;
                     match standing {
                         Ok(Ok(devices::Standing::Removed)) => {
-                            network.revoke(&incoming.from);
                             if let Some(core) = core.upgrade() {
-                                let _ = core.cut_off(&incoming.from).await;
+                                let _ = core.cut_off(&incoming.from, None).await;
                             }
+                            network.revoke(&incoming.from);
                             return;
                         }
                         Ok(Ok(_)) => {}
@@ -668,21 +709,16 @@ impl Core {
                 let _ = name.set((report.name, agents));
             });
         }
-        {
-            // Devices paired before devices were recorded (D9): this one
-            // and the ones it trusts, unless a record of them exists.
-            let mut known: Vec<String> = client.paired().iter().map(|d| d.to_hex()).collect();
-            known.push(mesh.local_id().to_hex());
-            let store = self.store.clone();
+        if let Some(mut said) = setup.network.farewells() {
+            // Removed on another device: which one, for the user.
+            let joiner = joiner.clone();
             self.runtime.spawn(async move {
-                let _ = store
-                    .write(move |ctx| {
-                        for device in &known {
-                            ctx.record_known(device)?;
-                        }
-                        Ok(())
-                    })
-                    .await;
+                while said.changed().await.is_ok() {
+                    let farewell = said.borrow_and_update().clone();
+                    if let Some(farewell) = farewell {
+                        let _ = joiner.dismissed(farewell).await;
+                    }
+                }
             });
         }
         {
@@ -697,26 +733,37 @@ impl Core {
             host,
             mover,
             mirrorer,
+            joiner,
             tasks: vec![serve, background],
         };
         self.link.set(link).map_err(|_| CoreError::Invalid {
             message: "The mesh is already attached.".into(),
         })?;
         let (core, mut changes) = (Arc::downgrade(self), self.store.subscribe());
+        let client = self.mesh_link()?.client.clone();
         self.runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
+            let mut pause = ASK_FIRST;
             loop {
                 let Some(this) = core.upgrade() else { return };
                 // One that fails is tried again in a minute.
-                let _ = this.drop_removed().await;
+                let asked = this.apply_devices().await.unwrap_or_default();
+                let waits = this.ask_devices(asked).await;
                 drop(this);
-                let wait = tokio::time::sleep(Duration::from_secs(60));
+                let wait = tokio::time::sleep(if waits { pause } else { ASK_SLOWEST });
                 tokio::pin!(wait);
                 loop {
                     tokio::select! {
-                        () = &mut wait => break,
+                        () = &mut wait => {
+                            pause = (pause * 2).min(ASK_SLOWEST);
+                            break;
+                        }
+                        () = client.ask_again.notified() => break,
                         change = changes.recv() => match change {
-                            Ok(aitvaras_store::Change::Devices) | Err(RecvError::Lagged(_)) => break,
+                            Ok(aitvaras_store::Change::Devices) | Err(RecvError::Lagged(_)) => {
+                                pause = ASK_FIRST;
+                                break;
+                            }
                             Ok(_) => {}
                             Err(RecvError::Closed) => return,
                         },
@@ -727,45 +774,127 @@ impl Core {
         Ok(())
     }
 
+    /// Brings the mesh in line with the user's devices (D9): accepts the
+    /// keys the signed records let in, cuts off the removed ones, trusts
+    /// and syncs with every other one, whichever device paired it, at the
+    /// addresses it gave, and tells the others where this one listens.
+    /// Returns the devices that were waiting here.
+    async fn apply_devices(&self) -> Result<Vec<DeviceId>, CoreError> {
+        // Not while this device pairs with a link: both would talk to the
+        // other device at once.
+        let _one = self.pairing.lock().await;
+        self.apply_accepted().await
+    }
+
+    /// [`Core::apply_devices`] for a caller that holds `pairing`.
+    async fn apply_accepted(&self) -> Result<Vec<DeviceId>, CoreError> {
+        let mesh = self.mesh_link()?;
+        let settled = mesh.joiner.settle().await.map_err(CoreError::from);
+        // Read before they are trusted: those hear of it at once.
+        let waiting = mesh.network.waiting();
+        let removed = self.drop_removed().await;
+        let trusted = trust_paired(&self.store, mesh.network.as_ref(), &mesh.client);
+        let told = self.tell_addrs().await;
+        settled.map(drop).and(removed).and(trusted).and(told)?;
+        Ok(waiting)
+    }
+
+    /// Asks every device where this one waits, or that waits here, how
+    /// things stand, all at once. Whether any is left to ask again.
+    async fn ask_devices(&self, waiting: Vec<DeviceId>) -> bool {
+        let Ok(mesh) = self.mesh_link() else {
+            return false;
+        };
+        let mut ask = waiting;
+        ask.extend(mesh.joiner.asked().await);
+        ask.extend(mesh.client.take_refused());
+        ask.sort_unstable();
+        ask.dedup();
+        let mut asking = tokio::task::JoinSet::new();
+        for peer in ask {
+            // Pairing with it right now does the same.
+            if self.pairing.try_lock().is_err() {
+                return true;
+            }
+            let joiner = mesh.joiner.clone();
+            asking.spawn(async move {
+                // One that's offline or not ready is asked again later.
+                joiner.ask(peer).await;
+            });
+        }
+        while asking.join_next().await.is_some() {}
+        !mesh.network.waiting().is_empty() || mesh.joiner.asked().await.is_some()
+    }
+
+    /// Records where this device listens, so every other one can reach it
+    /// directly, also while the server is down (D9). Nothing for a device
+    /// that only connects out.
+    async fn tell_addrs(&self) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id().to_hex();
+        let addrs = mesh.network.listen_addrs();
+        self.store
+            .write(move |ctx| {
+                if devices::standing(ctx.conn(), &me)? == devices::Standing::Removed {
+                    return Ok(());
+                }
+                ctx.record_addrs(&me, &addrs).map(drop)
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Cuts off every device that was removed on any of the user's
     /// devices (D11), as if it was unpaired here.
     async fn drop_removed(&self) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        let mut trusted = mesh.network.pinned();
-        trusted.extend(mesh.client.paired());
-        trusted.sort();
-        trusted.dedup();
+        // A device that only waits is told too.
+        let mut trusted = trusted_ids(mesh.network.as_ref(), &mesh.client);
+        trusted.extend(mesh.network.waiting().iter().map(DeviceId::to_hex));
+        let known = trusted.clone();
         let removed: Vec<DeviceId> = self
             .store
-            .read(devices::removed)?
+            .read(move |conn| devices::removed_with(conn, &known))?
             .iter()
             .filter_map(|id| DeviceId::from_hex(id))
             .collect();
-        for id in &removed {
+        let (removed, gone): (Vec<DeviceId>, Vec<DeviceId>) = removed
+            .into_iter()
+            .partition(|id| trusted.contains(&id.to_hex()));
+        for id in &gone {
             mesh.network.remove(id);
         }
-        let removed: Vec<DeviceId> = removed
-            .into_iter()
-            .filter(|id| trusted.contains(id))
-            .collect();
         let mut result = Ok(());
         for id in removed {
-            result = result.and(self.cut_off(&id).await);
+            result = result.and(self.cut_off(&id, None).await);
         }
         result
     }
 
     /// Stops trusting `id`, forgets it and its screens, and records its
-    /// removal.
-    async fn cut_off(&self, id: &DeviceId) -> Result<(), CoreError> {
+    /// removal. `by` is this device's name if the user removed it here;
+    /// otherwise the record says which device did. `id` is told that name
+    /// if it's connected, without waiting for it.
+    async fn cut_off(&self, id: &DeviceId, by: Option<&str>) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        mesh.network.remove(id);
+        let name = match by {
+            Some(name) => name.to_owned(),
+            None => {
+                let hex = id.to_hex();
+                self.store
+                    .read(move |conn| accepted::remover(conn, &hex))
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            }
+        };
+        mesh.network.dismiss(id, &name);
         let removed = if mesh.client.paired().contains(id) {
             mesh.client.remove_device(id)
         } else {
             Ok(())
         };
-        self.forget_device(id).await?;
+        self.forget_device(id, by.is_some()).await?;
         removed
     }
 
@@ -795,6 +924,7 @@ impl Core {
             inbox,
             peers_file,
             info,
+            role: DeviceRole::Screen,
             serve_screens: false,
         })?;
         Ok(me)
@@ -818,8 +948,8 @@ impl Core {
     }
 
     /// For a device that shows a pairing link (the server): gives it a new
-    /// key if it was removed, or with `new_key` in any case, which every
-    /// device paired with it must then pair with again. Whether it did.
+    /// key if it was removed, or with `new_key` in any case. That key then
+    /// needs the user's OK like any new device's. Whether it did.
     pub async fn prepare_pairing(&self, new_key: bool) -> Result<bool, CoreError> {
         let _one = self.pairing.lock().await;
         self.ready_key(new_key).await
@@ -838,9 +968,14 @@ impl Core {
         let mesh = self.mesh_link()?;
         let me = mesh.network.local_id();
         let hex = me.to_hex();
+        // Removed, as its own log says, or as another device told it while
+        // it has a group: that group is out of date, and only a new key
+        // comes back to the user's devices.
         let renew = renew
-            || self.store.read(move |conn| devices::standing(conn, &hex))?
-                == devices::Standing::Removed;
+            || self.store.read(move |conn| {
+                Ok(devices::standing(conn, &hex)? == devices::Standing::Removed
+                    || accepted::is_grouped(conn, &hex)? && accepted::removed_by(conn)?.is_some())
+            })?;
         let Some(secrets) = self.device_keys.get().cloned() else {
             return if renew {
                 Err(CoreError::Invalid {
@@ -886,7 +1021,10 @@ impl Core {
         })
     }
 
-    /// Pairs with the device that showed `link` (a pasted link, D9).
+    /// Pairs with the device that showed `link` (a pasted link, D9). The
+    /// app asks for the system's user check first. Whichever of the two is
+    /// new may still have to wait for the user's OK on another device:
+    /// [`Core::group_state`] there, [`Core::waiting_devices`] here.
     pub async fn pair(&self, link: &str) -> Result<String, CoreError> {
         let mesh = self.mesh_link()?;
         let parsed = PairingLink::parse(link.trim()).map_err(|_| CoreError::Invalid {
@@ -921,35 +1059,86 @@ impl Core {
         paired.map_err(|e| CoreError::Invalid {
             message: format!("Pairing didn't work: {e}"),
         })?;
-        let me = mesh.network.local_id().to_hex();
         mesh.network
             .set_addrs(parsed.listener, parsed.addrs.clone());
-        // Both devices join the user's replicated list of devices, so every
-        // other device takes their chat mirrors.
-        self.store
-            .write(move |ctx| {
-                ctx.record_paired(&listener)?;
-                ctx.record_paired(&me)
-            })
-            .await?;
         mesh.client
-            .add_device(parsed.listener, parsed.addrs.clone())?;
+            .keep_addrs(parsed.listener, parsed.addrs.clone())?;
+        if let Err(e) = mesh.joiner.exchange(parsed.listener, true).await {
+            if !mesh.network.pinned().contains(&parsed.listener) {
+                mesh.network.revoke(&parsed.listener);
+            }
+            return Err(e.for_user());
+        }
+        self.apply_accepted().await?;
         mesh.mirrorer.kick();
         Ok(parsed.listener.to_hex())
+    }
+
+    /// How this device stands with the user's other devices.
+    pub async fn group_state(&self) -> Result<GroupState, CoreError> {
+        Ok(self.mesh_link()?.joiner.state().await?)
+    }
+
+    /// The devices that wait for the user's OK, oldest first.
+    pub async fn waiting_devices(&self) -> Result<Vec<WaitingDevice>, CoreError> {
+        Ok(self.mesh_link()?.joiner.waiting().await?)
+    }
+
+    /// The user said yes to a waiting device, as
+    /// [`Core::waiting_devices`] showed it. Only the app calls this, after
+    /// the system's user check: no tool, proposal or other device can, and
+    /// a server refuses. Returns whether the device is in now.
+    pub async fn approve_device(&self, device: &str, has_screen: bool) -> Result<bool, CoreError> {
+        self.mesh_link()?.joiner.approve(device, has_screen).await
     }
 
     /// Removes a paired device for good (D11): this device stops trusting
     /// it now, every other one as soon as it hears of it.
     pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
-        self.cut_off(&id).await
+        let mesh = self.mesh_link()?;
+        let me = mesh.network.local_id().to_hex();
+        if !self.store.read(move |conn| belongs(conn, &me))? {
+            return self.forget_here(&id).await;
+        }
+        let name = mesh.joiner.own_name().await;
+        self.cut_off(&id, Some(&name)).await
+    }
+
+    /// For a device that doesn't belong to the user's devices, yet or any
+    /// more: forgets
+    /// `id` on this one only. A removal in its log would reach the others
+    /// once it's let in, and it was never this device's to make; the key
+    /// may be paired again later.
+    async fn forget_here(&self, id: &DeviceId) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        mesh.network.revoke(id);
+        mesh.mirrorer.forget(id);
+        if let Some(host) = &mesh.host {
+            host.forget(id);
+        }
+        let removed = if mesh.client.paired().contains(id) {
+            mesh.client.remove_device(id)
+        } else {
+            Ok(())
+        };
+        let peer = id.to_hex();
+        self.store
+            .write(move |ctx| {
+                ctx.set_forgotten(&peer, true)?;
+                crate::remote::join::stop_waiting_for(ctx, &peer)
+            })
+            .await?;
+        removed
     }
 
     /// Drops the device's screens, records its removal for every device
     /// (they stop taking its chat mirrors, D9) and the explicit unpair for
     /// ready Move recovery. Called after mesh revocation so a storage
     /// failure cannot keep the device trusted.
-    pub async fn forget_device(&self, device: &DeviceId) -> Result<(), CoreError> {
+    /// `here`: the user removed it on this device.
+    async fn forget_device(&self, device: &DeviceId, here: bool) -> Result<(), CoreError> {
+        let me = self.mesh_link()?.network.local_id().to_hex();
         if let Some(link) = self.link.get() {
             link.network.remove(device);
             link.mirrorer.forget(device);
@@ -961,8 +1150,12 @@ impl Core {
         self.store
             .write(move |ctx| {
                 if devices::standing(ctx.conn(), &peer)? != devices::Standing::Removed {
+                    if here {
+                        ctx.record_removed_by(&peer, &me)?;
+                    }
                     ctx.record_removed(&peer)?;
                 }
+                crate::remote::join::stop_waiting_for(ctx, &peer)?;
                 aitvaras_store::moves::request_recovery(ctx, &peer)
             })
             .await?;
@@ -3287,4 +3480,84 @@ impl RemoteDevice {
         })
         .await
     }
+}
+
+/// Every key this device trusts now or saved as paired, by mesh ID (hex).
+fn trusted_ids(network: &dyn crate::remote::Network, client: &RemoteClient) -> Vec<String> {
+    let mut ids: Vec<String> = network
+        .pinned()
+        .into_iter()
+        .chain(client.paired())
+        .map(|id| id.to_hex())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Trusts every device this one accepts, whichever device paired it (D9),
+/// and no other, and reaches it at the addresses it recorded, then at
+/// those it was paired at. The client syncs with each from then on.
+fn trust_paired(
+    store: &aitvaras_store::Store,
+    network: &dyn crate::remote::Network,
+    client: &RemoteClient,
+) -> Result<(), CoreError> {
+    let me = network.local_id();
+    let known = store.read(|conn| {
+        let mut out = Vec::new();
+        // A key the user removed here while this device didn't belong
+        // stays forgotten here while it doesn't, until it pairs here again.
+        let forgotten = if belongs(conn, &me.to_hex())? {
+            Vec::new()
+        } else {
+            accepted::forgotten(conn)?
+        };
+        for device in accepted::group(conn)? {
+            if forgotten.contains(&device.mesh_id) {
+                continue;
+            }
+            let addrs = devices::addresses(conn, &device.mesh_id)?;
+            if let Some(id) = DeviceId::from_hex(&device.mesh_id).filter(|id| *id != me) {
+                out.push((id, device.name, addrs));
+            }
+        }
+        Ok(out)
+    })?;
+    let mut result = Ok(());
+    for id in network.pinned() {
+        if !known.iter().any(|(known, ..)| *known == id) {
+            network.revoke(&id);
+        }
+    }
+    for id in client.paired() {
+        if !known.iter().any(|(known, ..)| *known == id) {
+            result = result.and(client.remove_device(&id));
+        }
+    }
+    let saved = client.peers().addrs;
+    for (id, name, mut addrs) in known {
+        network.pin(id);
+        // Removed here, maybe just now: the list will say so too.
+        if !network.pinned().contains(&id) {
+            continue;
+        }
+        for addr in saved.get(&id.to_hex()).into_iter().flatten() {
+            if !addrs.contains(addr) {
+                addrs.push(*addr);
+            }
+        }
+        network.set_addrs(id, addrs);
+        result = result.and(client.learn_device(id, &name).map(drop));
+    }
+    result
+}
+
+/// Whether this device belongs to the user's devices: it accepts another
+/// one, and neither its log nor another device said it was removed. Only
+/// such a device removes others.
+fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store::StoreError> {
+    Ok(accepted::is_grouped(conn, me)?
+        && accepted::removed_by(conn)?.is_none()
+        && devices::standing(conn, me)? != devices::Standing::Removed)
 }

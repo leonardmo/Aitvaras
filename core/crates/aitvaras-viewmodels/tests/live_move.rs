@@ -23,8 +23,8 @@ use live_common::{idle, last_answer, peer, status, until};
 
 async fn moves_and_continues(agent: ChatAgent) {
     let net = MemoryNetwork::new();
-    let server = peer(&net, 1, "Server").await;
-    let mac = peer(&net, 2, "Mac").await;
+    let server = peer(&net, "Server").await;
+    let mac = peer(&net, "Mac").await;
     let link = server.mesh.open_pairing().encode();
     mac.core.pair(&link).await.unwrap();
     let project = mac.core.create_project("Live").await.unwrap().id;

@@ -251,7 +251,7 @@ impl Core {
             let single = matches!(storage, StorageMode::OneDevice { .. });
             if let Some(peer) = from {
                 if single || !peers.contains(&peer)
-                    || devices::standing(&tx, &peer.to_hex())? == devices::Standing::Removed
+                    || devices::standing(&tx, &peer.to_hex())? != devices::Standing::Paired
                 {
                     return Err(StoreError::Refused("Peer unavailable"));
                 }
@@ -270,7 +270,8 @@ impl Core {
                 && ops::known_mirror_setting(&tx,project)?
                     .is_some_and(|setting|here.is_some_and(|id|setting.keeps(&id)));
             let answer = request.local(&tx,project,mirrors,caller)?;
-            let removed = devices::removed(&tx)?;
+            let known: Vec<String> = peers.iter().map(|id| id.to_hex()).collect();
+            let removed = devices::removed_with(&tx, &known)?;
             let peers = peers.into_iter()
                 .filter(|id|from.is_none() && !single && !removed.contains(&id.to_hex()))
                 .collect();
