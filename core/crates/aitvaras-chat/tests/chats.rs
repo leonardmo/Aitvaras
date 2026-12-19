@@ -2021,7 +2021,7 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
     agent.emit(AgentEvent::ToolFinished {
         call: "one".into(),
         status: aitvaras_agents::ToolStatus::Succeeded,
-        output: serde_json::json!("complete"),
+        output: serde_json::json!("readresult"),
     });
     agent.emit(AgentEvent::ThinkingDelta {
         item: None,
@@ -2037,6 +2037,16 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
         call: "plan".into(),
         name: "TodoWrite".into(),
         input: serde_json::json!({"todos":[]}),
+    });
+    agent.emit(AgentEvent::ThinkingDelta {
+        item: None,
+        text: "rechecking".into(),
+    });
+    agent.emit(AgentEvent::PlanUpdated {
+        steps: vec![aitvaras_agents::PlanStep {
+            text: "outline".into(),
+            status: aitvaras_agents::StepStatus::Completed,
+        }],
     });
     agent.emit(AgentEvent::ThinkingDelta {
         item: None,
@@ -2064,14 +2074,14 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
             .unwrap()
     };
     s.wait_until("indexed tool while streaming", |s| {
-        (s.service.live(chat).streaming == "partial" && !found("complete", false).is_empty())
+        (s.service.live(chat).streaming == "partial" && !found("readresult", false).is_empty())
             .then_some(())
     })
     .await;
     assert!(found("considering", false).is_empty());
     assert_eq!(
         found("considering", true)[0].rows,
-        found("complete", false)[0].rows
+        found("readresult", false)[0].rows
     );
     assert!(found("partial", false).is_empty());
     assert!(s.service.live(chat).thinking.is_empty());
@@ -2086,6 +2096,10 @@ async fn find_while_streaming_keeps_the_displayed_summary_through_tool_updates()
     s.finish_turn(chat, None).await;
     assert_eq!(
         found("organizing", true)[0].rows,
+        found("outline", false)[0].rows
+    );
+    assert_eq!(
+        found("rechecking", true)[0].rows,
         found("outline", false)[0].rows
     );
     assert!(found("synthesizing", false).is_empty());

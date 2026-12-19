@@ -234,6 +234,11 @@ impl Transcript {
         &self.rows
     }
 
+    /// The current turn's plan is updated in place.
+    pub fn plan_index(&self) -> Option<usize> {
+        self.plan
+    }
+
     pub fn streaming(&self) -> &str {
         &self.streaming
     }

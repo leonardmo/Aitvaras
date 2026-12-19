@@ -70,9 +70,12 @@ pub(crate) fn index(
         _ if !thinking.is_empty() => String::new(),
         _ => return Ok(()),
     };
+    // Reserve the snippet marker in the derived text only. Like a space,
+    // the control character already separates words for unicode61.
     conn.prepare_cached(
         "INSERT INTO find_docs(mirror,chat,seq,message,output,thinking,names)
-                         VALUES(?,?,?,?,?,?,?)",
+         VALUES(?,?,?,replace(?,char(1),' '),replace(?,char(1),' '),
+                replace(?,char(1),' '),replace(?,char(1),' '))",
     )?
     .execute(params![mirror, chat, seq, message, output, thinking, names])?;
     Ok(())

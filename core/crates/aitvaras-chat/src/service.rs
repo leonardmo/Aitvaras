@@ -355,9 +355,21 @@ impl SessionState {
         let before = self.transcript.rows().len();
         self.transcript.apply(event);
         let rows = self.transcript.rows();
-        if !self.private_thinking
-            && !summary.is_empty()
-            && rows.len() > before
+        if self.private_thinking || summary.is_empty() {
+            return;
+        }
+        if matches!(event, AgentEvent::PlanUpdated { .. })
+            && let Some(index) = self.transcript.plan_index()
+        {
+            // Keep the bounded tail across updates, even when only the
+            // summary changed and the plan's steps stayed the same.
+            let previous = self.thinking.entry(index).or_default();
+            if !previous.is_empty() {
+                previous.push(' ');
+            }
+            think(previous, &summary);
+            self.unsaved.insert(index);
+        } else if rows.len() > before
             && matches!(
                 rows.last(),
                 Some(Row::Tool { .. } | Row::Assistant { .. } | Row::Card { .. })
