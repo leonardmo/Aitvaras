@@ -57,7 +57,12 @@ use crate::projects::{
     NewChatsRunOn, ProjectRow, ProjectStorage, ProjectsListener, ProjectsScreen,
 };
 use crate::remote::client::RemoteClient;
-use crate::remote::devices::{DeviceListener, DevicePatch, DevicesListener, DevicesPatch};
+use crate::remote::devices::{
+    DeviceListener, DevicePatch, DevicesListener, DevicesPatch, with_routes,
+};
+use crate::remote::group::{
+    GroupListener, GroupPatch, GroupRequest, GroupScreen, GroupView, PairingOffer,
+};
 use crate::remote::host::ScreenHost;
 use crate::remote::join::{GroupState, Joiner, WaitingDevice};
 use crate::remote::rekey;
@@ -234,7 +239,15 @@ pub(crate) struct MeshLink {
     mover: Arc<crate::moves::Mover>,
     mirrorer: Arc<crate::mirrors::Mirrorer>,
     joiner: Arc<Joiner>,
+    /// What the group screen can't read from the store.
+    group: tokio::sync::watch::Sender<GroupRequest>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl MeshLink {
+    fn show_pairing(&self, open: bool) {
+        self.group.send_modify(|g| g.pairing_open = open);
+    }
 }
 
 impl Drop for MeshLink {
@@ -709,17 +722,18 @@ impl Core {
                 let _ = name.set((report.name, agents));
             });
         }
+        let mut tasks = vec![serve, background];
         if let Some(mut said) = setup.network.farewells() {
             // Removed on another device: which one, for the user.
             let joiner = joiner.clone();
-            self.runtime.spawn(async move {
+            tasks.push(self.runtime.spawn(async move {
                 while said.changed().await.is_ok() {
                     let farewell = said.borrow_and_update().clone();
                     if let Some(farewell) = farewell {
                         let _ = joiner.dismissed(farewell).await;
                     }
                 }
-            });
+            }));
         }
         {
             let _guard = self.runtime.enter();
@@ -734,7 +748,8 @@ impl Core {
             mover,
             mirrorer,
             joiner,
-            tasks: vec![serve, background],
+            group: tokio::sync::watch::channel(GroupRequest::default()).0,
+            tasks,
         };
         self.link.set(link).map_err(|_| CoreError::Invalid {
             message: "The mesh is already attached.".into(),
@@ -794,9 +809,70 @@ impl Core {
         let waiting = mesh.network.waiting();
         let removed = self.drop_removed().await;
         let trusted = trust_paired(&self.store, mesh.network.as_ref(), &mesh.client);
+        let listens = self.listen_if_needed().await;
         let told = self.tell_addrs().await;
-        settled.map(drop).and(removed).and(trusted).and(told)?;
+        let said = self.announce_devices().await;
+        settled
+            .map(drop)
+            .and(removed)
+            .and(trusted)
+            .and(listens)
+            .and(told)
+            .and(said)?;
         Ok(waiting)
+    }
+
+    /// A Mac listens only while other devices need to reach it (D9): while
+    /// it shows a pairing link, while it waits for the user's OK itself,
+    /// while a device that paired here hasn't heard yet whether it is in,
+    /// and as long as none of the user's devices is a server.
+    async fn listen_if_needed(&self) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        if !mesh.network.listens_on_demand() {
+            return Ok(());
+        }
+        let me = mesh.network.local_id().to_hex();
+        let (no_server, to_tell) = self.store.read(move |conn| {
+            let group = accepted::group(conn)?;
+            let mut others = group.iter().filter(|d| d.mesh_id != me).peekable();
+            // One that didn't say yet what it is may be a server.
+            let no_server =
+                others.peek().is_some() && others.all(|d| d.role == Some(DeviceRole::Screen));
+            // One that was removed hears nothing from here any more.
+            let mut to_tell = false;
+            for device in accepted::to_tell(conn)? {
+                to_tell |= devices::standing(conn, &device)? != devices::Standing::Removed;
+            }
+            // While it waits itself: the device it paired with may have
+            // dialed in and has no address to dial again.
+            let waits = accepted::joining(conn)?.is_some();
+            Ok((no_server, to_tell || waits))
+        })?;
+        let shows_link = mesh.network.pairing_window().borrow().is_some();
+        let needed = no_server || shows_link || to_tell;
+        mesh.network
+            .set_listening(needed)
+            .map_err(|e| CoreError::Invalid {
+                message: format!("Other devices can't reach this one: {e}"),
+            })
+    }
+
+    /// Tells the user about devices that wait, are new or were removed, on
+    /// a device with a screen. The caller holds `pairing`.
+    async fn announce_devices(&self) -> Result<(), CoreError> {
+        let mesh = self.mesh_link()?;
+        if mesh.joiner.role != DeviceRole::Screen {
+            return Ok(());
+        }
+        let me = mesh.network.local_id().to_hex();
+        let news = self
+            .store
+            .write(move |ctx| crate::remote::news::news(ctx, &me))
+            .await?;
+        for notification in news {
+            self.engine.notify(notification);
+        }
+        Ok(())
     }
 
     /// Asks every device where this one waits, or that waits here, how
@@ -899,8 +975,8 @@ impl Core {
     }
 
     /// Starts this device's mesh the way an app does: its identity from the
-    /// OS secret store, outgoing connections only (a Mac with a server
-    /// doesn't listen, D9), paired devices from `peers_file`.
+    /// OS secret store, paired devices from `peers_file`, listening only
+    /// while other devices need to reach it (D9), on a port that stays.
     pub async fn connect_devices(
         self: &Arc<Self>,
         keys: Arc<dyn crate::remote::keys::DeviceKeyStore>,
@@ -915,10 +991,24 @@ impl Core {
         let identity = self.device_identity(secrets, &peers_file).await?;
         let me = identity.id().to_hex();
         let trust = aitvaras_peer::Peers::load(&peers_file).trust();
-        let bind = std::net::SocketAddr::from(([0u16; 8], 0));
-        let (mesh, inbox) = QuicMesh::start(identity, trust, QuicConfig::outgoing_only(bind))
+        let port_file = peers_file.with_file_name("port");
+        let bind = {
+            let port_file = port_file.clone();
+            rekey::blocking(move || Ok(kept_port(&port_file))).await?
+        };
+        let (mesh, inbox) = QuicMesh::start(identity, trust, QuicConfig::on_demand(bind))
             .await
             .map_err(failed)?;
+        if let Ok(addr) = mesh.local_addr()
+            && addr.port() != bind.port()
+        {
+            // Not kept: the others learn the next port when it listens.
+            let _ = rekey::blocking(move || {
+                let _ = aitvaras_peer::write_atomic(&port_file, addr.port().to_string().as_bytes());
+                Ok(())
+            })
+            .await;
+        }
         self.attach_mesh(MeshSetup {
             network: Arc::new(mesh),
             inbox,
@@ -1012,6 +1102,7 @@ impl Core {
             host.forget_all();
         }
         mesh.client.forget_all()?;
+        mesh.group.send_modify(|g| g.turn += 1);
         Ok(true)
     }
 
@@ -1074,6 +1165,90 @@ impl Core {
         Ok(parsed.listener.to_hex())
     }
 
+    /// Opens a pairing window and returns the link to show (D9). The app
+    /// asks for the system's user check first. Another call replaces the
+    /// link. The device that uses it may still have to wait for the user's
+    /// OK.
+    pub async fn open_pairing(self: &Arc<Self>) -> Result<PairingOffer, CoreError> {
+        let mesh = self.mesh_link()?;
+        let _one = self.pairing.lock().await;
+        self.ready_key(false).await?;
+        let failed = |e: aitvaras_mesh::MeshError| CoreError::Invalid {
+            message: format!("This device can't be paired now: {e}"),
+        };
+        if mesh.network.listens_on_demand() {
+            mesh.network.set_listening(true).map_err(failed)?;
+        }
+        let mut window = mesh.network.pairing_window();
+        let link = mesh.network.open_pairing().map_err(failed)?;
+        if link.addrs.is_empty() {
+            mesh.network.close_pairing();
+            return Err(CoreError::Invalid {
+                message: "This device has no network connection, so no other one can reach it."
+                    .into(),
+            });
+        }
+        mesh.show_pairing(true);
+        let core = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            let ends = *window.borrow_and_update();
+            if let Some(ends) = ends {
+                tokio::select! {
+                    () = tokio::time::sleep_until(ends) => {}
+                    _ = window.changed() => {}
+                }
+            }
+            let Some(core) = core.upgrade() else { return };
+            let Ok(mesh) = core.mesh_link() else { return };
+            let now = *window.borrow_and_update();
+            // Another link is out: whoever opened that one sees to the end.
+            if now.is_some() && now != ends {
+                return;
+            }
+            mesh.network.close_pairing();
+            mesh.show_pairing(false);
+            let _ = core.apply_devices().await;
+        });
+        let left = u64::try_from(aitvaras_mesh::PAIRING_WINDOW.as_millis()).unwrap_or_default();
+        Ok(PairingOffer {
+            link: link.encode(),
+            expires_ms: self.store.now_ms() + left,
+        })
+    }
+
+    /// The link this device shows stops working.
+    pub fn close_pairing(&self) {
+        if let Ok(mesh) = self.mesh_link() {
+            mesh.network.close_pairing();
+        }
+    }
+
+    /// Whether this device belongs to the user's others or waits, and which
+    /// devices wait for the user's OK.
+    pub fn subscribe_group(&self, listener: Arc<dyn GroupListener>) -> Subscription {
+        let Some(mesh) = self.link.get() else {
+            let group = GroupView {
+                state: GroupState::Alone,
+                waiting: Vec::new(),
+                pairing_open: false,
+            };
+            listener.on_patches(vec![GroupPatch::Reset { group }]);
+            return Subscription::from_task(self.runtime.spawn(async {}));
+        };
+        crate::subscription::spawn(
+            &self.runtime,
+            GroupScreen {
+                network: mesh.network.clone(),
+                role: mesh.joiner.role,
+                listener,
+            },
+            self.store.clone(),
+            mesh.group.subscribe(),
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
     /// How this device stands with the user's other devices.
     pub async fn group_state(&self) -> Result<GroupState, CoreError> {
         Ok(self.mesh_link()?.joiner.state().await?)
@@ -1103,6 +1278,35 @@ impl Core {
         }
         let name = mesh.joiner.own_name().await;
         self.cut_off(&id, Some(&name)).await
+    }
+
+    /// Stop Waiting: this device no longer waits for the user's OK. It
+    /// forgets the devices it paired with on itself only, and records no
+    /// removal, so the user's devices never hear of it; it can pair again.
+    /// Refused unless it waits.
+    pub async fn stop_waiting(&self) -> Result<(), CoreError> {
+        let _one = self.pairing.lock().await;
+        let mesh = self.mesh_link()?;
+        let Some(on) = mesh.joiner.asked().await else {
+            return Err(CoreError::Invalid {
+                message: "This device isn't waiting for an OK.".into(),
+            });
+        };
+        // One that doesn't belong yet knows only the devices it paired
+        // with, trusted or let in to wait: all of them go, or another one's
+        // answer makes it wait again, whichever links it pasted.
+        let me = mesh.network.local_id().to_hex();
+        let mut forget = vec![on];
+        if !self.store.read(move |conn| belongs(conn, &me))? {
+            forget.extend(mesh.network.pinned());
+            forget.extend(mesh.network.waiting());
+        }
+        forget.sort_unstable();
+        forget.dedup();
+        for device in forget {
+            self.forget_here(&device).await?;
+        }
+        Ok(())
     }
 
     /// For a device that doesn't belong to the user's devices, yet or any
@@ -1171,7 +1375,7 @@ impl Core {
         let mut rows = mesh.client.devices();
         Subscription::from_task(self.runtime.spawn(async move {
             loop {
-                let devices = rows.borrow_and_update().clone();
+                let devices = with_routes(rows.borrow_and_update().clone());
                 listener.on_patches(vec![DevicesPatch::Reset { devices }]);
                 if rows.changed().await.is_err() {
                     return;
@@ -3495,6 +3699,16 @@ fn trusted_ids(network: &dyn crate::remote::Network, client: &RemoteClient) -> V
     ids
 }
 
+/// The port from `file` if it's free, else a random one, on every network.
+fn kept_port(file: &std::path::Path) -> std::net::SocketAddr {
+    let any = |port: u16| std::net::SocketAddr::from(([0u16; 8], port));
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .filter(|port| std::net::UdpSocket::bind(any(*port)).is_ok())
+        .map_or_else(|| any(0), any)
+}
+
 /// Trusts every device this one accepts, whichever device paired it (D9),
 /// and no other, and reaches it at the addresses it recorded, then at
 /// those it was paired at. The client syncs with each from then on.
@@ -3519,7 +3733,8 @@ fn trust_paired(
             }
             let addrs = devices::addresses(conn, &device.mesh_id)?;
             if let Some(id) = DeviceId::from_hex(&device.mesh_id).filter(|id| *id != me) {
-                out.push((id, device.name, addrs));
+                let has_screen = device.role.map(|role| role == DeviceRole::Screen);
+                out.push((id, (device.name, has_screen), addrs));
             }
         }
         Ok(out)
@@ -3536,7 +3751,7 @@ fn trust_paired(
         }
     }
     let saved = client.peers().addrs;
-    for (id, name, mut addrs) in known {
+    for (id, (name, has_screen), mut addrs) in known {
         network.pin(id);
         // Removed here, maybe just now: the list will say so too.
         if !network.pinned().contains(&id) {
@@ -3548,7 +3763,7 @@ fn trust_paired(
             }
         }
         network.set_addrs(id, addrs);
-        result = result.and(client.learn_device(id, &name).map(drop));
+        result = result.and(client.learn_device(id, &name, has_screen).map(drop));
     }
     result
 }
@@ -3560,4 +3775,26 @@ fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store
     Ok(accepted::is_grouped(conn, me)?
         && accepted::removed_by(conn)?.is_none()
         && devices::standing(conn, me)? != devices::Standing::Removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Other devices remember where this one listens, so the port stays;
+    /// one that's taken or garbage is replaced.
+    #[test]
+    fn the_port_stays_unless_it_is_taken() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("port");
+        assert_eq!(kept_port(&file).port(), 0, "any, the first time");
+        let taken = std::net::UdpSocket::bind("[::]:0").expect("bind");
+        let port = taken.local_addr().expect("addr").port();
+        std::fs::write(&file, format!("{port}\n")).expect("write");
+        assert_eq!(kept_port(&file).port(), 0, "taken");
+        drop(taken);
+        assert_eq!(kept_port(&file).port(), port);
+        std::fs::write(&file, "70000").expect("write");
+        assert_eq!(kept_port(&file).port(), 0, "garbage");
+    }
 }

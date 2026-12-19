@@ -19,12 +19,12 @@ use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
     ChangesView, ChatAgent, ChatMode, ChatModel, ChatsListener, Core, CoreConfig, CoreError,
     DemoAction, DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper,
-    LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput,
-    MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener,
-    MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError,
-    ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer,
-    RemoteDevice, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
-    WindowRequest, WindowSubscription, WorktreeRemovalResult,
+    GroupListener, LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow,
+    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
+    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput,
+    OpenError, PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener,
+    PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
+    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -1084,6 +1084,18 @@ impl AitvarasCore {
         self.run(async move { core.pair(&link).await }).await
     }
 
+    /// Opens a pairing window for ten minutes and one use, and returns the
+    /// link to show. Call it after the system's user check, like `pair`.
+    pub async fn open_pairing(&self) -> Result<PairingOffer, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.open_pairing().await }).await
+    }
+
+    /// The link this device shows stops working.
+    pub fn close_pairing(&self) {
+        self.core.close_pairing();
+    }
+
     /// The user's OK for a waiting device, as the group screen showed it.
     /// Call it only after the system's user check (Touch ID or password).
     /// Whether the device is in now.
@@ -1097,10 +1109,24 @@ impl AitvarasCore {
             .await
     }
 
-    /// Stops trusting a paired device on this one.
+    /// Whether this device belongs to the user's others or waits, and which
+    /// devices wait for the user's OK.
+    pub fn subscribe_group(&self, listener: Arc<dyn GroupListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_group(listener), &self.runtime)
+    }
+
+    /// Removes a device, or one that waits, from all the user's devices.
     pub async fn unpair(&self, device: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.unpair(&device).await }).await
+    }
+
+    /// Stop Waiting: forgets the devices this one paired with, here only,
+    /// and stops waiting for the user's OK. Refused unless it waits.
+    pub async fn stop_waiting(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_waiting().await }).await
     }
 
     /// The paired devices and how they're reached.

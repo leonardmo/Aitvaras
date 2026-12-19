@@ -17,6 +17,7 @@ use aws_lc_rs::hmac;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
@@ -208,9 +209,20 @@ struct Window {
 }
 
 /// The listening side's pairing window. Clones share state.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct PairingState {
     window: Arc<Mutex<Option<Window>>>,
+    /// When the open window ends, for whoever shows the link.
+    ends: Arc<watch::Sender<Option<Instant>>>,
+}
+
+impl Default for PairingState {
+    fn default() -> Self {
+        PairingState {
+            window: Arc::default(),
+            ends: Arc::new(watch::channel(None).0),
+        }
+    }
 }
 
 impl fmt::Debug for PairingState {
@@ -231,18 +243,27 @@ impl PairingState {
             secret: secret.clone(),
         };
         if let Ok(mut w) = self.window.lock() {
+            let closes_at = Instant::now() + PAIRING_WINDOW;
             *w = Some(Window {
                 secret,
                 listener,
-                closes_at: Instant::now() + PAIRING_WINDOW,
+                closes_at,
             });
+            self.ends.send_replace(Some(closes_at));
         }
         link
+    }
+
+    /// When the open window ends. It turns `None` when the window is used
+    /// or closed; the end itself isn't announced.
+    pub(crate) fn window(&self) -> watch::Receiver<Option<Instant>> {
+        self.ends.subscribe()
     }
 
     pub(crate) fn close(&self) {
         if let Ok(mut w) = self.window.lock() {
             *w = None;
+            self.ends.send_replace(None);
         }
     }
 
@@ -310,6 +331,7 @@ impl PairingState {
         ) {
             let reply = proof(&win.secret, Role::Listener, binding, joiner, &listener);
             *w = None;
+            self.ends.send_replace(None);
             Ok(reply)
         } else {
             Err(PairingError::WrongSecret)

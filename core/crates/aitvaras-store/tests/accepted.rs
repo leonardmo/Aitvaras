@@ -9,7 +9,7 @@ mod common;
 use aitvaras_store::WriteCtx;
 use aitvaras_store::accepted::{
     Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, forgotten, group, is_grouped,
-    proofs_about, short_code, waiting,
+    proofs_about, short_code, to_tell, waiting,
 };
 use aitvaras_store::devices::paired;
 use aitvaras_store::ops::{EntityKind, Op, all_ops};
@@ -615,6 +615,23 @@ proptest! {
             prop_assert!(signed, "{device:?} {seen:?}");
         }
     }
+}
+
+/// A new key never introduced anyone: who the old one still had to tell
+/// keeps no Mac listening (D9, "Listening").
+#[test]
+fn a_new_key_has_nobody_to_tell() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 11, (MAC, Screen), &[]);
+    let list = |peer: &common::Peer| peer.store.read(to_tell).unwrap();
+    mac.store
+        .write_blocking(|ctx| ctx.set_to_tell(&id(PHONE), true))
+        .unwrap();
+    assert_eq!(list(&mac), [id(PHONE)]);
+    mac.store
+        .write_blocking(|ctx| ctx.start_accepting(&id(OTHER), Screen, &[]))
+        .unwrap();
+    assert!(list(&mac).is_empty());
 }
 
 /// The upgrade keeps the devices this one trusted itself (its pins), not

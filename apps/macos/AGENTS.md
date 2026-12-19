@@ -24,6 +24,8 @@ The rewrite's Mac app (D3). It runs next to the frozen Swift app as
 - `make app-mac`: generates the project and builds the app.
 - Run it in an isolated profile, never the default one:
   `AITVARAS_STATE_DIR=$(mktemp -d) AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1 open "apps/macos/.build-xcode/Build/Products/Debug/Aitvaras Next.app"`
+  Adding a device asks for Touch ID there too; in a Debug build,
+  `AITVARAS_FAKE_USER_CHECK=confirm` (or `cancel`) answers instead.
 
 ## Rules
 

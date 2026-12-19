@@ -8,6 +8,8 @@ public enum SettingsLocation: Hashable, Sendable {
     case thisMac, appearance
     /// A paired device's page.
     case device(String)
+    /// A device that waits for the user's OK.
+    case waitingDevice(String)
     case addDevice
 }
 

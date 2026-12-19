@@ -17,7 +17,9 @@ use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::ops::{self, EntityKind};
 use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{
-    AgentSource, Core, CoreConfig, DeviceRole, GroupState, MeshSetup, Network, WaitingDevice,
+    AgentSource, Core, CoreConfig, DeviceLink, DeviceRole, DeviceRow, DevicesListener,
+    DevicesPatch, GroupListener, GroupPatch, GroupState, GroupView, MeshSetup, Network,
+    WaitingDevice,
 };
 use approving::{joined, let_in, let_in_by_any, shown};
 
@@ -42,6 +44,7 @@ struct Peer {
     keys: Arc<MemorySecretStore>,
     dir: Arc<tempfile::TempDir>,
     name: &'static str,
+    notes: Arc<RecordingNotifier>,
 }
 
 static STARTS: AtomicU64 = AtomicU64::new(1);
@@ -59,7 +62,8 @@ async fn start(
     config.ids = Some(SequentialIds::with_prefix(run));
     config.agents = AgentSource::Disabled;
     config.home = Some(dir.path().join("home"));
-    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    let notes = RecordingNotifier::new();
+    let core = Core::open(config, notes.clone()).await.unwrap();
     let peers_file = dir.path().join("peers.json");
     let identity = core
         .device_identity(keys.clone(), &peers_file)
@@ -89,6 +93,7 @@ async fn start(
         keys,
         dir,
         name,
+        notes,
     }
 }
 
@@ -132,6 +137,19 @@ impl Peer {
             to.mesh.local_id(),
             Duration::from_secs(2),
         )
+    }
+
+    /// The titles of the notifications it posted.
+    fn said(&self) -> Vec<String> {
+        self.notes.posted().into_iter().map(|n| n.title).collect()
+    }
+
+    async fn says(&self, title: &str) {
+        eventually(async || {
+            self.catch_up().await;
+            self.said().iter().any(|t| t == title)
+        })
+        .await;
     }
 
     /// Syncs with every device it trusts now.
@@ -789,6 +807,213 @@ async fn a_key_planted_before_a_removal_stays_out() {
     assert!(mac.waiting().await.is_empty(), "nobody left introduced it");
 }
 
+/// Every device with a screen tells the user about one that waits, a new
+/// one and a removed one, each once, also after a restart. A server tells
+/// nothing, and a device that joins doesn't list the others as new.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_with_a_screen_tell_about_new_and_removed_ones() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    mac.says("New device: \u{201c}Server\u{201d}").await;
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    mac.says("\u{201c}Phone\u{201d} waits for your OK").await;
+    let GroupState::Waiting { code, .. } = phone.state().await else {
+        panic!("it doesn't wait");
+    };
+    let card = mac
+        .notes
+        .posted()
+        .into_iter()
+        .find(|n| n.kind == aitvaras_model::NotificationKind::NeedsYou)
+        .unwrap();
+    assert!(card.body.contains(&code), "{card:?}");
+    assert!(
+        card.body.contains("\u{201c}Server\u{201d}"),
+        "who paired it: {card:?}"
+    );
+    assert_eq!(card.id, format!("device-waiting-{}", phone.id()));
+
+    let_in(&mac.core, &phone.core).await;
+    mac.says("New device: \u{201c}Phone\u{201d}").await;
+    assert_eq!(phone.said(), Vec::<String>::new(), "it's the new one");
+
+    // Said once, also after a restart; what happened meanwhile comes then.
+    let count = mac.said().len();
+    let (keys, dir) = (mac.keys.clone(), mac.dir.clone());
+    mac.core.shutdown().await;
+    net.set_online(mac.mesh.local_id(), false);
+    drop(mac);
+    server.core.unpair(&phone.id()).await.unwrap();
+    phone.says("This device was removed").await;
+    let mac = start(&net, "Mac", keys, dir).await;
+    mac.says("\u{201c}Phone\u{201d} was removed").await;
+    assert_eq!(mac.said().len(), 1, "{:?} after {count}", mac.said());
+    let removal = mac.notes.posted().remove(0);
+    assert!(
+        removal.body.contains("on \u{201c}Server\u{201d}"),
+        "{removal:?}"
+    );
+    assert_eq!(server.said(), Vec::<String>::new());
+}
+
+#[derive(Default)]
+struct Groups(std::sync::Mutex<Vec<GroupView>>);
+
+impl GroupListener for Groups {
+    fn on_patches(&self, patches: Vec<GroupPatch>) {
+        for GroupPatch::Reset { group } in patches {
+            self.0.lock().unwrap().push(group);
+        }
+    }
+}
+
+impl Groups {
+    fn last(&self) -> Option<GroupView> {
+        self.0.lock().unwrap().last().cloned()
+    }
+}
+
+/// The screen a device kept up to date shows what a fresh one loads.
+async fn in_step(live: &Groups, device: &Peer) {
+    eventually(async || {
+        let fresh = Arc::new(Groups::default());
+        let subscription = device.core.subscribe_group(fresh.clone());
+        eventually(async || fresh.last().is_some()).await;
+        subscription.close().await;
+        live.last() == fresh.last()
+    })
+    .await;
+}
+
+/// The group screen follows every step: alone, a link out, waiting, in, and
+/// removed; and the approving device's shows the card come and go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_group_screen_follows_every_step() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let phone = peer(&net, "Phone").await;
+    let (on_mac, on_phone) = (Arc::new(Groups::default()), Arc::new(Groups::default()));
+    let _mac = mac.core.subscribe_group(on_mac.clone());
+    let _phone = phone.core.subscribe_group(on_phone.clone());
+    let is = async |screen: &Groups, what: &dyn Fn(&GroupView) -> bool| {
+        let done = eventually(async || screen.last().is_some_and(|g| what(&g)));
+        if tokio::time::timeout(Duration::from_secs(15), done)
+            .await
+            .is_err()
+        {
+            panic!("it shows {:#?}", screen.last());
+        }
+    };
+    is(&on_phone, &|g| g.state == GroupState::Alone).await;
+    is(&on_mac, &|g| {
+        g.state == GroupState::Member && !g.pairing_open
+    })
+    .await;
+
+    // A link shows as open until it's closed, and is dead then.
+    let closed = mac.core.open_pairing().await.unwrap();
+    is(&on_mac, &|g| g.pairing_open).await;
+    mac.core.close_pairing();
+    is(&on_mac, &|g| !g.pairing_open).await;
+    phone.core.pair(&closed.link).await.unwrap_err();
+    // Another one replaces it, and it closes once it's used.
+    let first = mac.core.open_pairing().await.unwrap();
+    let second = mac.core.open_pairing().await.unwrap();
+    assert!(!format!("{second:?}").contains(&second.link), "a secret");
+    phone.core.pair(&first.link).await.unwrap_err();
+    is(&on_mac, &|g| g.pairing_open).await;
+    phone.core.pair(&second.link).await.unwrap();
+    is(&on_mac, &|g| !g.pairing_open).await;
+    in_step(&on_mac, &mac).await;
+
+    // The Mac paired it, and there is no other screen: it's in.
+    joined(&phone.core).await;
+    is(&on_phone, &|g| g.state == GroupState::Member).await;
+    is(&on_mac, &|g| g.waiting.is_empty()).await;
+
+    // A third one waits for the one that didn't pair it, which the others
+    // name.
+    let tablet = peer(&net, "Tablet").await;
+    let on_tablet = Arc::new(Groups::default());
+    let _tablet = tablet.core.subscribe_group(on_tablet.clone());
+    let link = phone.core.open_pairing().await.unwrap();
+    tablet.core.pair(&link.link).await.unwrap();
+    is(
+        &on_tablet,
+        &|g| matches!(&g.state, GroupState::Waiting { on, .. } if on == &["Mac"]),
+    )
+    .await;
+    is(&on_phone, &|g| {
+        g.waiting
+            .iter()
+            .any(|w| !w.can_approve && w.approve_on == ["Mac"])
+    })
+    .await;
+    eventually(async || {
+        mac.catch_up().await;
+        on_mac
+            .last()
+            .is_some_and(|g| g.waiting.iter().any(|w| w.can_approve))
+    })
+    .await;
+    in_step(&on_mac, &mac).await;
+    in_step(&on_tablet, &tablet).await;
+
+    // Turned down: it shows where.
+    mac.core.unpair(&tablet.id()).await.unwrap();
+    is(&on_mac, &|g| g.waiting.is_empty()).await;
+    eventually(async || {
+        phone.catch_up().await;
+        on_phone.last().is_some_and(|g| g.waiting.is_empty())
+    })
+    .await;
+    in_step(&on_phone, &phone).await;
+    drop(server);
+}
+
+#[derive(Default)]
+struct Rows(std::sync::Mutex<Vec<DeviceRow>>);
+
+impl DevicesListener for Rows {
+    fn on_patches(&self, patches: Vec<DevicesPatch>) {
+        for DevicesPatch::Reset { devices } in patches {
+            *self.0.lock().unwrap() = devices;
+        }
+    }
+}
+
+/// Two devices that can't reach each other stay in each other's list with
+/// their names, and say which server they sync through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_out_of_reach_stay_listed_with_the_server_between_them() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    net.set_listening(mac.mesh.local_id(), false);
+    let phone = peer(&net, "Phone").await;
+    net.set_listening(phone.mesh.local_id(), false);
+    phone.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &phone.core).await;
+    let rows = Arc::new(Rows::default());
+    let _rows = phone.core.subscribe_devices(rows.clone());
+    let row = |name: &str| {
+        let rows = rows.0.lock().unwrap();
+        rows.iter().find(|r| r.name == name).cloned()
+    };
+    eventually(async || {
+        row("Mac").is_some_and(|r| {
+            r.link == DeviceLink::Offline
+                && r.has_screen == Some(true)
+                && r.syncs_through.as_deref() == Some("Server")
+        })
+    })
+    .await;
+    eventually(async || row("Server").is_some_and(|r| r.link == DeviceLink::Online)).await;
+    assert_eq!(row("Server").unwrap().syncs_through, None);
+    let others = rows.0.lock().unwrap().len();
+    assert_eq!(others, 2, "nothing hidden");
+}
+
 /// A device that doesn't belong to the user's devices yet forgets on
 /// itself only: it unpairs the device it paired with while it waits, pairs
 /// again elsewhere and is let in, and removes nobody.
@@ -1096,5 +1321,133 @@ async fn a_turn_down_after_joining_elsewhere_removes_nothing() {
         net.set_online(id, true);
         eventually(async || !matches!(laptop.state().await, GroupState::Waiting { .. })).await;
         assert_eq!(laptop.state().await, GroupState::Member, "away: {away}");
+    }
+}
+
+/// Fields of the log that say a device was removed.
+fn removals(peer: &Peer) -> usize {
+    peer.core
+        .store()
+        .read(ops::all_ops)
+        .unwrap()
+        .iter()
+        .filter(|op| op.field == "revokedMs" || op.field == "removedBy")
+        .count()
+}
+
+/// Stop Waiting forgets the device it waited for on this one only: no
+/// removal reaches the log, the others still show it waiting, and it can
+/// pair again later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_on_this_device_only() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let before = removals(&laptop);
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(!laptop.mesh.trust().is_pinned(&server.mesh.local_id()));
+    let file = Peers::load(&laptop.dir.path().join("peers.json"));
+    assert!(!file.pinned.contains(&server.id()), "saved as paired");
+    assert_eq!(removals(&laptop), before, "a removal in the log");
+    // The others never hear of it: it still waits there.
+    for device in [&server, &mac] {
+        device.catch_up().await;
+        assert_ne!(device.standing(&laptop), Standing::Removed);
+    }
+    assert!(!server.waiting().await.is_empty());
+    // And it can pair again: the Mac is the only screen, so it's in.
+    laptop.core.pair(&mac.link()).await.unwrap();
+    joined(&laptop.core).await;
+}
+
+/// Paired with two of the user's devices, Stop Waiting leaves it waiting
+/// on nobody: it forgets both, so neither can reach it, make it wait again
+/// or bring it in, even when the user says yes where it still shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_every_device_it_paired_with() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    laptop.core.pair(&mac.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    let before = removals(&laptop);
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(
+        laptop.mesh.trust().pinned().is_empty(),
+        "it still trusts a device it paired with"
+    );
+    let names = |ids: Vec<DeviceId>| {
+        ids.iter()
+            .map(|id| {
+                [&server, &mac, &phone]
+                    .iter()
+                    .find(|d| d.mesh.local_id() == *id)
+                    .map_or("other", |d| d.name)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        laptop.mesh.trust().waiting().is_empty(),
+        "lets {:?} connect",
+        names(laptop.mesh.trust().waiting())
+    );
+    let file = Peers::load(&laptop.dir.path().join("peers.json"));
+    assert!(file.pinned.is_empty(), "saved as paired");
+    assert_eq!(removals(&laptop), before, "a removal in the log");
+    assert!(laptop.core.stop_waiting().await.is_err(), "it still waits");
+
+    // The user says yes on the phone, where it still shows: nothing
+    // reaches the laptop.
+    phone.catch_up().await;
+    let code = accepted::short_code(&laptop.id());
+    let device = shown(&phone.core, &code).await;
+    let _ = phone
+        .core
+        .approve_device(&device.id, device.has_screen)
+        .await;
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(laptop.mesh.trust().pinned().is_empty());
+}
+
+/// Stop Waiting is refused, and changes nothing, on a device that doesn't
+/// wait: alone, or in the group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_is_refused_unless_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let alone = peer(&net, "Laptop").await;
+    assert!(alone.core.stop_waiting().await.is_err());
+    assert_eq!(alone.state().await, GroupState::Alone);
+    let before = removals(&mac);
+    assert!(mac.core.stop_waiting().await.is_err());
+    assert_eq!(mac.state().await, GroupState::Member);
+    assert!(mac.mesh.trust().is_pinned(&server.mesh.local_id()));
+    assert_eq!(removals(&mac), before);
+}
+
+/// A server with a new key that waits stops waiting the same way, and
+/// removes nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_server_stops_waiting_and_removes_nobody() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    net.set_listening(mac.mesh.local_id(), false);
+    net.set_listening(phone.mesh.local_id(), false);
+    assert!(server.core.prepare_pairing(true).await.unwrap());
+    mac.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(server.state().await, GroupState::Waiting { .. }));
+    let before = removals(&server);
+    server.core.stop_waiting().await.unwrap();
+    assert_eq!(server.state().await, GroupState::Alone);
+    assert!(!server.mesh.trust().is_pinned(&mac.mesh.local_id()));
+    assert_eq!(removals(&server), before);
+    for device in [&mac, &phone] {
+        device.catch_up().await;
+        assert!(device.accepts(&phone) && mac.accepts(device));
     }
 }

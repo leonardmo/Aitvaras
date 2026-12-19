@@ -3,48 +3,6 @@ import AitvarasTokens
 import AppKit
 import SwiftUI
 
-/// Pairing by link (devices-and-sync.md): Settings > Add device.
-struct PairBox: View {
-    let session: AppSession
-    @State private var link = ""
-    @State private var pairing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            if let problem = session.devicesProblem {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(AitvarasTokens.Color.State.failed)
-            }
-            Text("Pair a device")
-                .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
-            Text("On the server, run `aitvarasd pair` and paste the link it prints. A link works once, for ten minutes.")
-                .font(.system(size: AitvarasTokens.Text.footnote))
-                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            HStack(spacing: AitvarasTokens.Space.sm) {
-                TextField("Pairing link", text: $link)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(pair)
-                Button("Pair", action: pair)
-                    .disabled(pairing || link.trimmingCharacters(in: .whitespaces).isEmpty
-                        || session.deviceId == nil)
-            }
-        }
-        .padding(AitvarasTokens.Space.lg)
-        .background(AitvarasTokens.Color.Surface.card, in: .rect(cornerRadius: AitvarasTokens.Radius.lg))
-    }
-
-    private func pair() {
-        guard !pairing else { return }
-        pairing = true
-        Task {
-            _ = await session.pair(link: link)
-            // The link is a one-time secret: it leaves the field either way.
-            link = ""
-            pairing = false
-        }
-    }
-}
-
 /// One paired device: its status and, while it's online, its page.
 struct DeviceSection: View {
     let session: AppSession
@@ -54,10 +12,10 @@ struct DeviceSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
             HStack(spacing: AitvarasTokens.Space.sm) {
-                Image(systemName: "server.rack")
+                Image(systemName: device.symbol)
                 Text(device.name)
                     .font(.system(size: AitvarasTokens.Text.headline, weight: .semibold))
-                LinkBadge(link: device.row.link)
+                LinkBadge(row: device.row)
                 Spacer()
                 if let version = device.row.appVersion {
                     Text(version)
@@ -100,16 +58,16 @@ struct DeviceSection: View {
 }
 
 private struct LinkBadge: View {
-    let link: DeviceLink
+    let row: DeviceRow
 
     var body: some View {
-        let (text, color): (String, Color) = switch link {
-        case .online: ("Online", AitvarasTokens.Color.State.finished)
-        case .offline: ("Offline", AitvarasTokens.Color.Text.tertiary)
-        case .connecting: ("Connecting…", AitvarasTokens.Color.Text.secondary)
-        case .updateNeeded: ("Needs an update", AitvarasTokens.Color.State.needsYou)
+        let color: Color = switch row.link {
+        case .online: AitvarasTokens.Color.State.finished
+        case .offline: AitvarasTokens.Color.Text.tertiary
+        case .connecting: AitvarasTokens.Color.Text.secondary
+        case .updateNeeded: AitvarasTokens.Color.State.needsYou
         }
-        Text(text)
+        Text(row.status)
             .font(.system(size: AitvarasTokens.Text.footnote, weight: .medium))
             .foregroundStyle(color)
     }
@@ -135,6 +93,26 @@ private struct UpdateLine: View {
             Text(reason)
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }
+    }
+}
+
+extension DeviceRow {
+    /// How it's reached. A device this Mac can't reach itself still syncs,
+    /// through the server.
+    var status: String {
+        switch link {
+        case .online: "Online"
+        case .offline: syncsThrough.map { "Syncs through \($0)" } ?? "Offline"
+        case .connecting: "Connecting…"
+        case .updateNeeded: "Needs an update"
+        }
+    }
+
+    /// Why its settings can't be changed here now.
+    var outOfReach: String {
+        syncsThrough.map {
+            "This Mac can't reach \(name) itself; they sync through \($0). Change its settings on \(name)."
+        } ?? "\(name) is offline. Its settings can be changed when it's back."
     }
 }
 
