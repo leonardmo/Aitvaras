@@ -261,7 +261,7 @@ async fn read_db<T: Send + 'static>(
 
 async fn peer_allowed(store: &Store, peer: DeviceId) -> Result<(), CoreError> {
     let standing = read_db(store, move |conn| devices::standing(conn, &peer.to_hex())).await?;
-    if standing == devices::Standing::Removed {
+    if standing != devices::Standing::Paired {
         return Err(CoreError::not_found("device"));
     }
     Ok(())
@@ -298,7 +298,7 @@ impl RemoteClient {
         let text = text.trim().to_owned();
         validate_text(&text)?;
         let store = core.chats().attachments().clone();
-        let (attachments, files) = prepare_files(&store, &ids, None).await?;
+        let prepared = prepare_files(&store, &ids, None).await?;
         let peer = device.to_hex();
         let behind = read_db(self.store(), move |conn| {
             Ok(!turns::outbox(conn, &peer, Some(chat))?.is_empty())
@@ -306,7 +306,7 @@ impl RemoteClient {
         .await?;
         if !behind && self.link(&device) != Some(DeviceLink::Offline) {
             match self
-                .offer_attachments(core, device, chat, text.clone(), attachments, files)
+                .offer_attachments(core, device, chat, text.clone(), prepared, true)
                 .await
             {
                 Ok(()) => {
@@ -331,7 +331,7 @@ impl RemoteClient {
             .core
             .upgrade()
             .ok_or_else(|| CoreError::not_found("device"))?;
-        let (attachments, files) = prepare_files(
+        let prepared = prepare_files(
             core.chats().attachments(),
             &message.attachments,
             Some(message.id),
@@ -342,8 +342,8 @@ impl RemoteClient {
             device,
             message.chat,
             message.text.clone(),
-            attachments,
-            files,
+            prepared,
+            false,
         )
         .await
     }
@@ -354,9 +354,10 @@ impl RemoteClient {
         device: DeviceId,
         chat: ChatId,
         text: String,
-        attachments: Vec<OfferedAttachment>,
-        files: OfferedFiles,
+        prepared: (Vec<OfferedAttachment>, OfferedFiles),
+        live_send: bool,
     ) -> Result<(), CoreError> {
+        let (attachments, files) = prepared;
         let client = self.clone();
         audit(core, READ_TOOL, chat, None, device, async move {
             let transfer = Uuid::new_v4();
@@ -370,6 +371,7 @@ impl RemoteClient {
                 .act(
                     device,
                     Action::SendMessageWithAttachments {
+                        live_send,
                         chat: chat.to_string(),
                         text,
                         transfer,
@@ -456,15 +458,27 @@ fn validate_offer(attachments: &[OfferedAttachment]) -> Result<(), CoreError> {
     Ok(())
 }
 
+pub(super) struct IncomingSend {
+    pub chat: String,
+    pub text: String,
+    pub transfer: Uuid,
+    pub attachments: Vec<OfferedAttachment>,
+    pub live_send: bool,
+}
+
 pub(super) async fn receive_send(
     core: &Arc<Core>,
     mesh: Arc<dyn Mesh>,
     from: DeviceId,
-    chat: String,
-    text: String,
-    transfer: Uuid,
-    attachments: Vec<OfferedAttachment>,
+    send: IncomingSend,
 ) -> Result<(), CoreError> {
+    let IncomingSend {
+        chat,
+        text,
+        transfer,
+        attachments,
+        live_send,
+    } = send;
     validate_offer(&attachments)?;
     validate_text(&text)?;
     peer_allowed(core.store(), from).await?;
@@ -543,7 +557,13 @@ pub(super) async fn receive_send(
             peer_allowed(receiver.store(), from).await?;
             receiver
                 .chats()
-                .deliver_with(chat, id, &text, staged.ids.clone())
+                .deliver_with(
+                    chat,
+                    id,
+                    &text,
+                    staged.ids.clone(),
+                    live_send.then_some(record.stop_revision),
+                )
                 .await?;
             Ok(())
         },
@@ -955,6 +975,7 @@ mod tests {
         let OldAction::SendMessage { chat, text } = decoded;
         assert_eq!((chat.as_str(), text.as_str()), ("chat", "hello"));
         let with_files = Action::SendMessageWithAttachments {
+            live_send: true,
             chat,
             text,
             transfer: Uuid::nil(),

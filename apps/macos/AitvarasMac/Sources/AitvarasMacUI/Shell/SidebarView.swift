@@ -20,7 +20,8 @@ struct SidebarView: View {
                 },
                 selection: session.selection,
                 waiting: session.allApprovals.count,
-                outdatedDevices: session.devices.filter { $0.row.link == .updateNeeded }.count,
+                devicesNeedingYou: session.devices.filter { $0.row.link == .updateNeeded }.count
+                    + session.devicesToLetIn.count,
                 marks: marks,
                 unfiledChats: unfiledChats),
             actions: SidebarActions(
@@ -91,7 +92,7 @@ struct SidebarModel {
     var projects: [Project]
     var selection: SidebarSelection
     var waiting = 0
-    var outdatedDevices = 0
+    var devicesNeedingYou = 0
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
     var unfiledChats: [PlacedChat] = []
@@ -327,7 +328,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 icon("book", "Memory", on: model.selection == .memory) { actions.select(.memory) }
                 icon("waveform.path.ecg", model.waiting > 0 ? "Activity: \(model.waiting) waiting for you" : "Activity",
                      count: model.waiting, on: model.selection == .activity) { actions.select(.activity) }
-                icon("laptopcomputer.and.iphone", "Devices", count: model.outdatedDevices,
+                icon("laptopcomputer.and.iphone", "Devices", count: model.devicesNeedingYou,
                      on: model.selection == .devices) { actions.select(.devices) }
                 Spacer()
                 icon(scheme == .dark ? "sun.max" : "moon", "Switch appearance (⇧⌘L)") {

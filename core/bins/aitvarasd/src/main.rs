@@ -1,6 +1,7 @@
 //! `aitvarasd`: the headless Aitvaras peer.
 //!
-//! Configuration is only the state directory, the port and the log level
+//! Configuration is only the state directory, the port, the address to
+//! listen on and the log level
 //! (flags or environment); everything else comes from paired apps.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
@@ -29,6 +30,10 @@ struct Cli {
     /// UDP port to listen on (default: random on first start, then kept).
     #[arg(long, env = "AITVARASD_PORT", global = true)]
     port: Option<u16>,
+    /// Be reachable only on this address, such as the VPN's (default: all
+    /// networks, D9). Other devices learn it over the mesh.
+    #[arg(long, env = "AITVARASD_LISTEN", global = true)]
+    listen: Option<std::net::IpAddr>,
     /// error, warn, info, debug or trace.
     #[arg(
         long,
@@ -48,7 +53,7 @@ enum Command {
     /// Open a ten-minute, one-use pairing window and print its link and QR code.
     Pair {
         /// Give this device a new key first, after it was removed from the
-        /// others. Every device then pairs with it again.
+        /// others. It then needs your OK like a new device.
         #[arg(long)]
         new_key: bool,
     },
@@ -56,6 +61,9 @@ enum Command {
     Status,
     /// Unpair a device by its id.
     Unpair { device: String },
+    /// Stop waiting for your OK after pairing: forgets the devices it paired
+    /// with, here only. Your other devices aren't told.
+    StopWaiting,
     /// Sign an agent CLI in right here, in this terminal, with the same
     /// environment the service gives it. Paired apps can do this without
     /// typing on the server (Devices, Sign In).
@@ -274,7 +282,9 @@ fn main() -> ExitCode {
                 );
                 println!("{link}");
                 if new_key {
-                    println!("This device has a new key: pair all your devices with it again.");
+                    println!(
+                        "This device has a new key: pair it again, then approve it on a device with a screen."
+                    );
                 }
                 ExitCode::SUCCESS
             }
@@ -298,6 +308,13 @@ fn main() -> ExitCode {
             }
             other => fail(other),
         },
+        Command::StopWaiting => match control(&state_dir, &Control::StopWaiting) {
+            Ok(ControlReply::StoppedWaiting) => {
+                println!("Stopped waiting. Pair again to join your devices.");
+                ExitCode::SUCCESS
+            }
+            other => fail(other),
+        },
         Command::Run => {
             init_logging(&cli.log_level);
             let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
@@ -311,6 +328,7 @@ fn main() -> ExitCode {
             let options = Options {
                 state_dir,
                 port: cli.port,
+                listen: cli.listen,
                 exe,
                 key,
                 feed,

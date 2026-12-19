@@ -111,7 +111,10 @@ impl Op {
                 | field::PAIRED_MS
                 | field::REVOKED_MS
                 | field::KNOWN
-                | field::REPLACED_BY,
+                | field::REPLACED_BY
+                | field::ADDRS
+                | field::SIGNED
+                | field::REMOVED_BY,
             ) => Change::Devices,
             (
                 EntityKind::ToolMark,
@@ -144,6 +147,9 @@ pub(crate) mod field {
     pub const REVOKED_MS: &str = "revokedMs";
     pub const KNOWN: &str = "known";
     pub const REPLACED_BY: &str = "replacedBy";
+    pub const ADDRS: &str = "addrs";
+    pub const SIGNED: &str = "signed";
+    pub const REMOVED_BY: &str = "removedBy";
     pub const SETTING: &str = "setting";
     pub const SETTING_PROJECT: &str = "settingProject";
     pub const SETTING_VALUE: &str = "settingValue";
@@ -246,9 +252,7 @@ impl WriteCtx<'_> {
             field: field.to_owned(),
             value,
         };
-        if apply_op(self.conn(), &op)? {
-            self.changed(op.change());
-        }
+        self.apply_received(&op)?;
         Ok(op)
     }
 
@@ -282,11 +286,11 @@ impl WriteCtx<'_> {
         for op in &ops {
             match self.observe_timestamp(op.ts) {
                 Ok(()) => {
-                    self.apply_received(op)?;
                     self.conn().execute(
                         "DELETE FROM quarantined_ops WHERE id = ?1",
                         [op.id.as_bytes().as_slice()],
                     )?;
+                    self.apply_received(op)?;
                     self.changed(Change::SyncClock);
                 }
                 // The system clock may have moved back since the SELECT.
@@ -582,6 +586,35 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>, StoreError> {
 
 pub fn get_project(conn: &Connection, id: ProjectId) -> Result<Option<Project>, StoreError> {
     Ok(list_projects(conn)?.into_iter().find(|p| p.id == id))
+}
+
+/// Live presence is only exchanged between devices where the project
+/// can run. Unknown storage modes must not inherit the linked-folder default.
+pub fn presence_storage(
+    conn: &Connection,
+    id: ProjectId,
+) -> Result<Option<StorageMode>, StoreError> {
+    if get_project(conn, id)?.is_none() {
+        return Ok(None);
+    }
+    if id == ProjectId::GENERAL {
+        return Ok(Some(StorageMode::LinkedFolder));
+    }
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'project' AND entity = ?1 AND field = ?2",
+            params![id.0.as_bytes().as_slice(), field::STORAGE],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(Some(StorageMode::default()));
+    };
+    let mut storage = serde_json::from_str(&raw).ok();
+    if let Some(StorageMode::OneDevice { device }) = &mut storage {
+        *device = devices::successor(conn, device)?;
+    }
+    Ok(storage)
 }
 
 /// A project's settings. A value this build can't read (written by a newer

@@ -4,6 +4,8 @@
 //! removal is for: a thief who holds the old key.
 #![allow(clippy::unwrap_used)]
 
+mod approving;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -271,6 +273,11 @@ async fn start(
         inbox,
         peers_file,
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();
@@ -334,6 +341,7 @@ async fn three() -> (Peer, Peer, Peer, MemoryNetwork, String) {
     let project = mac.core.create_project("Site").await.unwrap().id;
     knows(&server, &project).await;
     phone.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&mac.core, &phone.core).await;
     knows(&phone, &project).await;
     (server, mac, phone, net, project)
 }
@@ -362,6 +370,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
     assert!(server.mirror(gone).is_some());
 
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     assert_ne!(new, old);
     assert_eq!(mac.store().device(), author, "its changes stay its own");
@@ -386,6 +395,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
     assert_eq!(mac.id(), new);
     server.core.unpair(&new).await.unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     assert_ne!(mac.id(), new);
     mac.say(chat, "Palermo").await;
     copied(&phone, chat, &mac.id(), "Palermo").await;
@@ -396,7 +406,7 @@ async fn a_removed_mac_comes_back_and_its_copies_keep_updating() {
 /// old key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mac_that_heard_of_its_removal_changes_its_key_before_pairing() {
-    let (server, mac, _phone, _net, project) = three().await;
+    let (server, mac, phone, _net, project) = three().await;
     let old = mac.id();
     let chat = mac.chat(&project, "Rome").await;
     copied(&server, chat, &old, "Rome").await;
@@ -406,6 +416,7 @@ async fn a_mac_that_heard_of_its_removal_changes_its_key_before_pairing() {
         .await
         .unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     assert_ne!(mac.id(), old);
     copied(&server, chat, &mac.id(), "Rome").await;
     // The server hears of the old key's end through the Mac.
@@ -460,6 +471,7 @@ async fn a_removed_server_comes_back() {
     );
 
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &server.core).await;
     server.say(chat, "Nightly").await;
     copied(&mac, chat, &new, "Nightly").await;
     // The phone pairs again, and gets the Mac's and the server's chats.
@@ -531,6 +543,7 @@ async fn settings_follow_the_new_key() {
 
     server.core.unpair(&old).await.unwrap();
     mac.core.pair(&server.link()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     for peer in [&mac, &server, &phone] {
         eventually(async || says(peer.caught_up().await, &new)).await;
@@ -563,7 +576,7 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
     // committed, the new key alone (2).
     for fails in [1, 2] {
         for restarts in [false, true] {
-            let (server, mac, _phone, net, project) = three().await;
+            let (server, mac, phone, net, project) = three().await;
             let old = mac.id();
             let chat = mac.chat(&project, "Rome").await;
             copied(&server, chat, &old, "Rome").await;
@@ -588,13 +601,19 @@ async fn a_key_swap_that_breaks_off_is_finished_later() {
                 assert_eq!(mac.id() != old, fails == 2);
                 if fails == 2 {
                     assert_eq!(Some(mac.id()), committed);
+                    // A new key starts over: it trusts none of the old pins,
+                    // and none of the user's devices trusts it before it
+                    // pairs.
                     assert!(mac.mesh.trust().pinned().is_empty());
+                    let new = DeviceId::from_hex(&mac.id()).unwrap();
+                    assert!(!server.mesh.trust().is_pinned(&new));
                 }
                 mac
             } else {
                 mac
             };
             mac.core.pair(&server.link()).await.unwrap();
+            approving::let_in(&phone.core, &mac.core).await;
             assert_ne!(mac.id(), old);
             if let Some(committed) = committed {
                 assert_eq!(mac.id(), committed, "no second key");
@@ -661,6 +680,7 @@ async fn a_thief_with_the_old_key_gets_nothing() {
     assert_eq!(copy.id(), old);
     let link = server.mesh.open_pairing();
     mac.core.pair(&link.encode()).await.unwrap();
+    approving::let_in(&phone.core, &mac.core).await;
     let new = mac.id();
     let (thief, _inbox) = net.join_identity(stolen.key());
     let link = server.mesh.open_pairing();
@@ -674,6 +694,14 @@ async fn a_thief_with_the_old_key_gets_nothing() {
         matches!(guessed, Err(MeshError::Pairing(PairingError::WrongSecret))),
         "{guessed:?}"
     );
+    // Every device learned the Mac's key from the list (#159), so the phone
+    // answers it until it hears of the removal from the server.
+    let gone = DeviceId::from_hex(&old).unwrap();
+    eventually(async || {
+        phone.catch_up().await;
+        phone.standing(&old) == Standing::Removed && !phone.mesh.trust().is_pinned(&gone)
+    })
+    .await;
     // Nor can it talk: the trust it claims itself counts for nothing.
     for victim in [&server, &mac, &phone] {
         thief.trust().pin(victim.mesh.local_id());
@@ -702,6 +730,9 @@ async fn a_thief_with_the_old_key_gets_nothing() {
         .unwrap();
     let other = peer(&dark, 8, "Other").await;
     copy.core.pair(&other.link()).await.unwrap();
+    // The thief can make its own copy accept anything.
+    approving::accept(&copy.core, copy.mesh.trust(), other.mesh.local_id()).await;
+    approving::joined(&other.core).await;
     knows(&other, &project).await;
     for p in [&copy, &other] {
         p.has_chat_folder(&project).await;
@@ -774,11 +805,8 @@ impl Relay {
     ) -> Relay {
         let (out, _) = dark.join_identity(DeviceIdentity::generate().unwrap());
         for device in thief {
-            device
-                .core
-                .pair(&out.open_pairing().encode())
-                .await
-                .unwrap();
+            device.mesh.pair(&out.open_pairing()).await.unwrap();
+            approving::accept(&device.core, device.mesh.trust(), out.local_id()).await;
         }
         let (relay, mut inbox) = net.join_identity(DeviceIdentity::generate().unwrap());
         let target = Arc::new(std::sync::Mutex::new(thief[0].mesh.local_id()));
@@ -787,6 +815,10 @@ impl Relay {
         tokio::spawn(async move {
             while let Some(incoming) = inbox.recv().await {
                 let body = incoming.body.clone();
+                if let Some(hello) = approving::hello(&body) {
+                    incoming.reply(hello);
+                    continue;
+                }
                 if !String::from_utf8_lossy(&body).contains("mirror") {
                     continue;
                 }
@@ -801,11 +833,8 @@ impl Relay {
             }
         });
         for victim in victims {
-            victim
-                .core
-                .pair(&relay.open_pairing().encode())
-                .await
-                .unwrap();
+            victim.mesh.pair(&relay.open_pairing()).await.unwrap();
+            approving::accept(&victim.core, victim.mesh.trust(), relay.local_id()).await;
         }
         Relay { target, offered }
     }
@@ -850,4 +879,281 @@ async fn copies_kept_by_name_survive_the_new_key() {
         .unwrap();
     mac.core.pull_mirrors().await.unwrap();
     assert!(mac.mirror(chat).is_some(), "removed once more");
+}
+
+/// Attack: a removed device reaches one that hasn't heard of the removal
+/// and plants records there to undo it: paired again, with an address, and
+/// a newer name on its own record that hides which key was removed. Once
+/// the two meet, every device refuses it anyway, also after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_cant_undo_it_through_one_that_hasnt_heard() {
+    let (server, mac, phone, net, _project) = three().await;
+    let (old, old_mesh) = (mac.id(), mac.mesh.local_id());
+    // The two learn of each other from the list, through the server.
+    eventually(async || {
+        mac.catch_up().await;
+        phone.catch_up().await;
+        phone.mesh.trust().is_pinned(&old_mesh)
+            && mac.mesh.trust().is_pinned(&phone.mesh.local_id())
+    })
+    .await;
+
+    // The phone can't hear of it yet.
+    net.set_online(server.mesh.local_id(), false);
+    server.core.unpair(&old).await.unwrap();
+    // Pushed as the attacker would: its own core wouldn't write this.
+    let id = old.clone();
+    mac.store()
+        .write(move |ctx| ctx.record_addrs(&id, &["192.0.2.66:4000".parse().unwrap()]))
+        .await
+        .unwrap();
+    let ops = mac.store().read(ops::all_ops).unwrap();
+    // From here on only the key acts, without the core that would call in.
+    let key = mac.keys.key();
+    mac.core.shutdown().await;
+    drop(mac);
+    let (attacker, inbox) = net.join_identity(key);
+    drop(inbox);
+    attacker.trust().pin(phone.mesh.local_id());
+    attacker.trust().pin(server.mesh.local_id());
+    let about = ops
+        .iter()
+        .find(|op| op.field == "meshId" && op.value == old.as_str())
+        .unwrap();
+    // Paired the way versions before approvals recorded it.
+    let find = |field: &str| {
+        let mut op = about.clone();
+        op.id = uuid::Uuid::new_v4();
+        op.ts.wall_ms += 30_000;
+        if field != op.field {
+            op.field = field.into();
+            op.value = 1.into();
+        }
+        op
+    };
+    let (again, mut addrs, mut name) = (find("pairedMs"), find("pairedMs"), find("meshId"));
+    addrs.field = "addrs".into();
+    addrs.value = serde_json::json!(["192.0.2.66:4000"]);
+    addrs.ts.counter += 1;
+    name.value = "nobody".into();
+    name.ts.counter += 2;
+    let planted = Envelope::new(Request::SyncPush {
+        ops: [again, addrs, name].iter().map(Into::into).collect(),
+    });
+    attacker
+        .request(
+            phone.mesh.local_id(),
+            planted.encode(),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(phone.standing(&old), Standing::Paired, "not heard yet");
+    let hidden = |peer: &Peer| {
+        peer.store()
+            .read(ops::all_ops)
+            .unwrap()
+            .iter()
+            .any(|op| op.field == "meshId" && op.value == "nobody")
+    };
+    assert!(hidden(&phone), "the planted name arrived");
+
+    net.bring_back(server.mesh.local_id());
+    // The removed device stays silent: calling would get it cut off, but the
+    // phone must stop syncing to it by itself.
+    for victim in [&phone, &server] {
+        eventually(async || {
+            phone.catch_up().await;
+            victim.standing(&old) == Standing::Removed && hidden(victim)
+        })
+        .await;
+        eventually(async || !victim.mesh.trust().is_pinned(&old_mesh)).await;
+    }
+    for victim in [&phone, &server] {
+        let refused = attacker
+            .request(
+                victim.mesh.local_id(),
+                planted.encode(),
+                Duration::from_secs(2),
+            )
+            .await;
+        assert!(
+            matches!(refused, Err(MeshError::NotPaired(_))),
+            "{refused:?}"
+        );
+    }
+    // Broken off before the saved pairing went, it isn't trusted at the
+    // next start either.
+    let mut saved = aitvaras_peer::Peers::load(&phone.peers_file());
+    assert!(!saved.pinned.contains(&old));
+    saved.pinned.push(old.clone());
+    saved.save(&phone.peers_file()).unwrap();
+    let phone = phone.restart(&net).await;
+    assert!(!phone.mesh.trust().is_pinned(&old_mesh));
+}
+
+#[path = "common/conversation.rs"]
+mod conversation;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_after_repair_and_move() {
+    check_later_owner(Change::ReplaceBeforeMove).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_archived_on_later_owner() {
+    check_later_owner(Change::Archive).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conversation_after_move_and_repair() {
+    check_later_owner(Change::ReplaceAfterMove).await;
+}
+
+enum Change {
+    Archive,
+    ReplaceBeforeMove,
+    ReplaceAfterMove,
+}
+
+async fn check_later_owner(change: Change) {
+    let archive = matches!(change, Change::Archive);
+    use aitvaras_store::conversation as mail;
+    let (server, mac, phone, net, project) = three().await;
+    let p = project.parse().unwrap();
+    server
+        .core
+        .set_project_mirrors(&project, ProjectMirrors::Off)
+        .await
+        .unwrap();
+    for device in [&server, &mac, &phone] {
+        device.has_chat_folder(&project).await;
+        eventually(async || {
+            device.caught_up().await.settings(&project).mirrors
+                == aitvaras_model::MirrorSetting::Off
+        })
+        .await;
+    }
+    let a = server.chat(&project, "Source").await;
+    let b = server.chat(&project, "Target").await;
+    let first = conversation::conversation_send(server.store(), a, b, p).await;
+    eventually(async || {
+        server
+            .store()
+            .read(|c| mail::find(c, b, first.id))
+            .unwrap()
+            .is_some()
+    })
+    .await;
+    let old = mac.id();
+    server
+        .core
+        .move_chat(&b.to_string(), &old, MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(async || mac.owns(b)).await;
+    let replace = async || {
+        server.core.unpair(&old).await.unwrap();
+        eventually(async || phone.caught_up().await.standing(&old) == Standing::Removed).await;
+        mac.core.pair(&server.link()).await.unwrap();
+        approving::let_in(&phone.core, &mac.core).await;
+        assert_ne!(mac.id(), old);
+        eventually(async || {
+            server
+                .caught_up()
+                .await
+                .store()
+                .read(|c| devices::successor(c, &old))
+                .unwrap()
+                == mac.id()
+        })
+        .await;
+    };
+    if matches!(change, Change::ReplaceBeforeMove) {
+        replace().await;
+    }
+    mac.core.pair(&phone.link()).await.unwrap();
+    mac.core
+        .move_chat(&b.to_string(), &phone.id(), MoveOptions::default())
+        .await
+        .unwrap();
+    eventually(async || phone.owns(b)).await;
+    if matches!(change, Change::ReplaceAfterMove) {
+        replace().await;
+    }
+    assert!(server.mirror(b).is_none());
+    net.set_online(mac.mesh.local_id(), false);
+    net.set_online(phone.mesh.local_id(), false);
+    let next = conversation::conversation_send(server.store(), a, b, p).await;
+    if archive {
+        phone
+            .core
+            .set_chat_archived(&b.to_string(), true)
+            .await
+            .unwrap();
+    }
+    net.set_online(phone.mesh.local_id(), true);
+    phone.catch_up().await;
+    let received = || {
+        phone
+            .store()
+            .read(|c| mail::find(c, b, next.id))
+            .unwrap()
+            .is_some()
+    };
+    if archive {
+        eventually(async || {
+            server
+                .store()
+                .read(|c| mail::find(c, a, next.id))
+                .unwrap()
+                .unwrap()
+                .1
+                .status
+                == aitvaras_model::conversation::Status::Failed
+        })
+        .await;
+        phone
+            .core
+            .set_chat_archived(&b.to_string(), false)
+            .await
+            .unwrap();
+        assert!(!received());
+    } else {
+        eventually(async || received()).await;
+    }
+}
+
+/// A server that heard of its removal takes a new key for its next link by
+/// itself (plain `aitvarasd pair`); one that didn't keeps its key until
+/// it's asked for a new one (`pair --new-key`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_server_takes_a_new_key_only_once_it_heard() {
+    for heard in [true, false] {
+        let (server, mac, _phone, net, _project) = three().await;
+        let old = server.id();
+        net.set_online(server.mesh.local_id(), heard);
+        mac.core.unpair(&old).await.unwrap();
+        net.set_online(server.mesh.local_id(), true);
+        if heard {
+            eventually(async || {
+                server
+                    .store()
+                    .read(aitvaras_store::accepted::removed_by)
+                    .unwrap()
+                    .is_some()
+            })
+            .await;
+        }
+        assert_eq!(
+            server.core.prepare_pairing(false).await.unwrap(),
+            heard,
+            "heard: {heard}"
+        );
+        assert_eq!(server.id() != old, heard, "heard: {heard}");
+        if !heard {
+            assert!(server.core.prepare_pairing(true).await.unwrap());
+            assert_ne!(server.id(), old);
+        }
+    }
 }

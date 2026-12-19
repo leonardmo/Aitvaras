@@ -49,7 +49,8 @@ expression: device
           "fiveHour": null,
           "weekly": {
             "usedPercent": 58,
-            "resetsMs": 1700000000000
+            "resetsMs": 1700000000000,
+            "lengthMs": 604800000
           }
         }
       ]

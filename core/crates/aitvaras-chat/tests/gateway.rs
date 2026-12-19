@@ -457,7 +457,10 @@ async fn stop_ends_a_waiting_tool_call() {
     t.s.service.stop(chat).await.unwrap();
     assert_eq!(pending.await.unwrap().is_error, Some(true));
     t.status(chat, ChatStatus::Stopped).await;
-    assert!(t.no_card());
+    // The stopped call cancels its card as it ends, in a write of its own
+    // that may come after the status.
+    t.s.wait_until("the card to go", |_| t.no_card().then_some(()))
+        .await;
     // An agent that goes on anyway gets neither a card nor a read.
     for tool in ["aitvaras_publish", "aitvaras_devices"] {
         assert_eq!(call(&client, tool).await.is_error, Some(true), "{tool}");
@@ -820,9 +823,8 @@ async fn a_stop_ends_a_gateway_call_under_review() {
     .await;
     assert_eq!(t.published.load(Ordering::SeqCst), 0);
     assert!(
-        t.s.entries()
-            .iter()
-            .all(|entry| !matches!(entry.outcome, Outcome::Succeeded { .. }))
+        t.s.entries().iter().all(|entry| entry.tool == "chat.pause"
+            || !matches!(entry.outcome, Outcome::Succeeded { .. }))
     );
 }
 

@@ -28,8 +28,51 @@ A test keeps this file in sync with the code. After changing a table, run
 | Slash commands | native: commands and skills from init, sent as typed | native: /compact; skills from skills/list | the command's file is resolved and its instructions sent as text |
 | In-text commands and mentions | generic | native: $skill and @file as skill and mention input items | mentions are replaced by the full path of the file or skill |
 | Message into a running turn | native: user frames during a turn join the session queue | native: turn/steer | queued and sent as the next turn |
+| Concurrent file edits | native: PreToolUse callback with advisory context for native edits | generic | transcript marker and a reminder on the next turn |
 | Tool lockdown | native: --tools WebSearch, --restricted, --strict-mcp-config | native: shell tools off, read-only sandbox, edits and permissions declined by the adapter | the dispatcher runs on the built-in agent |
 <!-- capability-table:end -->
+
+## Models
+
+What the Model chip offers comes from each CLI, never from a list in
+Aitvaras (#282). A run with no tools in an empty folder starts the CLI,
+reads the list and ends without a turn; it runs again at start when the
+CLI's `--version` changed.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Where | the `initialize` control answer's `models` | `model/list` on the app server (every page, `hidden` ones skipped) |
+| Model id | `resolvedModel` (aliases such as `opus` and the `default` entry are pinned to it) | `model` |
+| Default | the model the `default` entry resolves to | `isDefault` |
+| Effort levels | `supportedEffortLevels` per model; none for some older models | `supportedReasoningEfforts[].reasoningEffort` |
+| Default effort | not reported: the CLI picks | `defaultReasoningEffort` |
+| Older models | `overflow: true`, shown under "More" | — |
+| Signed out | not checked | not listed (the start stops at `account/read`) |
+
+Values that start with `-` or contain anything but letters, digits and
+`-_.:/[]` are dropped. With no list, a chat runs the CLI's own default.
+A read that fails, even on a later page, keeps the last list.
+
+A device's status report carries the lists of the CLIs its probe found
+(peer protocol 1.7; the server probes, the Mac app doesn't yet), so
+another device can offer them. That device drops any value that fails the
+same check, and the device that runs the chat checks the choice against
+its own list.
+
+## Concurrent edits
+
+- Claude Code 2.1.347 accepted a `PreToolUse` callback in the stream-json
+  initialization request. The adapter matches Write, Edit, MultiEdit and
+  NotebookEdit. Its reply contains only `additionalContext` for the event,
+  with no permission decision. The callback times out after 650 ms with
+  an empty response. The ignored `live_overlap` test exercises Write and
+  Edit in two real sessions using the recording profile.
+- Codex 0.172.0 lists hook notifications in the schema from
+  `codex app-server generate-json-schema`. Its server requests have no
+  per-launch pre-edit callback for returning context. Aitvaras uses native
+  file change events and the next-turn reminder. It leaves the user's
+  hook configuration alone. The ignored `live_overlap_mixed` test checks
+  the transcript marker after Codex edits a file Claude Code wrote.
 
 ## Strict MCP
 

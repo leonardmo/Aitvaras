@@ -35,8 +35,12 @@ use crate::gateway::{ChatLaunch, failed_to_connect, missing_notice};
 use crate::launcher::{LaunchMode, Launched, Launcher};
 use crate::title::{EditLabel, LabelEdit, has_title_text, placeholder_title};
 
+mod automation;
 mod changes;
+mod mail;
+mod overlap;
 mod worktrees;
+pub use overlap::Sibling;
 
 pub use changes::{
     COMMIT_TOOL, Changes, DISCARD_TOOL, PULL_REQUEST_TOOL, PUSH_TOOL, ordered as ordered_files,
@@ -53,8 +57,15 @@ pub struct StartOptions {
     /// Staged attachments for the first message
     /// ([`ChatService::stage_attachment`]).
     pub attachments: Vec<uuid::Uuid>,
+    /// The model; `None` takes the project's last choice, else the CLI's
+    /// default model (#282).
+    pub model: Option<String>,
+    /// The effort; `None` takes the project's last choice.
+    pub effort: Option<String>,
 }
 mod flow;
+mod models;
+pub use models::{ModelState, model_state, pin_choice, pin_default};
 
 use flow::{Attaching, Opening, TurnStart};
 pub use flow::{CONTINUE_TEXT, Sent};
@@ -170,7 +181,11 @@ impl Live {
 }
 
 /// What the chat service needs to know about the device it runs on.
+#[async_trait::async_trait]
 pub trait TurnContext: Send + Sync {
+    async fn siblings(&self, _project: ProjectId, _chat: ChatId) -> Vec<Sibling> {
+        Vec::new()
+    }
     /// This device's mesh ID (hex), once it has one.
     fn device(&self) -> Option<String>;
     /// The fact line every turn starts with (agents.md, "Where the agent
@@ -191,10 +206,19 @@ struct Session {
     /// changed it starts the agent again (resuming its session), so a new
     /// mode and sandbox apply at the next turn (D14, D31).
     launched: Mutex<Option<LaunchMode>>,
+    /// The model and effort the running agent was started with. A turn
+    /// after they changed starts the agent again, resuming (#282).
+    launched_model: Mutex<Option<(String, String)>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
     tools: Mutex<Option<Tools>>,
     /// The folder the running agent works in.
     cwd: Mutex<Option<PathBuf>>,
+    /// Canonical folder passed to the CLI, even for a symlinked project.
+    launch_root: Mutex<Option<PathBuf>>,
+    turn_branch: Mutex<Option<String>>,
+    mail: Mutex<Option<(InputId, Vec<aitvaras_model::conversation::Message>)>>,
+    overlaps: Mutex<overlap::Overlaps>,
+    hook_token: Mutex<Option<Arc<()>>>,
     shell: Mutex<Shell>,
     /// The fact line's note when the chat works in a worktree.
     worktree_note: Mutex<Option<String>>,
@@ -420,6 +444,8 @@ pub struct ChatService {
     trigger_waits: Mutex<HashMap<uuid::Uuid, flow::TriggerWait>>,
     /// Every chat's attachments; by default next to the workspace.
     attachments: std::sync::OnceLock<Attachments>,
+    /// One model-list read at a time (#282).
+    models_refresh: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for ChatService {
@@ -461,6 +487,7 @@ impl ChatService {
             forge,
             trigger_waits: Mutex::new(HashMap::new()),
             attachments: std::sync::OnceLock::new(),
+            models_refresh: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -649,13 +676,30 @@ impl ChatService {
             blocking(move || store.commit(id, &ids, NATIVE)).await?
         };
         let result = self
-            .create_and_send(id, project, kind, text, &options, &attachments)
+            .create_and_send(id, project, kind, text, &options, (&attachments, None))
             .await;
         if result.is_err() && !attachments.is_empty() {
             let store = self.attachments().clone();
             let _ = tokio::task::spawn_blocking(move || store.restore(id, &attachments)).await;
         }
         result.map(|()| id)
+    }
+
+    /// Only the approved worker path supplies an identity. Never inherit
+    /// the last model, effort or permissions from the project.
+    pub async fn start_worker(
+        self: &Arc<Self>,
+        id: ChatId,
+        creator: ChatId,
+        project: ProjectId,
+        kind: AgentKind,
+        brief: &str,
+        options: StartOptions,
+    ) -> Result<(), ChatError> {
+        self.check_runs_here(project).await?;
+        let text = validate_message(brief, false)?;
+        self.create_and_send(id, project, kind, text, &options, (&[], Some(creator)))
+            .await
     }
 
     async fn create_and_send(
@@ -665,24 +709,47 @@ impl ChatService {
         kind: AgentKind,
         text: String,
         options: &StartOptions,
-        attachments: &[AttachmentRef],
+        input: (&[AttachmentRef], Option<ChatId>),
     ) -> Result<(), ChatError> {
+        let (attachments, creator) = input;
         let mode = options.mode;
+        let (model, effort) = self.new_chat_model(project, kind, options).await?;
+        if creator.is_some()
+            && (mode.is_none()
+                || model.is_empty()
+                || options.model.as_ref() != Some(&model)
+                || options.effort.as_ref() != Some(&effort))
+        {
+            return Err(ChatError::Invalid(
+                "Worker choices changed. Review the start again.".into(),
+            ));
+        }
         let worktree = if options.worktree {
             Some(self.create_worktree(id, project).await?.0)
         } else {
             None
         };
-        let title = if has_title_text(&text) {
+        let title = if creator.is_some() || has_title_text(&text) {
             placeholder_title(&text)
         } else if text.is_empty() {
             "Attachment".to_owned()
         } else {
             "New chat".to_owned()
         };
+        let text = if let Some(creator) = creator {
+            format!(
+                "Worker brief:\n{text}\n\nCreator chat: {creator}. Use project messaging for requests and replies."
+            )
+        } else {
+            text
+        };
         let mut chat = NewChat::by_user(id, project, agent_name(kind), title);
+        chat.user_started = creator.is_none();
         chat.mode = mode;
+        chat.model = model;
+        chat.effort = effort;
         let registered = worktree.clone();
+        let brief = creator.map(|source| (source, text.clone()));
         let created = self
             .store
             .write(move |ctx| {
@@ -691,27 +758,39 @@ impl ChatService {
                 }
                 chats::create(ctx, &chat)?;
                 chats::request_initial_title(ctx, id)?;
-                if let Some(mode) = mode {
-                    chats::set_mode(ctx, id, mode)?;
-                }
+                let queued = if let Some((source, brief)) = brief {
+                    Some(aitvaras_store::workers::record_start(
+                        ctx, project, source, id, &brief,
+                    )?)
+                } else {
+                    if let Some(mode) = mode {
+                        chats::set_mode(ctx, id, mode)?;
+                    }
+                    None
+                };
                 if let Some(worktree) = &registered {
                     aitvaras_store::worktrees::insert(ctx, worktree)?;
                 }
-                Ok(())
+                Ok(queued)
             })
             .await;
-        if let Err(error) = created {
-            if let Some(worktree) = &worktree {
-                self.drop_worktree(worktree).await;
+        let dequeue = match created {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(worktree) = &worktree {
+                    self.drop_worktree(worktree).await;
+                }
+                return Err(error.into());
             }
-            return Err(error.into());
-        }
+        };
         let start = TurnStart {
             from_user: true,
+            dequeue,
+            next_only: dequeue.is_some(),
             attachments: Attaching::Committed(attachments.to_vec()),
             ..TurnStart::default()
         };
-        self.start_turn(id, text, Opening::User, start, true)
+        self.start_turn(id, text, Opening::User, start, dequeue.is_none())
             .await
             .map(|_| ())
     }
@@ -761,6 +840,7 @@ impl ChatService {
         attachments: Vec<uuid::Uuid>,
     ) -> Result<Sent, ChatError> {
         let text = validate_message(text, !attachments.is_empty())?;
+        self.check_model(chat).await?;
         let start = TurnStart {
             from_user: true,
             attachments: Attaching::Staged(attachments),
@@ -837,11 +917,16 @@ impl ChatService {
             // Behind messages still waiting in a chat that isn't paused, so
             // the order holds.
             let behind = record.status == ChatStatus::Idle && !paused && !waiting.is_empty();
-            if record.status.is_active() || behind {
+            // A Stop can precede outbox replay or arrive during a live transfer.
+            if record.status.is_active()
+                || behind
+                || (record.automation_paused && !start.may_resume(&record))
+            {
                 let (attachments, committed_here) =
                     self.commit_attachments(chat, &mut start).await?;
                 let queued_text = text.clone();
                 let delivery = start.delivery;
+
                 let queued_attachments = attachments.clone();
                 let project = record.project;
                 let queued = self
@@ -854,6 +939,11 @@ impl ChatService {
                             && !turns::mark_delivered(ctx, chat, id)?
                         {
                             return Err(StoreError::Refused(flow::ALREADY_DELIVERED));
+                        }
+                        if chats::get(ctx.conn(), chat)?
+                            .is_some_and(|r| r.automation_paused && start.may_resume(&r))
+                        {
+                            turns::pause_automation(ctx, chat, false)?;
                         }
                         turns::enqueue_with(ctx, chat, &queued_text, &queued_attachments)
                     })
@@ -932,8 +1022,9 @@ impl ChatService {
         };
         // A turn the agent starts in a stopped or failed chat keeps its queue
         // paused; the user's own turns resume it.
-        start.retryable =
-            opening != Opening::Note && (text != COMPACT_COMMAND || !attachments.is_empty());
+        start.retryable = start.mail.is_none()
+            && opening != Opening::Note
+            && (text != COMPACT_COMMAND || !attachments.is_empty());
         start.queue_paused = match opening {
             Opening::Autonomous(_) => {
                 matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed).then_some(true)
@@ -959,7 +1050,8 @@ impl ChatService {
                 .map_err(ChatError::GitState);
         }
         if can_run.is_ok() {
-            self.note_hooks(&session, record.id, record.project).await;
+            self.note_repository(&session, record.id, record.project)
+                .await;
         }
         let input = InputId(self.input_ids.new_uuid());
         let turn = {
@@ -1074,15 +1166,58 @@ impl ChatService {
         });
     }
 
-    /// Cancels queued compaction and stops the running turn, including approvals.
-    pub async fn stop(&self, chat: ChatId) -> Result<(), ChatError> {
-        let session = lock(&self.sessions).get(&chat).cloned();
-        let Some(session) = session else {
-            if self.record(chat).await?.status.is_active() {
-                self.set_status(chat, ChatStatus::Stopped, None).await?;
-            }
-            return Ok(());
-        };
+    /// Resume pending work without manufacturing a user message.
+    async fn resume_automation(self: &Arc<Self>, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        let _sending = session.sending.lock().await;
+        self.store
+            .write(move |ctx| {
+                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if !record.automation_paused {
+                    return Ok(());
+                }
+                if record.archived || record.status.is_active() {
+                    return Err(StoreError::Refused("Chat unavailable"));
+                }
+                turns::pause_automation(ctx, chat, false)?;
+                let seq = aitvaras_store::conversation::last_turn_row(ctx.conn(), chat)?;
+                let limited = record.status == ChatStatus::Stopped
+                    && chats::range(ctx.conn(), chat, seq, seq)?
+                        .first()
+                        .is_some_and(|row| {
+                            matches!(
+                                serde_json::from_str::<Row>(&row.json),
+                                Ok(Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { .. })))
+                            )
+                        });
+                // Keep the failure notice and Retry available when Resume
+                // has no work to release.
+                let retry_only = record.status == ChatStatus::Failed
+                    && turns::queue(ctx.conn(), chat)?.is_empty()
+                    && !aitvaras_store::conversation::pending(ctx.conn(), Some(chat))?
+                        .iter()
+                        .any(|(_, m)| aitvaras_store::conversation::wakes(chat, m));
+                if !limited
+                    && !retry_only
+                    && matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed)
+                {
+                    chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.kick_queue(chat);
+        Ok(())
+    }
+
+    /// Pause future automation even when there is no turn to interrupt.
+    async fn pause_automation(&self, chat: ChatId) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let session = self.session(&record, parse_agent(&record.agent)?);
+        self.store
+            .write(move |ctx| turns::pause_automation(ctx, chat, true))
+            .await?;
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
         if self.stop_compaction(&session) && !self.record(chat).await?.status.is_active() {
@@ -1462,6 +1597,7 @@ impl ChatService {
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).drain().map(|(_, s)| s).collect();
         for session in sessions {
+            lock(&session.hook_token).take();
             session.flag_reviews.close();
             let events = lock(&session.events).take();
             if let Some(events) = events {
@@ -1503,8 +1639,11 @@ impl ChatService {
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
+            let model = Some((record.model.clone(), record.effort.clone()));
             if session.agent().is_some()
-                && (*lock(&session.launched) != Some(wanted) || new_title_grant)
+                && (*lock(&session.launched) != Some(wanted)
+                    || *lock(&session.launched_model) != model
+                    || new_title_grant)
             {
                 self.detach(&session).await;
             }
@@ -1552,8 +1691,22 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
+        let pending = if agent.takes_facts(&turn_input) {
+            self.message_facts(&session, &mut turn_input).await;
+            self.activity_facts(&session, &mut turn_input).await
+        } else {
+            BTreeSet::new()
+        };
+        if !session.is_current(turn) {
+            return;
+        }
         let has_note = turn_input.catch_up.is_some();
         let sent = agent.send(turn_input).await;
+        if sent.is_ok() && session.is_current(turn) {
+            lock(&session.overlaps)
+                .pending
+                .retain(|n| !pending.contains(n));
+        }
         if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
             let chat = session.chat;
             let _ = self
@@ -1579,10 +1732,12 @@ impl ChatService {
     /// Watches the hooks the chat worktree and checkout use when those
     /// hooks are in agent-writable folders (#227, #242). Existing baselines
     /// come from the previous turn's end, including for autonomous turns.
-    async fn note_hooks(&self, session: &Session, chat: ChatId, project: ProjectId) {
+    async fn note_repository(&self, session: &Session, chat: ChatId, project: ProjectId) {
+        *lock(&session.turn_branch) = None;
         let mut folders = Vec::new();
-        if let Ok(folder) = self.chat_folder(chat, project).await {
-            folders.push(folder);
+        let working = self.chat_folder(chat, project).await.ok();
+        if let Some(folder) = &working {
+            folders.push(folder.clone());
         }
         if let Ok(checkout) = self.folder(project).await
             && !folders.contains(&checkout)
@@ -1599,6 +1754,12 @@ impl ChatService {
             let Ok(repo) = self.git.open(&folder).await else {
                 continue;
             };
+            // Sample once while we already hold the repository lock. A
+            // presence request from a peer must never start git commands.
+            if Some(&folder) == working.as_ref() {
+                let branch = repo.branch(&folder).await;
+                *lock(&session.turn_branch) = branch;
+            }
             match repo.hooks_policy(Some(&roots)).await {
                 crate::git::HookPolicy::Skip(dir) if !dirs.contains(&dir) => dirs.push(dir),
                 crate::git::HookPolicy::Unknown => unverified = true,
@@ -1688,6 +1849,7 @@ impl ChatService {
     /// Ends the chat's agent and its event loop between turns; the next turn
     /// starts it again and resumes its session.
     async fn detach(&self, session: &Session) {
+        lock(&session.hook_token).take();
         let events = lock(&session.events).take();
         if let Some(events) = events {
             events.abort();
@@ -1696,6 +1858,7 @@ impl ChatService {
         drop(lock(&session.tools).take());
         let agent = lock(&session.agent).take();
         *lock(&session.launched) = None;
+        *lock(&session.launched_model) = None;
         if let Some(agent) = agent {
             agent.shutdown().await;
         }
@@ -1733,11 +1896,14 @@ impl ChatService {
             turn,
         });
         let launch = ChatLaunch {
+            edit_hook: Some(self.edit_hook(session)),
             chat: session.chat,
             project: session.project,
             state,
             title_input,
             reviewer: self.gateway_reviewer(session, &cwd),
+            model: record.model.clone(),
+            effort: record.effort.clone(),
         };
         let launch_cwd = tokio::fs::canonicalize(&cwd)
             .await
@@ -1779,7 +1945,9 @@ impl ChatService {
         lock(&session.wakeup_calls).clear();
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
+        *lock(&session.launched_model) = Some((record.model.clone(), record.effort.clone()));
         *lock(&session.cwd) = Some(cwd.clone());
+        *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
         let service = Arc::clone(self);
         let events_session = Arc::clone(session);
@@ -1844,7 +2012,23 @@ impl ChatService {
             if let AgentEvent::Exited { failure: f } = &event {
                 failure = *f;
             }
-            if self.handle(&session, &agent, mode, event).await {
+            let native = matches!(
+                event,
+                AgentEvent::TurnStarted {
+                    origin: TurnOrigin::Autonomous(_)
+                }
+            );
+            let flush = self.handle(&session, &agent, mode, event).await;
+            if native
+                && session
+                    .agent()
+                    .is_none_or(|current| !Arc::ptr_eq(&current, &agent))
+            {
+                // A rejected native start retired this process. Its trailing
+                // events must not finish a turn on the replacement process.
+                return;
+            }
+            if flush {
                 self.flush_now(&session).await;
                 self.update_live(&session).await;
                 flush_at = None;
@@ -1951,6 +2135,15 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        if let AgentEvent::InputAccepted { input }
+        | AgentEvent::Message {
+            role: aitvaras_agents::Role::User,
+            input: Some(input),
+            ..
+        } = &event
+        {
+            self.acknowledge(session, *input).await;
+        }
         // The next action, or the turn's end, replaces the thinking.
         if matches!(
             event,
@@ -2045,17 +2238,30 @@ impl ChatService {
                 origin: TurnOrigin::Autonomous(reason),
             } => {
                 let _sending = session.sending.lock().await;
-                if self.record(chat).await.is_ok_and(|record| record.archived) {
+                let record = self.record(chat).await.ok();
+                if record.as_ref().is_none_or(|r| {
+                    r.archived || r.automation_paused || r.status == ChatStatus::Moving
+                }) {
+                    // Background activity can be reported inside an explicit
+                    // Continue. Leave that user-initiated turn in control.
+                    if !record.is_some_and(|r| r.status.is_active()) {
+                        session.stop_tool_calls();
+                        lock(&session.hook_token).take();
+                        lock(&session.tools).take();
+                        lock(&session.agent).take();
+                        lock(&session.launched).take();
+                        lock(&session.own_wakeups).clear();
+                        agent.shutdown().await;
+                    }
                     return false;
                 }
-                let record = self.record(chat).await.ok();
                 // The mode may have changed during the turn before.
                 if let Some(record) = &record {
                     session.set_tool_mode(record.mode);
                 }
                 // The previous turn's end left a baseline; this adds one for
                 // a hooks folder git uses now (core.hooksPath changed).
-                self.note_hooks(session, session.chat, session.project)
+                self.note_repository(session, session.chat, session.project)
                     .await;
                 // In a stopped or failed chat the queue stays paused after
                 // this turn completes (chat.md, "Queue"). The turn had no
@@ -2206,6 +2412,9 @@ impl ChatService {
                     live.open_requests.clear();
                     live.reviewing_tools.clear();
                 }
+                if matches!(outcome, TurnOutcome::UsageLimit { .. }) {
+                    self.worker_limit(chat).await;
+                }
                 let status = match outcome {
                     TurnOutcome::Completed => ChatStatus::Idle,
                     TurnOutcome::Interrupted | TurnOutcome::UsageLimit { .. } => {
@@ -2270,6 +2479,7 @@ impl ChatService {
                     // Judged before the call moves the shell, as a request is.
                     self.review_after(session, call, name, input, &warnings);
                 }
+                self.observe_edit(session, name, input).await;
                 session.shell_started(call, name, input);
                 let mut state = session.state.lock().await;
                 state.transcript.apply(&event);
@@ -2830,6 +3040,7 @@ impl ChatService {
             return Err(error);
         }
         session.allow_tool_calls(&audit.input);
+        lock(&session.overlaps).seen.clear();
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -2974,8 +3185,14 @@ impl ChatService {
                     }),
                     agent: Mutex::new(None),
                     launched: Mutex::new(None),
+                    launched_model: Mutex::new(None),
                     tools: Mutex::new(None),
                     cwd: Mutex::new(None),
+                    launch_root: Mutex::new(None),
+                    turn_branch: Mutex::new(None),
+                    mail: Mutex::default(),
+                    overlaps: Mutex::default(),
+                    hook_token: Mutex::default(),
                     shell: Mutex::default(),
                     worktree_note: Mutex::new(None),
                     hooks: Mutex::new(Vec::new()),

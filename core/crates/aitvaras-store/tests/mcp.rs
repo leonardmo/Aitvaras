@@ -262,6 +262,8 @@ fn reads_are_counted_per_turn_and_tool_and_dropped_with_the_chat() {
                     title: "Hello".into(),
                     mode: None,
                     user_started: true,
+                    model: String::new(),
+                    effort: String::new(),
                 },
             )?;
             for _ in 0..50 {

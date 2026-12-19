@@ -162,6 +162,7 @@ async fn the_composer_suggests_a_worktree_while_a_chat_runs_in_the_checkout() {
     let running = s.service.running_chats(g.project).await.unwrap();
     assert_eq!(running.len(), 1);
     assert_eq!((running[0].chat, &running[0].worktree), (first, &None));
+    assert_eq!(running[0].branch.as_deref(), Some("main"));
     fake.latest().end_turn();
     s.wait_until("the turn to end", |s| {
         (!s.chat(first).status.is_active()).then_some(())
@@ -1022,4 +1023,256 @@ async fn a_hook_planted_between_turns_is_named_at_the_next_turns_end() {
     // Named once: the next quiet turn says nothing.
     turn_doing(&s, &fake, chat, false, || {}).await;
     assert_eq!(hook_notices(&s, chat).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_reports_a_detached_worktree_without_a_branch() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    sh(
+        Path::new(&worktree_of(&s, chat).path),
+        &["switch", "--detach"],
+    );
+    s.service.send(chat, "Next").await.unwrap();
+    let running = s.service.running_chats(g.project).await.unwrap();
+    assert_eq!(running[0].branch, None);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn presence_resolves_the_launch_root_for_a_symlinked_folder() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        transcript::{Row, ToolState},
+    };
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let alias = s.dir.path().join("link");
+    let folder = s.dir.path().join("real");
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&folder, &alias).unwrap();
+    let project = ProjectId::GENERAL;
+    s.store
+        .write(move |ctx| chats::set_folder(ctx, project, alias.to_str()))
+        .await
+        .unwrap();
+    let chat = s
+        .service
+        .start_chat(project, AgentKind::Claude, "Fix")
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let path = fake.cwds.lock().unwrap()[0].join("src/lib.rs");
+    fake.latest().emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Edit".into(),
+        input: serde_json::json!({"file_path":path}),
+    });
+    fake.latest().emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    s.wait_until("edit", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|r| {
+                matches!(
+                    r,
+                    Row::Tool {
+                        state: ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        s.service.running_chats(project).await.unwrap()[0].files,
+        ["src/lib.rs"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlap_survives_the_other_turn_but_skips_separate_worktrees() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        transcript::{Marker, Row, ToolState},
+    };
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let edit = async |chat: ChatId, number: usize| {
+        common::poll("launch", || fake.launched() == number).await;
+        let agent = fake.latest();
+        common::wait_sent(&agent, 1).await;
+        for call in ["one", "two"] {
+            agent.emit(AgentEvent::ToolStarted {
+                call: call.into(),
+                name: "Edit".into(),
+                input: serde_json::json!({"file_path":"./src/lib.rs"}),
+            });
+            agent.emit(AgentEvent::ToolFinished {
+                call: call.into(),
+                status: ToolStatus::Succeeded,
+                output: serde_json::Value::Null,
+            });
+        }
+        s.wait_until("both edits", |s| {
+            (s.rows(chat)
+                .iter()
+                .filter(|r| {
+                    matches!(
+                        r,
+                        Row::Tool {
+                            state: ToolState::Succeeded,
+                            ..
+                        }
+                    )
+                })
+                .count()
+                == 2)
+                .then_some(())
+        })
+        .await;
+        agent
+    };
+    let first = start(&s, &g, false).await;
+    let a = edit(first, 1).await;
+    let second = start(&s, &g, false).await;
+    let b = edit(second, 2).await;
+    let facts = b.catch_ups()[0].clone().unwrap();
+    assert!(
+        facts.contains("src/lib.rs") && facts.contains("main") && facts.contains("this device")
+    );
+    let markers = |id| {
+        s.rows(id)
+            .into_iter()
+            .filter(|r| matches!(r, Row::Marker(Marker::Overlap(_))))
+            .count()
+    };
+    assert_eq!(markers(second), 1);
+    let separate = start(&s, &g, true).await;
+    let c = edit(separate, 3).await;
+    let hooks = fake.edit_hooks.lock().unwrap().clone();
+    assert!(hooks[2].warning("src/lib.rs").await.is_none());
+    assert!(hooks[1].warning("../src/lib.rs").await.is_none());
+    assert!(hooks[0].warning("src/lib.rs").await.is_some());
+    assert_eq!(markers(separate), 0);
+    for agent in [&a, &b, &c] {
+        agent.end_turn();
+    }
+    s.wait_until("all ended", |s| {
+        [first, second, separate]
+            .iter()
+            .all(|id| !s.chat(*id).status.is_active())
+            .then_some(())
+    })
+    .await;
+    s.service
+        .send(second, "/src/main.rs needs a fix")
+        .await
+        .unwrap();
+    common::wait_sent(&b, 2).await;
+    assert!(b.catch_ups()[1].as_deref().is_some_and(|text| {
+        text.contains("Concurrent edits last turn") && text.contains("src/lib.rs")
+    }));
+    b.end_turn();
+    s.wait_until("end", |s| {
+        (!s.chat(second).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(second, "Continue").await.unwrap();
+    common::wait_sent(&b, 3).await;
+    assert!(b.catch_ups()[2].is_none());
+    // Relaunch the first chat with a different policy while B is active again.
+    b.emit(AgentEvent::ToolStarted {
+        call: "three".into(),
+        name: "Write".into(),
+        input: serde_json::json!({"file_path":"again"}),
+    });
+    b.emit(AgentEvent::ToolFinished {
+        call: "three".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    s.wait_until("new edit", |s| {
+        s.rows(second)
+            .iter()
+            .any(|r| matches!(r,Row::Tool{call,state:ToolState::Succeeded,..} if call=="three"))
+            .then_some(())
+    })
+    .await;
+    s.service
+        .set_mode(first, aitvaras_model::Mode::Ask)
+        .await
+        .unwrap();
+    s.service.send(first, "Continue").await.unwrap();
+    common::poll("relaunch", || fake.launched() == 4).await;
+    common::wait_sent(&fake.latest(), 1).await;
+    let current = fake.edit_hooks.lock().unwrap()[3].clone();
+    assert!(current.warning("again").await.is_some());
+    assert!(hooks[0].warning("again").await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlap_uses_the_folder_each_chat_actually_launched_in() {
+    use aitvaras_agents::{
+        AgentEvent, ToolStatus,
+        transcript::{Row, ToolState},
+    };
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let project = ProjectId::GENERAL;
+    let a = s
+        .service
+        .start_chat(project, AgentKind::Claude, "Edit")
+        .await
+        .unwrap();
+    common::poll("launch", || fake.launched() == 1).await;
+    let agent = fake.latest();
+    common::wait_sent(&agent, 1).await;
+    agent.emit(AgentEvent::ToolStarted {
+        call: "one".into(),
+        name: "Write".into(),
+        input: serde_json::json!({"file_path":"file.txt"}),
+    });
+    agent.emit(AgentEvent::ToolFinished {
+        call: "one".into(),
+        status: ToolStatus::Succeeded,
+        output: serde_json::Value::Null,
+    });
+    s.wait_until("edit", |s| {
+        s.rows(a)
+            .iter()
+            .any(|r| {
+                matches!(
+                    r,
+                    Row::Tool {
+                        state: ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    let next = s.dir.path().join("elsewhere");
+    std::fs::create_dir(&next).unwrap();
+    s.service
+        .set_folder(project, Some(next.to_string_lossy().into()))
+        .await
+        .unwrap();
+    s.service
+        .start_chat(project, AgentKind::Claude, "Edit again")
+        .await
+        .unwrap();
+    common::poll("second launch", || fake.launched() == 2).await;
+    common::wait_sent(&fake.latest(), 1).await;
+    let hook = fake.edit_hooks.lock().unwrap()[1].clone();
+    assert!(hook.warning("file.txt").await.is_none());
 }

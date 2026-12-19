@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. For important PRs, the review-pr skill runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
+description: Reviews a diff or branch in this repository for correctness bugs and violations of the AGENTS.md hard rules (tool lockdown, logins and keys, policy, external content, sync ordering, fixtures and snapshots; for the frozen Swift app also GRDB UUIDs, migrations, Swift 6 concurrency). Use before opening a PR or when asked to review changes. The review-pr skill, required for every PR, runs one of these over the whole diff with `.claude/skills/review-pr/dangers.md`.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---
@@ -13,8 +13,9 @@ before you start. For the Rust core, read
 lists where mistakes hide that the tests don't catch.
 
 Scope: `git diff origin/main...HEAD` unless you are given another target.
-In a follow-up round you are given the SHA you reviewed up to; review only
-`git diff <sha>..HEAD`, and from round three report Must fix only.
+In a follow-up round you are given the command that shows what is left to
+review and the round's number; review only that, and from round three report
+Must fix only.
 
 `make rules` already checks cloud LLM endpoints, mail-sending APIs and edits
 to existing migrations; run it rather than searching for those by hand, and

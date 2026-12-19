@@ -1,6 +1,6 @@
 //! The user's replicated list of devices: a removal recorded anywhere is
-//! final, whatever is recorded after it or the devices' clocks say, and
-//! the startup record never hides it.
+//! final, whatever is recorded after it or the devices' clocks say:
+//! nothing brings a removed key back.
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -25,45 +25,34 @@ fn of(peer: &Peer) -> Standing {
     peer.store.read(|c| standing(c, Y)).unwrap()
 }
 
+/// `peer` accepts the device, as if it was approved.
+fn accept(peer: &Peer, id: &'static str) {
+    peer.store
+        .write_blocking(move |ctx| ctx.accept_device(id, None, "", false))
+        .unwrap();
+}
+
 #[test]
 fn a_removal_is_final_whatever_comes_after_or_the_clocks_say() {
     let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (z, x) = (open(dz.path(), 1), open(dx.path(), 2));
-    // Z's clock runs 30 s fast: its pairing looks later than X's removal.
     z.clock.advance_ms(30_000);
     assert_eq!(of(&z), Standing::Unknown);
-    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    sync(&z, &x);
+    accept(&z, Y);
+    accept(&x, Y);
     assert_eq!(of(&x), Standing::Paired);
     x.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    sync(&x, &z);
     assert_eq!(of(&x), Standing::Removed);
+    assert_eq!(of(&z), Standing::Paired, "not heard yet");
+    sync(&x, &z);
     assert_eq!(of(&z), Standing::Removed);
 
-    // The removed device, or any device that still trusts it, records it
-    // as paired again: it stays removed everywhere.
+    // Accepting it again, on any device, changes nothing.
     z.clock.advance_ms(60_000);
-    z.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
+    accept(&z, Y);
     sync(&z, &x);
     assert_eq!(of(&z), Standing::Removed);
     assert_eq!(of(&x), Standing::Removed);
-}
-
-#[test]
-fn the_startup_record_never_hides_a_removal() {
-    let (dc, dd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (c, d) = (open(dc.path(), 3), open(dd.path(), 4));
-    c.store.write_blocking(|ctx| ctx.record_removed(Y)).unwrap();
-    // D starts up later, before it synced, and still trusts Y.
-    d.clock.advance_ms(10_000);
-    assert!(d.store.write_blocking(|ctx| ctx.record_known(Y)).unwrap());
-    assert_eq!(of(&d), Standing::Paired);
-    sync(&d, &c);
-    sync(&c, &d);
-    assert_eq!(of(&c), Standing::Removed);
-    assert_eq!(of(&d), Standing::Removed);
-    // It's written only once, never over a record already here.
-    assert!(!d.store.write_blocking(|ctx| ctx.record_known(Y)).unwrap());
 }
 
 /// Protocol 1.3 refuses a whole batch that holds a kind it doesn't know,
@@ -74,9 +63,9 @@ fn an_older_device_can_read_every_op_the_device_list_writes() {
     let peer = open(dir.path(), 5);
     peer.store
         .write_blocking(|ctx| {
-            ctx.record_known(Y)?;
-            ctx.record_paired(Y)?;
             ctx.record_removed(Y)?;
+            ctx.record_removed_by(Y, Z)?;
+            ctx.record_addrs(Z, &["192.0.2.7:4000".parse().unwrap()])?;
             replace_key(ctx, Y, Z, &mut |_, _, _| None)
         })
         .unwrap();
@@ -110,8 +99,8 @@ fn a_replaced_key_means_the_new_one() {
     let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (z, x) = (open(dz.path(), 1), open(dx.path(), 2));
     let next = |peer: &Peer, id: &str| peer.store.read(|c| successor(c, id)).unwrap();
-    x.store.write_blocking(|ctx| ctx.record_paired(Y)).unwrap();
-    sync(&x, &z);
+    accept(&x, Y);
+    accept(&z, Y);
     assert_eq!(next(&z, Y), Y);
     z.store
         .write_blocking(|ctx| replace_key(ctx, Y, Z, &mut |_, _, _| None))
@@ -120,6 +109,8 @@ fn a_replaced_key_means_the_new_one() {
     assert_eq!(of(&z), Standing::Removed);
     assert_eq!(next(&z, Y), Z);
     sync(&z, &x);
+    assert_eq!(next(&x, Y), Y, "until the new key is accepted here");
+    accept(&x, Z);
     assert_eq!(next(&x, Y), Z);
     assert_eq!(key(&x), None, "each device has its own");
     // The new one is removed too: it's still the one that is meant.
@@ -155,7 +146,7 @@ fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
                 "DELETE FROM registers WHERE kind = 'toolMark' AND field = 'revokedMs'",
                 [],
             )?;
-            ctx.record_paired(Y)?;
+            ctx.accept_device(Y, None, "", false)?;
             Ok(project)
         })
         .unwrap();
@@ -205,5 +196,175 @@ fn a_replacement_claimed_for_a_device_in_use_redirects_nothing() {
             devices: vec![Z.into()]
         },
         "named once"
+    );
+}
+
+fn addr(s: &str) -> std::net::SocketAddr {
+    s.parse().unwrap()
+}
+
+/// A listening device's addresses reach the others; garbage, addresses
+/// no other device can use and duplicates are dropped, and recording the
+/// same list again writes nothing.
+#[test]
+fn addresses_travel_and_only_usable_ones_count() {
+    use aitvaras_store::devices::{MAX_ADDRS, addresses};
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 10), open(dx.path(), 11));
+    let wanted = vec![
+        addr("192.0.2.7:4000"),
+        addr("127.0.0.1:4000"),
+        addr("[2001:db8::7]:4000"),
+    ];
+    let given = vec![
+        addr("192.0.2.7:4000"),
+        addr("127.0.0.1:4000"),
+        addr("0.0.0.0:4000"),
+        addr("192.0.2.8:0"),
+        addr("[fe80::1]:4000"),
+        addr("224.0.0.1:4000"),
+        addr("169.254.1.1:4000"),
+        addr("[2001:db8::7]:4000"),
+        addr("192.0.2.7:4000"),
+    ];
+    assert!(
+        z.store
+            .write_blocking({
+                let given = given.clone();
+                move |ctx| ctx.record_addrs(Y, &given)
+            })
+            .unwrap()
+    );
+    let before = z.store.read(all_ops).unwrap().len();
+    assert!(
+        !z.store
+            .write_blocking(move |ctx| ctx.record_addrs(Y, &given))
+            .unwrap()
+    );
+    assert_eq!(z.store.read(all_ops).unwrap().len(), before);
+    // A device that never listened records nothing.
+    assert!(
+        !z.store
+            .write_blocking(|ctx| ctx.record_addrs(Z, &[]))
+            .unwrap()
+    );
+    sync(&z, &x);
+    assert_eq!(x.store.read(|c| addresses(c, Y)).unwrap(), wanted);
+    // Addresses alone don't make a device count.
+    assert_eq!(
+        x.store
+            .read(|c| aitvaras_store::devices::standing(c, Y))
+            .unwrap(),
+        Standing::Unknown
+    );
+
+    // A newer list replaces the older one, and an empty one says it stopped.
+    z.clock.advance_ms(1_000);
+    let many: Vec<_> = (1..=40u16)
+        .map(|p| addr(&format!("198.51.100.1:{p}")))
+        .collect();
+    z.store
+        .write_blocking(move |ctx| ctx.record_addrs(Y, &many))
+        .unwrap();
+    sync(&z, &x);
+    assert_eq!(x.store.read(|c| addresses(c, Y)).unwrap().len(), MAX_ADDRS);
+    z.clock.advance_ms(1_000);
+    assert!(
+        z.store
+            .write_blocking(|ctx| ctx.record_addrs(Y, &[]))
+            .unwrap()
+    );
+    sync(&z, &x);
+    assert!(x.store.read(|c| addresses(c, Y)).unwrap().is_empty());
+}
+
+/// Malformed address records from another device are read as no
+/// addresses, never as an error.
+#[test]
+fn malformed_address_records_read_as_none() {
+    use aitvaras_store::devices::addresses;
+    use aitvaras_store::ops::{EntityKind, Op};
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 12), open(dx.path(), 13));
+    z.store
+        .write_blocking(|ctx| ctx.record_addrs(Y, &[addr("192.0.2.7:4000")]))
+        .unwrap();
+    let template: Op = z
+        .store
+        .read(all_ops)
+        .unwrap()
+        .into_iter()
+        .find(|op| op.kind == EntityKind::ToolMark && op.field == "addrs")
+        .unwrap();
+    for (i, value) in [
+        serde_json::json!("192.0.2.7:4000"),
+        serde_json::json!({"a": 1}),
+        serde_json::json!([1, null, "x".repeat(10_000), "192.0.2.9"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut op = template.clone();
+        op.id = uuid::Uuid::new_v4();
+        op.value = value;
+        // Each one newer than the last, so it wins.
+        op.ts.counter += u32::try_from(i).unwrap() + 1;
+        x.store
+            .write_blocking(move |ctx| ctx.merge_remote(&[op]))
+            .unwrap();
+        assert!(x.store.read(|c| addresses(c, Y)).unwrap().is_empty());
+    }
+}
+
+/// Attack: addresses written so a plain check misses what they are (an
+/// IPv4 address inside an IPv6 one) count like the plain form.
+#[test]
+fn disguised_addresses_dont_count() {
+    use aitvaras_store::devices::addresses;
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 14);
+    let given = [
+        addr("[::ffff:0.0.0.0]:4000"),
+        addr("[::ffff:224.0.0.1]:4000"),
+        addr("[::ffff:169.254.1.1]:4000"),
+        addr("[::ffff:255.255.255.255]:4000"),
+        addr("[::ffff:192.0.2.7]:4000"),
+    ];
+    peer.store
+        .write_blocking(move |ctx| ctx.record_addrs(Y, &given))
+        .unwrap();
+    assert_eq!(
+        peer.store.read(|c| addresses(c, Y)).unwrap(),
+        vec![addr("[::ffff:192.0.2.7]:4000")]
+    );
+}
+
+/// Attack: another device's record names addresses its own app would never
+/// record. They are dropped when read, not only when written.
+#[test]
+fn unusable_addresses_from_another_device_dont_count() {
+    use aitvaras_store::devices::addresses;
+    let (dz, dx) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (z, x) = (open(dz.path(), 20), open(dx.path(), 21));
+    z.store
+        .write_blocking(|ctx| ctx.record_addrs(Y, &[addr("192.0.2.7:4000")]))
+        .unwrap();
+    let mut ops = z.store.read(all_ops).unwrap();
+    for op in ops.iter_mut().filter(|op| op.field == "addrs") {
+        op.value = serde_json::json!([
+            "0.0.0.0:4000",
+            "192.0.2.8:0",
+            "224.0.0.1:4000",
+            "169.254.1.1:4000",
+            "[::ffff:0.0.0.0]:4000",
+            "192.0.2.9:4000",
+        ]);
+    }
+    x.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    assert_eq!(
+        x.store.read(|c| addresses(c, Y)).unwrap(),
+        vec![addr("192.0.2.9:4000")]
     );
 }

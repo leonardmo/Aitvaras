@@ -103,26 +103,32 @@ in the image, because an agent there could swap a CLI's whole folder.
 
 ## Configuration
 
-Only three settings, as flags or environment variables. Everything else
+Only four settings, as flags or environment variables. Everything else
 comes from the paired apps.
 
 | Flag | Environment | Default |
 |---|---|---|
 | `--state-dir` | `AITVARASD_STATE_DIR` | `$XDG_STATE_HOME/aitvarasd` or `~/.local/state/aitvarasd` |
 | `--port` | `AITVARASD_PORT` | random on first start, then kept |
+| `--listen` | `AITVARASD_LISTEN` | all networks; give one address (your VPN's) to be reachable only there. Outgoing connections use it too, so devices are reached only over that network (and its IP version) |
 | `--log-level` | `AITVARASD_LOG_LEVEL` | `info` |
 
 The port is one UDP port. Reach it over your LAN or a VPN; it isn't meant
-to be public (D9).
+to be public (D9). The server tells your other devices where it listens,
+so they also reach it directly when they paired through another device.
+In a container on a bridge network it only knows the container's own
+address, so pair each device with the server itself there, or run it with
+`--network host`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `aitvarasd run` | The service (what the unit runs). |
-| `aitvarasd pair` | Opens a one-minute, single-use pairing window and prints its QR code and link. The service log shows them too. |
-| `aitvarasd status` | Device id, port, paired devices, setup and update state. |
-| `aitvarasd unpair <device id>` | Unpairs a device and cuts its connection. |
+| `aitvarasd pair` | Opens a ten-minute, single-use pairing window and prints its QR code and link. The service log shows them too. If you already have a device with a screen, approve the new one there. |
+| `aitvarasd status` | Device id, port, paired devices, devices waiting for your OK, setup and update state. |
+| `aitvarasd unpair <device id>` | Removes a paired or waiting device and cuts its connection. |
+| `aitvarasd stop-waiting` | While the server waits for your OK after pairing: stops waiting and forgets the devices it paired with, on the server only. Your other devices aren't told. Pair again to join. |
 | `aitvarasd probe` | Checks for `claude`, `codex` and `gh`, with the official install command for each missing one. |
 | `aitvarasd version` | Prints the version. |
 

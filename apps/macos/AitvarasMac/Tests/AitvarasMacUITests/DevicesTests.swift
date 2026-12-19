@@ -11,6 +11,7 @@ import XCTest
 final class DevicesTests: XCTestCase {
     private var directory: URL!
     private var session: AppSession!
+    private let check = TestUserCheck()
 
     override func setUp() async throws {
         _ = NSApplication.shared
@@ -29,7 +30,7 @@ final class DevicesTests: XCTestCase {
     private func open() async throws -> AppSession {
         let session = try await AppSession.open(
             database: directory.appendingPathComponent("core.sqlite"),
-            notifier: MacNotifier(enabled: false), agentsEnabled: false)
+            notifier: MacNotifier(enabled: false), agentsEnabled: false, userCheck: check)
         await session.firstContent(within: .seconds(10))
         return session
     }
@@ -85,7 +86,7 @@ final class DevicesTests: XCTestCase {
         XCTAssertTrue(problem.contains("locked"), problem)
 
         let paired = await session.pair(link: "aitvaras://pair/whatever")
-        XCTAssertFalse(paired)
+        XCTAssertEqual(paired, .failed)
         XCTAssertEqual(session.lastError, problem)
 
         try await until("General") { session.generalProjectId != nil }
@@ -97,11 +98,12 @@ final class DevicesTests: XCTestCase {
     func testABadPairingLinkPairsNothing() async throws {
         await connect(session, keys: MemoryKeyStore())
         let empty = await session.pair(link: "   ")
-        XCTAssertFalse(empty)
+        XCTAssertEqual(empty, .cancelled)
+        XCTAssertTrue(check.asked.isEmpty, "nothing to confirm")
         XCTAssertNil(session.lastError, "an empty field isn't an error")
 
         let paired = await session.pair(link: "https://example.invalid/not-a-pairing-link")
-        XCTAssertFalse(paired)
+        XCTAssertEqual(paired, .failed)
         XCTAssertEqual(session.lastError, "That isn't a pairing link.")
         XCTAssertTrue(session.devices.isEmpty)
         let written = (try? String(contentsOf: peers, encoding: .utf8)) ?? ""
@@ -116,6 +118,17 @@ final class DevicesTests: XCTestCase {
         XCTAssertNil(session.openChat)
         XCTAssertNotNil(session.lastError)
         let started = await session.startChat(in: nil, on: .device(stranger), agent: .codex, text: "Hi")
+        XCTAssertFalse(started)
+    }
+
+    /// A device that isn't paired offers no models, and a model change for
+    /// a chat there goes nowhere (#282).
+    func testAnUnknownDeviceOffersNoModels() async throws {
+        await connect(session, keys: MemoryKeyStore())
+        let stranger = String(repeating: "ab", count: 32)
+        XCTAssertTrue(session.agentModels(on: .device(stranger)).isEmpty)
+        let started = await session.startChat(
+            in: nil, on: .device(stranger), agent: .claudeCode, text: "Hi", model: "big", effort: "high")
         XCTAssertFalse(started)
     }
 

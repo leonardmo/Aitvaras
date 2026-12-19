@@ -235,6 +235,11 @@ impl ServerHandler for Session {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        // As in `call_tool`: listing starts every MCP server of the project,
+        // so an ended launch gets an error instead.
+        if self.launch.ended.is_cancelled() {
+            return Err(McpError::invalid_request("This launch has ended.", None));
+        }
         let mut tools: Vec<McpTool> = self
             .gateway
             .catalog(&self.launch)
@@ -263,6 +268,16 @@ impl ServerHandler for Session {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        // An ended launch's session closes on its own, but a call can arrive
+        // first. Arriving after the launch ended, it gets nothing, not even an
+        // MCP server started for it. (A launch that ends while a call is
+        // already past this point is refused by the policy step.)
+        if self.launch.ended.is_cancelled() {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                aitvaras_policy::CallResult::Cancelled.message_for_agent(),
+            )])
+            .into());
+        }
         let result = match request.name.as_ref() {
             FIND_TOOLS => self.find(request.arguments.as_ref()).await,
             SET_TITLE => {

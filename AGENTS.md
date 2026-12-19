@@ -172,8 +172,8 @@ Enforcement (don't work around it):
 ## How work flows (several agents at once)
 
 `main` is always releasable and protected: changes land through a PR whose CI
-is green. There are no required reviews, so a PR is mostly a CI gate plus a
-record.
+is green. No person has to approve a PR, but every PR needs a `review-pr` run
+recorded in its description.
 
 1. **Claim.** Work comes from a GitHub issue where possible. Several agents
    of the same kind can run without knowing each other, and all of them
@@ -210,12 +210,15 @@ record.
 3. **Commit small.** Focused, descriptive commits (imperative subject ≤ 72
    characters, body says *why*). Stage only your own work. Never sweep in
    unrelated pending changes or another agent's untracked files.
-4. **Stay current.** Rebase on `origin/main` before opening the PR and again
-   if it falls behind. Never force-push `main`; force-push your own branch
+4. **Stay current.** Rebase on `origin/main` before opening the PR. Once it
+   is open, merge `origin/main` into it when it falls behind: a rebase would
+   drop the commit its review is recorded for. Never force-push `main`; force-push your own branch
    only with `--force-with-lease`.
 5. **Ship.** `make check` (plus `make app` for UI work), then
-   `gh pr create --fill` and `gh pr merge --auto --squash`. The PR merges
-   itself when CI passes. Fix red CI yourself; don't disable checks.
+   `gh pr create --fill`. Run `review-pr` on it ("Review grades" below), fix
+   what it finds, record it in the description, then
+   `gh pr merge --auto --squash`. The PR merges itself when CI passes. Fix red
+   CI yourself; don't disable checks.
 6. **Clean up.** Every worktree builds its own copy of everything (the
    Rust `core/target` alone passes 10 GB and only grows), so leftovers fill
    the disk within days. When your PR has merged, or you stop working in a
@@ -259,7 +262,7 @@ CI-Build: skip-package (make check passed on a rebase onto current origin/main)
 Use it when the package tests can't catch anything new: the change is
 outside `Sources/`, `Tests/`, `Package.*` and the Node helpers, or you ran
 `make check` on a branch rebased onto current `origin/main` and nothing
-changed since. Rebase again and drop the trailer if `main` moved in a way
+changed since. Update again and drop the trailer if `main` moved in a way
 that touches your code.
 
 Both trailers cover only the commit they are on: a later commit without one
@@ -320,13 +323,28 @@ grade, and review ends when nothing graded Must fix is left:
 - Problems in code the diff doesn't touch become an issue, never part of the
   PR. Unless it is a realistic security hole, data loss or a crash, the issue
   gets the `later` label and doesn't hold up the current milestone.
-- A review ends with `Reviewed up to <sha>`. The next round reviews only
-  `git diff <sha>..HEAD`; from round three, Must fix only.
+- A review ends with `Reviewed up to <sha>`. The next round reviews only what came
+  after it; from round three, Must fix only. A PR that becomes critical (below)
+  starts again with a whole review.
+- **Every PR gets a `review-pr` run** (`.claude/skills/review-pr`) before it
+  merges, docs and small fixes included. A change that affects security, could
+  lose data or touches the guards gets a **critical** review on the provider's
+  most capable model; everything else a **standard** one on its main coding
+  model. The skill decides the level and picks the model, the same way for
+  every provider; the author can ask for critical, never for standard. A critical
+  review waits while its model isn't available. After every completed round, put the
+  report's `Review level: …` on its own line in the PR description; when no Must
+  fix is open, also `Reviewed up to <sha>`. The "Deep review recorded" check (`scripts/check-reviewed.sh`)
+  fails without it, and when commits came after that SHA. Clean merges of
+  `main` and accepted screenshots (PNG only) don't need a new round, a
+  conflict resolved by hand does. Dependabot's PRs are exempt while all
+  commits are its own. Never write the line without the review.
 
 ## Definition of done
 
 - `make check` passes locally and CI is green.
-- No review finding graded Must fix is open.
+- `review-pr` covers the PR's current code, and no finding graded Must fix is
+  open.
 - New behavior has tests, including the failure path (engine down, garbage
   output, duplicate input, bogus IDs). A pipeline test that covers only the
   happy path is incomplete.
@@ -348,14 +366,23 @@ grade, and review ends when nothing graded Must fix is left:
     what the device or launch was granted, and a traffic capture checked for
     plaintext. Each attack tried becomes a regression test, and the PR lists
     them. Only what the PR touches, but when unsure, test more.
-  - Run `review-pr` (`.claude/skills/review-pr`), which covers this area.
+  - Its `review-pr` run is a critical one: ask for it (`review-pr <n> critical`).
+
+### Skills and subagents
+
+The skills live in `.claude/skills`; `.agents/skills` is a symlink to it, so
+Codex and other tools find the same files. Subagents live in `.claude/agents`;
+a tool that can't load them starts a fresh subagent that follows the file.
+Keep both usable with every provider: frontmatter may name a Claude model
+alias, but the text describes the model by what it must be good at, never only
+by one provider's name.
 
 ### Supervised Codex runs
 
-A Claude Code session can supervise Codex CLI as its worker with the `supervise`
+An agent session can supervise Codex CLI as its worker with the `supervise`
 skill (`.claude/skills/supervise/SKILL.md`) and `scripts/codex-task.sh`. Codex
 runs in a sandbox with no network, no access to the home folder, and read-only
-access to the guards (`.git`, `.githooks`, `.github`, `.claude`, the check and
+access to the guards (`.git`, `.githooks`, `.github`, `.claude`, `.agents`, the check and
 harness scripts). It leaves its work uncommitted, and the supervisor reviews,
 verifies and commits it through the hooks. Inside the sandbox, build and test
 with `scripts/codex-swift.sh`, because plain `swift` fails there.

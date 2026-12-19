@@ -96,6 +96,7 @@ pub struct ArrivingChat {
     pub title: String,
     pub glyph: String,
     pub archived: bool,
+    pub automation_paused: bool,
     pub title_pending: bool,
     pub mode: Mode,
     pub user_started: bool,
@@ -210,6 +211,21 @@ fn insert(
 
 // MARK: Source
 
+pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<(), StoreError> {
+    if crate::workers::pending(conn, chat)? {
+        return Err(StoreError::Refused(
+            "Resolve the worker start before moving its creator.",
+        ));
+    }
+    // Move does not yet carry a pinned worker model and its creator.
+    if crate::workers::started(conn, chat)? {
+        return Err(StoreError::Refused(
+            "A worker must stay on the device approved at Start.",
+        ));
+    }
+    Ok(())
+}
+
 /// Freezes an idle chat for a Move to `peer`. Refused while a turn runs or
 /// waits, or while another Move of it is open.
 pub fn freeze(
@@ -225,6 +241,7 @@ pub fn freeze(
     if record.status == ChatStatus::Moving {
         return Err(StoreError::Refused("the chat is already moving"));
     }
+    check_worker_move(ctx.conn(), chat)?;
     if crate::proposals::has_unresolved(ctx.conn(), chat)? {
         return Err(StoreError::Refused(
             "Resolve the chat's configuration proposal before moving it.",
@@ -388,8 +405,8 @@ pub fn stage(
     )?;
     ctx.conn().execute(
         "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, \
-         user_started, arriving, hops, continued_from, continued_owner, handovers, glyph, archived, title_pending) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+         user_started, arriving, hops, continued_from, continued_owner, handovers, glyph, archived, title_pending, automation_paused, queue_paused) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -409,6 +426,7 @@ pub fn stage(
             chat.glyph,
             chat.archived,
             chat.title_pending,
+            chat.automation_paused,
         ],
     )?;
     Ok(())
@@ -609,4 +627,18 @@ pub fn clear_catch_up(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreE
         [chat.as_bytes().as_slice()],
     )?;
     Ok(())
+}
+
+/// Last owner this device handed the chat to. Keep the hop number so a
+/// later owner can prove continuation even when no mirror is retained.
+pub fn last_handover(conn: &Connection, chat: ChatId) -> Result<Option<(String, u32)>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT peer,coalesce(json_array_length(handovers),1) AS hop FROM chat_moves
+         WHERE chat=?1 AND role='source' AND state='committed'
+         ORDER BY hop DESC,updated_ms DESC LIMIT 1",
+            [chat.as_bytes().as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
 }

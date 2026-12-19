@@ -4,9 +4,13 @@
 //! version, and the first request on a connection is [`Request::Hello`],
 //! which answers with the other side's version (D9, "Versions"). A peer
 //! whose major version differs gets [`Response::UpdateNeeded`] for
-//! everything except `Hello` and `Status`, so it syncs nothing.
+//! everything else, and nothing else is sent to it, so it syncs nothing.
+//!
+//! A device the receiver doesn't accept yet gets an answer to `Hello` and
+//! [`Request::Join`] only (D9).
 
 use aitvaras_store::StoreError;
+use aitvaras_store::accepted::{Accepted, DeviceRole, Signed};
 use aitvaras_store::ops::{EntityKind, Op};
 use aitvaras_store::replication::VersionVector;
 use aitvaras_sync::{DeviceId, Timestamp};
@@ -16,7 +20,11 @@ use uuid::Uuid;
 /// This build's peer protocol. Major changes break compatibility (no sync,
 /// "update needed"); minor changes only add things the other side may
 /// ignore ("update available" on the older side).
-pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 4 };
+///
+/// 2.0: a device is accepted through signed records only. One on 1.x would
+/// still trust whatever the list of devices says. It has all of 1.7 too
+/// (actions that name a model).
+pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 2, minor: 0 };
 
 /// This build's operating system as people name it.
 pub fn os_name() -> &'static str {
@@ -107,6 +115,36 @@ pub enum Request {
     /// An app-level message: screen subscriptions, their patches and user
     /// actions (`aitvaras-viewmodels`, "remote"). Added in 1.2.
     App { body: serde_json::Value },
+    /// Where the two devices stand with each other, between devices that
+    /// just paired or where one waits for the user's OK.
+    Join(JoinInfo),
+}
+
+/// One side of [`Request::Join`]; the answer has the other side's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinInfo {
+    /// What the sender is and calls itself.
+    pub role: DeviceRole,
+    pub name: String,
+    /// The sender accepts other devices already.
+    pub grouped: bool,
+    /// The sender accepts the receiver.
+    pub accepts: bool,
+    /// While the sender doesn't: the names of the devices where the user
+    /// can say yes. Nothing else about them.
+    #[serde(default)]
+    pub approvers: Vec<String>,
+    /// What others signed about the sender, so the receiver can check it.
+    #[serde(default)]
+    pub records: Vec<Signed>,
+    /// What the sender signed about the receiver.
+    #[serde(default)]
+    pub yours: Vec<Signed>,
+    /// The devices the sender accepts, for a receiver it accepts that has
+    /// no group of its own.
+    #[serde(default)]
+    pub group: Vec<Accepted>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -136,7 +174,10 @@ pub enum Response {
     App {
         body: serde_json::Value,
     },
-    /// The major versions differ; nothing but `Hello` and `Status` works.
+    Join(JoinInfo),
+    /// The receiver doesn't accept the sender (yet).
+    NotAccepted,
+    /// The major versions differ; nothing but `Hello` works.
     UpdateNeeded {
         protocol: ProtocolVersion,
     },
@@ -178,6 +219,34 @@ pub struct ToolProbe {
     pub install: Option<String>,
     /// Where the official instructions are.
     pub docs: String,
+    /// The models the CLI listed on this peer, as last read, when it is
+    /// found. The receiver checks every value before showing or sending
+    /// one back, and the peer checks a chosen model against its own list
+    /// again (#282). Added in 1.7.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ToolModel>,
+}
+
+/// One model an agent CLI offers on a peer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolModel {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// The effort levels it accepts, lowest first.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+    /// The CLI's default model.
+    #[serde(default)]
+    pub default: bool,
+    /// Listed under "More".
+    #[serde(default)]
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +366,8 @@ pub enum ProtocolError {
     Malformed(String),
     #[error("the other device needs an update first (its protocol {0:?})")]
     UpdateNeeded(ProtocolVersion),
+    #[error("the other device is waiting for your OK to let this one in")]
+    NotAccepted,
     #[error("the other device answered: {0}")]
     Remote(String),
     #[error("unexpected answer")]

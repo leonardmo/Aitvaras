@@ -1,0 +1,91 @@
+import AitvarasCore
+import XCTest
+@testable import AitvarasMacUI
+
+/// What the Model chip offers (#282): models from the CLI's list, effort
+/// that follows the model, and a retired model that holds Send.
+final class ModelChoiceTests: XCTestCase {
+    private func model(_ id: String, default isDefault: Bool = false, efforts: [String] = []) -> ChatModel {
+        ChatModel(
+            id: id, name: id.uppercased(), description: "", efforts: efforts, defaultEffort: efforts.first,
+            isDefault: isDefault, more: false)
+    }
+
+    private var list: [ChatModel] {
+        [model("big", default: true, efforts: ["low", "high"]), model("small")]
+    }
+
+    func testANewChatPinsTheDefaultModel() {
+        let choice = ModelChoice.pinned(agent: .claudeCode, model: "", effort: "", in: list)
+        XCTAssertEqual(choice, ModelChoice(agent: .claudeCode, model: "big", effort: "low"))
+        XCTAssertEqual(choice.title(in: list), "Claude · BIG · Low")
+    }
+
+    func testARememberedModelThatIsGoneFallsBackToTheDefault() {
+        let choice = ModelChoice.pinned(agent: .codex, model: "gone", effort: "high", in: list)
+        XCTAssertEqual(choice, ModelChoice(agent: .codex, model: "big", effort: "high"))
+    }
+
+    func testEffortFollowsTheModel() {
+        let start = ModelChoice(agent: .claudeCode, model: "big", effort: "high")
+        XCTAssertEqual(start.with(model: list[1]).effort, "", "small has no effort levels")
+        XCTAssertEqual(
+            ModelChoice(agent: .claudeCode, model: "small", effort: "").with(model: list[0]).effort, "low",
+            "the model's default where the old effort doesn't fit")
+        XCTAssertEqual(start.with(model: list[0]).effort, "high")
+    }
+
+    func testWithoutAListOnlyTheDefault() {
+        let choice = ModelChoice.pinned(agent: .codex, model: "gpt-x", effort: "high", in: [])
+        XCTAssertEqual(choice, ModelChoice(agent: .codex, model: "", effort: ""))
+        XCTAssertEqual(choice.title(in: []), "Codex · Default model")
+        XCTAssertFalse(choice.isRetired(in: []))
+        XCTAssertNil(choice.sentModel, "the core takes the project's setting")
+        XCTAssertNil(choice.sentEffort)
+    }
+
+    /// Another device starts an unpicked chat with its own project choice,
+    /// which this Mac doesn't know, so the chip names no model.
+    func testAnUnpickedChatOnAnotherDeviceNamesNoModel() {
+        let choice = ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: nil, here: false, in: list)
+        XCTAssertEqual(choice.title(in: list, unnamed: ModelChoice.deviceChoice), "Claude · Device's choice")
+        XCTAssertNil(choice.sentModel)
+        XCTAssertNil(choice.sentEffort)
+        // "Device's choice" picked again, after a model.
+        let unnamed = ModelChoice(agent: .claudeCode, model: "", effort: "")
+        XCTAssertEqual(
+            ModelChoice.forNewChat(agent: .claudeCode, picked: unnamed, projectDefault: nil, here: false, in: list), unnamed)
+        // This Mac's project default isn't the other device's.
+        let mine = ModelChoice(agent: .claudeCode, model: "small", effort: "")
+        XCTAssertEqual(
+            ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: mine, here: false, in: list), unnamed)
+        XCTAssertEqual(
+            ModelChoice.forNewChat(agent: .claudeCode, picked: nil, projectDefault: mine, here: true, in: list), mine)
+    }
+
+    func testAPickOnAnotherDeviceIsShownAndSent() {
+        let big = ModelChoice(agent: .claudeCode, model: "big", effort: "high")
+        let choice = ModelChoice.forNewChat(agent: .claudeCode, picked: big, projectDefault: nil, here: false, in: list)
+        XCTAssertEqual(choice, big)
+        XCTAssertEqual(choice.sentModel, "big")
+        // A pick for the other agent doesn't count.
+        XCTAssertNil(
+            ModelChoice.forNewChat(agent: .codex, picked: big, projectDefault: nil, here: false, in: list).sentModel)
+    }
+
+    /// Only a device that can take another model now holds Send; an
+    /// offline one replaces the model when the message reaches it.
+    func testARetiredModelHoldsSendOnlyWhereItCanBeChanged() {
+        let gone = ModelChoice(agent: .claudeCode, model: "old", effort: "")
+        XCTAssertTrue(gone.holdsSend(in: list, reachable: true))
+        XCTAssertFalse(gone.holdsSend(in: list, reachable: false))
+        XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "big", effort: "").holdsSend(in: list, reachable: true))
+    }
+
+    func testARetiredModel() {
+        let choice = ModelChoice(agent: .claudeCode, model: "old", effort: "")
+        XCTAssertTrue(choice.isRetired(in: list))
+        XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "big", effort: "").isRetired(in: list))
+        XCTAssertFalse(ModelChoice(agent: .claudeCode, model: "", effort: "").isRetired(in: list))
+    }
+}

@@ -15,6 +15,7 @@
 //! - [`memory`]: memories (replicated).
 //! - [`settings`]: values of the settings registry (replicated, or this
 //!   device's own).
+//! - [`accepted`]: the devices this one accepts, from signed records.
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
@@ -25,12 +26,16 @@
 //! **Changes.** After every commit the writer broadcasts what changed
 //! ([`Change`]), so view models recompute only what they show.
 
+pub mod accepted;
 pub mod activity;
+pub mod agent_models;
 pub mod approvals;
 pub mod backup;
 pub mod chats;
+pub mod conversation;
 pub mod devices;
 mod error;
+pub mod history;
 pub mod mcp;
 pub mod memory;
 mod migrate;
@@ -43,6 +48,7 @@ pub mod settings;
 mod store;
 pub mod turns;
 pub mod usage;
+pub mod workers;
 pub mod worktrees;
 mod writer;
 

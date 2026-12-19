@@ -25,12 +25,20 @@ use tokio::time::Instant;
 use crate::activity::WindowRequest;
 use crate::error::CoreError;
 use crate::logins::LOGIN_WINDOW;
-use crate::remote::devices::{DeviceLink, DeviceRow};
+use crate::remote::devices::{DeviceLink, DeviceRow, UNNAMED};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
 
-/// A device's OS and agents, from its last status report.
-type Report = (Option<String>, Vec<String>);
+/// What a device last said about itself in its status report, checked.
+#[derive(Clone, Debug, Default)]
+struct Report {
+    os: Option<String>,
+    /// The agent CLIs it found.
+    agents: Vec<String>,
+    /// Their models, checked ([`super::models::received`]).
+    claude: Vec<aitvaras_agents::ModelInfo>,
+    codex: Vec<aitvaras_agents::ModelInfo>,
+}
 
 /// Deadline for a screen request or an action.
 const CALL_DEADLINE: Duration = Duration::from_secs(10);
@@ -80,16 +88,16 @@ pub struct RemoteClient {
     /// What each device last said about itself: OS and agent CLIs found.
     reports: Mutex<HashMap<DeviceId, Report>>,
     pub(super) kick: Notify,
+    /// Devices that answered that they don't accept this one (yet).
+    refused_by: Mutex<std::collections::BTreeSet<DeviceId>>,
+    /// Wakes whoever asks them again.
+    pub(crate) ask_again: Notify,
 }
 
 impl std::fmt::Debug for RemoteClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteClient").finish_non_exhaustive()
     }
-}
-
-fn short(id: &DeviceId) -> String {
-    id.to_hex().chars().take(8).collect()
 }
 
 impl RemoteClient {
@@ -106,10 +114,12 @@ impl RemoteClient {
             .iter()
             .map(|id| DeviceRow {
                 id: id.to_hex(),
-                name: short(id),
+                name: UNNAMED.into(),
+                has_screen: None,
                 link: DeviceLink::Connecting,
                 app_version: None,
                 newer: false,
+                syncs_through: None,
             })
             .collect();
         Arc::new(RemoteClient {
@@ -125,6 +135,8 @@ impl RemoteClient {
             devices: watch::channel(rows).0,
             reports: Mutex::new(HashMap::new()),
             kick: Notify::new(),
+            refused_by: Mutex::default(),
+            ask_again: Notify::new(),
         })
     }
 
@@ -143,6 +155,25 @@ impl RemoteClient {
     /// What `device` last said about itself: its OS and the agent CLIs it
     /// has.
     pub(crate) fn report(&self, device: &DeviceId) -> (Option<String>, Vec<String>) {
+        let report = self.last_report(device);
+        (report.os, report.agents)
+    }
+
+    /// The models `kind`'s CLI offers on `device`, from its last status
+    /// report; empty before one arrived or when it listed none (#282).
+    pub(crate) fn agent_models(
+        &self,
+        device: &DeviceId,
+        kind: aitvaras_agents::AgentKind,
+    ) -> Vec<aitvaras_agents::ModelInfo> {
+        let report = self.last_report(device);
+        match kind {
+            aitvaras_agents::AgentKind::Claude => report.claude,
+            aitvaras_agents::AgentKind::Codex => report.codex,
+        }
+    }
+
+    fn last_report(&self, device: &DeviceId) -> Report {
         self.reports
             .lock()
             .ok()
@@ -150,38 +181,108 @@ impl RemoteClient {
             .unwrap_or_default()
     }
 
+    /// Keeps what `device` said about itself, checked.
+    pub(crate) fn remember_report(&self, device: DeviceId, report: &aitvaras_peer::StatusReport) {
+        use super::models::received;
+        let agents = report
+            .tools
+            .iter()
+            .filter(|tool| tool.found)
+            .take(16)
+            .map(|tool| tool.name.chars().take(64).collect())
+            .collect();
+        let os = report.os.as_ref().map(|os| os.chars().take(32).collect());
+        let report = Report {
+            os,
+            agents,
+            claude: received(&report.tools, aitvaras_agents::AgentKind::Claude),
+            codex: received(&report.tools, aitvaras_agents::AgentKind::Codex),
+        };
+        if let Ok(mut reports) = self.reports.lock() {
+            reports.insert(device, report);
+        }
+    }
+
     pub(crate) fn paired(&self) -> Vec<DeviceId> {
         self.peers().devices()
     }
 
-    /// Records a newly paired device and where it was reached.
-    pub(crate) fn add_device(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
+    /// The devices that said they don't accept this one since the last
+    /// call.
+    pub(crate) fn take_refused(&self) -> Vec<DeviceId> {
+        self.refused_by
+            .lock()
+            .map(|mut ids| std::mem::take(&mut *ids).into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Keeps where a device was reached when it paired, for once it's
+    /// trusted ([`RemoteClient::learn_device`]).
+    pub(crate) fn keep_addrs(&self, id: DeviceId, addrs: Vec<SocketAddr>) -> Result<(), CoreError> {
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let hex = id.to_hex();
-        if !peers.pinned.contains(&hex) {
-            peers.pinned.push(hex.clone());
-            peers.pinned.sort();
-        }
-        peers.addrs.insert(hex.clone(), addrs);
+        peers.addrs.insert(hex, addrs);
         peers
             .save(&self.peers_file)
             .map_err(|e| CoreError::Storage {
                 message: e.to_string(),
-            })?;
+            })
+    }
+
+    /// Takes on a device this one accepts (D9), whichever paired it: this
+    /// one syncs with it from now on. Addresses it was reached at stay.
+    /// `name` is what it called itself when it was let in, until it says
+    /// so itself. Whether it was new.
+    pub(crate) fn learn_device(
+        &self,
+        id: DeviceId,
+        name: &str,
+        has_screen: Option<bool>,
+    ) -> Result<bool, CoreError> {
+        let hex = id.to_hex();
+        let name = if name.is_empty() { UNNAMED } else { name }.to_owned();
+        self.devices.send_if_modified(|rows| {
+            let Some(row) = rows.iter_mut().find(|r| r.id == hex) else {
+                return false;
+            };
+            let before = (row.name.clone(), row.has_screen);
+            if row.name == UNNAMED {
+                row.name.clone_from(&name);
+            }
+            row.has_screen = has_screen.or(row.has_screen);
+            before != (row.name.clone(), row.has_screen)
+        });
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if peers.pinned.contains(&hex) {
+            return Ok(false);
+        }
+        peers.pinned.push(hex.clone());
+        peers.pinned.sort();
+        // The file can hold pairings this copy lacks (see remove_device).
+        let mut saved = Peers::load(&self.peers_file);
+        if !saved.pinned.contains(&hex) {
+            saved.pinned.push(hex.clone());
+            saved.pinned.sort();
+        }
+        let saved = saved.save(&self.peers_file);
         drop(peers);
         self.devices.send_modify(|rows| {
             if !rows.iter().any(|r| r.id == hex) {
                 rows.push(DeviceRow {
                     id: hex.clone(),
-                    name: short(&id),
+                    name: name.clone(),
+                    has_screen,
                     link: DeviceLink::Connecting,
                     app_version: None,
                     newer: false,
+                    syncs_through: None,
                 });
             }
         });
         self.kick.notify_one();
-        Ok(())
+        saved.map(|()| true).map_err(|e| CoreError::Storage {
+            message: e.to_string(),
+        })
     }
 
     pub(crate) fn remove_device(&self, id: &DeviceId) -> Result<(), CoreError> {
@@ -286,6 +387,14 @@ impl RemoteClient {
             ProtocolError::UpdateNeeded(_) => {
                 self.set_link(device, DeviceLink::UpdateNeeded);
                 format!("{name} needs an update first.")
+            }
+            ProtocolError::NotAccepted => {
+                self.set_link(device, DeviceLink::Offline);
+                if let Ok(mut ids) = self.refused_by.lock() {
+                    ids.insert(*device);
+                }
+                self.ask_again.notify_one();
+                format!("{name} is waiting for your OK to let this device in.")
             }
             ProtocolError::Mesh(MeshError::NotPaired(_)) => {
                 format!("{name} isn't paired with this device any more.")
@@ -479,23 +588,18 @@ impl RemoteClient {
             return;
         }
         let report = client.status().await;
-        if let Ok(report) = &report
-            && let Ok(mut reports) = self.reports.lock()
-        {
-            let agents = report
-                .tools
-                .iter()
-                .filter(|tool| tool.found)
-                .map(|tool| tool.name.chars().take(64).collect())
-                .collect();
-            let os = report.os.as_ref().map(|os| os.chars().take(32).collect());
-            reports.insert(device, (os, agents));
+        if let Err(e @ ProtocolError::NotAccepted) = &report {
+            let _ = self.unreachable(&device, e);
+            return;
+        }
+        if let Ok(report) = &report {
+            self.remember_report(device, report);
         }
         if let Ok(report) = report
             && !report.name.trim().is_empty()
         {
             let hex = device.to_hex();
-            let name: String = report.name.trim().chars().take(64).collect();
+            let name = aitvaras_store::accepted::clean_name(&report.name);
             self.devices.send_modify(|rows| {
                 if let Some(row) = rows.iter_mut().find(|r| r.id == hex) {
                     row.name = name.clone();

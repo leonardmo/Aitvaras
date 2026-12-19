@@ -155,7 +155,11 @@ fn the_keyword_migration_rebuilds_an_existing_database() {
     {
         let path = upgraded.path().join("aitvaras.db");
         let mut old = rusqlite::Connection::open(path).unwrap();
-        aitvaras_store::migrate_to(&mut old, 19).unwrap();
+        let before = aitvaras_store::MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "0026_memory_keywords")
+            .unwrap() as u32;
+        aitvaras_store::migrate_to(&mut old, before).unwrap();
         old.execute("ATTACH DATABASE ?1 AS fixture", [latest.to_str().unwrap()])
             .unwrap();
         old.execute_batch(

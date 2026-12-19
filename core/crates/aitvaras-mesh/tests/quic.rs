@@ -459,8 +459,18 @@ async fn replayed_datagrams_create_nothing() {
         reply.expect("request"),
         [b"echo:".as_slice(), attachment_chunk.as_slice()].concat()
     );
+    let presence = br#"{"type":"projectPresence","rows":[{"files":["src/example_presence.rs"]}]}"#;
+    phone
+        .request(server.local_id(), presence.to_vec(), DEADLINE)
+        .await
+        .expect("presence");
+    let history = br#"{"type":"projectHistory","answer":{"page":{"entries":[{"text":"example history marker"}]}}}"#;
+    phone
+        .request(server.local_id(), history.to_vec(), DEADLINE)
+        .await
+        .expect("history");
     let connections = server.stats().connections;
-    assert_eq!(count(&seen), 1);
+    assert_eq!(count(&seen), 3);
 
     // Replay the whole capture (handshake, pairing, request) from another
     // address.
@@ -491,7 +501,12 @@ async fn replayed_datagrams_create_nothing() {
         .collect();
     assert_eq!(
         bodies,
-        vec![attachment_chunk.to_vec(), b"twice".to_vec()],
+        vec![
+            attachment_chunk.to_vec(),
+            presence.to_vec(),
+            history.to_vec(),
+            b"twice".to_vec()
+        ],
         "replay was delivered"
     );
     assert!(!server.trust().is_pinned(&DeviceId::from_bytes([0; 32])));
@@ -501,6 +516,10 @@ async fn replayed_datagrams_create_nothing() {
     let server_fp = server.local_id();
     for needle in [
         &b"ZXhhbXBsZSBhdHRhY2htZW50IGNodW5r"[..],
+        b"projectPresence",
+        b"projectHistory",
+        b"example history marker",
+        b"src/example_presence.rs",
         b"echo:",
         b"aitvaras",
         b"Aitvaras",
@@ -666,4 +685,286 @@ async fn a_listener_with_a_new_key_keeps_its_port_and_no_pairing() {
     let checks = |id| aitvaras_mesh::verify(&signed.certificate, &id, b"x", &signed.signature);
     assert!(checks(server.local_id()) && !checks(old));
     server.close().await;
+}
+
+/// Addresses that never answer, or answer with another device's key,
+/// listed before the right one don't keep a device from being reached
+/// in time (#159: devices record several addresses, some stale).
+#[tokio::test]
+async fn silent_and_foreign_addresses_first_still_reach_the_device() {
+    let (server, rx_s) = listener().await;
+    let (joiner, _rx_p) = phone().await;
+    let _seen = echo(rx_s);
+    // Paired without a connection yet, as with a device learned from the
+    // replicated list.
+    joiner.trust().pin(server.local_id());
+    server.trust().pin(joiner.local_id());
+    let (other, _rx_o) = listener().await;
+    // Two sockets that swallow every packet, and a device with another key.
+    let silent = [
+        UdpSocket::bind(loopback()).await.expect("bind"),
+        UdpSocket::bind(loopback()).await.expect("bind"),
+    ];
+    let mut addrs: Vec<SocketAddr> = silent
+        .iter()
+        .map(|s| s.local_addr().expect("addr"))
+        .collect();
+    addrs.push(other.local_addr().expect("addr"));
+    addrs.push(server.local_addr().expect("addr"));
+    joiner.set_peer_addrs(server.local_id(), addrs);
+    let started = std::time::Instant::now();
+    let reply = joiner
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(reply.expect("reached"), b"echo:hi");
+    assert!(
+        started.elapsed() < CONNECT_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
+
+    // Only silent addresses: offline within the connect timeout.
+    let (lonely, _rx_l) = phone().await;
+    lonely.trust().pin(server.local_id());
+    lonely.set_peer_addrs(
+        server.local_id(),
+        silent
+            .iter()
+            .map(|s| s.local_addr().expect("addr"))
+            .collect(),
+    );
+    let started = std::time::Instant::now();
+    let err = lonely
+        .request(server.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(err, Err(MeshError::Offline(server.local_id())));
+    assert!(started.elapsed() < CONNECT_TIMEOUT + Duration::from_secs(1));
+    server.close().await;
+    other.close().await;
+    joiner.close().await;
+    lonely.close().await;
+}
+
+/// A device that connects in while this one still dials it (it was just
+/// starting up) is online: the dial that fails afterwards neither fails
+/// the call nor marks it offline (#159: a server back from a restart).
+#[tokio::test]
+async fn a_device_that_connects_in_during_a_dial_is_online() {
+    let (a, rx_a) = listener().await;
+    let (b, rx_b) = listener().await;
+    let _ea = echo(rx_a);
+    let _eb = echo(rx_b);
+    a.trust().pin(b.local_id());
+    b.trust().pin(a.local_id());
+    // A still has B's address from before B restarted: nothing answers.
+    let gone = UdpSocket::bind(loopback()).await.expect("bind");
+    a.set_peer_addrs(b.local_id(), vec![gone.local_addr().expect("addr")]);
+    b.set_peer_addrs(a.local_id(), vec![a.local_addr().expect("addr")]);
+    let dialing = {
+        let a = a.clone();
+        let to = b.local_id();
+        tokio::spawn(async move { a.request(to, b"first".to_vec(), DEADLINE).await })
+    };
+    // B, back up, reaches A while A's dial still runs.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reply = b.request(a.local_id(), b"back".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("b->a"), b"echo:back");
+    assert_eq!(
+        dialing.await.expect("join").expect("the dial gives way"),
+        b"echo:first"
+    );
+    let reply = a.request(b.local_id(), b"again".to_vec(), DEADLINE).await;
+    assert_eq!(reply.expect("not marked offline"), b"echo:again");
+    a.close().await;
+    b.close().await;
+}
+
+/// Attack: someone on the network records two devices that learned each
+/// other's keys and addresses from the replicated list (#159) and never
+/// paired directly. Nothing they say is readable, and replaying it opens
+/// nothing and delivers nothing, before and after the key is removed.
+#[tokio::test]
+async fn devices_that_never_paired_directly_leak_nothing_and_cant_be_replayed() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    let (phone, _rp) = phone().await;
+    let (relay, recorded, both_ways) = recording_relay(server.local_addr().expect("addr")).await;
+    server.trust().pin(phone.local_id());
+    phone.trust().pin(server.local_id());
+    phone.set_peer_addrs(server.local_id(), vec![relay]);
+    let record = format!(
+        r#"{{"field":"addrs","meshId":"{}","value":["192.0.2.7:4000"]}}"#,
+        phone.local_id().to_hex()
+    );
+    phone
+        .request(server.local_id(), record.clone().into_bytes(), DEADLINE)
+        .await
+        .expect("a learned device is reached");
+
+    let replay = async || {
+        let replayer = UdpSocket::bind(loopback()).await.expect("replayer");
+        let capture = recorded.lock().expect("lock").clone();
+        assert!(!capture.is_empty());
+        for datagram in &capture {
+            replayer
+                .send_to(datagram, server.local_addr().expect("addr"))
+                .await
+                .expect("send");
+        }
+    };
+    let connections = server.stats().connections;
+    replay().await;
+    // A real request afterwards: anything the replay did shows up first.
+    phone
+        .request(server.local_id(), b"next".to_vec(), DEADLINE)
+        .await
+        .expect("still works");
+    assert_eq!(server.stats().connections, connections);
+    assert_eq!(count(&seen), 2, "only the two real requests");
+
+    server.remove(&phone.local_id());
+    replay().await;
+    phone
+        .request(server.local_id(), b"removed".to_vec(), DEADLINE)
+        .await
+        .expect_err("a removed key gets no answer");
+    assert_eq!(server.stats().connections, connections);
+    assert_eq!(count(&seen), 2, "nothing more was delivered");
+
+    let wire = both_ways.lock().expect("lock").concat();
+    let hex = phone.local_id().to_hex();
+    for needle in [
+        record.as_bytes(),
+        b"addrs",
+        b"meshId",
+        b"192.0.2.7",
+        hex.as_bytes(),
+        phone.local_id().as_bytes(),
+        server.local_id().as_bytes(),
+    ] {
+        assert!(
+            !wire.windows(needle.len()).any(|w| w == needle),
+            "plaintext on the wire: {:?}",
+            String::from_utf8_lossy(needle)
+        );
+    }
+    server.close().await;
+    phone.close().await;
+}
+
+/// A key that only waits (D9) may connect and isn't trusted. Removed, it's
+/// told by whom, once; a removed key gets no connection, and so no second
+/// goodbye. None of it can be read on the wire.
+#[tokio::test]
+async fn a_waiting_device_connects_untrusted_and_hears_who_removed_it() {
+    let (server, rx) = listener().await;
+    let seen = echo(rx);
+    server.trust().hold_pairings();
+    let (phone, _rp) = phone().await;
+    phone.trust().hold_pairings();
+    let (relay, _recorded, both_ways) = recording_relay(server.local_addr().expect("addr")).await;
+    let mut link = link_for(&server);
+    link.addrs = vec![relay];
+    phone.pair(&link).await.expect("pair");
+    assert!(server.trust().pinned().is_empty() && phone.trust().pinned().is_empty());
+    assert_eq!(server.trust().waiting(), [phone.local_id()]);
+    phone
+        .request(server.local_id(), b"may I".to_vec(), DEADLINE)
+        .await
+        .expect("it may ask");
+
+    let mut said = phone.farewells();
+    let by = "The kitchen display";
+    let before = std::time::Instant::now();
+    server.dismiss(&phone.local_id(), by);
+    assert!(before.elapsed() < Duration::from_millis(200), "it waited");
+    tokio::time::timeout(DEADLINE, said.changed())
+        .await
+        .expect("told")
+        .expect("open");
+    let heard = said.borrow_and_update().clone().expect("a goodbye");
+    assert_eq!(
+        (heard.from, heard.to, heard.by.as_str()),
+        (server.local_id(), phone.local_id(), by)
+    );
+    for _ in 0..2 {
+        phone
+            .request(server.local_id(), b"again".to_vec(), DEADLINE)
+            .await
+            .expect_err("a removed key");
+    }
+    assert!(!said.has_changed().expect("open"), "told once");
+    assert_eq!(count(&seen), 1);
+
+    // A device that's gone isn't waited for or dialed.
+    let (gone, _rg) = self::phone().await;
+    server.trust().wait(gone.local_id());
+    let before = std::time::Instant::now();
+    server.dismiss(&gone.local_id(), by);
+    assert!(before.elapsed() < Duration::from_millis(200));
+    assert!(server.trust().waiting().is_empty());
+
+    let wire = both_ways.lock().expect("lock").concat();
+    for needle in [by.as_bytes(), b"may I", phone.local_id().as_bytes()] {
+        assert!(!wire.windows(needle.len()).any(|w| w == needle));
+    }
+    server.close().await;
+    phone.close().await;
+    gone.close().await;
+}
+
+/// A Mac listens only now and then (D9): nothing answers before it starts
+/// and after it stops, also with a new key, and open connections stay.
+#[tokio::test]
+async fn a_mac_answers_only_while_it_listens() {
+    let start = async || {
+        let id = DeviceIdentity::generate().expect("identity");
+        QuicMesh::start(id, TrustStore::new(), QuicConfig::on_demand(loopback()))
+            .await
+            .expect("start mac")
+    };
+    let (mac, rx) = start().await;
+    let _seen = echo(rx);
+    let (phone, _rx) = phone().await;
+    assert!(mac.listens_on_demand() && !mac.is_listening());
+
+    // A link alone opens nothing.
+    let early = phone.pair(&link_for(&mac)).await;
+    assert!(matches!(early, Err(MeshError::Offline(_))), "{early:?}");
+
+    mac.set_listening(true).expect("listen");
+    let mut window = mac.pairing_window();
+    let link = link_for(&mac);
+    assert!(window.borrow_and_update().is_some());
+    phone.pair(&link).await.expect("pair");
+    window.changed().await.expect("window");
+    assert!(window.borrow_and_update().is_none(), "used");
+
+    mac.set_listening(false).expect("stop");
+    let over_the_open_one = phone
+        .request(mac.local_id(), b"hi".to_vec(), DEADLINE)
+        .await;
+    assert_eq!(over_the_open_one.expect("still connected"), b"echo:hi");
+    let (late, _rx) = start().await;
+    mac.trust().pin(late.local_id());
+    late.trust().pin(mac.local_id());
+    late.set_peer_addrs(mac.local_id(), vec![mac.local_addr().expect("addr")]);
+    let refused = late.request(mac.local_id(), b"hi".to_vec(), DEADLINE).await;
+    assert!(matches!(refused, Err(MeshError::Offline(_))), "{refused:?}");
+
+    // A new key doesn't start it either.
+    let port = mac.local_addr().expect("addr").port();
+    mac.replace_identity(DeviceIdentity::generate().expect("identity"))
+        .expect("new key");
+    assert!(!mac.is_listening());
+    let (other, _rx) = start().await;
+    let again = other.pair(&link_for(&mac)).await;
+    assert!(matches!(again, Err(MeshError::Offline(_))), "{again:?}");
+    mac.set_listening(true).expect("listen");
+    let (other, _rx) = start().await;
+    other.pair(&link_for(&mac)).await.expect("pair");
+    assert_eq!(mac.local_addr().expect("addr").port(), port);
+
+    let (server, _rx) = listener().await;
+    assert!(server.set_listening(false).is_err(), "a server always does");
 }

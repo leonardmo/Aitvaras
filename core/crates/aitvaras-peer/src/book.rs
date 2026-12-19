@@ -1,6 +1,7 @@
 //! Paired devices (public pins) and where they were last seen, kept in a
-//! small 0600 file next to the database on every peer. Pins move into
-//! replicated pairing data later (D9, #159); until then this file.
+//! small 0600 file next to the database on every peer. Which keys count is
+//! decided by the database (`aitvaras_store::accepted`, D9): a pin here
+//! that isn't accepted there is dropped when the mesh starts.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -59,30 +60,57 @@ impl Peers {
     }
 }
 
-/// Writes through a temporary file and a rename, 0600.
+/// Writes through a temporary file of its own and a rename, 0600. Several
+/// writers at once each succeed, and the last one counts.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
     let tmp = PathBuf::from(tmp);
-    {
-        use std::io::Write;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+    let written = write_new(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    written
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The server saves now and then while a pairing saves too.
+    #[test]
+    fn writers_at_the_same_time_all_succeed_and_leave_nothing_behind() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("peers.json");
+        std::thread::scope(|scope| {
+            for n in 0..8u8 {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        write_atomic(path, &[n; 4_096]).expect("write");
+                    }
+                });
+            }
+        });
+        let bytes = fs::read(&path).expect("read");
+        assert_eq!(bytes.len(), 4_096);
+        assert!(bytes.iter().all(|b| *b == bytes[0]), "a mix of two");
+        assert_eq!(fs::read_dir(dir.path()).expect("dir").count(), 1);
+    }
 
     #[test]
     fn peers_round_trip_privately_and_drop_addresses_of_unpinned_devices() {

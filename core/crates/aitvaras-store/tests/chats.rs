@@ -24,6 +24,8 @@ fn new_chat(peer: &Peer) -> ChatId {
                     title: "Hello".into(),
                     mode: None,
                     user_started: true,
+                    model: String::new(),
+                    effort: String::new(),
                 },
             )
         })
@@ -223,6 +225,8 @@ fn chat_in(peer: &Peer, project: ProjectId, mode: Option<Mode>, user_started: bo
                     title: "T".into(),
                     mode,
                     user_started,
+                    model: String::new(),
+                    effort: String::new(),
                 },
             )
         })
@@ -331,6 +335,7 @@ fn an_arriving_chat_carries_its_hops_and_link_into_ownership() {
         agent: "claude".into(),
         title: "Moved".into(),
         glyph: "chat".into(),
+        automation_paused: false,
         archived: false,
         title_pending: false,
         mode: Mode::Auto,

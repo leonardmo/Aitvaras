@@ -21,6 +21,35 @@ use crate::logins::SignInCli;
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    WorkerOptions {
+        project: aitvaras_model::ProjectId,
+    },
+    OfferWorker {
+        offer: crate::core::workers::Offer,
+    },
+    ClaimWorker {
+        offer: crate::core::workers::Offer,
+    },
+    ChatAddress {
+        project: aitvaras_model::ProjectId,
+        chat: aitvaras_model::ChatId,
+    },
+    OfferMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
+    FetchMail {
+        offer: crate::core::conversation::Offer,
+        nonce: uuid::Uuid,
+    },
+    ProjectHistory {
+        project: aitvaras_model::ProjectId,
+        caller: aitvaras_model::ChatId,
+        request: crate::core::history::Request,
+    },
+    ProjectPresence {
+        project: aitvaras_model::ProjectId,
+    },
     // Subscriber → host.
     Subscribe {
         sub: u64,
@@ -60,6 +89,10 @@ pub enum AppMessage {
     },
     /// Source → target: the frozen chat is ready to be fetched.
     MoveOffer {
+        offer: Box<MoveOffer>,
+    },
+    /// A peer that cannot preserve Stop must refuse the Move.
+    PausedMoveOffer {
         offer: Box<MoveOffer>,
     },
     /// Target → source: a piece of one of the Move's parts.
@@ -147,6 +180,10 @@ impl MirrorEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireHead {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_sig: Option<String>,
     pub chat: String,
     /// The owner's mesh ID (hex).
     pub owner: String,
@@ -313,6 +350,8 @@ pub struct MoveOffer {
     /// Wake-ups the agent set. Older peers send none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakeups: Vec<MovedWakeup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_paused: bool,
 }
 
 /// A wake-up that moves with its chat.
@@ -362,6 +401,8 @@ pub enum ScreenSpec {
     Chats,
     Approvals,
     Transcript {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        conversations: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -378,6 +419,11 @@ pub enum ScreenSpec {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    DecideWorker {
+        creator: String,
+        id: String,
+        edit: Option<crate::WorkerEdit>,
+    },
     StartChat {
         project: String,
         agent: ChatAgent,
@@ -389,9 +435,27 @@ pub enum Action {
         text: String,
         mode: ChatMode,
     },
+    /// A new chat with a model and effort from this device's list
+    /// (#282). The owner checks them against its own list; a distinct tag
+    /// so an older owner refuses instead of starting with its default.
+    StartChatWithModel {
+        project: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     SetChatMode {
         chat: String,
         mode: ChatMode,
+    },
+    /// Changes a chat's model and effort from its next turn (#282),
+    /// checked against the owner's own list.
+    SetChatModel {
+        chat: String,
+        model: String,
+        effort: String,
     },
     RenameChat {
         chat: String,
@@ -407,10 +471,16 @@ pub enum Action {
     },
     /// Distinct wire tag so an older owner cannot send just the text.
     SendMessageWithAttachments {
+        #[serde(default)]
+        live_send: bool,
         chat: String,
         text: String,
         transfer: uuid::Uuid,
         attachments: Vec<OfferedAttachment>,
+    },
+    CancelMessage {
+        chat: String,
+        message: String,
     },
     StopChat {
         chat: String,
@@ -440,6 +510,9 @@ pub enum Action {
     },
     MarkChatSeen {
         chat: String,
+    },
+    ApprovePair {
+        card: String,
     },
     Approve {
         card: String,
@@ -518,6 +591,42 @@ pub enum Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    WorkerOptions {
+        capacity: crate::core::workers::Capacity,
+    },
+    WorkerApproval {
+        order: Box<crate::core::workers::Approved>,
+    },
+    WorkerResult {
+        started: bool,
+    },
+    ChatClosed {
+        chat: aitvaras_model::ChatId,
+        hops: u32,
+        handovers: String,
+    },
+    ChatAddress {
+        chat: aitvaras_model::ChatId,
+        title: String,
+        hops: u32,
+        handovers: String,
+    },
+    MailBody {
+        message: aitvaras_model::conversation::Message,
+    },
+    MailReceipt {
+        id: uuid::Uuid,
+        status: aitvaras_model::conversation::Status,
+    },
+    ProjectHistory {
+        project: aitvaras_model::ProjectId,
+        answer: crate::core::history::Answer,
+    },
+    ProjectPresence {
+        project: aitvaras_model::ProjectId,
+        rows: Vec<crate::ActiveChat>,
+        truncated: bool,
+    },
     Done,
     /// A new chat, card or login.
     Created {

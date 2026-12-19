@@ -1,0 +1,87 @@
+import AitvarasCore
+import AitvarasTokens
+import SwiftUI
+import XCTest
+@testable import AitvarasMacUI
+
+@MainActor
+final class ConversationTests: XCTestCase {
+    func testWorkerChoicesDistinguishDevicesSharingAName() {
+        let choices = ["abcdef01", "abcdef02"].map {
+            WorkerChoice(device: $0, name: "Laptop", agent: .codex, model: "Example",
+                         effort: "high", worktrees: true, online: true)
+        }
+        let labels = choices.map { WorkerStartCard.deviceLabel($0, among: choices) }
+        XCTAssertEqual(Set(labels).count, 2)
+        XCTAssertEqual(WorkerStartCard.deviceLabel(choices[0], among: [choices[0]]), "Laptop")
+    }
+
+    func testWorkerStartCardDoesNotSubmitOnDisplay() throws {
+        let choice = WorkerChoice(device: "test", name: "Laptop", agent: .codex, model: "Example",
+                                  effort: "high", worktrees: true, online: false)
+        let edit = WorkerEdit(brief: "Check the totals", choice: 0, mode: .ask, worktree: true)
+        for state in [WorkerState.draft, .waiting, .starting, .started, .failed] {
+            let card = WorkerCard(id: "worker", creator: "creator", project: "project",
+                                  reason: "The project is available on this device.",
+                                  choices: [choice], edit: edit, state: state, allowAuto: false)
+            let view = WorkerStartCard(card: card) { _ in XCTFail("No click") }
+                .background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 460, dark: state == .waiting)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+            if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
+                let output = URL(fileURLWithPath: dir, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("worker-\(state).png"))
+            }
+        }
+    }
+
+    func testAutomationPauseRow() throws {
+        var resumed = false
+        let row = AutomationPauseRow { resumed = true }
+        for dark in [false, true] {
+            let view = row.padding().background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 340, dark: dark)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+            if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
+                let output = URL(fileURLWithPath: dir, isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("pause-\(dark).png"))
+            }
+        }
+        XCTAssertFalse(resumed)
+        row.resume()
+        XCTAssertTrue(resumed)
+    }
+
+    func testDisclosureAndCancel() throws {
+        var cancelled: String?
+        var opened = false
+        let item = TranscriptItem.conversation(
+            id: "sample", summary: "Queued · Request to Tests", detail: "Check the results.",
+            cancellable: true)
+        let actions = TranscriptActions(cancelMessage: { cancelled = $0 })
+        let folded = TranscriptLayouts.layout(item, actions: actions) { opened = true }
+        XCTAssertEqual(folded.parts.count, 1)
+        guard case .line(let line) = folded.parts.first else { return XCTFail("Missing header") }
+        line.button?.action()
+        XCTAssertTrue(opened)
+        let expanded = TranscriptLayouts.layout(item, actions: actions, expanded: opened)
+        XCTAssertGreaterThan(expanded.height(width: 420), folded.height(width: 420))
+        guard case .buttons(let buttons) = expanded.parts.last else { return XCTFail("Missing cancel") }
+        buttons.first?.action()
+        XCTAssertEqual(cancelled, "sample")
+        let received = TranscriptItem.conversation(
+            id: "reply", summary: "Received by agent · Reply from Tests", detail: "Both checks passed.",
+            cancellable: false)
+        XCTAssertEqual(TranscriptLayouts.layout(received, actions: actions, expanded: true).parts.count, 2)
+        for dark in [false, true] {
+            let view = TranscriptSample(items: [item, received], width: 420)
+                .background(AitvarasTokens.Color.Surface.content)
+            let image = try Snapshots.render(view, width: 420, dark: dark)
+            XCTAssertGreaterThan(image.pixelsHigh, 0)
+        }
+    }
+}

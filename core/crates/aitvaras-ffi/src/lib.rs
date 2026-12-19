@@ -17,14 +17,14 @@ use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
-    ChangesView, ChatAgent, ChatMode, ChatsListener, Core, CoreConfig, CoreError, DemoAction,
-    DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper, LoginRequest,
-    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
-    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
-    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, ProjectMirrors, ProjectRow,
-    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli,
-    Subscription, TranscriptListener, TurnAction, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    ChangesView, ChatAgent, ChatMode, ChatModel, ChatsListener, Core, CoreConfig, CoreError,
+    DemoAction, DeviceKeyStore, DeviceListener, DevicesListener, FolderListing, GatewayHelper,
+    GroupListener, LoginRequest, McpServerInput, McpServersListener, MemoryChangeRow,
+    MemoryEditInput, MemoryFilter, MemoryListener, MemorySubscription, MetricsSnapshot,
+    MirrorsListener, MoveOptions, MovePreview, MoveStarted, NewChatsRunOn, NewMemoryInput,
+    OpenError, PairingOffer, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener,
+    PullRequestDraft, QuestionAnswer, RemoteDevice, SignInCli, Subscription, TranscriptListener,
+    TurnAction, UsageListener, WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -432,6 +432,7 @@ impl AitvarasCore {
     /// Starts a chat, in a worktree of its own when `worktree` is set (git
     /// projects only), with staged attachments. `mode` `None` takes the
     /// project's.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_chat_with(
         &self,
         project_id: String,
@@ -440,11 +441,22 @@ impl AitvarasCore {
         mode: Option<ChatMode>,
         worktree: bool,
         attachments: Vec<String>,
+        model: Option<String>,
+        effort: Option<String>,
     ) -> Result<String, CoreError> {
         let core = self.core.clone();
         self.run(async move {
-            core.start_chat_with(&project_id, agent, &text, mode, worktree, &attachments)
-                .await
+            core.start_chat_with(
+                &project_id,
+                agent,
+                &text,
+                mode,
+                worktree,
+                &attachments,
+                model,
+                effort,
+            )
+            .await
         })
         .await
     }
@@ -565,7 +577,54 @@ impl AitvarasCore {
             .await
     }
 
+    /// Sets the chat's model and effort; they apply from the next turn
+    /// (#282).
+    pub async fn set_chat_model(
+        &self,
+        chat_id: String,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
+    /// The models an agent offers on this device, as last read.
+    pub async fn agent_models(&self, agent: ChatAgent) -> Result<Vec<ChatModel>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.agent_models(agent).await })
+            .await
+    }
+
+    /// Reads an agent's list again when its CLI changed, and returns it.
+    pub async fn refresh_agent_models(
+        &self,
+        agent: ChatAgent,
+    ) -> Result<Vec<ChatModel>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.refresh_agent_models(agent).await })
+            .await
+    }
+
     /// Stops the running turn.
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
+            .await
+    }
+
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
+            .await
+    }
+
     pub async fn stop_chat(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.stop_chat(&chat_id).await })
@@ -951,6 +1010,12 @@ impl AitvarasCore {
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
+    }
+
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.approve(&card_id, for_project).await })
@@ -1040,10 +1105,49 @@ impl AitvarasCore {
         self.run(async move { core.pair(&link).await }).await
     }
 
-    /// Stops trusting a paired device on this one.
+    /// Opens a pairing window for ten minutes and one use, and returns the
+    /// link to show. Call it after the system's user check, like `pair`.
+    pub async fn open_pairing(&self) -> Result<PairingOffer, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.open_pairing().await }).await
+    }
+
+    /// The link this device shows stops working.
+    pub fn close_pairing(&self) {
+        self.core.close_pairing();
+    }
+
+    /// The user's OK for a waiting device, as the group screen showed it.
+    /// Call it only after the system's user check (Touch ID or password).
+    /// Whether the device is in now.
+    pub async fn approve_device(
+        &self,
+        device: String,
+        has_screen: bool,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.approve_device(&device, has_screen).await })
+            .await
+    }
+
+    /// Whether this device belongs to the user's others or waits, and which
+    /// devices wait for the user's OK.
+    pub fn subscribe_group(&self, listener: Arc<dyn GroupListener>) -> Arc<ScreenSubscription> {
+        let _guard = self.runtime.enter();
+        ScreenSubscription::new(self.core.subscribe_group(listener), &self.runtime)
+    }
+
+    /// Removes a device, or one that waits, from all the user's devices.
     pub async fn unpair(&self, device: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.unpair(&device).await }).await
+    }
+
+    /// Stop Waiting: forgets the devices this one paired with, here only,
+    /// and stops waiting for the user's OK. Refused unless it waits.
+    pub async fn stop_waiting(&self) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.stop_waiting().await }).await
     }
 
     /// The paired devices and how they're reached.
@@ -1202,6 +1306,44 @@ impl RemoteCore {
         .await
     }
 
+    /// Starts a chat there with a model and effort from
+    /// [`Self::agent_models`]; `None` takes that device's own choice.
+    pub async fn start_chat_with(
+        &self,
+        project_id: String,
+        agent: ChatAgent,
+        text: String,
+        mode: Option<ChatMode>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, CoreError> {
+        let client = self.remote.clone();
+        self.run(async move {
+            client
+                .start_chat_with(&project_id, agent, &text, mode, model, effort)
+                .await
+        })
+        .await
+    }
+
+    /// The models an agent offers on that device, from its last status
+    /// report (#282).
+    pub fn agent_models(&self, agent: ChatAgent) -> Vec<ChatModel> {
+        self.remote.agent_models(agent)
+    }
+
+    /// Sets a chat's model and effort there, from its next turn.
+    pub async fn set_chat_model(
+        &self,
+        chat_id: String,
+        model: String,
+        effort: String,
+    ) -> Result<(), CoreError> {
+        let client = self.remote.clone();
+        self.run(async move { client.set_chat_model(&chat_id, &model, &effort).await })
+            .await
+    }
+
     pub async fn set_chat_mode(&self, chat_id: String, mode: ChatMode) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.set_chat_mode(&chat_id, mode).await })
@@ -1249,6 +1391,23 @@ impl RemoteCore {
     ) -> Result<String, CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.open_attachment(&chat_id, seq, &attachment_id).await })
+            .await
+    }
+
+    pub async fn decide_worker(
+        &self,
+        creator: String,
+        id: String,
+        edit: Option<aitvaras_viewmodels::WorkerEdit>,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.decide_worker(&creator, &id, edit).await })
+            .await
+    }
+
+    pub async fn cancel_message(&self, chat_id: String, message: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.cancel_message(&chat_id, &message).await })
             .await
     }
 
@@ -1324,6 +1483,12 @@ impl RemoteCore {
                 .await
         })
         .await
+    }
+
+    pub async fn approve_pair(&self, card_id: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_pair(&card_id).await })
+            .await
     }
 
     pub async fn approve(&self, card_id: String, for_project: bool) -> Result<(), CoreError> {

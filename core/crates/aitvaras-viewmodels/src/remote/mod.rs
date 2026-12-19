@@ -5,13 +5,18 @@
 //! - [`host`]: serving this device's screens and actions to paired ones.
 //! - [`client`]: subscribing to another device's screens, acting there,
 //!   syncing, and relaying a sign-in's browser callback.
+//! - [`join`]: letting a new device in.
 //! - [`devices`]: the Devices screens.
 
 pub(crate) mod attachments;
 pub mod client;
 pub mod devices;
+pub mod group;
 pub mod host;
+pub mod join;
 pub mod keys;
+pub(crate) mod models;
+pub(crate) mod news;
 pub(crate) mod outbox;
 pub(crate) mod rekey;
 pub mod wire;
@@ -37,13 +42,50 @@ pub trait Network: Mesh {
     fn remove(&self, id: &DeviceId) {
         self.revoke(id);
     }
+    /// [`Network::remove`], telling the device who removed it if it's
+    /// connected. Nothing waits for that.
+    fn dismiss(&self, id: &DeviceId, _by: &str) {
+        self.remove(id);
+    }
+    /// What the last device to dismiss this one said.
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        None
+    }
+    /// From now on a pairing only lets a key wait, until it is pinned.
+    fn hold_pairings(&self);
+    /// Lets `id` connect without trusting it.
+    fn wait(&self, id: DeviceId);
+    /// Every device that paired and isn't trusted yet.
+    fn waiting(&self) -> Vec<DeviceId>;
     /// Goes on with a new key that no other device trusts yet, trusting
     /// none of them either.
     fn replace_identity(&self, _identity: DeviceIdentity) -> Result<(), MeshError> {
         Err(MeshError::Setup("this mesh keeps its key".into()))
     }
+    /// Trusts `id`, unless it was removed for good (D9): a device paired
+    /// with any of the user's devices.
+    fn pin(&self, id: DeviceId);
     /// Every device trusted now.
     fn pinned(&self) -> Vec<DeviceId>;
+    /// Where other devices can reach this one; empty when it doesn't
+    /// listen.
+    fn listen_addrs(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
+    /// Whether this device listens only while it needs to (a Mac, D9);
+    /// then [`Network::set_listening`] decides.
+    fn listens_on_demand(&self) -> bool {
+        false
+    }
+    fn set_listening(&self, _listen: bool) -> Result<(), MeshError> {
+        Err(MeshError::Setup("listening is fixed for this mesh".into()))
+    }
+    /// Opens the pairing window (ten minutes, one use).
+    fn open_pairing(&self) -> Result<PairingLink, MeshError>;
+    fn close_pairing(&self);
+    /// When the open pairing window ends; `None` once it was used or
+    /// closed.
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>>;
     /// Remembers where `id` can be reached.
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>);
     /// Closes every connection and stops answering, so other devices see
@@ -65,8 +107,48 @@ impl Network for QuicMesh {
     fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         QuicMesh::replace_identity(self, identity)
     }
+    fn dismiss(&self, id: &DeviceId, by: &str) {
+        QuicMesh::dismiss(self, id, by);
+    }
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        Some(QuicMesh::farewells(self))
+    }
+    fn hold_pairings(&self) {
+        self.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.trust().waiting()
+    }
+    fn pin(&self, id: DeviceId) {
+        self.trust().pin(id);
+    }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()
+    }
+    fn listen_addrs(&self) -> Vec<std::net::SocketAddr> {
+        if self.is_listening() {
+            self.reachable_addrs().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+    fn listens_on_demand(&self) -> bool {
+        QuicMesh::listens_on_demand(self)
+    }
+    fn set_listening(&self, listen: bool) -> Result<(), MeshError> {
+        QuicMesh::set_listening(self, listen)
+    }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Ok(QuicMesh::open_pairing(self, self.reachable_addrs()?))
+    }
+    fn close_pairing(&self) {
+        QuicMesh::close_pairing(self);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        QuicMesh::pairing_window(self)
     }
     fn set_addrs(&self, id: DeviceId, addrs: Vec<std::net::SocketAddr>) {
         self.set_peer_addrs(id, addrs);
@@ -91,8 +173,35 @@ impl Network for MemoryMesh {
         MemoryMesh::replace_identity(self, identity);
         Ok(())
     }
+    fn dismiss(&self, id: &DeviceId, by: &str) {
+        MemoryMesh::dismiss(self, id, by);
+    }
+    fn farewells(&self) -> Option<tokio::sync::watch::Receiver<aitvaras_mesh::Farewell>> {
+        Some(MemoryMesh::farewells(self))
+    }
+    fn hold_pairings(&self) {
+        self.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.trust().waiting()
+    }
+    fn pin(&self, id: DeviceId) {
+        self.trust().pin(id);
+    }
     fn pinned(&self) -> Vec<DeviceId> {
         self.trust().pinned()
+    }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Ok(MemoryMesh::open_pairing(self))
+    }
+    fn close_pairing(&self) {
+        MemoryMesh::close_pairing(self);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        MemoryMesh::pairing_window(self)
     }
     fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
 }
@@ -117,6 +226,54 @@ impl AppHandler for AppRouter {
         let message: AppMessage =
             serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
         let reply = match message {
+            m @ (AppMessage::WorkerOptions { .. }
+            | AppMessage::OfferWorker { .. }
+            | AppMessage::ClaimWorker { .. }) => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .serve_workers(from, m)
+                    .await?
+            }
+            AppMessage::ChatAddress { project, chat } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .chat_address(from, project, chat)
+                    .await?
+            }
+            AppMessage::OfferMail { offer, nonce } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .accept_mail(Some(from), offer, nonce)
+                    .await?
+            }
+            AppMessage::FetchMail { offer, nonce } => {
+                self.client
+                    .core
+                    .upgrade()
+                    .ok_or("closing")?
+                    .fetch_mail(from, offer, nonce)
+                    .await?
+            }
+            AppMessage::ProjectHistory {
+                project,
+                caller,
+                request,
+            } => {
+                let core = self.client.core.upgrade().ok_or("device shutting down")?;
+                core.serve_history(from, project, caller, request).await?
+            }
+            AppMessage::ProjectPresence { project } => {
+                let core = self.client.core.upgrade().ok_or("device shutting down")?;
+                core.serve_presence(from, project)
+                    .await
+                    .map_err(|_| "presence unavailable".to_owned())?
+            }
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?
             }
@@ -142,6 +299,7 @@ impl AppHandler for AppRouter {
             }
             m @ (AppMessage::MoveCheck { .. }
             | AppMessage::MoveOffer { .. }
+            | AppMessage::PausedMoveOffer { .. }
             | AppMessage::MoveFetch { .. }
             | AppMessage::MoveReady { .. }
             | AppMessage::MoveFailed { .. }

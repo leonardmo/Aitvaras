@@ -104,6 +104,17 @@ fn client(node: &Node, to: &Node) -> PeerClient {
 async fn pair(joiner: &Node, listener: &Node) {
     let link = listener.mesh.open_pairing();
     joiner.mesh.pair(&link).await.expect("pair");
+    accept(joiner, listener).await;
+    accept(listener, joiner).await;
+}
+
+/// `node` accepts `other`, as if the user approved it.
+async fn accept(node: &Node, other: &Node) {
+    let id = other.mesh.local_id().to_hex();
+    node.store
+        .write(move |ctx| ctx.accept_device(&id, None, "", false))
+        .await
+        .expect("accept");
 }
 
 fn project_names(store: &Store) -> Vec<String> {
@@ -394,11 +405,113 @@ async fn a_different_major_version_syncs_nothing() {
         send(b"\xff\x00garbage".to_vec()).await,
         Response::Error { .. }
     ));
-    let bad_op = br#"{"protocol":{"major":1,"minor":0},"body":{"type":"syncPush","ops":[{"id":"00000000-0000-0000-0000-000000000001","ts":{"wall":1,"counter":0,"device":"zz"},"kind":"project","entity":"00000000-0000-0000-0000-000000000002","field":"name","value":"x"}]}}"#;
+    let bad_op = br#"{"protocol":{"major":2,"minor":0},"body":{"type":"syncPush","ops":[{"id":"00000000-0000-0000-0000-000000000001","ts":{"wall":1,"counter":0,"device":"zz"},"kind":"project","entity":"00000000-0000-0000-0000-000000000002","field":"name","value":"x"}]}}"#;
     assert!(matches!(
         send(bad_op.to_vec()).await,
         Response::Error { .. }
     ));
+}
+
+/// Attack: a device on the version before approvals, which would trust any
+/// entry of the list. It gets the version and nothing else, whatever it
+/// asks, and this device sends it nothing but its own version.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_on_the_old_version_gets_no_data_either_way() {
+    let net = MemoryNetwork::new();
+    let (server, rx) = node(&net, 1);
+    serve(&server, rx);
+    let (old, mut old_rx) = node(&net, 2);
+    pair(&old, &server).await;
+    server
+        .store
+        .write(|ctx| ctx.create_project("Secret plans").map(drop))
+        .await
+        .unwrap();
+    let before = ProtocolVersion { major: 1, minor: 6 };
+    for body in [
+        Request::SyncPull { vector: vec![] },
+        Request::SyncPush { ops: vec![] },
+        Request::Status,
+        Request::StartUpdate,
+        Request::App {
+            body: serde_json::json!({}),
+        },
+    ] {
+        let envelope = Envelope {
+            protocol: before,
+            body,
+        };
+        let reply = old
+            .mesh
+            .request(
+                server.mesh.local_id(),
+                serde_json::to_vec(&envelope).unwrap(),
+                DEADLINE,
+            )
+            .await
+            .unwrap();
+        let reply: Envelope<Response> = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(reply.body, Response::UpdateNeeded { protocol: PROTOCOL });
+    }
+
+    // The other way: it answers the hello as 1.6 did and notes the rest.
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = old_rx.recv().await {
+            let request: Envelope<Request> = serde_json::from_slice(&msg.body).unwrap();
+            log.lock().unwrap().push(request.body);
+            let reply = Envelope {
+                protocol: before,
+                // Lies about it: only the version counts.
+                body: Response::Hello {
+                    app_version: "0.9.0".into(),
+                    compatibility: Compatibility::Same,
+                },
+            };
+            msg.reply(serde_json::to_vec(&reply).unwrap());
+        }
+    });
+    let to_old = client(&server, &old);
+    let needed =
+        |e: ProtocolError| assert!(matches!(e, ProtocolError::UpdateNeeded(v) if v == before));
+    needed(to_old.sync(&server.store).await.unwrap_err());
+    needed(to_old.status().await.unwrap_err());
+    needed(
+        to_old
+            .app(serde_json::json!({"secret": true}))
+            .await
+            .unwrap_err(),
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3);
+    assert!(
+        seen.iter().all(|r| matches!(r, Request::Hello { .. })),
+        "{seen:?}"
+    );
+}
+
+/// A device this one doesn't accept gets an answer to the hello only, even
+/// if the mesh lets it connect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_waits_gets_nothing_but_the_version() {
+    let net = MemoryNetwork::new();
+    let (server, rx) = node(&net, 1);
+    serve(&server, rx);
+    let (new, _rx) = node(&net, 2);
+    server.mesh.trust().hold_pairings();
+    new.mesh.pair(&server.mesh.open_pairing()).await.unwrap();
+    assert!(server.mesh.trust().pinned().is_empty());
+    let to_server = client(&new, &server);
+    to_server.hello("1.0.0").await.unwrap();
+    let refused = |e: ProtocolError| assert!(matches!(e, ProtocolError::NotAccepted), "{e}");
+    refused(to_server.sync(&new.store).await.unwrap_err());
+    refused(to_server.status().await.unwrap_err());
+    refused(to_server.start_update().await.unwrap_err());
+    refused(to_server.decide(uuid::Uuid::nil(), true).await.unwrap_err());
+    refused(to_server.app(serde_json::json!({})).await.unwrap_err());
+    assert!(server.store.read(approvals::pending).unwrap().is_empty());
+    assert_eq!(server.update.runs(), 0);
 }
 
 #[test]
@@ -411,6 +524,20 @@ fn compatibility_follows_d9() {
     );
     assert_eq!(compatibility(v(1, 2), v(1, 0)), Compatibility::OtherIsOlder);
     assert_eq!(compatibility(v(1, 9), v(2, 0)), Compatibility::UpdateNeeded);
+}
+
+#[test]
+fn a_report_without_models_still_reads_and_none_go_out_empty() {
+    // A 1.6 peer's tool entry has no `models`.
+    let old = r#"{"name":"claude","found":true,"install":null,"docs":"d"}"#;
+    let tool: aitvaras_peer::ToolProbe = serde_json::from_str(old).unwrap();
+    assert!(tool.models.is_empty());
+    assert!(!serde_json::to_string(&tool).unwrap().contains("models"));
+    let listed = r#"{"name":"claude","found":true,"install":null,"docs":"d",
+        "models":[{"id":"m-1","efforts":["low"],"defaultEffort":"low","default":true}]}"#;
+    let tool: aitvaras_peer::ToolProbe = serde_json::from_str(listed).unwrap();
+    assert_eq!(tool.models[0].id, "m-1");
+    assert_eq!(tool.models[0].default_effort.as_deref(), Some("low"));
 }
 
 async fn wait_for(mut done: impl FnMut() -> bool) {

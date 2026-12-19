@@ -48,6 +48,10 @@ pub mod turn_flow;
 pub mod usage;
 mod window;
 
+pub use crate::core::conversation::MessageTool;
+pub use crate::core::history::HistoryTool;
+pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
+pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
     QuestionAnswer, RemoteDevice,
@@ -57,14 +61,15 @@ pub use activity::{
     WindowRequest,
 };
 pub use aitvaras_chat::Helper as GatewayHelper;
+pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
 pub use chats::{
-    ChatAgent, ChatLink, ChatMode, ChatState, ChatSummary, ChatWorktree, ChatsListener, ChatsPatch,
-    MirrorsListener, MirrorsPatch,
+    ChatAgent, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree, ChatsListener,
+    ChatsPatch, MirrorsListener, MirrorsPatch,
 };
 pub use demo::DemoAction;
 pub use error::CoreError;
@@ -92,6 +97,8 @@ pub use remote::devices::{
     DeviceDetails, DeviceLink, DeviceListener, DevicePatch, DeviceRow, DeviceUpdate,
     DevicesListener, DevicesPatch, ToolRow,
 };
+pub use remote::group::{GroupListener, GroupPatch, GroupView, PairingOffer};
+pub use remote::join::{GroupState, WaitingDevice};
 pub use remote::keys::{DeviceKeyStore, KeyStoreError};
 pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{

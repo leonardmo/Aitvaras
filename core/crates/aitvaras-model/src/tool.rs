@@ -78,6 +78,21 @@ fn own_tool_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Project activity and history reads must not leave a second copy in the caller’s transcript.
+pub fn history_call(tool: &str, input: &serde_json::Value) -> Option<&'static str> {
+    let name = match own_tool_name(tool) {
+        "call_tool" => input["name"].as_str().or_else(|| input["tool"].as_str())?,
+        name => name,
+    };
+    match own_tool_name(name) {
+        crate::conversation::SEND => Some(crate::conversation::SEND),
+        "aitvaras_project_chats" => Some("aitvaras_project_chats"),
+        "aitvaras_search_project_chats" => Some("aitvaras_search_project_chats"),
+        "aitvaras_read_project_chat" => Some("aitvaras_read_project_chat"),
+        _ => None,
+    }
+}
+
 fn is_memory_tool(name: &str) -> bool {
     own_tool_name(name)
         .strip_prefix(MEMORY_TOOLS)
@@ -185,6 +200,14 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// after a successful call of an Aitvaras-owned tool.
     fn take_memory_effects(&self) -> Vec<MemoryEffect> {
         Vec::new()
+    }
+
+    /// Only a trusted, launch-bound conversation tool supplies this scope.
+    async fn conversation_pair(
+        &self,
+        _input: &serde_json::Value,
+    ) -> Result<Option<(crate::Grant, String)>, ToolError> {
+        Ok(None)
     }
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;

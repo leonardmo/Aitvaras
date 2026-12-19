@@ -104,9 +104,14 @@ pub fn dequeue(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, S
 
 /// Takes `id` out of the queue only if it's still the next to go out: the
 /// user may have started editing it, or one ahead of it, since it was
-/// read. False otherwise.
-pub fn dequeue_ready(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<bool, StoreError> {
-    if next_ready(ctx.conn(), chat)?.map(|q| q.id) != Some(id) {
+/// read. A saved edit keeps its ID, so compare the input as well.
+pub fn dequeue_ready(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    id: Uuid,
+    text: &str,
+) -> Result<bool, StoreError> {
+    if next_ready(ctx.conn(), chat)?.is_none_or(|q| q.id != id || q.text != text) {
         return Ok(false);
     }
     dequeue(ctx, chat, id)
@@ -316,6 +321,25 @@ pub fn queue_paused(conn: &Connection, chat: ChatId) -> Result<bool, StoreError>
         .is_some_and(|paused| paused != 0))
 }
 
+/// A user Stop outlives the turn, the agent process and the device.
+pub fn pause_automation(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    paused: bool,
+) -> Result<(), StoreError> {
+    let count = ctx.conn().execute(
+        "UPDATE chats SET automation_paused=?2, queue_paused=?2, stop_revision=stop_revision+?2
+         WHERE id=?1 AND arriving IS NULL AND status!='moving'",
+        params![chat.as_bytes().as_slice(), paused],
+    )?;
+    if count == 0 {
+        return Err(StoreError::Refused("Chat unavailable"));
+    }
+    ctx.changed(Change::Chat(chat));
+    ctx.changed(Change::Chats);
+    Ok(())
+}
+
 // MARK: Triggers
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -437,7 +461,7 @@ pub fn all_triggers(conn: &Connection) -> Result<Vec<ChatTrigger>, StoreError> {
     collect(
         conn,
         &format!(
-            "SELECT {TRIGGER_COLUMNS} FROM chat_triggers \
+            "SELECT {TRIGGER_COLUMNS} FROM chat_triggers WHERE chat IN (SELECT id FROM chats WHERE automation_paused=0) \
              ORDER BY due_ms IS NULL, due_ms, created_ms"
         ),
         [],
@@ -450,7 +474,7 @@ pub fn due(conn: &Connection, now_ms: u64) -> Result<Vec<ChatTrigger>, StoreErro
         conn,
         &format!(
             "SELECT {TRIGGER_COLUMNS} FROM chat_triggers \
-             WHERE due_ms IS NOT NULL AND due_ms <= ?1 ORDER BY due_ms, created_ms"
+             WHERE chat IN (SELECT id FROM chats WHERE automation_paused=0) AND due_ms IS NOT NULL AND due_ms <= ?1 ORDER BY due_ms, created_ms"
         ),
         params![now_ms as i64],
     )
@@ -458,7 +482,7 @@ pub fn due(conn: &Connection, now_ms: u64) -> Result<Vec<ChatTrigger>, StoreErro
 
 /// When the next trigger is due, if any has a time.
 pub fn next_due(conn: &Connection) -> Result<Option<u64>, StoreError> {
-    let next: Option<i64> = conn.query_row("SELECT min(due_ms) FROM chat_triggers", [], |row| {
+    let next: Option<i64> = conn.query_row("SELECT min(due_ms) FROM chat_triggers WHERE chat IN (SELECT id FROM chats WHERE automation_paused=0)", [], |row| {
         row.get(0)
     })?;
     Ok(next.map(|ms| ms as u64))
@@ -518,7 +542,7 @@ pub fn keep_awake_chats(
     conn: &Connection,
 ) -> Result<std::collections::HashSet<ChatId>, StoreError> {
     let mut statement =
-        conn.prepare_cached("SELECT DISTINCT chat FROM chat_triggers WHERE keep_awake != 0")?;
+        conn.prepare_cached("SELECT DISTINCT chat FROM chat_triggers WHERE keep_awake != 0 AND chat IN (SELECT id FROM chats WHERE automation_paused=0)")?;
     let mut rows = statement.query([])?;
     let mut out = std::collections::HashSet::new();
     while let Some(row) = rows.next()? {
@@ -532,7 +556,7 @@ pub fn keep_awake_chats(
 pub fn keep_awake(conn: &Connection) -> Result<bool, StoreError> {
     Ok(conn
         .query_row(
-            "SELECT 1 FROM chat_triggers WHERE keep_awake != 0 LIMIT 1",
+            "SELECT 1 FROM chat_triggers WHERE keep_awake != 0 AND chat IN (SELECT id FROM chats WHERE automation_paused=0) LIMIT 1",
             [],
             |_| Ok(()),
         )

@@ -4,6 +4,9 @@
 //! Mac's chat reaches the Phone through the server, a deletion follows the
 //! same way, and the Phone continues the chat while its owner is gone.
 
+#[path = "../../../crates/aitvaras-viewmodels/tests/approving/mod.rs"]
+mod approving;
+
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -207,6 +210,7 @@ async fn device(name: &'static str) -> Mac {
         inbox,
         peers_file,
         info: Arc::new(Info(name)),
+        role: aitvaras_viewmodels::DeviceRole::Screen,
         serve_screens: false,
     })
     .expect("attach");
@@ -323,13 +327,15 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
         env.mirror(gone).is_none() && mirrors::is_deleted(&env.db(), gone).unwrap_or(false)
     })
     .await;
+    // The Phone pairs with the server, and the user lets it in on the Mac.
+    let phone = device("test phone").await;
+    phone.core.pair(&env.pairing_link()).await.expect("pair");
+    approving::let_in(&mac.core, &phone.core).await;
     // Its app quits. The core itself is kept, as in a process that is
     // slow to exit: it must stop answering anyway.
     mac.core.shutdown().await;
 
-    // The Phone pairs afterwards and gets the Mac's chat from the server.
-    let phone = device("test phone").await;
-    phone.core.pair(&env.pairing_link()).await.expect("pair");
+    // The Phone gets the Mac's chat from the server.
     eventually("the project reaches the phone", || {
         phone
             .core
@@ -393,8 +399,10 @@ async fn mirrors_and_deletions_pass_through_the_server_to_a_device_that_never_me
 }
 
 /// A removed Mac, then a removed server, come back with new keys (D11):
-/// pairing again is enough on the Mac, `pair --new-key` on the server, and
-/// each one's copies keep updating on the other.
+/// pairing again is enough on the Mac, `pair --new-key` on the server
+/// whether it heard of its removal or not (plain `pair` after it heard:
+/// `rejoin::a_removed_server_takes_a_new_key_only_once_it_heard`), and each
+/// one's copies keep updating on the other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removed_devices_pair_again_with_a_new_key() {
     let env = Env::new();
@@ -436,11 +444,9 @@ async fn removed_devices_pair_again_with_a_new_key() {
     assert_ne!(mac_new, mac_key);
     eventually("the copy follows the new key", || from(&mac_new)).await;
 
-    // The Mac removes the server, which can't know: it's told to make a
-    // new key, and does.
+    // The Mac removes the server, which may or may not hear of it: asked
+    // for a new key, it makes one.
     mac.core.unpair(&first).await.expect("unpair");
-    let refused = mac.core.pair(&env.pairing_link()).await.unwrap_err();
-    assert!(refused.to_string().contains("pair --new-key"), "{refused}");
     let link = env.pairing_link_with(&["--new-key"]);
     let second = mac.core.pair(&link).await.expect("pair the new key");
     assert_ne!(second, first);
@@ -469,4 +475,31 @@ async fn removed_devices_pair_again_with_a_new_key() {
     let _server = env.start();
     let later = PairingLink::parse(&env.pairing_link()).expect("link");
     assert_eq!(later.listener.to_hex(), second);
+}
+
+/// Another writer of the file of paired devices can land last with an
+/// outdated list: the server's next save puts right what a restart would
+/// load, for a pairing that went missing and for one from before a new key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outdated_list_of_paired_devices_is_put_right() {
+    let env = Env::new();
+    let _server = env.start();
+    let mac = device("test mac").await;
+    mac.core.pair(&env.pairing_link()).await.expect("pair");
+    let mac_key = mac.core.device_id().expect("id");
+    let file = env.root.path().join("state/peers.json");
+    let pinned = || aitvaras_peer::Peers::load(&file).pinned;
+    eventually("the pairing is saved", || pinned() == [mac_key.clone()]).await;
+    let before = std::fs::read(&file).expect("peers");
+
+    std::fs::write(&file, r#"{"pinned":[]}"#).expect("write");
+    eventually("the lost pairing is back", || pinned() == [mac_key.clone()]).await;
+
+    env.pairing_link_with(&["--new-key"]);
+    eventually("the new key has no pairings", || pinned().is_empty()).await;
+    std::fs::write(&file, before).expect("write");
+    eventually("the old key's pairing is gone again", || {
+        pinned().is_empty()
+    })
+    .await;
 }

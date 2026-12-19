@@ -44,7 +44,7 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 | Screenshot | gallery screens vs. the app's own checked-in screenshots, light and dark, minimum and default sizes; the PR shows them next to the catalog's, approved by eye | per-platform snapshot tools | PRs touching `design/` or that app; weekly full run |
 | UI drive | real app, isolated profile, scripted scenarios | in-process self-drive (Mac), instrumented tests (Android emulator) | weekly; on demand |
 | Live agents | real CLIs on real logins, cheapest models only | `make live` | weekly on a self-hosted runner; manual before a release |
-| End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
+| End-to-end mesh | `aitvarasd` and two headless peers as separate processes: pair, sync, Move, approvals across devices; two `aitvarasd` processes that pair only through a third device, sync while one is down and refuse a device removed on either (#159) | multi-process harness | weekly; PRs touching `mesh`, `sync`, `store` or `aitvarasd` |
 | Server image | build the optional Docker image, start it and pair a test peer | `deploy/` | release workflow; manual run |
 | Upgrade | open a database from every earlier released schema version and the Swift-app import fixture | fixtures | every PR touching `store` |
 | Security | attacks on what the PR touches: unpaired or revoked keys, replay, downgrade, tokens from ended launches, calls outside a grant, plaintext in a traffic capture; each attack stays as a regression test | in-memory mesh, real two-process runs, packet capture | PRs touching pairing, transport, keys, gateway auth, policy or remote calls (AGENTS.md, "Definition of done") |
@@ -54,7 +54,9 @@ workflow) until it's removed. Its test guide is `docs/TESTING.md` at
 Jobs run in parallel and each is required:
 
 1. **Hygiene** (Linux, ~1 min): privacy sweep, hard-rule checks, commit
-   metadata. Unchanged from today.
+   metadata. Unchanged from today. Next to it, **Deep review recorded**
+   (its own workflow) checks that the PR description names a `review-pr` run
+   that covers the current code (AGENTS.md, "Review grades").
 2. **Core** (Linux, cached): `cargo fmt --check`, `clippy -D warnings`,
    `cargo nextest` (unit, property with bounded cases, snapshot, adapters,
    multi-peer), `cargo-deny` (licenses, advisories, duplicate versions).
@@ -62,7 +64,8 @@ Jobs run in parallel and each is required:
    schema, and fail if anything differs from what's checked in.
 4. **Apps**, only when their paths or the core they link changed:
    - Mac (macOS runner), on changes to `apps/macos`, any of `core/`, the
-     generated Swift tokens or the bindings script: binding drift (`scripts/core-bindings.sh --check`),
+     generated Swift tokens or the bindings script: binding drift (the bindings regenerated from a debug
+     build of the core, which the tests and app build then link),
      package tests (`make test-mac`: screen adapters, the follow rule
      pixel-exact in an offscreen window, the session against the real core
      with 100,000 entries), the gallery against its
@@ -76,7 +79,8 @@ Jobs run in parallel and each is required:
    The whole workspace is tested when the change can reach every crate:
    `Cargo.lock`, the workspace manifest, toolchain or tool configuration
    under `core/` outside a crate, `.github/workflows/ci.yml`, the selection
-   script, or a `core/` path no crate claims. A file outside a crate that a
+   script, `scripts/ci-sandbox-profile.sh`, or a `core/` path no crate
+   claims. A file outside a crate that a
    crate's tests read is listed in the script (`EXTRA_INPUTS`). The
    multi-process mesh suite (`aitvarasd`'s `two_process` test) runs only
    when `aitvarasd`, mesh, sync or store changed themselves, not when they
@@ -216,11 +220,25 @@ cargo-deny`) to run exactly what CI runs.
   at each step, and a thief with the old key behind a paired device that
   relays for it; over QUIC in `aitvaras-mesh/tests/quic.rs` and
   `aitvarasd/tests/mirror_chats.rs`.
+- **Letting a device in** (D9) runs in `aitvaras-store/tests/accepted.rs`
+  (the rule itself, with a property test that no key gets in without a
+  signature from a second device with a screen),
+  `aitvaras-viewmodels/tests/approval.rs` (real keys, in-memory mesh) and
+  both `aitvarasd` process tests. The attacks: forged, replayed and
+  cut-and-pasted approvals, a server or the introducer approving, backdated
+  introductions, removed approvers, keys planted before a removal, waiting
+  devices that sync or call, and a peer on the old protocol. When a Mac
+  listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
+  `JoiningTests`: three sessions over loopback with a fake Touch ID, where
+  a check that is closed or fails must change nothing.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The
   view-model integration tests get 2,000 cases because they exercise SQLite
-  and frame delivery in each case. The workflow also runs an advisory check
+  and frame delivery in each case. The store and policy property tests start
+  each case from a copy of one migrated database: running every migration per
+  case took most of their time and grew with each new one (#300). The
+  workflow also runs an advisory check
   and opens or updates one "Weekly suite failed" issue on failure. The live,
   device and fuzz suites join it as their code and the self-hosted runner
   arrive.

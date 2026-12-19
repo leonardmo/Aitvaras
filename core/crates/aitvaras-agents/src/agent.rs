@@ -80,6 +80,10 @@ pub trait Agent: Send + Sync {
     fn capabilities(&self) -> &'static CapabilityTable;
     /// Handshake with the CLI and start, resume or fork the session.
     async fn start(&self, start: SessionStart) -> Result<(), AgentError>;
+    /// Whether this message reaches the model with the turn facts attached.
+    fn takes_facts(&self, _input: &TurnInput) -> bool {
+        true
+    }
     /// Send a user input. While a turn runs, agents with native steering
     /// take it into the running turn; others reject it, and the chat layer
     /// queues it.
@@ -94,4 +98,9 @@ pub trait Agent: Send + Sync {
     async fn compact(&self) -> Result<(), AgentError>;
     async fn set_policy(&self, policy: PermissionPolicy) -> Result<(), AgentError>;
     async fn shutdown(&self);
+    /// The models and effort levels the CLI offers (#282), after
+    /// [`Agent::start`]. Empty when the CLI reports none.
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        Ok(Vec::new())
+    }
 }

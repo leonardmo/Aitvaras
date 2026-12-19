@@ -30,6 +30,9 @@ pub struct ApprovalCardView {
     /// Whether "Always allow in this project" can be offered: not without
     /// a project, and not for a call the reviewer stopped (D33).
     pub can_allow_for_project: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub conversation: bool,
     /// Why the Auto reviewer stopped this call (D33); `None` for a card
     /// the policy asked for on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,6 +58,8 @@ impl ApprovalCardView {
             detail: card.detail.clone(),
             warnings: labels(&card.warnings),
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
+            conversation: card.tool == aitvaras_model::conversation::SEND
+                && card.definition_hash == aitvaras_model::conversation::definition().hash(),
             can_allow_for_project: card.project.is_some() && card.blocked.is_none(),
             blocked: card.blocked.clone(),
             created_ms: card.created_ms,

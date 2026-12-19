@@ -481,6 +481,7 @@ impl Mover {
         };
         if let Some(reason) = self
             .refusal(&record, &settings.storage)
+            .await
             .or_else(|| self.already_waiting(chat))
         {
             preview.refused = Some(reason);
@@ -511,7 +512,7 @@ impl Mover {
     }
 
     /// Why a chat can't move at all, whatever the target.
-    fn refusal(&self, record: &chats::ChatRecord, storage: &StorageMode) -> Option<String> {
+    async fn refusal(&self, record: &chats::ChatRecord, storage: &StorageMode) -> Option<String> {
         if matches!(storage, StorageMode::OneDevice { .. }) {
             return Some(
                 "This project's files live on one device, so its chats stay there.".into(),
@@ -525,12 +526,16 @@ impl Mover {
         // Every Move adds a handover that mirrors carry and check; past the
         // limit they could no longer prove whose chat it is.
         let chat = record.id;
-        let hops = self
-            .store
-            .read(move |conn| aitvaras_store::mirrors::own_links(conn, chat))
-            .ok()
-            .flatten()
-            .map_or(0, |(hops, _)| hops);
+        let hops = match self
+            .read(move |conn| {
+                aitvaras_store::moves::check_worker_move(conn, chat)?;
+                aitvaras_store::mirrors::own_links(conn, chat)
+            })
+            .await
+        {
+            Ok(links) => links.map_or(0, |(hops, _)| hops),
+            Err(error) => return Some(error.to_string()),
+        };
         (hops >= crate::mirrors::proof::MAX_HOPS).then(|| {
             format!(
                 "This chat has moved {} times, the most a chat can. Continue it in a new chat \
@@ -633,6 +638,7 @@ impl Mover {
             .await?;
         if let Some(reason) = self
             .refusal(&record, &settings.storage)
+            .await
             .or_else(|| self.already_waiting(chat))
         {
             return Err(invalid(reason));
@@ -728,8 +734,13 @@ impl Mover {
         let settings = self
             .read(move |conn| ops::project_settings(conn, project))
             .await?;
-        if let Some(reason) = self.refusal(&record, &settings.storage) {
+        if let Some(reason) = self.refusal(&record, &settings.storage).await {
             return Err(invalid(reason));
+        }
+        if record.automation_paused {
+            return Err(invalid(
+                "Resume this chat before asking the agent to prepare a Move.",
+            ));
         }
         let note = preparation_note(
             &self.my_name(),
@@ -790,7 +801,7 @@ impl Mover {
         let settings = self
             .read(move |conn| ops::project_settings(conn, project))
             .await?;
-        if let Some(reason) = self.refusal(&record, &settings.storage) {
+        if let Some(reason) = self.refusal(&record, &settings.storage).await {
             return Err(invalid(reason));
         }
         if !prepared {
@@ -1058,6 +1069,7 @@ impl Mover {
             folder: options.folder,
             queue,
             wakeups,
+            automation_paused: frozen.automation_paused,
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -1072,15 +1084,13 @@ impl Mover {
             },
         );
         let _remove = RemoveOutgoing(Arc::clone(self), id);
-        match self
-            .call(
-                to,
-                &AppMessage::MoveOffer {
-                    offer: Box::new(offer),
-                },
-            )
-            .await?
-        {
+        let offer = Box::new(offer);
+        let message = if offer.automation_paused {
+            AppMessage::PausedMoveOffer { offer }
+        } else {
+            AppMessage::MoveOffer { offer }
+        };
+        match self.call(to, &message).await? {
             Reply::Done => {}
             _ => return Err(invalid("The other device sent an unexpected answer.")),
         }
@@ -1546,6 +1556,7 @@ impl Mover {
             title: offer.title.chars().take(500).collect(),
             glyph: aitvaras_tools::title::glyph_name(&offer.glyph).to_owned(),
             archived: offer.archived,
+            automation_paused: offer.automation_paused,
             title_pending: offer.title_pending,
             mode: Mode::from(offer.mode),
             user_started: offer.user_started,
@@ -2093,7 +2104,7 @@ impl Mover {
             AppMessage::MoveCheck { check } => Reply::Checked {
                 checked: self.checked(from, check).await?,
             },
-            AppMessage::MoveOffer { offer } => {
+            AppMessage::MoveOffer { offer } | AppMessage::PausedMoveOffer { offer } => {
                 self.offered(from, *offer).await?;
                 Reply::Done
             }

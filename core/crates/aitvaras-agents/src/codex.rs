@@ -62,6 +62,7 @@ fn support(feature: Feature) -> Support {
             Support::Native("$skill and @file as skill and mention input items")
         }
         Feature::Steering => Support::Native("turn/steer"),
+        Feature::EditOverlap => Support::Generic,
         Feature::ToolLockdown => Support::Native(
             "shell tools off, read-only sandbox, edits and permissions declined by the adapter",
         ),
@@ -275,6 +276,29 @@ impl CodexAdapter {
         }
     }
 
+    /// The models Codex offers (#282): every page of `model/list`. A page
+    /// that fails fails the read: half a list would retire the models on
+    /// the rest.
+    async fn list_models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        // A bound, so a CLI that keeps answering with a cursor can't hold
+        // the start.
+        for _ in 0..10 {
+            let mut params = json!({});
+            if let Some(cursor) = &cursor {
+                params["cursor"] = json!(cursor);
+            }
+            let page = self.rpc("model/list", params).await?;
+            models.extend(crate::models::from_codex_page(&page));
+            match page["nextCursor"].as_str() {
+                Some(next) if !next.is_empty() => cursor = Some(next.to_owned()),
+                _ => return Ok(models),
+            }
+        }
+        Ok(models)
+    }
+
     /// What the thread actually loaded: every server that isn't off, with
     /// its origin (#123 reach view). A failed status read reports nothing
     /// rather than failing the start.
@@ -415,6 +439,10 @@ impl Agent for CodexAdapter {
         AgentKind::Codex
     }
 
+    async fn models(&self) -> Result<Vec<crate::models::ModelInfo>, AgentError> {
+        self.list_models().await
+    }
+
     fn capabilities(&self) -> &'static CapabilityTable {
         &CAPABILITIES
     }
@@ -532,6 +560,18 @@ impl Agent for CodexAdapter {
             }]);
         }
         Ok(())
+    }
+
+    fn takes_facts(&self, input: &TurnInput) -> bool {
+        self.link.with(|p| {
+            input
+                .command(&MentionContext {
+                    commands: &p.commands,
+                    project: &self.spec.cwd,
+                })
+                .as_deref()
+                != Some("compact")
+        })
     }
 
     async fn send(&self, input: TurnInput) -> Result<CatchUp, AgentError> {
@@ -1664,13 +1704,18 @@ fn rate_limits(params: &Value) -> impl Iterator<Item = RateLimit> + '_ {
         .map(move |name| {
             let window = &snapshot[name];
             let resets_at = window["resetsAt"].as_u64();
+            let minutes = window["windowDurationMins"].as_u64();
             let used = window["usedPercent"]
                 .as_f64()
                 .filter(|_| account)
-                .and_then(|percent| LimitWindow::new(percent, resets_at));
+                .and_then(|percent| LimitWindow::new(percent, resets_at))
+                .map(|used| match minutes {
+                    Some(minutes) => used.lasting(minutes.saturating_mul(60)),
+                    None => used,
+                });
             let mut limits = UsageLimits::default();
             // By length: an account with only a weekly limit has it first.
-            match window["windowDurationMins"].as_u64() {
+            match minutes {
                 Some(300) => limits.five_hour = used,
                 Some(10_080) => limits.weekly = used,
                 _ => {}
@@ -1706,7 +1751,7 @@ mod tests {
             limits(weekly_first),
             UsageLimits {
                 five_hour: None,
-                weekly: LimitWindow::new(63.0, Some(5)),
+                weekly: LimitWindow::new(63.0, Some(5)).map(|w| w.lasting(7 * 86_400)),
             }
         );
     }

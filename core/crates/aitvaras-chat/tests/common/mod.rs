@@ -337,6 +337,7 @@ pub const BLOCK_REASON: &str = "The user didn't ask for this.";
 /// Hands out scripted agents; the test drives their events.
 #[derive(Debug, Default)]
 pub struct FakeLauncher {
+    pub edit_hooks: Mutex<Vec<Arc<dyn aitvaras_agents::claude::EditHook>>>,
     pub agents: Mutex<Vec<Arc<FakeAgent>>>,
     pub starts: Mutex<Vec<SessionStart>>,
     pub modes: Mutex<Vec<aitvaras_chat::LaunchMode>>,
@@ -350,6 +351,15 @@ pub struct FakeLauncher {
     /// Once set ([`FakeLauncher::hold_reviews`]), each review run waits
     /// for a permit ([`FakeLauncher::release_review`]) before it answers.
     pub held: Arc<Mutex<Option<Arc<tokio::sync::Semaphore>>>>,
+    /// The models the fake CLI lists, and its version (#282).
+    pub models: Mutex<Vec<aitvaras_agents::ModelInfo>>,
+    pub version: Mutex<Option<String>>,
+    /// Reading the list fails.
+    pub models_fail: std::sync::atomic::AtomicBool,
+    /// How often the list was read.
+    pub model_reads: std::sync::atomic::AtomicUsize,
+    /// The model and effort each chat launch got.
+    pub chat_models: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeLauncher {
@@ -384,6 +394,28 @@ impl FakeLauncher {
 
 #[async_trait]
 impl Launcher for FakeLauncher {
+    async fn launch_chat(
+        &self,
+        kind: AgentKind,
+        cwd: &Path,
+        start: SessionStart,
+        mode: aitvaras_chat::LaunchMode,
+        chat: &aitvaras_chat::ChatLaunch,
+    ) -> Result<aitvaras_chat::Launched, LaunchError> {
+        if let Some(hook) = &chat.edit_hook {
+            self.edit_hooks.lock().unwrap().push(hook.clone());
+        }
+        self.chat_models
+            .lock()
+            .unwrap()
+            .push((chat.model.clone(), chat.effort.clone()));
+        Ok(aitvaras_chat::Launched {
+            agent: self.launch(kind, cwd, start, mode).await?,
+            connection: None,
+            missing_tools: None,
+        })
+    }
+
     async fn launch(
         &self,
         _kind: AgentKind,
@@ -397,6 +429,22 @@ impl Launcher for FakeLauncher {
         let agent = FakeAgent::new();
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
+    }
+
+    async fn cli_version(&self, _kind: AgentKind) -> Option<String> {
+        self.version.lock().unwrap().clone()
+    }
+
+    async fn models(
+        &self,
+        _kind: AgentKind,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        self.model_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.models_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(LaunchError::Failed("no answer".into()));
+        }
+        Ok(self.models.lock().unwrap().clone())
     }
 
     fn reviewer(&self, _kind: AgentKind) -> Option<aitvaras_review::agent::Launch> {

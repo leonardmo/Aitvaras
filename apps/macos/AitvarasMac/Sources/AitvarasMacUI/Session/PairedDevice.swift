@@ -33,6 +33,9 @@ public final class PairedDevice {
     public private(set) var loginCards: [String: String] = [:]
     /// The browser callbacks this Mac relays for this device's sign-ins.
     public private(set) var relays = SignInRelays()
+    /// The models its agent CLIs offer, from its last status report,
+    /// checked by the core (#282). Empty for an agent that listed none.
+    public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
 
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats or approval cards changed.
@@ -64,13 +67,25 @@ public final class PairedDevice {
                 self.relays.keep(only: details.logins)
             }
         }))
+        refreshModels()
+    }
+
+    /// Reads its models again from the core, which keeps the device's last
+    /// report.
+    func refreshModels() {
+        var fresh: [ChatAgent: [ChatModel]] = [:]
+        for agent in ChatAgent.all { fresh[agent] = remote.agentModels(agent: agent) }
+        if fresh != agentModels { agentModels = fresh }
     }
 
     public var name: String { row.name }
     public var isOnline: Bool { row.link == .online }
+    /// Its icon: a server has no screen.
+    var symbol: String { row.hasScreen == true ? "laptopcomputer" : "server.rack" }
 
     func update(_ row: DeviceRow) {
         if row != self.row { self.row = row }
+        refreshModels()
     }
 
     /// This device's folder for `project`, if one was chosen there.
@@ -111,24 +126,28 @@ enum ChatTarget: @unchecked Sendable {
 
     func startChat(
         project: String, agent: ChatAgent, text: String, mode: ChatMode?, worktree: Bool = false,
-        attachments: [String] = []
+        attachments: [String] = [], model: String? = nil, effort: String? = nil
     ) async throws -> String {
-        if case .mac(let c) = self, !attachments.isEmpty || worktree {
+        switch self {
+        // The model comes from the lists of the device that runs the chat,
+        // which checks it again against its own.
+        case .mac(let c):
             return try await c.startChatWith(
-                projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
+                projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
+                model: model, effort: effort)
+        case .device(let r):
+            guard attachments.isEmpty else {
+                throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
+            }
+            return try await r.startChatWith(
+                projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort)
         }
-        guard attachments.isEmpty else {
-            throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
-        }
-        return switch (self, mode) {
-        case (.mac(let c), .some(let mode)):
-            try await c.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
-        case (.device(let r), .some(let mode)):
-            try await r.startChatInMode(projectId: project, agent: agent, text: text, mode: mode)
-        case (.mac(let c), nil):
-            try await c.startChat(projectId: project, agent: agent, text: text)
-        case (.device(let r), nil):
-            try await r.startChat(projectId: project, agent: agent, text: text)
+    }
+
+    func setModel(chat: String, model: String, effort: String) async throws {
+        switch self {
+        case .mac(let c): try await c.setChatModel(chatId: chat, model: model, effort: effort)
+        case .device(let r): try await r.setChatModel(chatId: chat, model: model, effort: effort)
         }
     }
 
@@ -173,6 +192,13 @@ enum ChatTarget: @unchecked Sendable {
         return URL(filePath: path)
     }
 
+    func cancelMessage(chat: String, message: String) async throws {
+        switch self {
+        case .mac(let c): try await c.cancelMessage(chatId: chat, message: message)
+        case .device(let r): try await r.cancelMessage(chatId: chat, message: message)
+        }
+    }
+
     func stop(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.stopChat(chatId: chat)
@@ -193,6 +219,13 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.markChatSeen(chatId: chat)
         case .device(let r): try await r.markChatSeen(chatId: chat)
+        }
+    }
+
+    func approvePair(card: String) async throws {
+        switch self {
+        case .mac(let c): try await c.approvePair(cardId: card)
+        case .device(let r): try await r.approvePair(cardId: card)
         }
     }
 

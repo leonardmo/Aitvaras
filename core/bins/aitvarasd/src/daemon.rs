@@ -14,7 +14,7 @@ use aitvaras_model::NoNotifier;
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::backup::{MigrateError, MigrationOutcome, migrate_with_backup};
 use aitvaras_store::{SCHEMA_VERSION, StoreError};
-use aitvaras_viewmodels::{Core, CoreConfig, GatewayHelper, MeshSetup};
+use aitvaras_viewmodels::{Core, CoreConfig, DeviceRole, GatewayHelper, GroupState, MeshSetup};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -36,6 +36,9 @@ pub struct Options {
     pub state_dir: PathBuf,
     /// Overrides the saved port for this run.
     pub port: Option<u16>,
+    /// Listens only on this address ("Reachable on", D9); all networks
+    /// when unset.
+    pub listen: Option<std::net::IpAddr>,
     pub exe: PathBuf,
     pub key: Option<UpdateKey>,
     pub feed: Feed,
@@ -177,7 +180,7 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     let trust = peers.trust();
     let saved_port = state.saved_port();
     let port = options.port.or(saved_port).unwrap_or(0);
-    let (mesh, inbox) = start_mesh(identity, trust, port).await?;
+    let (mesh, inbox) = start_mesh(identity, trust, options.listen, port).await?;
     let bound = mesh.local_addr()?;
     if options.port.is_none() && saved_port != Some(bound.port()) {
         state.save_port(bound.port())?;
@@ -212,6 +215,9 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
         inbox,
         peers_file: state.peers_file(),
         info: host.clone(),
+        // No screen here: it can start a pairing and remove devices, never
+        // approve one (D9).
+        role: DeviceRole::Server,
         serve_screens: true,
     })
     .map_err(|e| DaemonError::Core(e.to_string()))?;
@@ -224,14 +230,17 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
     }
     let control = start_control(&state, mesh.clone(), host.clone(), core.clone()).await?;
 
-    let mut saved = (mesh_id(&mesh), peers);
     let mut save_tick = tokio::time::interval(SAVE_PEERS_EVERY);
     let mut check_at = tokio::time::Instant::now() + FIRST_CHECK;
     let can_check = options.check_updates && options.key.is_some();
+    // Made once: a listener made anew each pass would miss a signal that
+    // arrives while a pass is busy saving.
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
     let exit = loop {
         tokio::select! {
             _ = save_tick.tick() => {
-                save_peers(&state, &mesh, &mut saved);
+                save_peers(&state, &mesh, &core).await;
             }
             _ = tokio::time::sleep_until(check_at), if can_check => {
                 check_at = tokio::time::Instant::now() + CHECK_EVERY;
@@ -245,10 +254,10 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
                 });
             }
             _ = restart_rx.recv() => break Exit::Restart,
-            _ = shutdown_signal() => break Exit::Stopped,
+            _ = &mut shutdown => break Exit::Stopped,
         }
     };
-    save_peers(&state, &mesh, &mut saved);
+    save_peers(&state, &mesh, &core).await;
     control.abort();
     let _ = std::fs::remove_file(state.control_socket());
     // Let replies in flight (the update's card answer) reach the device
@@ -264,11 +273,14 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
 async fn start_mesh(
     identity: DeviceIdentity,
     trust: aitvaras_mesh::TrustStore,
+    listen: Option<std::net::IpAddr>,
     port: u16,
 ) -> Result<(QuicMesh, mpsc::Receiver<aitvaras_mesh::Incoming>), MeshError> {
     // Every network by default (D9); IPv4 only where IPv6 is off.
     let v6 = SocketAddr::from(([0u16; 8], port));
-    let bind = if std::net::UdpSocket::bind(v6).is_ok() {
+    let bind = if let Some(ip) = listen {
+        SocketAddr::new(ip, port)
+    } else if std::net::UdpSocket::bind(v6).is_ok() {
         v6
     } else {
         SocketAddr::from(([0u8; 4], port))
@@ -276,26 +288,25 @@ async fn start_mesh(
     QuicMesh::start(identity, trust, QuicConfig::listener(bind)).await
 }
 
-/// Saves the paired devices when they changed since `saved`, or since this
-/// device's key did: a new key empties the file (D11), so a device that
-/// pairs again at once would look saved.
-fn save_peers(state: &StateDir, mesh: &QuicMesh, saved: &mut (String, Peers)) {
-    let (key, saved) = saved;
-    if *key != mesh_id(mesh) {
-        (*key, *saved) = (mesh_id(mesh), Peers::default());
+/// Saves the paired devices when the file holds other ones. The core writes
+/// the file too, so it's the file that is compared: an outdated write that
+/// landed last is put right. During a change of keys, which empties the file
+/// before the old pairings are gone from memory (D11), nothing is saved.
+async fn save_peers(state: &StateDir, mesh: &QuicMesh, core: &Core) {
+    let Ok(_settled) = tokio::time::timeout(SAVE_PEERS_EVERY, core.pairing_settled()).await else {
+        return;
+    };
+    let on_file = state.load_peers();
+    let current = Peers::from_trust(mesh.trust(), on_file.addrs.clone());
+    if current.pinned == on_file.pinned {
+        return;
     }
-    let current = Peers::from_trust(mesh.trust(), saved.addrs.clone());
-    if current.pinned != saved.pinned {
-        let added = current.pinned.len().saturating_sub(saved.pinned.len());
-        match state.save_peers(&current) {
-            Ok(()) => {
-                if added > 0 {
-                    tracing::info!(paired = current.pinned.len(), "device paired");
-                }
-                *saved = current;
-            }
-            Err(e) => tracing::error!(error = %e, "can't save paired devices"),
+    match state.save_peers(&current) {
+        Ok(()) if current.pinned.len() > on_file.pinned.len() => {
+            tracing::info!(paired = current.pinned.len(), "device paired");
         }
+        Ok(()) => {}
+        Err(e) => tracing::error!(error = %e, "can't save paired devices"),
     }
 }
 
@@ -328,6 +339,8 @@ pub enum Control {
     Unpair {
         device: String,
     },
+    /// Stop waiting for the user's OK, on this device only.
+    StopWaiting,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -336,7 +349,7 @@ pub enum ControlReply {
     Pairing {
         link: String,
         seconds: u64,
-        /// This device has a new key: all others pair with it again.
+        /// This device has a new key: it needs the user's OK again.
         #[serde(default)]
         new_key: bool,
     },
@@ -344,12 +357,29 @@ pub enum ControlReply {
         device: String,
         port: u16,
         paired: Vec<String>,
+        /// Devices that wait for the user's OK on one with a screen.
+        #[serde(default)]
+        waiting: Vec<WaitingHere>,
+        /// Names of the devices where the user has to let this one in.
+        #[serde(default)]
+        waits_for: Vec<String>,
         report: Box<StatusReport>,
     },
     Unpaired,
+    StoppedWaiting,
     Error {
         message: String,
     },
+}
+
+/// A device that waits, as `aitvarasd status` shows it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingHere {
+    pub id: String,
+    pub name: String,
+    /// The code the device and the approval show.
+    pub code: String,
 }
 
 /// The socket is in the 0700 state directory and itself 0600, so only the
@@ -413,12 +443,26 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
                 p.sort();
                 p
             },
+            waiting: core
+                .waiting_devices()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|w| WaitingHere {
+                    id: w.id,
+                    name: w.name,
+                    code: w.code,
+                })
+                .collect(),
+            waits_for: match core.group_state().await {
+                Ok(GroupState::Waiting { on, .. }) => on,
+                _ => Vec::new(),
+            },
             report: Box::new(host.status()),
         },
         Control::Unpair { device } => match DeviceId::from_hex(&device) {
-            Some(id) if mesh.trust().is_pinned(&id) => {
-                mesh.revoke(&id);
-                if let Err(error) = core.forget_device(&id).await {
+            Some(id) if mesh.trust().is_pinned(&id) || waits(core, &id).await => {
+                if let Err(error) = core.unpair(&device).await {
                     return ControlReply::Error {
                         message: error.to_string(),
                     };
@@ -430,7 +474,24 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
                 message: "no paired device with that id".into(),
             },
         },
+        Control::StopWaiting => match core.stop_waiting().await {
+            Ok(()) => {
+                tracing::info!("stopped waiting for an OK");
+                ControlReply::StoppedWaiting
+            }
+            Err(error) => ControlReply::Error {
+                message: error.to_string(),
+            },
+        },
     }
+}
+
+/// Whether the device waits here for the user's OK.
+async fn waits(core: &Core, id: &DeviceId) -> bool {
+    let id = id.to_hex();
+    core.waiting_devices()
+        .await
+        .is_ok_and(|waiting| waiting.iter().any(|w| w.id == id))
 }
 
 /// Opens the pairing window (ten minutes, one use) and, as D9 says, prints
@@ -446,7 +507,7 @@ async fn open_pairing(
         .await
         .map_err(|e| e.to_string())?;
     if new_key {
-        tracing::info!(device = %mesh_id(mesh), "new device key; pair every device with it again");
+        tracing::info!(device = %mesh_id(mesh), "new device key; pair this device again from a device with a screen, and approve it on another one if you have more");
     }
     let addrs = mesh.reachable_addrs().map_err(|e| e.to_string())?;
     let link = mesh.open_pairing(addrs).encode();
@@ -470,4 +531,42 @@ pub fn host_name() -> String {
             (!name.is_empty()).then(|| name.chars().take(64).collect())
         })
         .unwrap_or_else(|| "Server".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// During a change of keys the file is emptied before the old pairings
+    /// leave memory (D11). A save in between would put them back on file
+    /// under the new key, so none runs while the pairing lock is held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_save_while_a_change_of_keys_holds_the_pairing_lock() {
+        let dir = tempfile::tempdir().expect("dir");
+        let state = StateDir::open(dir.path()).expect("state");
+        // No agent CLI and no real home: nothing outside the temp folder.
+        let mut config = CoreConfig::new(state.database());
+        config.agents = aitvaras_viewmodels::AgentSource::Disabled;
+        config.home = Some(dir.path().join("home"));
+        let core = Core::open(config, Arc::new(NoNotifier))
+            .await
+            .expect("core");
+        let identity = DeviceIdentity::generate().expect("key");
+        let (mesh, _inbox) = start_mesh(identity, aitvaras_mesh::TrustStore::new(), None, 0)
+            .await
+            .expect("mesh");
+        let other = DeviceIdentity::generate().expect("key").id();
+        mesh.trust().pin(other);
+        let held = core.pairing_settled().await;
+        save_peers(&state, &mesh, &core).await;
+        assert!(
+            state.load_peers().pinned.is_empty(),
+            "saved during a change of keys"
+        );
+        drop(held);
+        save_peers(&state, &mesh, &core).await;
+        assert_eq!(state.load_peers().pinned, vec![other.to_hex()]);
+        mesh.close().await;
+        core.shutdown().await;
+    }
 }

@@ -39,6 +39,12 @@ public final class AppSession {
     var closingProjectDeletion = false
     /// The last action that failed, in words for the user.
     public var lastError: String?
+    /// The models each agent's CLI offers on this Mac, for the Model chip
+    /// (#282). Empty until read, or when a CLI lists none.
+    public private(set) var agentModels: [ChatAgent: [ChatModel]] = [:]
+    /// Read once per run; the core reads a CLI's list again at its start
+    /// when the CLI changed.
+    @ObservationIgnored private var modelsLoaded = false
     var attachmentPreview: URL?
     /// The paired devices, in the Devices list's order.
     public private(set) var devices: [PairedDevice] = []
@@ -46,10 +52,17 @@ public final class AppSession {
     public private(set) var deviceId: String?
     /// Why this Mac can't reach other devices, when it can't.
     public private(set) var devicesProblem: String?
+    /// Whether this Mac belongs to the user's devices, and which wait for
+    /// an OK.
+    public private(set) var group = GroupView(state: .alone, waiting: [], pairingOpen: false)
+    /// The pairing link this Mac shows, while it works.
+    public private(set) var pairingOffer: PairingOffer?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
+    @ObservationIgnored private var groupSubscription: ScreenSubscription?
+    @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity])
     @ObservationIgnored private let notifier: MacNotifier
     @ObservationIgnored private let keepAwake = KeepAwake()
@@ -65,7 +78,8 @@ public final class AppSession {
     /// Opens the core off the main thread and subscribes to every screen.
     /// `agentsEnabled` false (isolated profiles, tests) means chats never start a CLI.
     public static func open(
-        database: URL, notifier: MacNotifier, agentsEnabled: Bool = AppSession.agentsAllowed
+        database: URL, notifier: MacNotifier, agentsEnabled: Bool = AppSession.agentsAllowed,
+        userCheck: UserCheck = SystemUserCheck()
     ) async throws -> AppSession {
         let path = database.path
         let core = try await Task.detached(priority: .userInitiated) {
@@ -73,12 +87,13 @@ public final class AppSession {
                 options: CoreOptions(dbPath: path, frameMs: nil, agentsEnabled: agentsEnabled),
                 notifications: notifier)
         }.value
-        return AppSession(core: core, notifier: notifier)
+        return AppSession(core: core, notifier: notifier, userCheck: userCheck)
     }
 
-    init(core: AitvarasCore, notifier: MacNotifier) {
+    init(core: AitvarasCore, notifier: MacNotifier, userCheck: UserCheck = SystemUserCheck()) {
         self.core = core
         self.notifier = notifier
+        self.userCheck = userCheck
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -139,9 +154,10 @@ public final class AppSession {
         await firstContentGate.wait(within: limit)
     }
 
-    /// The Dock shows how many cards wait, on this Mac and paired devices.
+    /// The Dock shows how many cards wait, on this Mac and paired devices,
+    /// the ones of new devices too.
     private func refreshBadge() {
-        let count = allApprovals.count
+        let count = allApprovals.count + devicesToLetIn.count
         NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 
@@ -163,6 +179,9 @@ public final class AppSession {
         devices = []
         await devicesSubscription?.close()
         devicesSubscription = nil
+        await groupSubscription?.close()
+        groupSubscription = nil
+        pairingOffer = nil
         for subscription in subscriptions { await subscription.close() }
         await activitySubscription?.close()
         subscriptions = []
@@ -431,12 +450,13 @@ public final class AppSession {
     /// Starts a chat with its first message on `place` and shows it.
     public func startChat(
         in project: String?, on place: Place = .mac, agent: ChatAgent, text: String, mode: ChatMode? = nil,
-        worktree: Bool = false, attachments: [String] = []
+        worktree: Bool = false, attachments: [String] = [], model: String? = nil, effort: String? = nil
     ) async -> Bool {
         guard let project = project ?? generalProjectId, let target = target(place) else { return false }
         do {
             let id = try await target.startChat(
-                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments)
+                project: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
+                model: model, effort: effort)
             select(.chat(id, on: place))
             return true
         } catch {
@@ -472,6 +492,48 @@ public final class AppSession {
         case "codex": .codex
         case "claude": .claudeCode
         default: nil
+        }
+    }
+
+    /// Shows the lists the core has, then asks it to read them again where
+    /// a CLI changed since.
+    func loadAgentModels() async {
+        guard !modelsLoaded else { return }
+        modelsLoaded = true
+        for agent in ChatAgent.all {
+            if let stored = try? await core.agentModels(agent: agent) { agentModels[agent] = stored }
+        }
+        for agent in ChatAgent.all {
+            if let fresh = try? await core.refreshAgentModels(agent: agent) { agentModels[agent] = fresh }
+        }
+    }
+
+    /// The models each agent offers on `place`: this Mac's lists, or the
+    /// ones a paired device last reported.
+    func agentModels(on place: Place) -> [ChatAgent: [ChatModel]] {
+        switch place {
+        case .mac: agentModels
+        case .device(let id): device(id)?.agentModels ?? [:]
+        }
+    }
+
+    /// The model and effort new chats in the project start with, from
+    /// this Mac's settings: the project's own, else its last choice.
+    func newChatModel(in project: String?) async -> (agent: ChatAgent, model: String, effort: String)? {
+        guard let id = project ?? generalProjectId,
+              let defaults = try? await core.newChatDefaults(projectId: id)
+        else { return nil }
+        let agent: ChatAgent = defaults.agent == "codex" ? .codex : .claudeCode
+        return (agent, defaults.model, defaults.effort)
+    }
+
+    /// Changes the open chat's model and effort; they apply from its next
+    /// turn.
+    func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
+        do {
+            try await chat.target.setModel(chat: chat.id, model: choice.model, effort: choice.effort)
+        } catch {
+            lastError = Self.describe(error)
         }
     }
 
@@ -810,6 +872,10 @@ public final class AppSession {
             approve: { [weak self] card, forProject in
                 self?.run(target) { try await $0.approve(card: card, forProject: forProject) }
             },
+            cancelMessage: { [weak self] message in
+                guard let self, let id = openChat?.id else { return }
+                run(target) { try await $0.cancelMessage(chat: id, message: message) }
+            },
             deny: { [weak self] card in
                 self?.run(target) { try await $0.deny(card: card) }
             },
@@ -834,8 +900,7 @@ public final class AppSession {
 
     // MARK: Other devices (#146)
 
-    /// Connects to paired devices with this Mac's key from `keys`, outgoing
-    /// only. A failure (a locked Keychain) shows on the Devices page; local
+    /// Connects to paired devices with this Mac's key from `keys`. A failure (a locked Keychain) shows on the Devices page; local
     /// work never waits for it.
     public func connectDevices(
         keys: DeviceKeyStore, peersFile: URL, name: String, version: String
@@ -848,6 +913,10 @@ public final class AppSession {
             devicesSubscription = core.subscribeDevices(listener: PatchFeed<DevicesPatch> { [weak self] in
                 guard let self else { return }
                 for case .reset(let rows) in $0 { showDevices(rows) }
+            })
+            groupSubscription = core.subscribeGroup(listener: PatchFeed<GroupPatch> { [weak self] in
+                guard let self else { return }
+                for case .reset(let group) in $0 { show(group) }
             })
         } catch {
             devicesProblem = Self.describe(error)
@@ -880,23 +949,102 @@ public final class AppSession {
         }
     }
 
-    /// Pairs with the device that showed `link` (`aitvarasd pair` prints
-    /// one). True when it worked.
-    public func pair(link: String) async -> Bool {
-        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !link.isEmpty else { return false }
-        guard deviceId != nil else {
-            lastError = devicesProblem ?? "This Mac isn't connected to other devices yet."
+    private func show(_ group: GroupView) {
+        let before = Set(self.group.waiting.map(\.id))
+        self.group = group
+        if !group.pairingOpen { pairingOffer = nil }
+        // Answered, here or on another device: its notification is stale.
+        let answered = before.subtracting(group.waiting.map(\.id))
+        notifier.withdraw(answered.map { "device-waiting-\($0)" })
+        refreshBadge()
+    }
+
+    /// The waiting devices the user can let in on this Mac.
+    public var devicesToLetIn: [WaitingDevice] { group.waiting.filter(\.canApprove) }
+
+    /// Asks for Touch ID or the password. False says why in `lastError`,
+    /// unless the user just closed it.
+    private func confirmed(_ reason: String) async -> Bool {
+        switch await userCheck.confirm(reason) {
+        case .confirmed: return true
+        case .cancelled: return false
+        case .failed(let message):
+            lastError = message
             return false
         }
+    }
+
+    public enum PairResult { case paired, failed, cancelled }
+
+    /// Pairs with the device that showed `link` (`aitvarasd pair` prints
+    /// one), after the system's user check. One of the two may still have
+    /// to wait for the user's OK on another device (`group`).
+    @discardableResult
+    public func pair(link: String) async -> PairResult {
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return .cancelled }
+        guard deviceId != nil else {
+            lastError = devicesProblem ?? "This Mac isn't connected to other devices yet."
+            return .failed
+        }
+        guard await confirmed("pair this Mac with another device") else { return .cancelled }
         // A removed Mac comes back with a new key, and so a new id.
         defer { deviceId = core.deviceId() }
         do {
             _ = try await core.pair(link: link)
-            return true
+            return .paired
         } catch {
             lastError = Self.describe(error)
-            return false
+            return .failed
+        }
+    }
+
+    /// Shows a pairing link on this Mac, after the system's user check.
+    public func showPairingLink() async {
+        guard await confirmed("show a link that adds a device") else { return }
+        defer { deviceId = core.deviceId() }
+        do {
+            pairingOffer = try await core.openPairing()
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    public func hidePairingLink() {
+        pairingOffer = nil
+        core.closePairing()
+    }
+
+    /// The user's OK for a waiting device, as its card shows it, after the
+    /// system's user check. The core refuses it if the device changed since.
+    public func letIn(_ device: WaitingDevice) async {
+        let name = device.name.isEmpty ? "a device" : "“\(device.name)”"
+        guard await confirmed("let \(name) join your devices") else { return }
+        do {
+            _ = try await core.approveDevice(device: device.id, hasScreen: device.hasScreen)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Turns a waiting device down, for good: to try again it needs a new
+    /// key and a new link. Needs no check, like any removal.
+    public func turnDown(_ device: WaitingDevice) async {
+        do {
+            try await core.unpair(device: device.id)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
+    /// Stop Waiting: this Mac no longer waits for the user's OK. It forgets
+    /// the devices it paired with, here only; the user's other devices aren't
+    /// told. The core refuses it unless this Mac waits.
+    public func stopWaiting() async {
+        do {
+            try await core.stopWaiting()
+        } catch {
+            lastError = Self.describe(error)
         }
     }
 
@@ -1019,7 +1167,11 @@ public final class AppSession {
     public func approve(_ card: PlacedCard, forProject: Bool) {
         guard let target = target(card.place) else { return }
         let id = card.card.id
-        run(target) { try await $0.approve(card: id, forProject: forProject) }
+        if card.card.conversation && !forProject {
+            run(target) { try await $0.approvePair(card: id) }
+        } else {
+            run(target) { try await $0.approve(card: id, forProject: forProject) }
+        }
     }
 
     public func deny(_ card: PlacedCard) {

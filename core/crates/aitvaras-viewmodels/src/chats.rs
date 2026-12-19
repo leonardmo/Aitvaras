@@ -144,6 +144,47 @@ pub struct ChatSummary {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub keep_awake: bool,
+    /// The model the chat runs with; empty: the CLI's own default (#282).
+    /// An older peer sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub model: String,
+    /// The effort; empty: the model's default or none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub effort: String,
+}
+
+/// One model an agent CLI offers on this device (#282), for the Model chip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ChatModel {
+    /// What the chat stores: a concrete model, never an alias.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The effort levels it accepts, lowest first; empty: none.
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+    /// The CLI's default model.
+    pub is_default: bool,
+    /// Listed under "More" (older or less common models).
+    pub more: bool,
+}
+
+impl From<aitvaras_agents::ModelInfo> for ChatModel {
+    fn from(model: aitvaras_agents::ModelInfo) -> Self {
+        ChatModel {
+            id: model.id,
+            name: model.name,
+            description: model.description,
+            efforts: model.efforts,
+            default_effort: model.default_effort,
+            is_default: model.default,
+            more: model.more,
+        }
+    }
 }
 
 /// A chat's worktree, as the chat header shows it.
@@ -224,6 +265,8 @@ impl From<&ChatRecord> for ChatSummary {
             continued_as: Vec::new(),
             worktree: None,
             keep_awake: false,
+            model: record.model.clone(),
+            effort: record.effort.clone(),
         }
     }
 }

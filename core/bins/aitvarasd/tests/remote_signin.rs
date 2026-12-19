@@ -182,6 +182,7 @@ async fn mac(dir: &Path) -> Arc<Core> {
         inbox,
         peers_file: dir.join("peers.json"),
         info: Arc::new(MacInfo),
+        role: aitvaras_viewmodels::DeviceRole::Screen,
         serve_screens: false,
     })
     .expect("attach");

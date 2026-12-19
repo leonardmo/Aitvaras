@@ -27,6 +27,7 @@ pub struct Helper {
 /// The chat a launch is for, and what its tool calls run under.
 #[derive(Clone, Debug)]
 pub struct ChatLaunch {
+    pub edit_hook: Option<Arc<dyn aitvaras_agents::claude::EditHook>>,
     pub chat: ChatId,
     pub project: ProjectId,
     /// The chat's mode and running turn, which the chat service keeps
@@ -36,6 +37,9 @@ pub struct ChatLaunch {
     pub title_input: Option<String>,
     /// The Auto reviewer for the launch's calls (D33).
     pub reviewer: Option<aitvaras_tools::CallReviewer>,
+    /// The chat's model and effort; empty: the CLI's default (#282).
+    pub model: String,
+    pub effort: String,
 }
 
 /// The gateway as chats use it.

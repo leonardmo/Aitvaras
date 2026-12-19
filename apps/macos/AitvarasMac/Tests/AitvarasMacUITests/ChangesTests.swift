@@ -98,7 +98,7 @@ final class ChangesTests: XCTestCase {
         // Never under the real home folder.
         try await core.setProjectWorktreeRoot(projectId: project, folder: worktrees.path)
         let chat = try await core.startChatWith(
-            projectId: project, agent: .claudeCode, text: "Add notes", mode: nil, worktree: true, attachments: [])
+            projectId: project, agent: .claudeCode, text: "Add notes", mode: nil, worktree: true, attachments: [], model: nil, effort: nil)
 
         let model = ChangesModel(chat: chat, core: core)
         await model.refresh()

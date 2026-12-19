@@ -264,6 +264,7 @@ enum RowStyle {
 @MainActor
 struct TranscriptActions {
     var approve: (_ cardId: String, _ forProject: Bool) -> Void = { _, _ in }
+    var cancelMessage: (String) -> Void = { _ in }
     var deny: (_ cardId: String) -> Void = { _ in }
     var answerPlan: (_ request: String, _ approve: Bool) -> Void = { _, _ in }
     var openAttachment: (_ seq: UInt64, _ id: String) -> Void = { _, _ in }
@@ -284,7 +285,8 @@ enum TranscriptLayouts {
     static let outputLines = 12
 
     static func layout(
-        _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs = CardInputs(), seq: UInt64 = 0
+        _ item: TranscriptItem, actions: TranscriptActions, inputs: CardInputs = CardInputs(), seq: UInt64 = 0,
+        expanded: Bool = false, toggle: @escaping @MainActor () -> Void = {}
     ) -> RowLayout {
         let text = AitvarasTokens.Color.Text.self
         switch item {
@@ -309,6 +311,20 @@ enum TranscriptLayouts {
             if let memory { return memoryLine(memory, actions: actions) }
             var layout = tool(name, summary, state, reason, output, outputCut, warnings)
             if let flagged { layout.parts.insert(flaggedPart(flagged), at: min(1, layout.parts.count)) }
+            return layout
+        case .conversation(let id, let summary, let detail, let cancellable):
+            var layout = line(QuietLine(
+                mark: .symbol("bubble.left.and.bubble.right", text.secondary),
+                text: RowStyle.caption(summary, color: text.secondary),
+                button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle)))
+            if expanded {
+                layout.parts.append(.text(RowStyle.body(detail)))
+                if cancellable {
+                    layout.parts.append(.buttons([
+                        RowButton(title: "Cancel message", kind: .normal) { actions.cancelMessage(id) }
+                    ]))
+                }
+            }
             return layout
         case .command(let command, let output):
             var parts: [RowLayout.Part] = [.text(RowStyle.mono("$ " + command, color: text.terminal))]

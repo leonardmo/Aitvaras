@@ -10,5 +10,9 @@
   rules) and `privacy-auditor` (checks outgoing changes for
   installation-specific data). Use the `ship` skill to check, commit and open
   an auto-merging PR.
+- The `review-pr` skill runs on the newest Opus and has critical changes reviewed
+  on the newest Fable, both at high effort. Start it with the Skill tool
+  (`review-pr <n>`), never by following its steps yourself, or it runs on your
+  own model.
 - Nested `CLAUDE.md` files import the `AGENTS.md` next to them, so area rules
   load when you work in that directory.

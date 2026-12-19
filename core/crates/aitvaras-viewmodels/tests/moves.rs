@@ -4,6 +4,7 @@
 //! and the attacks on that path fail.
 #![allow(clippy::unwrap_used)]
 
+mod approving;
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -175,6 +176,12 @@ impl Mesh for Faulty {
     async fn send(&self, to: DeviceId, body: Vec<u8>, deadline: Duration) -> Result<(), MeshError> {
         self.inner.send(to, body, deadline).await
     }
+    fn is_checked(&self, to: &DeviceId) -> bool {
+        self.inner.is_checked(to)
+    }
+    fn mark_checked(&self, to: &DeviceId) {
+        self.inner.mark_checked(to);
+    }
     fn sign(&self, message: &[u8]) -> Option<aitvaras_mesh::Signature> {
         self.inner.sign(message)
     }
@@ -187,6 +194,27 @@ impl Network for Faulty {
     }
     fn revoke(&self, id: &DeviceId) {
         self.inner.trust().revoke(id);
+    }
+    fn hold_pairings(&self) {
+        self.inner.trust().hold_pairings();
+    }
+    fn wait(&self, id: DeviceId) {
+        self.inner.trust().wait(id);
+    }
+    fn waiting(&self) -> Vec<DeviceId> {
+        self.inner.trust().waiting()
+    }
+    fn pin(&self, id: DeviceId) {
+        self.inner.trust().pin(id);
+    }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Network::open_pairing(&self.inner)
+    }
+    fn close_pairing(&self) {
+        Network::close_pairing(&self.inner);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        Network::pairing_window(&self.inner)
     }
     fn pinned(&self) -> Vec<DeviceId> {
         self.inner.trust().pinned()
@@ -310,6 +338,11 @@ async fn peer(net: &MemoryNetwork, n: u8, name: &'static str, timeout: Duration)
         inbox,
         peers_file: dir.path().join("peers.json"),
         info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            aitvaras_viewmodels::DeviceRole::Server
+        } else {
+            aitvaras_viewmodels::DeviceRole::Screen
+        },
         serve_screens: name == "Server",
     })
     .unwrap();
@@ -493,6 +526,7 @@ async fn a_chats_queue_and_wakeups_move_with_it() {
     linked(&mac, &server, &project).await;
     let chat = chat_on(&mac, &project).await;
     let id: ChatId = chat.parse().unwrap();
+    mac.core.stop_chat(&chat).await.unwrap();
     let due = mac.store().now_ms() + 600_000;
     mac.store()
         .write(move |ctx| {
@@ -518,6 +552,14 @@ async fn a_chats_queue_and_wakeups_move_with_it() {
         .unwrap();
     eventually(|| server.owns(&chat)).await;
 
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, id))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
     let queue = server.store().read(|conn| turns::queue(conn, id)).unwrap();
     assert_eq!(
         queue
@@ -966,6 +1008,7 @@ async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(1)).await;
     linked(&mac, &server, &project).await;
     let chat = chat_on(&mac, &project).await;
+    mac.core.stop_chat(&chat).await.unwrap();
     server.mesh.fail("moveReady", false, 1);
     server.mesh.fail("moveOutcome", false, usize::MAX);
     mac.core
@@ -983,8 +1026,24 @@ async fn unpairing_after_a_lost_ready_recovers_a_distinct_chat() {
     assert_eq!(server.moves(Role::Target), [MoveState::Ready]);
     assert!(server.arriving(&chat));
 
+    // Losing the transfer metadata must not undo the user's Stop.
+    let dir = std::fs::read_dir(server.dir.path().join("moves"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_file(dir.join("arrival.json")).unwrap();
     server.core.unpair(&mac.id()).await.unwrap();
     let copy = recovered_chat(&server).await;
+    assert!(
+        server
+            .store()
+            .read(|c| chats::get(c, copy.parse().unwrap()))
+            .unwrap()
+            .unwrap()
+            .automation_paused
+    );
     assert_ne!(copy, chat);
     assert!(!server.owns(&chat) && !server.arriving(&chat));
     mac.core
@@ -1325,6 +1384,7 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
         .pair(&server.mesh.inner.open_pairing().encode())
         .await
         .unwrap();
+    approving::let_in(&mac.core, &other.core).await;
     let p = project.parse::<aitvaras_model::ProjectId>().unwrap();
     eventually(|| {
         other
@@ -1370,7 +1430,8 @@ async fn unpairing_a_gone_source_recovers_a_ready_git_move_and_unblocks_the_proj
     // A wiped database may come back with its old device key. Missing
     // outcome data from that device cannot stand in for a recorded abort.
     let wiped = peer(&net, 2, "Mac", Duration::from_secs(10)).await;
-    wiped.mesh.inner.trust().pin(server.mesh.local_id());
+    let id = server.mesh.local_id();
+    approving::accept(&wiped.core, wiped.mesh.inner.trust(), id).await;
     let pending = server
         .store()
         .read(|conn| moves::in_states(conn, Role::Target, &[MoveState::Ready]))
@@ -1610,6 +1671,7 @@ async fn fake_source(
     fake.pair(&PairingLink::parse(&link).unwrap())
         .await
         .unwrap();
+    approving::accept(&server.core, server.mesh.inner.trust(), fake.local_id()).await;
     // One valid row; a tampered copy differs in one letter, same size, and
     // still parses: only the hash can tell.
     let row = r#"{"row":"user","input":"01a252ce-0000-7000-8000-000000000001","text":"a","accepted":true}"#;
@@ -1629,6 +1691,10 @@ async fn fake_source(
     };
     tokio::spawn(async move {
         while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
             let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
             let Request::App { body } = request.body else {
                 continue;
@@ -1808,12 +1874,17 @@ async fn a_ready_with_the_wrong_digest_commits_nothing() {
     fake.pair(&PairingLink::parse(&link).unwrap())
         .await
         .unwrap();
+    approving::accept(&mac.core, mac.mesh.inner.trust(), fake.local_id()).await;
     let answers = Arc::new(Mutex::new(Vec::new()));
     let seen = answers.clone();
     let sender = fake.clone();
     let mac_id = mac.mesh.local_id();
     tokio::spawn(async move {
         while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
             let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
             let Request::App { body } = request.body else {
                 continue;
@@ -2160,7 +2231,8 @@ async fn a_prepared_move_during_a_turn_prepares_after_it() {
         .await
         .unwrap();
     assert_eq!(started, MoveStarted::AfterTurn);
-    assert_eq!(agent.sent().len(), 1);
+    // The chat counts as running a moment before the agent gets it.
+    eventually(|| agent.sent().len() == 1).await;
     agent.end_turn();
     eventually(|| agent.sent().len() == 2).await;
     assert!(mac.owns(&chat));
@@ -2479,7 +2551,16 @@ async fn worktree_chat(mac: &Peer, server: &Peer, project: &str) -> (String, Pat
     let before = mac.launcher.launched();
     let chat = mac
         .core
-        .start_chat_with(project, ChatAgent::ClaudeCode, "Fix it", None, true, &[])
+        .start_chat_with(
+            project,
+            ChatAgent::ClaudeCode,
+            "Fix it",
+            None,
+            true,
+            &[],
+            None,
+            None,
+        )
         .await
         .unwrap();
     eventually(|| mac.launcher.launched() > before).await;

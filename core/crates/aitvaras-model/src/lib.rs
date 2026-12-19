@@ -18,6 +18,7 @@
 
 pub mod attachment;
 pub mod capability;
+pub mod conversation;
 pub mod id;
 pub mod mcp;
 pub mod mode;
@@ -41,7 +42,8 @@ pub use record::{
 pub use risk::Risk;
 pub use tool::{
     CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, MEMORY_TOOLS, MemoryEffect, MemoryReceipt, Tool,
-    ToolDefinition, ToolError, ToolOutput, is_configuration_proposal_call, is_memory_call,
+    ToolDefinition, ToolError, ToolOutput, history_call, is_configuration_proposal_call,
+    is_memory_call,
 };
 pub use usage::{LimitWindow, UsageLimits};
 pub use warning::CommandWarning;

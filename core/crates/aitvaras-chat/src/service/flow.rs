@@ -98,10 +98,14 @@ pub(super) struct TurnStart {
     /// Retry may resend this turn's text. Not for a note from Aitvaras or
     /// a compaction.
     pub(super) retryable: bool,
+    /// Recheck the wake condition under the same writer as the turn start.
+    pub(super) mail: Option<Uuid>,
     /// The trigger this turn fires.
     pub(super) trigger: Option<Uuid>,
     /// The message from another device's outbox this turn delivers.
     pub(super) delivery: Option<Uuid>,
+    /// Only a live delivery begun after the latest Stop may resume.
+    pub(super) live_at_stop_revision: Option<i64>,
     /// Pauses (`true`) or resumes (`false`) the queue; `None` leaves it.
     pub(super) queue_paused: Option<bool>,
     /// The user's attachments that go with the message.
@@ -132,18 +136,40 @@ impl Attaching {
 }
 
 impl TurnStart {
+    pub(super) fn may_resume(&self, record: &ChatRecord) -> bool {
+        self.from_user
+            && !self.next_only
+            && (self.delivery.is_none() || self.live_at_stop_revision == Some(record.stop_revision))
+    }
+
     pub(super) fn store(
         &self,
         ctx: &mut aitvaras_store::WriteCtx<'_>,
         chat: ChatId,
         text: &str,
     ) -> Result<(), StoreError> {
+        let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+        if record.automation_paused {
+            if self.may_resume(&record) {
+                turns::pause_automation(ctx, chat, false)?;
+            } else if !matches!(
+                self.attempt,
+                Some((_, AttemptKind::Continue | AttemptKind::Retry))
+            ) {
+                return Err(StoreError::Refused("Chat automation paused"));
+            }
+        }
+        if self.mail.is_some()
+            && self.mail != aitvaras_store::conversation::ready(ctx.conn(), &record)?
+        {
+            return Err(StoreError::Refused("No pending wake-up"));
+        }
         if let Some((after_seq, kind)) = self.attempt {
             turns::journal(ctx, chat, after_seq, kind)?;
         }
         if let Some(id) = self.dequeue {
             let taken = if self.next_only {
-                turns::dequeue_ready(ctx, chat, id)?
+                turns::dequeue_ready(ctx, chat, id, text)?
             } else {
                 turns::dequeue_unheld(ctx, chat, id)?
             };
@@ -168,7 +194,11 @@ impl TurnStart {
             return Err(StoreError::Refused(ALREADY_DELIVERED));
         }
         if let Some(paused) = self.queue_paused {
-            turns::set_queue_paused(ctx, chat, paused)?;
+            turns::set_queue_paused(
+                ctx,
+                chat,
+                paused || (record.automation_paused && !self.from_user),
+            )?;
         }
         Ok(())
     }
@@ -340,7 +370,7 @@ impl ChatService {
             let Ok(record) = self.record(chat).await else {
                 return;
             };
-            if record.status != ChatStatus::Idle {
+            if record.automation_paused || record.status != ChatStatus::Idle {
                 return;
             }
             let next = self
@@ -384,7 +414,7 @@ impl ChatService {
         id: Uuid,
         text: &str,
     ) -> Result<(), ChatError> {
-        self.deliver_with(chat, id, text, Vec::new()).await
+        self.deliver_with(chat, id, text, Vec::new(), None).await
     }
 
     pub async fn deliver_with(
@@ -393,6 +423,7 @@ impl ChatService {
         id: Uuid,
         text: &str,
         attachments: Vec<Uuid>,
+        live_at_stop_revision: Option<i64>,
     ) -> Result<(), ChatError> {
         let text = super::validate_message(text, !attachments.is_empty())?;
         if self
@@ -401,9 +432,12 @@ impl ChatService {
         {
             return Ok(());
         }
+        // The device it comes from may not know the model is gone (#282).
+        self.replace_retired_model(chat).await?;
         let start = TurnStart {
             from_user: true,
             delivery: Some(id),
+            live_at_stop_revision,
             attachments: Attaching::Staged(attachments),
             ..TurnStart::default()
         };
@@ -526,7 +560,15 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
-        if after_seq == 0 || record.rows != after_seq {
+        if after_seq == 0
+            || (record.rows != after_seq
+                && self
+                    .read(move |store| {
+                        store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
+                    })
+                    .await?
+                    != after_seq)
+        {
             return Err(ChatError::NotStopped);
         }
         let row = self
@@ -591,7 +633,11 @@ impl ChatService {
                 .await?;
             return Ok(());
         }
-        let after_seq = self.record(chat).await?.rows;
+        let after_seq = self
+            .read(move |store| {
+                store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
+            })
+            .await?;
         let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at })) =
             self.stopped_row(chat, after_seq).await?
         else {
@@ -650,6 +696,10 @@ impl ChatService {
                 );
                 note.push_str(&summary);
             }
+            // The old agent's model means nothing to the new one (#282).
+            let (model, effort) = self
+                .new_chat_model(record.project, kind, &StartOptions::default())
+                .await?;
             // The old agent's session ends here; the next turn starts the
             // new one.
             let session = lock(&self.sessions).get(&chat).cloned();
@@ -661,7 +711,7 @@ impl ChatService {
             }
             let name = agent_name(kind);
             self.store
-                .write(move |ctx| chats::switch_agent(ctx, chat, name, &note))
+                .write(move |ctx| chats::switch_agent(ctx, chat, name, (&model, &effort), &note))
                 .await?;
         }
         self.attempt(chat, after_seq, AttemptKind::Continue)
@@ -809,7 +859,7 @@ impl ChatService {
                 }
             }
         }
-        started
+        started + self.wake_conversations().await
     }
 
     /// The trigger couldn't fire a moment ago, and nothing changed since.
@@ -1011,6 +1061,8 @@ mod tests {
                         title: "Hello".into(),
                         mode: None,
                         user_started: true,
+                        model: String::new(),
+                        effort: String::new(),
                     },
                 )
             })
@@ -1020,6 +1072,41 @@ mod tests {
 
     fn start(store: &Store, chat: ChatId, start: TurnStart) -> Result<(), StoreError> {
         store.write_blocking(move |ctx| start.store(ctx, chat, "hello"))
+    }
+
+    #[test]
+    fn worker_first_turn_preserves_a_brief_edited_before_dequeue() {
+        use aitvaras_store::{turns, workers};
+        let (_dir, store, chat) = store();
+        let id = store
+            .write_blocking(move |ctx| {
+                let creator = ChatId::new(ctx.ids());
+                workers::record_start(ctx, ProjectId::GENERAL, creator, chat, "hello")
+            })
+            .unwrap();
+        let first = TurnStart {
+            dequeue: Some(id),
+            next_only: true,
+            from_user: true,
+            ..Default::default()
+        };
+        // While repository preparation is running the user saves an edit under the same ID.
+        store
+            .write_blocking(move |ctx| {
+                turns::set_held(ctx, chat, id, true)?;
+                turns::edit(ctx, chat, id, "Edited brief")
+            })
+            .unwrap();
+        assert!(matches!(
+            start(&store, chat, first.clone()),
+            Err(StoreError::Refused(_))
+        ));
+        let next = store.read(|c| turns::next_ready(c, chat)).unwrap().unwrap();
+        assert_eq!(next.text, "Edited brief");
+        store
+            .write_blocking(move |ctx| first.store(ctx, chat, &next.text))
+            .unwrap();
+        assert!(store.read(|c| turns::queue(c, chat)).unwrap().is_empty());
     }
 
     /// Review of #216: two deliveries of the same message that both passed

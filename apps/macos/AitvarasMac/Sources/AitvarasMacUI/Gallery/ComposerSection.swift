@@ -1,3 +1,4 @@
+import AitvarasCore
 import AitvarasTokens
 import SwiftUI
 
@@ -24,6 +25,18 @@ struct ComposerSection: View {
                 MiniUsageCapsule(readings: [], context: 0.72)
             }
         }
+        sample("Model chip: chosen model and effort, a change waiting for the next turn, a retired model, a CLI that lists none") {
+            HStack(spacing: AitvarasTokens.Space.sm) {
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                          models: Self.models, agents: ChatAgent.all) { _ in }
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "haiku", effort: "low"),
+                          models: Self.models, agents: [.claudeCode], pending: true) { _ in }
+                ModelChip(choice: ModelChoice(agent: .claudeCode, model: "opus-old", effort: ""),
+                          models: Self.models, agents: [.claudeCode]) { _ in }
+                ModelChip(choice: ModelChoice(agent: .codex, model: "", effort: ""),
+                          models: Self.models, agents: [.codex]) { _ in }
+            }
+        }
         sample("The row with room, less room and little room") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                 row.frame(width: 640)
@@ -31,9 +44,11 @@ struct ComposerSection: View {
                 row.frame(width: 300)
             }
         }
-        sample("Usage details") {
+        sample("Usage details: ahead of pace, and within it") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
-                UsageDetails(agent: "Claude", readings: busy, now: .distantPast)
+                UsageDetails(agent: "Claude", readings: Self.paced, now: Self.noon)
+                    .environment(\.calendar, Self.utc)
+                    .environment(\.locale, Locale(identifier: "en_GB"))
                 MeterRow(
                     name: "Context", value: "72%", fraction: 0.72, gradient: AitvarasTokens.Gradient.dusk,
                     note: "Aitvaras added 4 KB since the last reset")
@@ -49,7 +64,8 @@ struct ComposerSection: View {
     private var row: some View {
         ComposerControls {
             Chip(text: "This Mac", symbol: "laptopcomputer", opensMenu: true)
-            Chip(text: "Claude Code", symbol: "cloud", opensMenu: true)
+            ModelChip(choice: ModelChoice(agent: .claudeCode, model: "sonnet", effort: "high"),
+                      models: Self.models, agents: ChatAgent.all) { _ in }
             Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
         } meters: { fold in
             if fold == .full {
@@ -65,6 +81,31 @@ struct ComposerSection: View {
             AitvarasTokens.Color.Surface.card,
             in: .rect(cornerRadius: AitvarasTokens.Radius.lg, style: .continuous))
     }
+
+    /// A Claude Code list as its CLI reports one; Codex lists none here.
+    private static let models: [ChatAgent: [ChatModel]] = [
+        .claudeCode: [
+            ChatModel(id: "sonnet", name: "Sonnet", description: "Everyday work", efforts: ["low", "medium", "high"],
+                      defaultEffort: nil, isDefault: true, more: false),
+            ChatModel(id: "haiku", name: "Haiku", description: "Fastest", efforts: ["low", "medium", "high"],
+                      defaultEffort: nil, isDefault: false, more: false),
+        ],
+    ]
+
+    private static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+    /// A Tuesday, 12:00 UTC.
+    private static let noon = Date(timeIntervalSince1970: 1_699_963_200)
+    /// 2 of 5 hours and 3 of 7 days passed.
+    private static let paced = [
+        UsageReading(
+            short: "5h", name: "5 hours", percent: 64, resets: noon.addingTimeInterval(3 * 3600), length: 5 * 3600),
+        UsageReading(
+            short: "W", name: "Week", percent: 13, resets: noon.addingTimeInterval(4 * 86_400), length: 7 * 86_400),
+    ]
 
     private static func reading(_ short: String, _ name: String, _ percent: Int?) -> UsageReading {
         UsageReading(short: short, name: name, percent: percent, resets: nil)
