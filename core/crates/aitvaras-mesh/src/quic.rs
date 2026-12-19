@@ -76,6 +76,9 @@ pub struct QuicConfig {
     pub bind: SocketAddr,
     /// Phones don't listen (D9): they only connect out.
     pub listen: bool,
+    /// It listens only while the app says so ([`QuicMesh::set_listening`]):
+    /// a Mac, which needs it only now and then (D9).
+    pub on_demand: bool,
     /// Handshakes in flight at once; more are refused.
     pub max_handshakes: usize,
 }
@@ -85,7 +88,17 @@ impl QuicConfig {
         Self {
             bind,
             listen: true,
+            on_demand: false,
             max_handshakes: 32,
+        }
+    }
+
+    /// Doesn't listen until [`QuicMesh::set_listening`] says so.
+    pub fn on_demand(bind: SocketAddr) -> Self {
+        Self {
+            listen: false,
+            on_demand: true,
+            ..Self::listener(bind)
         }
     }
 
@@ -137,7 +150,10 @@ struct Inner {
     endpoint: Endpoint,
     /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
     identity: RwLock<Arc<DeviceIdentity>>,
-    listen: bool,
+    /// Whether it listens now. Held while the endpoint's server side is
+    /// replaced, so a new key and a change of this can't cross.
+    listen: Mutex<bool>,
+    on_demand: bool,
     trust: TrustStore,
     pairing: PairingState,
     peers: Mutex<HashMap<DeviceId, Vec<SocketAddr>>>,
@@ -277,7 +293,8 @@ impl QuicMesh {
         let inner = Arc::new(Inner {
             endpoint: endpoint.clone(),
             identity: RwLock::new(Arc::new(identity)),
-            listen: config.listen,
+            listen: Mutex::new(config.listen),
+            on_demand: config.on_demand,
             trust,
             pairing,
             peers: Mutex::new(HashMap::new()),
@@ -293,7 +310,7 @@ impl QuicMesh {
             farewell: watch::channel(None).0,
             counters: Counters::default(),
         });
-        if config.listen {
+        if config.listen || config.on_demand {
             tokio::spawn(accept_loop(endpoint, Arc::downgrade(&inner)));
         }
         Ok((Self { inner }, rx))
@@ -309,7 +326,38 @@ impl QuicMesh {
 
     /// Whether other devices can connect to this one.
     pub fn is_listening(&self) -> bool {
-        self.inner.listen
+        *self.inner.listening()
+    }
+
+    /// Whether this mesh listens only while it's told to.
+    pub fn listens_on_demand(&self) -> bool {
+        self.inner.on_demand
+    }
+
+    /// Starts or stops answering devices that connect, on the same port.
+    /// Connections that are open stay. Only for [`QuicConfig::on_demand`].
+    pub fn set_listening(&self, listen: bool) -> Result<(), MeshError> {
+        let inner = &self.inner;
+        if !inner.on_demand {
+            return Err(MeshError::Setup("listening is fixed for this mesh".into()));
+        }
+        let mut now = inner.listening();
+        if *now == listen {
+            return Ok(());
+        }
+        let server = listen
+            .then(|| {
+                server_config(
+                    &inner.identity(),
+                    &inner.trust,
+                    &inner.pairing,
+                    &inner.transport,
+                )
+            })
+            .transpose()?;
+        inner.endpoint.set_server_config(server);
+        *now = listen;
+        Ok(())
     }
 
     /// Addresses to put in a pairing link: the bound address, or every
@@ -335,6 +383,12 @@ impl QuicMesh {
 
     pub fn close_pairing(&self) {
         self.inner.pairing.close();
+    }
+
+    /// When the open pairing window ends; `None` once it was used or
+    /// closed.
+    pub fn pairing_window(&self) -> watch::Receiver<Option<tokio::time::Instant>> {
+        self.inner.pairing.window()
     }
 
     /// Where to reach a pinned device. Replaces earlier addresses.
@@ -388,8 +442,8 @@ impl QuicMesh {
     pub fn replace_identity(&self, identity: DeviceIdentity) -> Result<(), MeshError> {
         let inner = &self.inner;
         // Built first: on a failure the old key stays in use whole.
-        let server = inner
-            .listen
+        let listening = inner.listening();
+        let server = listening
             .then(|| server_config(&identity, &inner.trust, &inner.pairing, &inner.transport))
             .transpose()?;
         inner.pairing.close();
@@ -401,6 +455,7 @@ impl QuicMesh {
         if let Some(server) = server {
             inner.endpoint.set_server_config(Some(server));
         }
+        drop(listening);
         let open: Vec<Connection> = inner
             .conns
             .lock()
@@ -653,6 +708,10 @@ async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
 }
 
 impl Inner {
+    fn listening(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.listen.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn identity(&self) -> Arc<DeviceIdentity> {
         self.identity
             .read()

@@ -9,9 +9,11 @@ expression: devices
       {
         "id": "abababababababababababababababababababababababababababababababab",
         "name": "Server",
+        "hasScreen": false,
         "link": "online",
         "appVersion": "1.0.0",
-        "newer": false
+        "newer": false,
+        "syncsThrough": null
       }
     ]
   }

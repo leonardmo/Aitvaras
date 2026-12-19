@@ -46,7 +46,13 @@ const TWO_GROUPS: &str = "both devices already belong to a group of devices";
 const NO_SCREEN: &str = "pair a device with a screen first";
 
 /// How this device stands with the user's other devices.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum GroupState {
     /// It accepts no other device.
     Alone,
@@ -64,7 +70,9 @@ pub enum GroupState {
 }
 
 /// A device that waits for the user's OK.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct WaitingDevice {
     pub id: String,
     /// What it calls itself.
@@ -77,6 +85,8 @@ pub struct WaitingDevice {
     /// Whether the user can say yes here: not on a server, nor on the
     /// device that introduced it.
     pub can_approve: bool,
+    /// The names of the other devices where the user can, when not here.
+    pub approve_on: Vec<String>,
 }
 
 /// Whose group this device asked to join.
@@ -185,6 +195,10 @@ impl Joiner {
                 store.write_blocking(move |ctx| {
                     let unsigned = ctx.start_accepting(&me, role, &pinned)?;
                     ctx.settle_devices(&check)?;
+                    // What's here from before this counts as told.
+                    if role == DeviceRole::Screen && accepted::announced(ctx.conn())?.is_none() {
+                        crate::remote::news::news(ctx, &me)?;
+                    }
                     Ok(unsigned)
                 })
             })
@@ -532,57 +546,13 @@ impl Joiner {
 
     pub(crate) async fn state(&self) -> Result<GroupState, StoreError> {
         let me = self.me();
-        self.read(move |conn| {
-            if devices::standing(conn, &me)? == Standing::Removed {
-                return Ok(GroupState::Removed {
-                    by: accepted::removed_by(conn)?.filter(|name| !name.is_empty()),
-                });
-            }
-            if let Some(joining) = joining(conn)? {
-                return Ok(GroupState::Waiting {
-                    on: joining.on,
-                    code: accepted::short_code(&me),
-                });
-            }
-            if let Some(by) = accepted::removed_by(conn)? {
-                return Ok(GroupState::Removed {
-                    by: Some(by).filter(|name| !name.is_empty()),
-                });
-            }
-            Ok(if is_grouped(conn, &me)? {
-                GroupState::Member
-            } else {
-                GroupState::Alone
-            })
-        })
-        .await
+        self.read(move |conn| state_of(conn, &me)).await
     }
 
     pub(crate) async fn waiting(&self) -> Result<Vec<WaitingDevice>, StoreError> {
         let (me, own, role) = (self.me(), self.own_name().await, self.role);
-        self.read(move |conn| {
-            let mut out = Vec::new();
-            for w in accepted::waiting(conn)? {
-                let by_other = introduced_by_another(conn, &w.mesh_id, w.role, &me)?;
-                let introduced_by = if w.introduced_by == me {
-                    own.clone()
-                } else {
-                    accepted::accepted(conn, &w.introduced_by)?
-                        .map(|d| d.name)
-                        .unwrap_or_default()
-                };
-                out.push(WaitingDevice {
-                    code: accepted::short_code(&w.mesh_id),
-                    id: w.mesh_id,
-                    name: w.name,
-                    has_screen: w.role == DeviceRole::Screen,
-                    introduced_by,
-                    can_approve: role == DeviceRole::Screen && by_other,
-                });
-            }
-            Ok(out)
-        })
-        .await
+        self.read(move |conn| waiting_at(conn, &me, &own, role))
+            .await
     }
 
     /// Signs the user's OK for a waiting device. Whether that let it in.
@@ -623,6 +593,77 @@ impl Joiner {
             .await
             .map_err(Into::into)
     }
+}
+
+/// How `me` stands with the user's other devices.
+pub(crate) fn state_of(conn: &rusqlite::Connection, me: &str) -> Result<GroupState, StoreError> {
+    if devices::standing(conn, me)? == Standing::Removed {
+        return Ok(GroupState::Removed {
+            by: accepted::removed_by(conn)?.filter(|name| !name.is_empty()),
+        });
+    }
+    if let Some(joining) = joining(conn)? {
+        return Ok(GroupState::Waiting {
+            on: joining.on,
+            code: accepted::short_code(me),
+        });
+    }
+    if let Some(by) = accepted::removed_by(conn)? {
+        return Ok(GroupState::Removed {
+            by: Some(by).filter(|name| !name.is_empty()),
+        });
+    }
+    Ok(if is_grouped(conn, me)? {
+        GroupState::Member
+    } else {
+        GroupState::Alone
+    })
+}
+
+/// The devices that wait for the user's OK, as `me` shows them.
+pub(crate) fn waiting_at(
+    conn: &rusqlite::Connection,
+    me: &str,
+    own_name: &str,
+    role: DeviceRole,
+) -> Result<Vec<WaitingDevice>, StoreError> {
+    let group = accepted::group(conn)?;
+    let mut out = Vec::new();
+    for w in accepted::waiting(conn)? {
+        let can_approve =
+            role == DeviceRole::Screen && introduced_by_another(conn, &w.mesh_id, w.role, me)?;
+        let mut approve_on = Vec::new();
+        if !can_approve {
+            for d in &group {
+                if d.mesh_id != me
+                    && d.role == Some(DeviceRole::Screen)
+                    && !d.name.is_empty()
+                    && introduced_by_another(conn, &w.mesh_id, w.role, &d.mesh_id)?
+                {
+                    approve_on.push(d.name.clone());
+                }
+            }
+        }
+        let introduced_by = if w.introduced_by == me {
+            own_name.to_owned()
+        } else {
+            group
+                .iter()
+                .find(|d| d.mesh_id == w.introduced_by)
+                .map(|d| d.name.clone())
+                .unwrap_or_default()
+        };
+        out.push(WaitingDevice {
+            code: accepted::short_code(&w.mesh_id),
+            id: w.mesh_id,
+            name: w.name,
+            has_screen: w.role == DeviceRole::Screen,
+            introduced_by,
+            can_approve,
+            approve_on,
+        });
+    }
+    Ok(out)
 }
 
 /// Whether an accepted device other than `me`, not removed, introduced the
@@ -682,6 +723,8 @@ fn introduce(
         let record = Signed::new(RecordKind::Introduce, them, info.role, &info.name, me, at);
         let record = sign(network, record).ok_or(refused)?;
         ctx.record_signed(&record)?;
+        // It hears whether it's in from here, maybe days later.
+        ctx.set_to_tell(them, true)?;
         (record.role, record.name)
     };
     if by_user
@@ -702,6 +745,8 @@ impl JoinHandler for Joiner {
         match self.absorb(from, &info, false).await {
             Ok(()) => {}
             Err(JoinError::Refused(why)) => {
+                // It hears now that it's out.
+                self.told(from).await;
                 // After the answer is out.
                 let network = self.network.clone();
                 tokio::spawn(async move {
@@ -714,8 +759,24 @@ impl JoinHandler for Joiner {
             }
             Err(_) => return Err("the answer couldn't be stored".into()),
         }
-        self.info_for(from, Some(&info))
+        let answer = self
+            .info_for(from, Some(&info))
             .await
-            .map_err(|_| "the list of devices couldn't be read".into())
+            .map_err(|_| "the list of devices couldn't be read".to_owned())?;
+        if answer.accepts {
+            self.told(from).await;
+        }
+        Ok(answer)
+    }
+}
+
+impl Joiner {
+    /// `device` has heard from this one whether it is in.
+    async fn told(&self, device: DeviceId) {
+        let device = device.to_hex();
+        let _ = self
+            .store
+            .write(move |ctx| ctx.set_to_tell(&device, false))
+            .await;
     }
 }

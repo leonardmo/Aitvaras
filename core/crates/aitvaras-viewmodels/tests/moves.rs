@@ -207,6 +207,15 @@ impl Network for Faulty {
     fn pin(&self, id: DeviceId) {
         self.inner.trust().pin(id);
     }
+    fn open_pairing(&self) -> Result<PairingLink, MeshError> {
+        Network::open_pairing(&self.inner)
+    }
+    fn close_pairing(&self) {
+        Network::close_pairing(&self.inner);
+    }
+    fn pairing_window(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        Network::pairing_window(&self.inner)
+    }
     fn pinned(&self) -> Vec<DeviceId> {
         self.inner.trust().pinned()
     }

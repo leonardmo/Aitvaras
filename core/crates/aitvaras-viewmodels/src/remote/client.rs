@@ -25,7 +25,7 @@ use tokio::time::Instant;
 use crate::activity::WindowRequest;
 use crate::error::CoreError;
 use crate::logins::LOGIN_WINDOW;
-use crate::remote::devices::{DeviceLink, DeviceRow};
+use crate::remote::devices::{DeviceLink, DeviceRow, UNNAMED};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
 
@@ -100,10 +100,6 @@ impl std::fmt::Debug for RemoteClient {
     }
 }
 
-fn short(id: &DeviceId) -> String {
-    id.to_hex().chars().take(8).collect()
-}
-
 impl RemoteClient {
     pub(crate) fn new(
         core: Weak<crate::Core>,
@@ -118,10 +114,12 @@ impl RemoteClient {
             .iter()
             .map(|id| DeviceRow {
                 id: id.to_hex(),
-                name: short(id),
+                name: UNNAMED.into(),
+                has_screen: None,
                 link: DeviceLink::Connecting,
                 app_version: None,
                 newer: false,
+                syncs_through: None,
             })
             .collect();
         Arc::new(RemoteClient {
@@ -235,27 +233,25 @@ impl RemoteClient {
     /// one syncs with it from now on. Addresses it was reached at stay.
     /// `name` is what it called itself when it was let in, until it says
     /// so itself. Whether it was new.
-    pub(crate) fn learn_device(&self, id: DeviceId, name: &str) -> Result<bool, CoreError> {
+    pub(crate) fn learn_device(
+        &self,
+        id: DeviceId,
+        name: &str,
+        has_screen: Option<bool>,
+    ) -> Result<bool, CoreError> {
         let hex = id.to_hex();
-        let name = if name.is_empty() {
-            short(&id)
-        } else {
-            name.to_owned()
-        };
-        if name != short(&id) {
-            self.devices.send_if_modified(|rows| {
-                match rows
-                    .iter_mut()
-                    .find(|r| r.id == hex && r.name == short(&id))
-                {
-                    Some(row) => {
-                        row.name.clone_from(&name);
-                        true
-                    }
-                    None => false,
-                }
-            });
-        }
+        let name = if name.is_empty() { UNNAMED } else { name }.to_owned();
+        self.devices.send_if_modified(|rows| {
+            let Some(row) = rows.iter_mut().find(|r| r.id == hex) else {
+                return false;
+            };
+            let before = (row.name.clone(), row.has_screen);
+            if row.name == UNNAMED {
+                row.name.clone_from(&name);
+            }
+            row.has_screen = has_screen.or(row.has_screen);
+            before != (row.name.clone(), row.has_screen)
+        });
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         if peers.pinned.contains(&hex) {
             return Ok(false);
@@ -275,9 +271,11 @@ impl RemoteClient {
                 rows.push(DeviceRow {
                     id: hex.clone(),
                     name: name.clone(),
+                    has_screen,
                     link: DeviceLink::Connecting,
                     app_version: None,
                     newer: false,
+                    syncs_through: None,
                 });
             }
         });

@@ -39,7 +39,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
                 let database = directory.appendingPathComponent("core.sqlite")
                 let notice = UpdateNotice(database: database)
                 defer { notice.close() }
-                let session = try await AppSession.open(database: database, notifier: notifier)
+                let session = try await AppSession.open(
+                    database: database, notifier: notifier, userCheck: SystemUserCheck.forApp())
                 self.session = session
                 // Screens that load later fill in when they arrive.
                 await session.firstContent(within: Self.firstContentLimit)
@@ -52,7 +53,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Reaches paired devices (outgoing only) with this Mac's key from the
+    /// Reaches paired devices with this Mac's key from the
     /// Keychain, one key per state directory. Isolated profiles
     /// (`AITVARAS_DISABLE_EXTERNAL_INTEGRATIONS=1`) keep it in memory, so a
     /// test run never writes to the Keychain.

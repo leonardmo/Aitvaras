@@ -96,6 +96,7 @@ struct ThisMacPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             PageTitle("This Mac")
+            OwnStateBox(state: session.group.state, stopWaiting: session.stopWaiting)
             RegistryGroups(model: session.settings, rows: session.settings.rows(on: .device))
             ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
         }
@@ -309,8 +310,7 @@ struct DevicePage: View {
             let rows = device.settings.rows.filter { $0.control != .action }
             if !rows.isEmpty {
                 if !device.isOnline {
-                    Label("\(device.name) is offline. Its settings can be changed when it's back.",
-                          systemImage: "wifi.slash")
+                    Label(device.row.outOfReach, systemImage: "wifi.slash")
                         .font(.system(size: AitvarasTokens.Text.footnote))
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
