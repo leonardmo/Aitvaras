@@ -350,10 +350,16 @@ impl Joiner {
         let (me, them) = (self.me(), peer.to_hex());
         let (role, info) = (self.role, info.clone());
         let network = self.network.clone();
-        let paired = self.network.waiting().contains(&peer);
         let refused = self
             .store
             .write(move |ctx| {
+                // Read here, in the write: an answer that arrives after the
+                // user unpaired `peer` here (Stop Waiting, Unpair) finds it
+                // gone, since the unpair drops the key before its own write.
+                // It then introduces nobody, joins nothing and makes nothing
+                // wait again.
+                let paired = network.waiting().contains(&peer);
+                let trusted = paired || network.pinned().contains(&peer);
                 let standing = devices::standing(ctx.conn(), &them)?;
                 let grouped = is_grouped(ctx.conn(), &me)?;
                 // Told it was removed, a device with a group lets nobody
@@ -413,10 +419,6 @@ impl Joiner {
                 {
                     ctx.join_group(&me, &info.group)?;
                 }
-                // An answer that arrives after the user unpaired `peer` here
-                // (Stop Waiting, Unpair) makes nothing wait again: the
-                // unpair revokes the key before it clears the waiting.
-                let trusted = network.pinned().contains(&peer) || network.waiting().contains(&peer);
                 let waits =
                     (trusted && info.grouped && !info.accepts && !introduces).then(|| Joining {
                         device: them.clone(),
