@@ -364,10 +364,16 @@ impl Joiner {
         let (me, them) = (self.me(), peer.to_hex());
         let (role, info) = (self.role, info.clone());
         let network = self.network.clone();
-        let paired = self.network.waiting().contains(&peer);
         let refused = self
             .store
             .write(move |ctx| {
+                // Read here, in the write: an answer that arrives after the
+                // user unpaired `peer` here (Stop Waiting, Unpair) finds it
+                // gone, since the unpair drops the key before its own write.
+                // It then introduces nobody, joins nothing and makes nothing
+                // wait again.
+                let paired = network.waiting().contains(&peer);
+                let trusted = paired || network.pinned().contains(&peer);
                 let standing = devices::standing(ctx.conn(), &them)?;
                 let grouped = is_grouped(ctx.conn(), &me)?;
                 // Told it was removed, a device with a group lets nobody
@@ -427,16 +433,17 @@ impl Joiner {
                 {
                     ctx.join_group(&me, &info.group)?;
                 }
-                let waits = (info.grouped && !info.accepts && !introduces).then(|| Joining {
-                    device: them.clone(),
-                    on: info
-                        .approvers
-                        .iter()
-                        .take(MAX_NAMES)
-                        .map(|name| clean_name(name))
-                        .filter(|name| !name.is_empty())
-                        .collect(),
-                });
+                let waits =
+                    (trusted && info.grouped && !info.accepts && !introduces).then(|| Joining {
+                        device: them.clone(),
+                        on: info
+                            .approvers
+                            .iter()
+                            .take(MAX_NAMES)
+                            .map(|name| clean_name(name))
+                            .filter(|name| !name.is_empty())
+                            .collect(),
+                    });
                 let now = joining(ctx.conn())?;
                 let done = now.as_ref().is_some_and(|j| j.device == them);
                 if waits.is_some() && waits != now || waits.is_none() && done {
