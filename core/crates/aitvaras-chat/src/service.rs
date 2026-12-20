@@ -242,7 +242,7 @@ struct Session {
     launching: tokio::sync::Mutex<()>,
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
-    sending: tokio::sync::Mutex<()>,
+    sending: Arc<tokio::sync::Mutex<()>>,
     /// When the usage window resets (Unix seconds), as the agent last said.
     last_reset: Mutex<Option<u64>>,
     /// `ScheduleWakeup` calls waiting for their result, by call ID: a
@@ -670,7 +670,8 @@ impl ChatService {
                             .into_iter()
                             .map(|row| serde_json::from_str(&row.json))
                             .collect::<Result<Vec<Row>, _>>()?;
-                        let kind = parse_agent(&record.agent)
+                        // The agent the turn ran on, also with a switch pending.
+                        let kind = parse_agent(record.running_agent())
                             .map_err(|error| StoreError::Corrupt(error.to_string()))?;
                         edit_audit::finish(
                             ctx,
@@ -935,11 +936,17 @@ impl ChatService {
         mut start: TurnStart,
         queue_if_busy: bool,
     ) -> Result<Sent, ChatError> {
-        let record = self.record(chat).await?;
-        let kind = parse_agent(record.running_agent())?;
-        let mut session = self.session(&record, kind);
-        let guarded = Arc::clone(&session);
-        let _sending = guarded.sending.lock().await;
+        // A switch can replace the session while this waits: then again,
+        // on the one that replaced it.
+        let (mut session, _sending) = loop {
+            let record = self.record(chat).await?;
+            let kind = parse_agent(record.running_agent())?;
+            let session = self.session(&record, kind);
+            let sending = Arc::clone(&session.sending).lock_owned().await;
+            if self.is_current(&session) {
+                break (session, sending);
+            }
+        };
         let record = self.record(chat).await?;
         if record.archived {
             return Err(ChatError::Invalid(
@@ -1030,12 +1037,15 @@ impl ChatService {
         let (attachments, committed_here) = self.commit_attachments(chat, &mut start).await?;
         start.attachments = Attaching::Committed(attachments.clone());
         let mut record = record;
+        let mut _next_sending = None;
         match self
             .switch_gate(&record, &text, opening, &start, &attachments, &session)
             .await
         {
             Ok(switch::Gate::Stay) => {}
-            Ok(switch::Gate::Switched(next)) => {
+            Ok(switch::Gate::Switched(next, sending)) => {
+                // Held until the turn runs, like the old session's.
+                _next_sending = Some(sending);
                 session = next;
                 record = self.record(chat).await?;
             }
@@ -1299,6 +1309,7 @@ impl ChatService {
                     && !retry_only
                     && matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed)
                 {
+                    switch::settle(ctx, chat, record.status)?;
                     chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
                 }
                 Ok(())
@@ -3279,53 +3290,62 @@ impl ChatService {
         let mut sessions = lock(&self.sessions);
         sessions
             .entry(record.id)
-            .or_insert_with(|| {
-                Arc::new(Session {
-                    chat: record.id,
-                    project: record.project,
-                    kind,
-                    state: tokio::sync::Mutex::new(SessionState {
-                        transcript: Transcript::default(),
-                        base: record.rows,
-                        unsaved: BTreeSet::new(),
-                        started: HashMap::new(),
-                        thinking: HashMap::new(),
-                        private_thinking: false,
-                        edit_turn: None,
-                        unsaved_activity: None,
-                        pending_context: None,
-                    }),
-                    live: Mutex::new(Live {
-                        streaming_after: record.rows,
-                        ..Live::default()
-                    }),
-                    agent: Mutex::new(None),
-                    launched: Mutex::new(None),
-                    launched_model: Mutex::new(None),
-                    tools: Mutex::new(None),
-                    cwd: Mutex::new(None),
-                    launch_root: Mutex::new(None),
-                    turn_branch: Mutex::new(None),
-                    mail: Mutex::default(),
-                    overlaps: Mutex::default(),
-                    hook_token: Mutex::default(),
-                    shell: Mutex::default(),
-                    worktree_note: Mutex::new(None),
-                    hooks: Mutex::new(Vec::new()),
-                    events: Mutex::new(None),
-                    approvals: Mutex::new(PendingApprovals::default()),
-                    turn: AtomicU64::new(0),
-                    launching: tokio::sync::Mutex::new(()),
-                    sending: tokio::sync::Mutex::new(()),
-                    last_reset: Mutex::new(None),
-                    wakeup_calls: Mutex::new(HashMap::new()),
-                    flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
-                    own_wakeups: Mutex::new(HashSet::new()),
-                    caught_up: Mutex::new(None),
-                    catch_up_sent: Mutex::new(None),
-                })
-            })
+            .or_insert_with(|| Self::new_session(record, kind))
             .clone()
+    }
+
+    /// Whether `session` is still the chat's: a switch replaces it.
+    fn is_current(&self, session: &Arc<Session>) -> bool {
+        lock(&self.sessions)
+            .get(&session.chat)
+            .is_some_and(|current| Arc::ptr_eq(current, session))
+    }
+
+    fn new_session(record: &ChatRecord, kind: AgentKind) -> Arc<Session> {
+        Arc::new(Session {
+            chat: record.id,
+            project: record.project,
+            kind,
+            state: tokio::sync::Mutex::new(SessionState {
+                transcript: Transcript::default(),
+                base: record.rows,
+                unsaved: BTreeSet::new(),
+                started: HashMap::new(),
+                thinking: HashMap::new(),
+                private_thinking: false,
+                edit_turn: None,
+                unsaved_activity: None,
+                pending_context: None,
+            }),
+            live: Mutex::new(Live {
+                streaming_after: record.rows,
+                ..Live::default()
+            }),
+            agent: Mutex::new(None),
+            launched: Mutex::new(None),
+            launched_model: Mutex::new(None),
+            tools: Mutex::new(None),
+            cwd: Mutex::new(None),
+            launch_root: Mutex::new(None),
+            turn_branch: Mutex::new(None),
+            mail: Mutex::default(),
+            overlaps: Mutex::default(),
+            hook_token: Mutex::default(),
+            shell: Mutex::default(),
+            worktree_note: Mutex::new(None),
+            hooks: Mutex::new(Vec::new()),
+            events: Mutex::new(None),
+            approvals: Mutex::new(PendingApprovals::default()),
+            turn: AtomicU64::new(0),
+            launching: tokio::sync::Mutex::new(()),
+            sending: Arc::new(tokio::sync::Mutex::new(())),
+            last_reset: Mutex::new(None),
+            wakeup_calls: Mutex::new(HashMap::new()),
+            flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
+            own_wakeups: Mutex::new(HashSet::new()),
+            caught_up: Mutex::new(None),
+            catch_up_sent: Mutex::new(None),
+        })
     }
 
     async fn record(&self, chat: ChatId) -> Result<ChatRecord, ChatError> {

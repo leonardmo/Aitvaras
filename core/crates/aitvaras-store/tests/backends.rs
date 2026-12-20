@@ -257,3 +257,28 @@ fn a_backend_without_a_session_keeps_nothing() {
         .unwrap();
     assert_eq!((claude.session, claude.seen), (None, 0));
 }
+
+#[test]
+fn startup_stops_a_summary_turn_waiting_for_an_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    let other = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            backends::hold(ctx, chat, r#"{"queued":null,"summarizing_from":4}"#)?;
+            backends::hold(ctx, other, r#"{"summarizing_from":4,"summary":"done"}"#)
+        })
+        .unwrap();
+    let stopped = peer.store.write_blocking(chats::stop_all_active).unwrap();
+    assert_eq!(stopped, vec![chat]);
+    let status = |id| {
+        peer.store
+            .read(|c| chats::get(c, id))
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(chat), ChatStatus::Stopped);
+    assert_eq!(status(other), ChatStatus::NeedsYou);
+}

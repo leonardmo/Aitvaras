@@ -695,8 +695,11 @@ pub fn set_edit_audit(
 /// over-budget handover card keeps waiting: no turn runs there.
 /// What startup stops: every running turn, and every chat waiting for an
 /// answer except one waiting for the switch card (#282), which survives.
+/// A summary turn for that card waiting for an approval stops too.
 const STOPS_AT_START: &str = "status = 'running' OR (status = 'needs_you' \
-     AND id NOT IN (SELECT chat FROM chat_handover_waits))";
+     AND id NOT IN (SELECT chat FROM chat_handover_waits \
+     WHERE json_extract(wait, '$.summarizing_from') IS NULL \
+     OR json_extract(wait, '$.summary') IS NOT NULL))";
 
 pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
     let mut ids = Vec::new();

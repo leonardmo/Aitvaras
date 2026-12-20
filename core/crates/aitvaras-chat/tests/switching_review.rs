@@ -6,7 +6,6 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aitvaras_agents::transcript::Row;
 use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role, TurnOrigin, WakeReason};
 use aitvaras_chat::HandoverAnswer;
 use aitvaras_chat::handover::Choice;
@@ -116,11 +115,39 @@ async fn long_chat(s: &Setup, fake: &FakeLauncher) -> ChatId {
     chat
 }
 
-async fn settle() {
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+/// Waits until `done` holds, for state that isn't a store change (what an
+/// agent received, whether it was shut down): looks again every few ms.
+async fn eventually(label: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out: {label}");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
-/// A: a switch picked during a turn; the turn ends with nothing queued.
+/// The agent that got a message matching `sent`, and its kind.
+async fn got(fake: &FakeLauncher, sent: impl Fn(&str) -> bool) -> (Arc<FakeAgent>, AgentKind) {
+    let find = || {
+        let agents = fake.agents.lock().unwrap();
+        let kinds = fake.kinds.lock().unwrap();
+        agents
+            .iter()
+            .zip(kinds.iter())
+            .find(|(agent, _)| agent.sent().iter().any(|text| sent(text)))
+            .map(|(agent, kind)| (agent.clone(), *kind))
+    };
+    eventually("an agent to get the message", || find().is_some()).await;
+    find().unwrap()
+}
+
+fn card(s: &Setup, chat: ChatId) -> Option<aitvaras_chat::HandoverCard> {
+    s.store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()?
+        .card
+}
+
+/// A switch picked during a turn; the turn ends with nothing queued.
 #[tokio::test(flavor = "multi_thread")]
 async fn old_agent_stops_when_the_turn_ends() {
     let (s, fake) = with_models().await;
@@ -135,25 +162,13 @@ async fn old_agent_stops_when_the_turn_ends() {
     answer(&claude, "a1", "Beds first.");
     claude.end_turn();
     idle(&s, chat, ChatStatus::Idle).await;
-    settle().await;
-    let shut = claude.shut_down.load(Ordering::SeqCst);
-    eprintln!("PROBE A: old agent shut down after turn end = {shut}");
-    // Is its event loop still alive? A native start would make the chat run.
-    claude.emit(AgentEvent::TurnStarted {
-        origin: TurnOrigin::Autonomous(WakeReason::Wakeup),
-    });
-    settle().await;
-    eprintln!(
-        "PROBE A: status after a native start = {:?}",
-        s.chat(chat).status
-    );
-    assert!(
-        shut,
-        "the old agent stops when its turn ends with a switch waiting"
-    );
+    eventually("the old agent to stop", || {
+        claude.shut_down.load(Ordering::SeqCst)
+    })
+    .await;
 }
 
-/// B: the card is up; the user picks the old agent again instead of Cancel.
+/// The card is up; the user picks the old agent again instead of Cancel.
 #[tokio::test(flavor = "multi_thread")]
 async fn picking_the_old_agent_again_while_the_card_is_up() {
     let (s, fake) = with_models().await;
@@ -162,40 +177,13 @@ async fn picking_the_old_agent_again_while_the_card_is_up() {
     s.service.send(chat, "go on").await.unwrap();
     assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
     s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
-    settle().await;
-    let record = s.chat(chat);
-    let state = s
-        .store
-        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
-        .unwrap();
-    eprintln!(
-        "PROBE B: status={:?} pending={} card={:?} queue={} launched={}",
-        record.status,
-        record.switch_pending(),
-        state.as_ref().map(|s| s.card.is_some()),
-        s.queue(chat).len(),
-        fake.launched()
-    );
-    // Across a restart too.
-    let fake2 = Arc::new(FakeLauncher::default());
-    *fake2.models.lock().unwrap() = vec![model("m-1")];
-    *fake2.version.lock().unwrap() = Some("1.0.0".into());
-    let s = s.restart(fake2.clone()).await;
-    settle().await;
-    let record2 = s.chat(chat);
-    eprintln!(
-        "PROBE B: after restart status={:?} queue={} launched={}",
-        record2.status,
-        s.queue(chat).len(),
-        fake2.launched()
-    );
-    assert!(
-        record.status != ChatStatus::NeedsYou || state.is_some_and(|s| s.card.is_some()),
-        "the chat waits for the user with nothing to answer"
-    );
+    let (_, kind) = got(&fake, |text| text == "go on").await;
+    assert_eq!(kind, CLAUDE);
+    assert!(!s.chat(chat).switch_pending());
+    assert!(card(&s, chat).is_none());
 }
 
-/// C1: Summarize, but the old agent's CLI doesn't start.
+/// Summarize, but the old agent's CLI doesn't start.
 #[tokio::test(flavor = "multi_thread")]
 async fn summary_whose_agent_does_not_launch() {
     let (s, fake) = with_models().await;
@@ -203,28 +191,25 @@ async fn summary_whose_agent_does_not_launch() {
     s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
     s.service.send(chat, "go on").await.unwrap();
     fake.missing.lock().unwrap().push(CLAUDE);
-    let answered = s
+    let _ = s
         .service
         .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
         .await;
-    eprintln!("PROBE C1: answer = {answered:?}");
-    settle().await;
-    let record = s.chat(chat);
-    let card = s
-        .store
-        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+    s.wait_until("the failed summary", |s| {
+        let card = card(s, chat)?;
+        (!card.summarizing && card.failed.is_some()).then_some(())
+    })
+    .await;
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
         .unwrap()
-        .unwrap()
-        .card;
-    eprintln!("PROBE C1: status={:?} card={card:?}", record.status);
-    let card = card.unwrap();
-    assert!(
-        !card.summarizing,
-        "a summary that never started isn't being written"
-    );
+        .unwrap();
+    assert_eq!(returned.text, "go on");
 }
 
-/// C2: the app quits while the summary runs.
+/// The app quits while the summary runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_during_the_summary() {
     let (s, fake) = with_models().await;
@@ -242,26 +227,19 @@ async fn restart_during_the_summary() {
     *fake2.models.lock().unwrap() = vec![model("m-1")];
     *fake2.version.lock().unwrap() = Some("1.0.0".into());
     let s = s.restart(fake2.clone()).await;
-    settle().await;
-    let record = s.chat(chat);
-    let card = s
-        .store
-        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    let card = card(&s, chat).unwrap();
+    assert!(!card.summarizing && card.failed.is_some(), "{card:?}");
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
         .unwrap()
-        .unwrap()
-        .card;
-    eprintln!(
-        "PROBE C2: after restart status={:?} card={card:?}",
-        record.status
-    );
-    assert_ne!(
-        record.status,
-        ChatStatus::Running,
-        "no turn survives a restart"
-    );
+        .unwrap();
+    assert_eq!(returned.text, "go on");
 }
 
-/// E: rows this version can't read sit before the watermark.
+/// Rows this version can't read sit before the watermark.
 #[tokio::test(flavor = "multi_thread")]
 async fn unreadable_rows_before_the_watermark() {
     let (s, fake) = with_models().await;
@@ -276,8 +254,6 @@ async fn unreadable_rows_before_the_watermark() {
     answer(&codex, "c1", "Beds are dug.");
     codex.end_turn();
     idle(&s, chat, ChatStatus::Idle).await;
-    let rows: Vec<Row> = s.rows(chat);
-    eprintln!("PROBE E: rows = {}", rows.len());
     s.store
         .write(move |ctx| {
             ctx.conn()
@@ -295,7 +271,6 @@ async fn unreadable_rows_before_the_watermark() {
     let back = next_agent(&fake, 3).await;
     wait_sent(&back, 1).await;
     let catch_up = back.catch_ups()[0].clone().unwrap_or_default();
-    eprintln!("PROBE E: catch-up = {catch_up}");
     assert!(catch_up.contains("next step"), "it never saw that message");
 }
 
@@ -316,7 +291,8 @@ fn schedule_wakeup(agent: &FakeAgent, delay_s: u64, prompt: &str) {
     });
 }
 
-/// Control for A: without a switch, a native start makes the chat run.
+/// Control for the test above: without a switch, a native start makes the
+/// chat run.
 #[tokio::test(flavor = "multi_thread")]
 async fn control_native_start_runs() {
     let (s, fake) = with_models().await;
@@ -324,15 +300,23 @@ async fn control_native_start_runs() {
     claude.emit(AgentEvent::TurnStarted {
         origin: TurnOrigin::Autonomous(WakeReason::Wakeup),
     });
-    settle().await;
-    eprintln!(
-        "PROBE A0: status after a native start = {:?}",
-        s.chat(chat).status
-    );
-    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    idle(&s, chat, ChatStatus::Running).await;
 }
 
-/// A2: the old agent set a wake-up; the switch was picked during its turn.
+/// The old agent's wake-up fires on the new agent.
+async fn wakeup_fires_on_the_new_agent(s: &Setup, fake: &FakeLauncher, old: &FakeAgent) {
+    eventually("the old agent to stop", || {
+        old.shut_down.load(Ordering::SeqCst)
+    })
+    .await;
+    let due = s.store.now_ms() + 60_000;
+    s.clock.set_ms(due);
+    assert_eq!(s.service.fire_due_triggers().await, 1);
+    let (_, kind) = got(fake, |text| text.contains("Look again.")).await;
+    assert_eq!(kind, CODEX);
+}
+
+/// The old agent set a wake-up; the switch was picked during its turn.
 #[tokio::test(flavor = "multi_thread")]
 async fn wakeup_after_a_switch_picked_during_the_turn() {
     let (s, fake) = with_models().await;
@@ -348,22 +332,10 @@ async fn wakeup_after_a_switch_picked_during_the_turn() {
     answer(&claude, "a1", "Watching.");
     claude.end_turn();
     idle(&s, chat, ChatStatus::Idle).await;
-    settle().await;
-    let due = s.store.now_ms() + 60_000;
-    s.clock.set_ms(due);
-    let fired = s.service.fire_due_triggers().await;
-    eprintln!(
-        "PROBE A2: fired at due = {fired}, launched = {}, old shut down = {}",
-        fake.launched(),
-        claude.shut_down.load(Ordering::SeqCst)
-    );
-    assert_eq!(
-        fired, 1,
-        "the core fires the old agent's wake-up on the new one"
-    );
+    wakeup_fires_on_the_new_agent(&s, &fake, &claude).await;
 }
 
-/// A3: the same, but the switch was picked while the chat was idle.
+/// The same, but the switch was picked while the chat was idle.
 #[tokio::test(flavor = "multi_thread")]
 async fn wakeup_after_a_switch_picked_while_idle() {
     let (s, fake) = with_models().await;
@@ -379,33 +351,34 @@ async fn wakeup_after_a_switch_picked_while_idle() {
     claude.end_turn();
     idle(&s, chat, ChatStatus::Idle).await;
     s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
-    settle().await;
-    let due = s.store.now_ms() + 60_000;
-    s.clock.set_ms(due);
-    let fired = s.service.fire_due_triggers().await;
-    eprintln!(
-        "PROBE A3: fired at due = {fired}, launched = {}, old shut down = {}",
-        fake.launched(),
-        claude.shut_down.load(Ordering::SeqCst)
-    );
-    assert_eq!(fired, 1);
+    wakeup_fires_on_the_new_agent(&s, &fake, &claude).await;
 }
 
-/// F2: a command sent alone with an over-budget switch pending.
+/// A command sent alone with an over-budget switch pending runs on the
+/// agent the chat runs on; a message that starts with a path doesn't
+/// count as one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_alone_never_raises_the_card() {
     let (s, fake) = with_models().await;
     let chat = long_chat(&s, &fake).await;
     s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
-    let sent = s.service.send(chat, "/usage").await.unwrap();
-    eprintln!(
-        "PROBE F2: sent = {sent:?} status = {:?}",
-        s.chat(chat).status
-    );
-    assert_ne!(
+    s.service.send(chat, "/usage").await.unwrap();
+    let (_, kind) = got(&fake, |text| text == "/usage").await;
+    assert_eq!(kind, CLAUDE);
+    assert_ne!(s.chat(chat).status, ChatStatus::NeedsYou);
+    assert!(s.chat(chat).switch_pending(), "the switch still waits");
+    idle(&s, chat, ChatStatus::Running).await;
+    let claude = fake.latest();
+    claude.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service
+        .send(chat, "/var/log/build.log has the errors")
+        .await
+        .unwrap();
+    assert_eq!(
         s.chat(chat).status,
         ChatStatus::NeedsYou,
-        "a command alone never raises the card"
+        "a path is a message"
     );
 }
 
@@ -422,4 +395,202 @@ async fn compact_runs_on_the_current_agent_while_a_switch_waits() {
     assert_eq!(fake.kinds.lock().unwrap()[1], CLAUDE);
     assert_eq!(agent.sent(), ["/compact"]);
     assert!(s.chat(chat).switch_pending(), "the switch still waits");
+}
+
+/// A summary whose turn the user stopped while the old CLI was starting:
+/// the card shows it as failed and can be answered.
+async fn lost_summary() -> (Setup, Arc<common::GatedLauncher>, ChatId) {
+    let gated = common::GatedLauncher::new();
+    *gated.inner.models.lock().unwrap() = vec![model("m-1")];
+    *gated.inner.version.lock().unwrap() = Some("1.0.0".into());
+    let s = setup(gated.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    s.service.refresh_models(CODEX, false).await.unwrap();
+    gated.allow(1);
+    let chat = long_chat(&s, &gated.inner).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    let service = s.service.clone();
+    let summarize = tokio::spawn(async move {
+        service
+            .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+            .await
+    });
+    // A launch waiting at the gate isn't a store change: look again.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while gated.waiting.load(Ordering::SeqCst) < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "no summary launch");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    s.service.stop(chat).await.unwrap();
+    gated.open();
+    let _ = summarize.await.unwrap();
+    s.wait_until("the stopped summary", |s| {
+        let card = s
+            .store
+            .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+            .unwrap()?
+            .card?;
+        (!card.summarizing && card.failed.is_some()).then_some(())
+    })
+    .await;
+    (s, gated, chat)
+}
+
+async fn queue_empty(s: &Setup, chat: ChatId) {
+    s.wait_until("the held message to go", |s| {
+        s.store
+            .read(|c| aitvaras_store::turns::queue(c, chat))
+            .unwrap()
+            .is_empty()
+            .then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shorten_after_a_stopped_summary_sends_the_message() {
+    let (s, gated, chat) = lost_summary().await;
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let (_, kind) = got(&gated.inner, |text| text.contains("go on")).await;
+    assert_eq!(kind, CODEX);
+    queue_empty(&s, chat).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn summarize_again_after_a_stopped_summary() {
+    let (s, gated, chat) = lost_summary().await;
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    let (claude, kind) = got(&gated.inner, |text| text.contains("structured handover")).await;
+    assert_eq!(kind, CLAUDE);
+    answer(&claude, "s", "The plan so far: beds by the fence.");
+    claude.end_turn();
+    let (codex, kind) = got(&gated.inner, |text| text == "go on").await;
+    assert_eq!(kind, CODEX);
+    let catch_up = codex.catch_ups().into_iter().flatten().collect::<String>();
+    assert!(catch_up.contains("beds by the fence"), "{catch_up}");
+    queue_empty(&s, chat).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_a_stopped_summary_returns_the_message() {
+    let (s, _, chat) = lost_summary().await;
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "go on");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_old_agent_again_after_a_stopped_summary_sends_the_message() {
+    let (s, gated, chat) = lost_summary().await;
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    let (_, kind) = got(&gated.inner, |text| text == "go on").await;
+    assert_eq!(kind, CLAUDE);
+    queue_empty(&s, chat).await;
+    assert!(!s.chat(chat).switch_pending());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_after_a_stopped_summary_keeps_the_card_answerable() {
+    let (s, _, chat) = lost_summary().await;
+    s.service.resume(chat).await.unwrap();
+    let card = s
+        .store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()
+        .unwrap()
+        .card
+        .unwrap();
+    assert!(!card.summarizing, "{card:?}");
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "go on");
+}
+
+/// A newer message in a stopped chat whose card is up queues behind the
+/// held one, which keeps the card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_message_queues_behind_the_held_one() {
+    let (s, gated, chat) = lost_summary().await;
+    s.service.send(chat, "and the shed").await.unwrap();
+    let queue: Vec<String> = s.queue(chat).into_iter().map(|q| q.text).collect();
+    assert_eq!(queue, ["go on", "and the shed"]);
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "go on");
+    // Still over budget: now it waits for the card.
+    s.wait_until("the newer message's card", |s| {
+        let card = card(s, chat)?;
+        let queue = s.queue(chat);
+        (queue.len() == 1 && card.queued == Some(queue[0].id) && queue[0].text == "and the shed")
+            .then_some(())
+    })
+    .await;
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+    assert_eq!(gated.inner.kinds.lock().unwrap().len(), 2, "nothing ran");
+}
+
+/// A restart during a turn with a switch pending: the turn's edits are
+/// logged as the old agent's, which made them.
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_recovered_after_a_restart_belong_to_the_agent_that_ran() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = chat_with_history(&s, &fake, "plan the garden").await;
+    s.service.send(chat, "write it down").await.unwrap();
+    wait_sent(&claude, 2).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    assert!(s.chat(chat).switch_pending());
+    claude.emit(AgentEvent::ToolStarted {
+        call: "edit".into(),
+        name: "Write".into(),
+        input: serde_json::json!({"file_path": "note.txt"}),
+    });
+    claude.emit(AgentEvent::ToolFinished {
+        call: "edit".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::json!("saved"),
+    });
+    s.wait_until("the edit row", |s| {
+        s.rows(chat)
+            .iter()
+            .any(|row| matches!(row, aitvaras_agents::transcript::Row::Tool { .. }))
+            .then_some(())
+    })
+    .await;
+    // The app died: a new service recovers what the old one left.
+    let recovery = aitvaras_chat::ChatService::new(
+        s.store.clone(),
+        s.engine.clone(),
+        fake.clone(),
+        s.dir.path().join("workspace"),
+        s.inputs.clone(),
+    );
+    recovery.recover().await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    let entries = s.entries();
+    let edit = entries
+        .iter()
+        .find(|entry| entry.detail.as_deref() == Some("note.txt"))
+        .unwrap();
+    assert_eq!(edit.provenance.agent.as_deref(), Some("claude"));
+    s.service.shutdown().await;
 }

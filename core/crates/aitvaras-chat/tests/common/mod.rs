@@ -535,6 +535,11 @@ impl GatedLauncher {
     pub fn open(&self) {
         self.gate.add_permits(1_000);
     }
+
+    /// Lets the next `n` launches through.
+    pub fn allow(&self, n: usize) {
+        self.gate.add_permits(n);
+    }
 }
 
 #[async_trait]
@@ -549,6 +554,17 @@ impl Launcher for GatedLauncher {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         self.gate.acquire().await.unwrap().forget();
         self.inner.launch(kind, cwd, start, mode).await
+    }
+
+    async fn cli_version(&self, kind: AgentKind) -> Option<String> {
+        self.inner.cli_version(kind).await
+    }
+
+    async fn models(
+        &self,
+        kind: AgentKind,
+    ) -> Result<Vec<aitvaras_agents::ModelInfo>, LaunchError> {
+        self.inner.models(kind).await
     }
 }
 

@@ -52,6 +52,15 @@ impl Wait {
             && self.failed.is_none()
             && matches!(status, ChatStatus::Failed | ChatStatus::Stopped)
     }
+    /// A lost summary as what it is: a failed one, with its reason.
+    fn settled(mut self, status: ChatStatus) -> Self {
+        if self.summary_lost(status) {
+            self.summarizing_from = None;
+            self.failed = Some(SUMMARY_LOST.into());
+        }
+        self
+    }
+
     fn read(conn: &Connection, chat: ChatId) -> Result<Option<Self>, StoreError> {
         Ok(backends::wait(conn, chat)?.map(|json| serde_json::from_str(&json).unwrap_or_default()))
     }
@@ -60,6 +69,27 @@ impl Wait {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
     }
 }
+
+/// Stores a lost summary as failed, in the same write that takes the chat
+/// out of Failed or Stopped (Resume): after it, nothing tells it from a
+/// running one.
+pub(super) fn settle(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    status: ChatStatus,
+) -> Result<(), StoreError> {
+    let Some(wait) = Wait::read(ctx.conn(), chat)? else {
+        return Ok(());
+    };
+    let settled = wait.clone().settled(status);
+    if settled != wait {
+        backends::set_wait(ctx, chat, &settled.json())?;
+    }
+    Ok(())
+}
+
+/// Why a summary turn that ended on its own didn't bring one.
+const SUMMARY_LOST: &str = "its turn ended before it wrote one.";
 
 /// The user's answer to the over-budget card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,8 +148,9 @@ pub struct BackendSession {
 pub(super) enum Gate {
     /// No switch is pending, or the turn runs on the current backend.
     Stay,
-    /// The switch applied: the turn runs on this session.
-    Switched(Arc<Session>),
+    /// The switch applied: the turn runs on this session, whose Send lock
+    /// this holds.
+    Switched(Arc<Session>, tokio::sync::OwnedMutexGuard<()>),
     /// Over budget: the message waits in the queue for the card.
     Held(Uuid),
 }
@@ -212,15 +243,16 @@ pub fn handover_state(
         handover::tokens(&handover::full(&header, &prepared.missed))
     };
     let budget = handover::budget(prepared.window);
-    let card = match &prepared.wait {
+    let card = match prepared
+        .wait
+        .clone()
+        .map(|wait| wait.settled(record.status))
+    {
         Some(wait) => Some(HandoverCard {
             queued: wait.queued,
             summarize_blocked: summarize_blocked(conn, record)?,
             summarizing: wait.summarizing(record.status),
-            failed: wait.failed.clone().or_else(|| {
-                wait.summary_lost(record.status)
-                    .then(|| "The summary didn't arrive.".to_owned())
-            }),
+            failed: wait.failed,
         }),
         None => None,
     };
@@ -307,7 +339,13 @@ impl ChatService {
                 if pending || backends::release(ctx, chat)?.is_none() {
                     return Ok(false);
                 }
-                turns::set_queue_paused(ctx, chat, false)?;
+                // The held message is the user's: it goes now, also after
+                // a summary that ended with Stop or a failure.
+                turns::pause_automation(ctx, chat, false)?;
+                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if matches!(record.status, ChatStatus::Stopped | ChatStatus::Failed) {
+                    chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                }
                 Ok(true)
             })
             .await?;
@@ -331,6 +369,11 @@ impl ChatService {
             return;
         }
         let _launching = session.launching.lock().await;
+        // A turn may have started on it meanwhile (a native wake-up).
+        match self.record(chat).await {
+            Ok(record) if record.switch_pending() && !record.status.is_active() => {}
+            _ => return,
+        }
         self.detach(&session).await;
     }
 
@@ -391,7 +434,7 @@ impl ChatService {
                     handover::shortened(&header, missed, &prepared.files, &file_text, budget),
                     How::Shortened,
                 ))
-            } else if text.trim_start().starts_with('/') && prepared.wait.is_none() {
+            } else if is_command(text) && prepared.wait.is_none() {
                 // A command alone never raises the card: it runs where the
                 // chat runs now, and the switch waits for a message.
                 return Ok(Gate::Stay);
@@ -409,27 +452,38 @@ impl ChatService {
             let _launching = old.launching.lock().await;
             self.detach(old).await;
         }
-        {
-            let mut sessions = lock(&self.sessions);
-            if sessions.get(&chat).is_some_and(|s| Arc::ptr_eq(s, old)) {
-                sessions.remove(&chat);
-            }
-        }
+        // The new session takes the chat, locked, before the switch is
+        // written: a Send that reads the new agent waits for this turn to
+        // run, then joins the queue.
+        let fresh = self.record(chat).await?;
+        let session = ChatService::new_session(&fresh, to);
+        let sending = Arc::clone(&session.sending).lock_owned().await;
+        lock(&self.sessions).insert(chat, Arc::clone(&session));
         let seen = prepared.seen;
         let catch_up = made.as_ref().map(|(text, _)| text.clone());
-        self.store
+        let applied = self
+            .store
             .write(move |ctx| {
                 backends::apply(ctx, chat, seen, catch_up.as_deref())?;
                 backends::discard_wait(ctx, chat)
             })
-            .await?;
-        let record = self.record(chat).await?;
-        let session = self.session(&record, to);
+            .await;
+        if let Err(error) = applied {
+            // Not switched: the next Send makes the old agent's session.
+            let mut sessions = lock(&self.sessions);
+            if sessions
+                .get(&chat)
+                .is_some_and(|s| Arc::ptr_eq(s, &session))
+            {
+                sessions.remove(&chat);
+            }
+            return Err(error.into());
+        }
         if let Some((text, how)) = made {
             *lock(&session.caught_up) =
                 Some(handover::marker(missed.messages(), &how, &text, &file_text));
         }
-        Ok(Gate::Switched(session))
+        Ok(Gate::Switched(session, sending))
     }
 
     /// Holds the message at the head of the queue until the user answers
@@ -446,12 +500,38 @@ impl ChatService {
         let attachments = attachments.to_vec();
         let dequeue = start.dequeue;
         let delivery = start.delivery;
+        let from_user = start.from_user;
         let mut wait = wait.unwrap_or_default();
         wait.choice = None;
         wait.summarizing_from = None;
         let id = self
             .store
             .write(move |ctx| {
+                // A newer message while one already waits for the card (a
+                // stopped chat): it queues behind that one, which keeps
+                // the card.
+                let held = wait.queued.filter(|held| {
+                    Some(*held) != dequeue
+                        && turns::queue(ctx.conn(), chat)
+                            .is_ok_and(|queue| queue.iter().any(|item| item.id == *held))
+                });
+                if held.is_some() && dequeue.is_none() {
+                    if let Some(delivery) = delivery
+                        && !turns::mark_delivered(ctx, chat, delivery)?
+                    {
+                        return Err(StoreError::Refused(super::flow::ALREADY_DELIVERED));
+                    }
+                    if from_user
+                        && chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused)
+                    {
+                        // A Send resumes a stopped chat, as everywhere.
+                        turns::pause_automation(ctx, chat, false)?;
+                    }
+                    let id = turns::enqueue_with(ctx, chat, &text, &attachments)?;
+                    backends::set_wait(ctx, chat, &wait.json())?;
+                    chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)?;
+                    return Ok(id);
+                }
                 let id = match dequeue {
                     Some(id) => id,
                     None => {
@@ -581,7 +661,9 @@ impl ChatService {
                 self.store
                     .write(move |ctx| {
                         backends::set_wait(ctx, chat, &next.json())?;
-                        // The message waits for the summary, not the user.
+                        // The user's answer resumes a stopped chat; the
+                        // message waits for the summary, not the user.
+                        turns::pause_automation(ctx, chat, false)?;
                         turns::set_queue_paused(ctx, chat, true)?;
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
@@ -615,7 +697,8 @@ impl ChatService {
                 self.store
                     .write(move |ctx| {
                         backends::set_wait(ctx, chat, &next.json())?;
-                        turns::set_queue_paused(ctx, chat, false)?;
+                        // The user's answer resumes a stopped chat.
+                        turns::pause_automation(ctx, chat, false)?;
                         chats::set_status(ctx, chat, ChatStatus::Idle, None)
                     })
                     .await?;
@@ -759,5 +842,34 @@ impl ChatService {
             .store
             .write(move |ctx| backends::save_window(ctx, agent, &model, window))
             .await;
+    }
+}
+
+/// A slash command alone ("/compact", "/status now"), not a message that
+/// starts with a path ("/var/log/build.log has the errors").
+fn is_command(text: &str) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let name = rest.split_whitespace().next().unwrap_or("");
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::is_command;
+
+    #[test]
+    fn commands_and_paths() {
+        assert!(is_command("/compact"));
+        assert!(is_command("  /status now"));
+        assert!(is_command("/plugin:run x"));
+        assert!(!is_command("/var/log/build.log has the errors"));
+        assert!(!is_command("/tmp/x.txt"));
+        assert!(!is_command("/"));
+        assert!(!is_command("compact"));
     }
 }

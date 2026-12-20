@@ -1517,3 +1517,97 @@ async fn a_switch_shows_its_catch_up_and_the_old_session() {
         matches!(&window.rows.last().unwrap().item, TranscriptItem::User { text, .. } if text == "Now the shed")
     );
 }
+
+/// Cancel on the over-budget card gives the message back with its
+/// attachments staged again, so the editor can send them later.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_on_the_card_restages_the_attachments() {
+    use aitvaras_agents::{AgentEvent, ModelInfo};
+    use aitvaras_viewmodels::HandoverChoice;
+
+    let c = open_chats().await;
+    let core = &c.h.core;
+    *c.launcher.models.lock().unwrap() = vec![ModelInfo {
+        id: "m-1".into(),
+        aliases: Vec::new(),
+        name: "m-1".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
+    core.refresh_agent_models(ChatAgent::ClaudeCode)
+        .await
+        .unwrap();
+    core.refresh_agent_models(ChatAgent::Codex).await.unwrap();
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, &"x".repeat(4_000))
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, TAIL, mirror.clone())
+        .unwrap();
+    let claude = c.launcher.latest().await;
+    claude.emit(AgentEvent::SessionStarted {
+        session: "claude-1".into(),
+    });
+    claude.end_turn();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.state != ChatState::Running)
+        })
+        .await;
+    core.store()
+        .write(|ctx| aitvaras_store::backends::save_window(ctx, "codex", "m-1", 2_000))
+        .await
+        .unwrap();
+    core.set_chat_agent(&chat, ChatAgent::Codex, "m-1", "")
+        .await
+        .unwrap();
+
+    let staged = core
+        .stage_attachment_data("notes.txt", b"remember the milk".to_vec())
+        .await
+        .unwrap();
+    core.send_message_with(&chat, "Now the shed", std::slice::from_ref(&staged.id))
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| {
+            mirror
+                .window()
+                .live
+                .is_some_and(|l| l.handover.is_some_and(|h| h.card.is_some()))
+        })
+        .await;
+
+    let returned = core
+        .answer_handover(&chat, HandoverChoice::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "Now the shed");
+    assert_eq!(returned.attachments.len(), 1);
+    let back = &returned.attachments[0];
+    assert_eq!(back.name, "notes.txt");
+    let path = back.path.clone().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"remember the milk");
+    // Staged again: it can go with the next message.
+    core.send_message_with(&chat, "Now the shed", std::slice::from_ref(&back.id))
+        .await
+        .unwrap();
+    // Still over budget, so it waits on the card again, attachment kept.
+    let again = core
+        .answer_handover(&chat, HandoverChoice::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.attachments.len(), 1);
+}
