@@ -545,12 +545,8 @@ struct Composer: View {
             if let handover = live?.handover {
                 if let card = handover.card {
                     HandoverCard(handover: handover, card: card) { choice in
-                        Task {
-                            // Cancel gives the message back to the editor.
-                            if let text = await session.answerHandover(choice) {
-                                session.draft = text + (session.draft.isEmpty ? "" : "\n" + session.draft)
-                            }
-                        }
+                        // Cancel gives the message back to the editor.
+                        Task { await session.answerHandover(choice) }
                     }
                 } else {
                     CatchUpLine(handover: handover)

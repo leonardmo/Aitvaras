@@ -111,7 +111,9 @@ pub use transcript::{
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, TurnActivity, TurnPhase,
 };
-pub use turn_flow::{HandoverChoice, QueuedMessage, StopActions, TurnAction, UsageLimitOptions};
+pub use turn_flow::{
+    HandoverChoice, QueuedMessage, ReturnedMessage, StopActions, TurnAction, UsageLimitOptions,
+};
 pub use usage::{AgentUsage, UsageListener, UsagePatch, UsageWindow};
 
 #[cfg(feature = "ffi")]

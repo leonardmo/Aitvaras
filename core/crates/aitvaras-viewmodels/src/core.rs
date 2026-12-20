@@ -2523,7 +2523,7 @@ impl Core {
         Ok(self.chats.discard_attachment(id).await?)
     }
 
-    fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {
+    pub(crate) fn staged_view(&self, staged: &aitvaras_agents::AttachmentRef) -> AttachmentView {
         let path = self.chats.attachments().staged_file(staged);
         AttachmentView::new(staged, path)
     }

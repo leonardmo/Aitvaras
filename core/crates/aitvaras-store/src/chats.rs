@@ -520,27 +520,6 @@ pub fn set_session(ctx: &mut WriteCtx<'_>, id: ChatId, session: &str) -> Result<
     Ok(())
 }
 
-/// "Continue with…" another agent: the chat runs on `agent` from now on,
-/// with a fresh native session, `catch_up` for its first turn, and a
-/// model and effort of its own.
-pub fn switch_agent(
-    ctx: &mut WriteCtx<'_>,
-    id: ChatId,
-    agent: &str,
-    (model, effort): (&str, &str),
-    catch_up: &str,
-) -> Result<(), StoreError> {
-    require(ctx, id)?;
-    ctx.conn().execute(
-        "UPDATE chats SET agent = ?2, session = NULL, catch_up = ?3, model = ?4, effort = ?5 \
-         WHERE id = ?1",
-        params![id.as_bytes().as_slice(), agent, catch_up, model, effort],
-    )?;
-    ctx.changed(Change::Chats);
-    ctx.changed(Change::Chat(id));
-    Ok(())
-}
-
 pub fn mark_seen(ctx: &mut WriteCtx<'_>, id: ChatId) -> Result<(), StoreError> {
     let changed = ctx.conn().execute(
         "UPDATE chats SET unseen = 0 WHERE id = ?1 AND unseen != 0",
@@ -703,12 +682,17 @@ pub fn set_edit_audit(
 /// At startup: no turn survives a restart, so running and waiting chats
 /// become stopped. Returns them. A chat whose message waits for the
 /// over-budget handover card keeps waiting: no turn runs there.
+/// What startup stops: every running turn, and every chat waiting for an
+/// answer except one waiting for the switch card (#282), which survives.
+const STOPS_AT_START: &str = "status = 'running' OR (status = 'needs_you' \
+     AND id NOT IN (SELECT chat FROM chat_handover_waits))";
+
 pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
     let mut ids = Vec::new();
     {
         let mut statement = ctx
             .conn()
-            .prepare("SELECT id FROM chats WHERE status IN ('running', 'needs_you') AND id NOT IN (SELECT chat FROM chat_handover_waits)")?;
+            .prepare(&format!("SELECT id FROM chats WHERE {STOPS_AT_START}"))?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let bytes: Vec<u8> = row.get(0)?;
@@ -719,8 +703,7 @@ pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError
     }
     if !ids.is_empty() {
         ctx.conn().execute(
-            "UPDATE chats SET status = 'stopped' WHERE status IN ('running', 'needs_you') \
-             AND id NOT IN (SELECT chat FROM chat_handover_waits)",
+            &format!("UPDATE chats SET status = 'stopped' WHERE {STOPS_AT_START}"),
             [],
         )?;
         ctx.changed(Change::Chats);

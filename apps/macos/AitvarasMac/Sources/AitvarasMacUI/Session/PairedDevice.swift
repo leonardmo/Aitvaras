@@ -220,6 +220,17 @@ enum ChatTarget: @unchecked Sendable {
         }
     }
 
+    /// The over-budget card's answer (#282). Cancel on this Mac returns
+    /// the message with its attachments; another device keeps them.
+    func answerHandover(chat: String, choice: HandoverChoice) async throws -> ReturnedMessage? {
+        switch self {
+        case .mac(let c): return try await c.answerHandover(chatId: chat, choice: choice)
+        case .device(let r):
+            try await r.turnAction(chatId: chat, action: .handover(choice: choice))
+            return nil
+        }
+    }
+
     func markSeen(chat: String) async throws {
         switch self {
         case .mac(let c): try await c.markChatSeen(chatId: chat)

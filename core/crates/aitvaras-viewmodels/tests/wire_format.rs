@@ -399,6 +399,14 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::Turn {
+                chat: "c".into(),
+                action: TurnAction::Handover {
+                    choice: aitvaras_viewmodels::HandoverChoice::Summarize,
+                },
+            },
+        },
+        AppMessage::Action {
             action: Action::DeliverQueued {
                 chat: "c".into(),
                 id: "q".into(),

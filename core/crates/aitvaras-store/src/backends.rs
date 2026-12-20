@@ -117,7 +117,13 @@ pub fn apply(
         [key],
         |row| row.get(0),
     )?;
-    let left_at = from.map_or(record.rows, |from| (from.max(0) as u64).min(record.rows));
+    // Without a session it keeps nothing: back on it, it starts fresh on
+    // the whole chat (a chat that arrived by Move and never ran here).
+    let left_at = if record.session.is_none() {
+        0
+    } else {
+        from.map_or(record.rows, |from| (from.max(0) as u64).min(record.rows))
+    };
     ctx.conn().execute(
         "INSERT OR REPLACE INTO chat_backends (chat, backend, session, seen) VALUES (?1, ?2, ?3, ?4)",
         params![key, record.ran, record.session, left_at as i64],
@@ -162,21 +168,6 @@ pub fn set_catch_up(
         "UPDATE chats SET catch_up = ?2, catch_up_from = ?3 WHERE id = ?1",
         params![chat.as_bytes().as_slice(), text, from as i64],
     )?;
-    Ok(())
-}
-
-/// Forgets a parked backend's session that couldn't be resumed: switching
-/// back starts it fresh, with a full handover.
-pub fn forget_session(
-    ctx: &mut WriteCtx<'_>,
-    chat: ChatId,
-    backend: &str,
-) -> Result<(), StoreError> {
-    ctx.conn().execute(
-        "UPDATE chat_backends SET session = NULL, seen = 0 WHERE chat = ?1 AND backend = ?2",
-        params![chat.as_bytes().as_slice(), backend],
-    )?;
-    ctx.changed(Change::Chat(chat));
     Ok(())
 }
 

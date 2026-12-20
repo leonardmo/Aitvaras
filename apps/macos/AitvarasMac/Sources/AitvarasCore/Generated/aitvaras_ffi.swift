@@ -864,6 +864,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
+    /**
+     * Answers the over-budget handover card (#282); Cancel returns the
+     * waiting message for the editor.
+     */
+    func answerHandover(chatId: String, choice: HandoverChoice) async throws  -> ReturnedMessage?
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -1437,6 +1443,26 @@ open func allowProposalAgain(id: String, revision: UInt32)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Answers the over-budget handover card (#282); Cancel returns the
+     * waiting message for the editor.
+     */
+open func answerHandover(chatId: String, choice: HandoverChoice)async throws  -> ReturnedMessage?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_handover(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterTypeHandoverChoice_lower(choice)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeReturnedMessage.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5312,6 +5338,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeReturnedMessage: FfiConverterRustBuffer {
+    typealias SwiftType = ReturnedMessage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeReturnedMessage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeReturnedMessage.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeWorkerEdit: FfiConverterRustBuffer {
     typealias SwiftType = WorkerEdit?
 
@@ -5690,6 +5740,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again() != 62215) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover() != 21589) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan() != 21418) {

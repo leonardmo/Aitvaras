@@ -149,6 +149,17 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "turn",
+      "chat": "c",
+      "action": {
+        "type": "handover",
+        "choice": "summarize"
+      }
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "deliverQueued",
       "chat": "c",
       "id": "q",

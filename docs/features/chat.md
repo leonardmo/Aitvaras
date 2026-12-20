@@ -24,7 +24,8 @@ issues from that app that are still wanted.
       last transcript row it saw) in the chat, out of sight. Switching back
       resumes that session, and the handover holds only what it missed. A
       session that can't be resumed is replaced by a fresh one with a full
-      handover.
+      handover (not built yet: #351). A backend that left without a
+      session starts fresh on the whole chat.
     - The handover holds user messages and answers in full and one line per
       tool call ("Edited src/a.rs", "Ran cargo test: failed"); tool output
       and thinking stay out. **Budget:** a quarter of the new model's
@@ -58,7 +59,9 @@ issues from that app that are still wanted.
       line per left-out stretch, then every file touched in the chat, then
       the newest messages filling the rest), **Send everything** (only
       while it fits in 75 % of a known window), and **Cancel** (the message
-      goes back into the editor). A command sent alone never raises it.
+      goes back into the editor). A command sent alone never raises it: it
+      runs on the agent the chat still runs on, and the switch waits for
+      the next message.
     - The "Caught up" line is stored with the turn's start and sits above
       its message; Show expands the exact text sent and links the file. It
       says "Shortened" or "Summarized by ‹agent›" when so. A Send the

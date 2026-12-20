@@ -38,6 +38,20 @@ pub(super) struct Wait {
 }
 
 impl Wait {
+    /// The old agent writes the summary now. Its turn can also end without
+    /// a turn-end event (its CLI didn't start, Stop before it attached, a
+    /// restart): the chat is then Failed or Stopped, and nothing is.
+    fn summarizing(&self, status: ChatStatus) -> bool {
+        self.summarizing_from.is_some() && self.summary.is_none() && !self.summary_lost(status)
+    }
+
+    /// A summary turn ended without its summary or its reason.
+    fn summary_lost(&self, status: ChatStatus) -> bool {
+        self.summarizing_from.is_some()
+            && self.summary.is_none()
+            && self.failed.is_none()
+            && matches!(status, ChatStatus::Failed | ChatStatus::Stopped)
+    }
     fn read(conn: &Connection, chat: ChatId) -> Result<Option<Self>, StoreError> {
         Ok(backends::wait(conn, chat)?.map(|json| serde_json::from_str(&json).unwrap_or_default()))
     }
@@ -131,13 +145,20 @@ fn rows(conn: &Connection, chat: ChatId, first: u64, last: u64) -> Result<Vec<Ro
         .collect())
 }
 
-fn prepare(conn: &Connection, record: &ChatRecord) -> Result<Prepared, StoreError> {
+/// What the new backend missed: the rows after its watermark, by
+/// sequence, so rows this version can't read shift nothing. `files`: also
+/// every file the chat touched, for a shortened handover, which reads the
+/// whole chat.
+fn prepare(conn: &Connection, record: &ChatRecord, files: bool) -> Result<Prepared, StoreError> {
     let seen = backends::parked_one(conn, record.id, &record.agent)?
         .map_or(0, |parked| parked.seen)
         .min(record.rows);
-    let all = rows(conn, record.id, 1, record.rows)?;
-    let missed = Missed::read(all.iter().skip(seen as usize));
-    let files = Missed::read(&all).files;
+    let missed = Missed::read(&rows(conn, record.id, seen + 1, record.rows)?);
+    let files = if files {
+        Missed::read(&rows(conn, record.id, 1, record.rows)?).files
+    } else {
+        BTreeSet::new()
+    };
     Ok(Prepared {
         seen,
         missed,
@@ -178,7 +199,7 @@ pub fn handover_state(
     let (Ok(from), Ok(to)) = (parse_agent(&record.ran), parse_agent(&record.agent)) else {
         return Ok(None);
     };
-    let prepared = prepare(conn, record)?;
+    let prepared = prepare(conn, record, false)?;
     let header = handover::header(
         agent_title(from),
         agent_title(to),
@@ -195,8 +216,11 @@ pub fn handover_state(
         Some(wait) => Some(HandoverCard {
             queued: wait.queued,
             summarize_blocked: summarize_blocked(conn, record)?,
-            summarizing: wait.summarizing_from.is_some() && wait.summary.is_none(),
-            failed: wait.failed.clone(),
+            summarizing: wait.summarizing(record.status),
+            failed: wait.failed.clone().or_else(|| {
+                wait.summary_lost(record.status)
+                    .then(|| "The summary didn't arrive.".to_owned())
+            }),
         }),
         None => None,
     };
@@ -222,19 +246,22 @@ pub fn backend_sessions(
     if parked.iter().all(|p| p.session.is_none()) {
         return Ok(Vec::new());
     }
-    let all = rows(conn, record.id, 1, record.rows)?;
-    Ok(parked
-        .into_iter()
-        .filter(|p| p.session.is_some() && p.backend != record.running_agent())
-        .filter_map(|p| {
-            let agent = parse_agent(&p.backend).ok()?;
-            let new_messages = Missed::read(all.iter().skip(p.seen as usize)).messages() as u64;
-            Some(BackendSession {
-                agent,
-                new_messages,
-            })
-        })
-        .collect())
+    let mut sessions = Vec::new();
+    for parked in parked {
+        if parked.session.is_none() || parked.backend == record.running_agent() {
+            continue;
+        }
+        let Ok(agent) = parse_agent(&parked.backend) else {
+            continue;
+        };
+        // Only what it missed: this runs on every change to the chat.
+        let missed = rows(conn, record.id, parked.seen + 1, record.rows)?;
+        sessions.push(BackendSession {
+            agent,
+            new_messages: Missed::read(&missed).messages() as u64,
+        });
+    }
+    Ok(sessions)
 }
 
 /// The question the old agent answers for "Summarize".
@@ -254,7 +281,7 @@ impl ChatService {
     /// is idle, the old agent stops at once, so wake-ups it set are the
     /// core's to fire on the new one.
     pub async fn set_agent(
-        &self,
+        self: &Arc<Self>,
         chat: ChatId,
         kind: AgentKind,
         model: &str,
@@ -270,10 +297,23 @@ impl ChatService {
         let models = self.agent_models(kind).await?;
         let (model, effort) = super::pin_choice(kind, &models, model, effort)?;
         let name = agent_name(kind);
-        self.store
-            .write(move |ctx| backends::pick(ctx, chat, name, &model, &effort))
+        let cancelled = self
+            .store
+            .write(move |ctx| {
+                backends::pick(ctx, chat, name, &model, &effort)?;
+                // Back to the agent it runs on: no switch, so no card. A
+                // message held for one goes as it is.
+                let pending = chats::get(ctx.conn(), chat)?.is_some_and(|r| r.switch_pending());
+                if pending || backends::release(ctx, chat)?.is_none() {
+                    return Ok(false);
+                }
+                turns::set_queue_paused(ctx, chat, false)?;
+                Ok(true)
+            })
             .await?;
-        if !record.status.is_active() {
+        if cancelled {
+            self.kick_queue(chat);
+        } else if !record.status.is_active() {
             self.park_idle(chat).await;
         }
         Ok(())
@@ -315,7 +355,7 @@ impl ChatService {
         let to = parse_agent(&record.agent)?;
         let rec = record.clone();
         let prepared = self
-            .read(move |store| store.read(|conn| prepare(conn, &rec)))
+            .read(move |store| store.read(|conn| prepare(conn, &rec, true)))
             .await?;
         let file =
             crate::attachments::chat_dir(self.attachments().root(), chat).join(TRANSCRIPT_FILE);
@@ -351,6 +391,10 @@ impl ChatService {
                     handover::shortened(&header, missed, &prepared.files, &file_text, budget),
                     How::Shortened,
                 ))
+            } else if text.trim_start().starts_with('/') && prepared.wait.is_none() {
+                // A command alone never raises the card: it runs where the
+                // chat runs now, and the switch waits for a message.
+                return Ok(Gate::Stay);
             } else {
                 return self
                     .hold(chat, text, start, attachments, prepared.wait)
@@ -481,7 +525,7 @@ impl ChatService {
             .read(move |store| store.read(|conn| Wait::read(conn, chat)))
             .await?
             .ok_or(ChatError::NotFound("message waiting for a handover choice"))?;
-        if wait.summarizing_from.is_some() && wait.summary.is_none() && record.status.is_active() {
+        if wait.summarizing(record.status) {
             return Err(ChatError::Busy);
         }
         match answer {
@@ -603,7 +647,11 @@ impl ChatService {
                     .await
                     .unwrap_or_default();
                 if queued.is_empty() {
-                    self.park_idle(chat).await;
+                    // Not from here: this runs in the session's own event
+                    // task, which detaching aborts and waits for.
+                    let service = Arc::clone(self);
+                    self.runtime
+                        .spawn(async move { service.park_idle(chat).await });
                 }
             }
             return;

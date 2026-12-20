@@ -762,12 +762,22 @@ public final class AppSession {
     }
 
     /// Answers the over-budget handover card (#282). Cancel takes the
-    /// waiting message out of the queue and returns its text for the editor.
-    public func answerHandover(_ choice: HandoverChoice) async -> String? {
-        let live = openChat?.transcript.state.live
-        let waiting = live?.handover?.card?.queued.flatMap { id in live?.queue.first { $0.id == id }?.text }
-        guard await turn(.handover(choice: choice)) else { return nil }
-        return choice == .cancel ? waiting : nil
+    /// waiting message out of the queue and puts it back into the editor,
+    /// with its attachments where the chat runs on this Mac.
+    public func answerHandover(_ choice: HandoverChoice) async {
+        guard let chat = openChat else { return }
+        let live = chat.transcript.state.live
+        let waiting = live.handover?.card?.queued.flatMap { id in live.queue.first { $0.id == id }?.text }
+        do {
+            let returned = try await chat.target.answerHandover(chat: chat.id, choice: choice)
+            guard choice == .cancel, let text = returned?.text ?? waiting else { return }
+            draft = draft.isEmpty ? text : text + "\n" + draft
+            for attachment in returned?.attachments ?? [] {
+                staged.append(StagedAttachment(name: attachment.name, state: .ready(attachment)))
+            }
+        } catch {
+            lastError = Self.describe(error)
+        }
     }
 
     /// Sets the folder a project's agents work in on this Mac.

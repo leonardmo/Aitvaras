@@ -235,3 +235,25 @@ fn windows_are_remembered_per_agent_and_model() {
     assert_eq!(window("claude", "gpt-x"), None);
     assert_eq!(window("codex", ""), None);
 }
+
+#[test]
+fn a_backend_without_a_session_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    peer.store
+        .write_blocking(move |ctx| {
+            ctx.conn()
+                .execute("UPDATE chats SET session = NULL", [])
+                .map_err(StoreError::from)?;
+            backends::pick(ctx, chat, "codex", "gpt-x", "")?;
+            backends::apply(ctx, chat, 0, None).map(|_| ())
+        })
+        .unwrap();
+    let claude = peer
+        .store
+        .read(|c| backends::parked_one(c, chat, "claude"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((claude.session, claude.seen), (None, 0));
+}

@@ -351,6 +351,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(uint64_t ptr, R
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(uint64_t ptr, RustBuffer id, uint32_t revision
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_handover(uint64_t ptr, RustBuffer chat_id, RustBuffer choice
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_PLAN
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_plan(uint64_t ptr, RustBuffer chat_id, RustBuffer request, int8_t approve, RustBuffer feedback
@@ -1482,6 +1487,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_agent_models(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ALLOW_PROPOSAL_AGAIN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ALLOW_PROPOSAL_AGAIN
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_HANDOVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_HANDOVER
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover(void
     
 );
 #endif

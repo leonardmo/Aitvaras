@@ -9050,6 +9050,64 @@ public func FfiConverterTypeQueuedMessage_lift(_ buf: RustBuffer) throws -> Queu
 
 
 /**
+ * A message Cancel on the handover card gave back, for the editor: its
+ * text and its attachments, staged again.
+ */
+public struct ReturnedMessage: Equatable, Hashable {
+    public var text: String
+    public var attachments: [AttachmentView]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, attachments: [AttachmentView]) {
+        self.text = text
+        self.attachments = attachments
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReturnedMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReturnedMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReturnedMessage {
+        return
+            try ReturnedMessage(
+                text: FfiConverterString.read(from: &buf), 
+                attachments: FfiConverterSequenceTypeAttachmentView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReturnedMessage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterSequenceTypeAttachmentView.write(value.attachments, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReturnedMessage_lift(_ buf: RustBuffer) throws -> ReturnedMessage {
+    return try FfiConverterTypeReturnedMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReturnedMessage_lower(_ value: ReturnedMessage) -> RustBuffer {
+    return FfiConverterTypeReturnedMessage.lower(value)
+}
+
+
+/**
  * The Auto reviewer at work on an approval request (D33): the row says
  * "Reviewing…" with the stage and the time since `started_ms`.
  */
