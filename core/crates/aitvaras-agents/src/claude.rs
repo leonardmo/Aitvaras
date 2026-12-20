@@ -1727,6 +1727,22 @@ mod tests {
         assert_eq!(blocks[1]["type"], "image");
         assert_eq!(blocks[1]["source"]["data"], "cG5n");
 
+        // A PDF Claude reads natively goes inline as a document, whole.
+        let small = dir.path().join("page.pdf");
+        std::fs::write(&small, b"%PDF-1.7 page").unwrap();
+        let pdf = crate::input::Attachment {
+            path: small.clone(),
+            media_type: "application/pdf".into(),
+            name: "page.pdf".into(),
+            original: small,
+            resized: false,
+        };
+        let blocks = attachment_blocks(&pdf).await.unwrap();
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!(blocks[1]["type"], "document");
+        assert_eq!(blocks[1]["source"]["media_type"], "application/pdf");
+        assert_eq!(blocks[1]["source"]["data"], "JVBERi0xLjcgcGFnZQ==");
+
         let big = dir.path().join("book.pdf");
         std::fs::File::create(&big)
             .unwrap()
