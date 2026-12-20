@@ -4,10 +4,10 @@ name: Mac release
 # updates (D32, #148): signed with the one stable self-signed certificate,
 # zipped, and published with a signed Sparkle feed on the tag's release.
 #
-# - A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
-#   uploads the archive and `aitvaras-mac-appcast.xml` to the release.
-# - A manual run builds and signs the same way and keeps the files as a
-#   workflow artifact. Nothing is published.
+# A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
+# uploads the archive and `aitvaras-mac-appcast.xml` to the release. Only
+# tags: the signing certificate and the update key never sign a branch's
+# code, and there is no manual run (CI builds the app on every change).
 # Never runs on pull requests.
 #
 # Needs, added by the maintainer (CONTRIBUTING.md, "Mac updates"):
@@ -24,7 +24,6 @@ name: Mac release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -60,13 +59,9 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          # One version per release for every platform: the tag's. Manual
-          # runs use the project's.
-          if [ "$REF_TYPE" = tag ]; then
-            version=${REF_NAME#v}
-          else
-            version=$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' apps/macos/project.yml | head -1)
-          fi
+          # One version per release for every platform: the tag's.
+          [ "$REF_TYPE" = tag ] || { echo "::error::not a tag"; exit 1; }
+          version=${REF_NAME#v}
           # Release versions only: Sparkle compares them, and a pre-release
           # suffix would sort unpredictably.
           if ! printf '%s' "$version" | grep -Eq '^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'; then
@@ -104,8 +99,10 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
+          # Not extractable (-x) and usable by codesign only (-T): build
+          # scripts that run later in this job can't copy the key out.
           security import "$RUNNER_TEMP/signing.p12" -P "$MAC_SIGNING_P12_PASSWORD" \
-            -A -t agg -f pkcs12 -k "$keychain"
+            -x -T /usr/bin/codesign -t agg -f pkcs12 -k "$keychain"
           rm "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
@@ -189,7 +186,7 @@ jobs:
         with:
           name: aitvaras-mac
           path: dist/
-          retention-days: 14
+          retention-days: 1
 
   publish:
     name: Publish

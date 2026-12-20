@@ -33,6 +33,15 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(gate.mayInstall("1.1.0"))
     }
 
+    /// What Sparkle is told. A staged update that may no longer install is
+    /// cancelled, not dismissed: Sparkle installs a dismissed one at quit.
+    func testAStagedUpdateThatMayNotInstallIsCancelled() {
+        XCTAssertEqual(AppUpdater.choice(allowed: true, staged: false), .install)
+        XCTAssertEqual(AppUpdater.choice(allowed: true, staged: true), .install)
+        XCTAssertEqual(AppUpdater.choice(allowed: false, staged: false), .dismiss)
+        XCTAssertEqual(AppUpdater.choice(allowed: false, staged: true), .skip)
+    }
+
     private var complete: [String: Any] {
         var info: [String: Any] = [
             "SUPublicEDKey": Data(repeating: 7, count: 32).base64EncodedString(),

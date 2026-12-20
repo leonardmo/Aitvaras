@@ -1,21 +1,27 @@
 // Drives `AppUpdater` against an app bundle and a feed, for the update
 // tests (scripts/test-mac-update.sh). Not shipped.
 //
-//   aitvaras-update-harness <app bundle> <feed URL> [check|install]
+//   aitvaras-update-harness <app bundle> <feed URL> [check|install [version]|background]
 //
 // `install` approves whatever version the feed offers, as the user would
-// after the card. Prints the final state and exits 0 when an update was
-// installed, 1 when nothing was offered and 2 on an error.
+// after the card; `install <version>` approves that version instead, as if
+// the card had shown it and the feed changed since. `background` starts a
+// scheduled check and approves the offer it shows while that check still
+// runs. Prints the final state and exits 0 when an update was installed,
+// 1 when nothing was installed and 2 on an error.
 
 import AitvarasUpdates
 import AppKit
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 3, let bundle = Bundle(path: arguments[1]) else {
-    FileHandle.standardError.write(Data("usage: aitvaras-update-harness <app> <feed> [check|install]\n".utf8))
+    FileHandle.standardError.write(Data("usage: aitvaras-update-harness <app> <feed> [check|install [version]|background]\n".utf8))
     exit(64)
 }
-let install = arguments.count < 4 || arguments[3] == "install"
+let mode = arguments.count < 4 ? "install" : arguments[3]
+let install = mode != "check"
+let approved = arguments.count > 4 ? arguments[4] : nil
+var approvedOnce = false
 nonisolated(unsafe) var kept: AnyObject?
 
 MainActor.assumeIsolated {
@@ -23,8 +29,9 @@ MainActor.assumeIsolated {
     updater.onChange = { state in
         print("state: \(state)")
         switch state {
-        case .available(let version) where install:
-            updater.install(approved: version)
+        case .available(let version) where install && !approvedOnce:
+            approvedOnce = true
+            updater.install(approved: approved ?? version)
         case .available, .upToDate:
             exit(1)
         case .unsupported, .failed:
@@ -44,6 +51,6 @@ MainActor.assumeIsolated {
         exit(2)
     }
     kept = updater
-    updater.check()
+    if mode == "background" { updater.checkInBackground() } else { updater.check() }
 }
 RunLoop.main.run()

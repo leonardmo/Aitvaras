@@ -240,10 +240,14 @@ cargo-deny`) to run exactly what CI runs.
   that each attack installs nothing: a tampered archive, an archive or
   feed signed by another key, a feed edited after signing, an unsigned or
   plain feed, garbage, a feed for another app, a downgrade, the same
-  version replayed and a build without a key. A valid update signed with
+  version replayed, a feed that offers another version than the one
+  approved, and a build without a key. Update pressed while a scheduled
+  check runs still installs. A valid update signed with
   another certificate still installs; the test pins that known limit.
   `UpdateTests` covers the gate (only the approved version, nothing while
-  pinned), the required Info.plist guards and the core's approval card.
+  pinned, a staged update cancelled), the required Info.plist guards and
+  the core's approval card; `aitvaras-viewmodels/tests/app_update.rs` the
+  card, the activity log and an installer that refuses.
   The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
   turns updates on in an isolated profile and doesn't relaunch.
 - **The server image** is built and paired with a test peer by

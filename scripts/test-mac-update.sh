@@ -201,15 +201,18 @@ server_pid=$!
 for _ in $(seq 50); do curl -fs "$base/good.xml" >/dev/null && break; sleep 0.1; done
 
 installed_version() { cat "$1/Contents/Resources/version.txt"; }
-# run_case <name> <feed> <expected exit> <expected version after>
+# run_case <name> <feed> <expected exit> <expected version after> [harness mode...]
 run_case() {
     local name=$1 feed=$2 want_exit=$3 want_version=$4
+    shift 4
+    local mode=("$@")
+    [ "${#mode[@]}" -gt 0 ] || mode=(install)
     local dir="$work/case-$name" app
     rm -rf "$dir"; mkdir -p "$dir"
     app="$dir/Update Test.app"
     ditto "$work/v1/Update Test.app" "$app"
     local status=0
-    run_for 120 "$harness" "$app" "$base/$feed.xml" install > "$dir/log" 2>&1 || status=$?
+    run_for 120 "$harness" "$app" "$base/$feed.xml" "${mode[@]}" > "$dir/log" 2>&1 || status=$?
     # A good install finishes in Sparkle's own process after the harness.
     if [ "$want_version" != 1.0.0 ]; then
         for _ in $(seq 100); do [ "$(installed_version "$app")" = "$want_version" ] && break; sleep 0.2; done
@@ -258,6 +261,14 @@ run_case garbage-feed garbage 2 1.0.0
 run_case feed-for-another-app otherapp 2 1.0.0
 run_case downgrade old 1 1.0.0
 run_case same-version-replayed same 1 1.0.0
+# The card showed one version, the feed offers another by the time it
+# installs: only the approved version may install.
+run_case approved-another-version good 1 1.0.0 install 1.0.5
+grep -q 'state: available("1.1.0")' "$work/case-approved-another-version/log" \
+    || fail "approved-another-version: the newer offer isn't shown"
+
+say "Update pressed while a scheduled check runs"
+run_case during-background-check good 0 1.1.0 background
 
 say "A build with no update key refuses to update"
 make_app "$work/nokey/Update Test.app" 1.0.0 "$cert_a" ""

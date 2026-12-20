@@ -195,7 +195,7 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   checks once a day and only shows what it found. Nothing installs without
   the card. Installing on its own, per device, comes later.
 - **Keep this version** pins the Mac: it neither checks nor installs, and
-  an update already approved is dropped.
+  an update already approved is dropped, also one already downloaded.
 - The update goes through the core's policy as `device.update`
   (`confirmable`, always asks) and is in the activity log.
 - **What it accepts.** The feed (`aitvaras-mac-appcast.xml` on the latest

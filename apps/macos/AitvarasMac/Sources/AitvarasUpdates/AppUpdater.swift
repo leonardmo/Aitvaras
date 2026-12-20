@@ -51,6 +51,9 @@ public final class AppUpdater: NSObject {
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: self, delegate: self)
         do {
             try updater.start()
+            // The feed is the Info.plist's (or the tests'), never one left
+            // in the app's user defaults.
+            updater.clearFeedURLFromUserDefaults()
             self.updater = updater
         } catch {
             state = .unsupported("Updates can't start: \(error.localizedDescription)")
@@ -74,6 +77,13 @@ public final class AppUpdater: NSObject {
         } else if state == .pinned {
             state = .idle
         }
+    }
+
+    /// What the daily check does, now: a scheduled check in the
+    /// background. Installs nothing unless approved. For the update tests.
+    public func checkInBackground() {
+        guard let updater, !gate.pinned else { return }
+        updater.checkForUpdatesInBackground()
     }
 
     /// Looks for a newer verified release. Installs nothing.
@@ -127,10 +137,12 @@ extension AppUpdater: SPUUserDriver {
         reply: @escaping (SPUUserUpdateChoice) -> Void
     ) {
         let version = appcastItem.versionString
-        if appcastItem.isInformationOnlyUpdate || !gate.mayInstall(version) {
+        let allowed = !appcastItem.isInformationOnlyUpdate && gate.mayInstall(version)
+        let choice = Self.choice(allowed: allowed, staged: userState.stage == .installing)
+        if choice != .install {
             // A newer offer than the approved one, or no approval at all:
             // show it and wait for the user's OK.
-            reply(.dismiss)
+            reply(choice)
             gate.finish()
             state = gate.pinned ? .pinned : .available(version)
             return
@@ -163,10 +175,12 @@ extension AppUpdater: SPUUserDriver {
     public func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         // Signatures passed; install now only if this is still the approved
         // version (the user may have pinned meanwhile).
-        if let version = installedVersion, gate.mayInstall(version) {
+        let allowed = installedVersion.map(gate.mayInstall) ?? false
+        let choice = Self.choice(allowed: allowed, staged: true)
+        if choice == .install {
             reply(.install)
         } else {
-            reply(.dismiss)
+            reply(choice)
             repliedInstall = false
             gate.finish()
             state = gate.pinned ? .pinned : .idle
@@ -183,6 +197,14 @@ extension AppUpdater: SPUUserDriver {
     }
 
     public func dismissUpdateInstallation() {}
+
+    /// The answer to Sparkle for an offer. A staged update (downloaded,
+    /// ready to replace the app) that may no longer install is cancelled
+    /// with `.skip`: after `.dismiss` Sparkle would still install it when
+    /// the app quits.
+    public nonisolated static func choice(allowed: Bool, staged: Bool) -> SPUUserUpdateChoice {
+        allowed ? .install : (staged ? .skip : .dismiss)
+    }
 
     nonisolated static func describe(_ error: any Error) -> String {
         let error = error as NSError
@@ -250,18 +272,19 @@ extension AppUpdater: SPUUpdaterDelegate {
 
 extension AppUpdater {
     private func cycleEnded(installing: Bool, error: String?, notFound: Bool) {
-        if !installing {
-            // A check: a refused feed (bad signature, garbage) is an error.
-            if state == .checking {
-                if let error, !notFound { state = .failed(error) } else if error != nil { state = .upToDate }
-            }
-            if startAfterCycle, let updater {
-                startAfterCycle = false
-                updater.checkForUpdates()
-            }
+        // A check: a refused feed (bad signature, garbage) is an error.
+        if !installing, state == .checking {
+            if let error, !notFound { state = .failed(error) } else if error != nil { state = .upToDate }
+        }
+        // The approved install waited for this cycle to end: a check, or a
+        // scheduled one in the background that didn't install it.
+        if startAfterCycle, !repliedInstall, let updater {
+            startAfterCycle = false
+            updater.checkForUpdates()
             return
         }
-        guard isInstalling else { return }
+        startAfterCycle = false
+        guard installing, isInstalling else { return }
         let installed = error == nil && repliedInstall
         if !installed {
             if notFound {
