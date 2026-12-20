@@ -216,7 +216,7 @@ final class MemoryLineTests: XCTestCase {
             TranscriptLayouts.memoryWords(line(.trashed, titles: ["Trip"])).1, "Moved to trash: Trip")
         XCTAssertEqual(TranscriptLayouts.memoryWords(line(.found, titles: ["A", "B", "C"])).1, "Recalled 3 memories")
         XCTAssertEqual(TranscriptLayouts.memoryWords(line(.found, titles: [])).1, "Recalled no memories")
-        // A sensitive save names no memory.
+        // Older sensitive saves did not have a receipt.
         XCTAssertEqual(TranscriptLayouts.memoryWords(line(.saved, titles: [])).1, "Saved: a sensitive memory")
     }
 
@@ -240,6 +240,46 @@ final class MemoryLineTests: XCTestCase {
         guard case .line(let quiet) = layout.parts[0] else { return XCTFail("not a line") }
         XCTAssertEqual(quiet.trailing?.string, "Undone")
         XCTAssertNil(quiet.button)
+    }
+
+    func testApprovedResultShowsTheFactSourceAndActions() {
+        var result = line(.saved, titles: ["Tea"], undo: true)
+        result.details = MemoryRow(
+            id: "m0", title: "Tea", text: "Prefers mint tea.", projectId: nil, projectName: nil,
+            source: .agent(agent: "claude", chatId: "chat", chatTitle: "Plan the week"),
+            createdMs: 0, changedMs: 0, usedMs: nil, endMs: nil, state: .active, alwaysKnown: true,
+            sensitive: true)
+        var actions = TranscriptActions()
+        var performed: [String] = []
+        actions.editMemory = { performed.append("edit " + $0.id) }
+        actions.forgetMemory = { performed.append("forget " + $0.id) }
+        actions.undoMemory = { performed.append("undo " + $0.changeId) }
+        let layout = TranscriptLayouts.layout(item(result), actions: actions)
+        guard case .block = layout.style, case .text(let fact) = layout.parts[1],
+              case .text(let source) = layout.parts[2], case .buttons(let buttons) = layout.parts[3]
+        else { return XCTFail("No full memory card") }
+        XCTAssertEqual(fact.string, "Prefers mint tea.")
+        XCTAssertEqual(source.string, "From “Plan the week” · Always known")
+        XCTAssertEqual(buttons.map(\.title), ["Forget", "Edit", "Undo"])
+        buttons.forEach { $0.action() }
+        XCTAssertEqual(performed, ["forget m0", "edit m0", "undo c"])
+    }
+
+    func testReplacedMemoryHasItsOwnUndo() {
+        var result = line(.saved, titles: ["New memory"], undo: true)
+        let replacement = MemoryUndoView(memoryId: "m1", changeId: "t")
+        result.replacements = [MemoryReplacementView(
+            memory: MemoryRefView(id: "m1", title: "Old memory"), undo: replacement, undone: false)]
+        var tookBack: MemoryUndoView?
+        var actions = TranscriptActions()
+        actions.undoMemory = { tookBack = $0 }
+        let layout = TranscriptLayouts.layout(item(result), actions: actions)
+        guard layout.parts.count == 2, case .line(let related) = layout.parts[1] else {
+            return XCTFail("No replacement line")
+        }
+        XCTAssertEqual(related.text.string, "Moved to trash: Old memory")
+        related.button?.action()
+        XCTAssertEqual(tookBack, replacement)
     }
 
     func testFoundMemoriesOpenThePage() {

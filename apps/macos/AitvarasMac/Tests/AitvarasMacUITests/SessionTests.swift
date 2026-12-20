@@ -47,6 +47,47 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    func testProjectDeletionConfirmationCountsOnlyMemoriesGoingToTrash() async throws {
+        let project = try await session.core.createProject(name: "Garden")
+        let scope = MemoryScopeInput.project(projectId: project.id)
+        let active = try await session.core.addMemory(input: NewMemoryInput(
+            title: "Current note", text: "A useful detail", scope: scope,
+            alwaysKnown: false, sensitive: false))
+        let trashed = try await session.core.addMemory(input: NewMemoryInput(
+            title: "Old note", text: "Another detail", scope: scope,
+            alwaysKnown: false, sensitive: true))
+        try await session.core.trashMemory(memoryId: trashed)
+
+        session.requestProjectDeletion(project)
+        try await until("project deletion confirmation") { session.projectDeletion != nil }
+        let card = try XCTUnwrap(session.projectDeletion)
+        XCTAssertEqual(card.memoryMessage, "1 memory will move to Trash.")
+        session.answerProjectDeletion(card, approve: false)
+        try await until("a denied confirmation") { session.projectDeletion == nil }
+        let unchanged = try await session.core.memoriesInProject(projectId: project.id)
+        XCTAssertEqual(unchanged, 1)
+
+        session.requestProjectDeletion(project)
+        try await until("the new confirmation") { session.projectDeletion != nil }
+        let next = try XCTUnwrap(session.projectDeletion)
+        XCTAssertNotEqual(card.id, next.id)
+        session.answerProjectDeletion(next, approve: true)
+        try await until("the project is gone") {
+            !session.projects.rows.contains { $0.id == project.id } && session.projectDeletion == nil
+        }
+        let remaining = try await session.core.memoriesInProject(projectId: project.id)
+        XCTAssertEqual(remaining, 0)
+        session.memory.filter.state = .trash
+        try await until("the memory can still be restored from Trash") {
+            session.memory.rows.rows.contains { row in
+                if case .memory(let item) = row.item, case .trashed = item.state {
+                    return item.id == active
+                }
+                return false
+            }
+        }
+    }
+
     func testFindAndSidebarUseStoredRowsAndOnlyJumpOnRequest() async throws {
         try await until("General") { session.generalProjectId != nil }
         let project = try XCTUnwrap(session.generalProjectId)

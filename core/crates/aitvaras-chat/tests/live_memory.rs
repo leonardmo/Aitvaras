@@ -196,6 +196,13 @@ async fn live_resume(kind: AgentKind, model: &str) {
         .await
         .unwrap();
     let chat = turn(&live.service, &live.store, kind, "Reply with: hello").await;
+    let native = live
+        .store
+        .read(|conn| chats::get(conn, chat))
+        .unwrap()
+        .unwrap()
+        .session
+        .unwrap();
     live.service.shutdown().await;
     let new = known("Zanderpaw");
     live.store
@@ -216,11 +223,36 @@ async fn live_resume(kind: AgentKind, model: &str) {
         .await
         .unwrap();
     finish(&live.store, chat).await;
-    let answer = serde_json::to_string(&rows(&live.store, chat)).unwrap();
+    assert!(
+        live.store
+            .read(|conn| chats::get(conn, chat))
+            .unwrap()
+            .unwrap()
+            .session
+            .as_deref()
+            == Some(native.as_str()),
+        "the provider session changed after resume"
+    );
+    let own_rows = rows(&live.store, chat);
+    let inputs: Vec<_> = own_rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            "Reply with: hello",
+            "Without using any tool: what is my build robot called?"
+        ]
+    );
+    let answer = serde_json::to_string(&own_rows).unwrap();
     live.service.shutdown().await;
     assert!(
         answer.contains("Zanderpaw") && !answer.contains("Quibblewick"),
-        "{answer}"
+        "the resumed answer did not use the refreshed memory"
     );
 }
 

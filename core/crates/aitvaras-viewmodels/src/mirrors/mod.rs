@@ -870,7 +870,12 @@ impl Mirrorer {
         }
         let project = head.project;
         let settings = self
-            .read(move |conn| ops::project_settings(conn, project))
+            .read(move |conn| {
+                if !ops::project_is_live(conn, project)? {
+                    return Err(StoreError::NotFound("project"));
+                }
+                ops::project_settings(conn, project)
+            })
             .await?;
         if let StorageMode::OneDevice { device } = &settings.storage
             && *device != self.me()
@@ -1013,6 +1018,9 @@ impl Mirrorer {
         let created = self
             .store
             .write(move |ctx| {
+                if !ops::project_is_live(ctx.conn(), project)? {
+                    return Err(StoreError::NotFound("project"));
+                }
                 chats::create(ctx, &record)?;
                 stored::set_continued_from(ctx, new_chat, Some((chat, &owner)))?;
                 stored::set_catch_up(ctx, new_chat, &note)?;

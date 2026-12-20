@@ -156,6 +156,23 @@ pub enum ToolError {
     Failed(String),
 }
 
+/// A memory write's user-side transcript reference. The gateway keeps
+/// these out of the model's tool response.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryEffect {
+    pub memory: uuid::Uuid,
+    pub change: Option<uuid::Uuid>,
+}
+
+/// A short-lived receipt from the gateway to its own chat transcript.
+#[derive(Clone, Debug)]
+pub struct MemoryReceipt {
+    pub tool: String,
+    pub effects: Vec<MemoryEffect>,
+    pub approved: bool,
+}
+
 /// A callable tool. Tools never decide whether they may run; the policy
 /// does, before `run` is called.
 #[async_trait]
@@ -177,6 +194,12 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// review. Its scope never includes applying the draft.
     fn stages_proposal(&self) -> bool {
         false
+    }
+
+    /// One call's memory references, available only to the local gateway
+    /// after a successful call of an Aitvaras-owned tool.
+    fn take_memory_effects(&self) -> Vec<MemoryEffect> {
+        Vec::new()
     }
 
     /// Only a trusted, launch-bound conversation tool supplies this scope.

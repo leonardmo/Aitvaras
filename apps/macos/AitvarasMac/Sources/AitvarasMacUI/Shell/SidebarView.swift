@@ -22,7 +22,9 @@ struct SidebarView: View {
                 waiting: session.allApprovals.count,
                 devicesNeedingYou: session.devices.filter { $0.row.link == .updateNeeded }.count
                     + session.devicesToLetIn.count,
-                marks: marks, search: session.search),
+                marks: marks,
+                unfiledChats: unfiledChats,
+                search: session.search),
             actions: SidebarActions(
                 select: { session.select($0) },
                 openMatch: { session.openMatch($0, seq: $1) },
@@ -33,12 +35,25 @@ struct SidebarView: View {
                 continueHere: { mirror in Task { await session.continueHere(mirror) } }),
             appearance: appearance
         ) { project in
-            ProjectMenu(project: project, session: session)
+            ProjectMenu(project: project, session: session) { session.requestProjectDeletion(project) }
         }
         // For the projects' Worktrees menus.
         .task(id: session.projects.rows.filter { $0.storage == .git }.map(\.id)) {
             session.refreshUnownedWorktrees()
         }
+    }
+
+    /// A peer can report a chat after its project was removed while the
+    /// peer was offline. Keep the chat readable under its original scope.
+    private var unfiledChats: [PlacedChat] {
+        guard session.projects.hasLoaded else { return [] }
+        let known = Set(session.projects.rows.map(\.id))
+        let seen = session.chats.rows.map(\.projectId)
+            + session.devices.flatMap { $0.chats.rows.map(\.projectId) }
+            + session.mirrors.rows.map { $0.chat.projectId }
+        return Set(seen).subtracting(known)
+            .flatMap { session.chats(in: $0) }
+            .sorted { ($0.chat.updatedMs, $0.id) > ($1.chat.updatedMs, $1.id) }
     }
 
     private func marks(_ placed: PlacedChat) -> RowMarks {
@@ -82,7 +97,32 @@ struct SidebarModel {
     var devicesNeedingYou = 0
     var marks: (PlacedChat) -> RowMarks = { _ in RowMarks() }
     var now = Date()
+    var unfiledChats: [PlacedChat] = []
     var search: ChatFinder?
+}
+
+extension SidebarModel {
+    struct MatchGroup: Identifiable {
+        let id: String
+        let title: String
+        let isProject: Bool
+        let chats: [PlacedChat]
+    }
+
+    /// Search hits as the sidebar lists them: per project, then the chats
+    /// without a project (a copy of a chat whose project was deleted).
+    func matchGroups(_ isHit: (PlacedChat) -> Bool) -> [MatchGroup] {
+        var groups = projects.compactMap { project -> MatchGroup? in
+            let matches = project.chats.filter(isHit)
+            return matches.isEmpty
+                ? nil : MatchGroup(id: project.id, title: project.row.name, isProject: true, chats: matches)
+        }
+        let unfiled = unfiledChats.filter(isHit)
+        if !unfiled.isEmpty {
+            groups.append(MatchGroup(id: "", title: "Chats without a project", isProject: false, chats: unfiled))
+        }
+        return groups
+    }
 }
 
 struct SidebarActions {
@@ -141,6 +181,14 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                         results(search)
                     } else {
                         ForEach(model.projects, content: folder)
+                        if !model.unfiledChats.isEmpty {
+                            Text("Chats without a project")
+                                .font(.system(size: AitvarasTokens.Text.footnote))
+                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 22)
+                            ForEach(model.unfiledChats, content: chatRow)
+                        }
                     }
                     if naming {
                         InlineName("Project name") {
@@ -171,25 +219,22 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .padding(.top, AitvarasTokens.Space.md)
         } else {
-            ForEach(model.projects) { project in
-                let matches = project.chats.filter { search.hits[$0.chat.id] != nil }
-                if !matches.isEmpty {
-                    Label(project.row.name, systemImage: "folder")
-                        .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AitvarasTokens.Space.sm)
-                    ForEach(matches) { placed in
-                        if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
-                            Button { actions.openMatch(placed, first) } label: {
-                                HStack {
-                                    ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
-                                    Text(String(hit.count)).monospacedDigit()
-                                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                }
+            ForEach(model.matchGroups { search.hits[$0.chat.id] != nil }) { group in
+                Label(group.title, systemImage: group.isProject ? "folder" : "tray")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AitvarasTokens.Space.sm)
+                ForEach(group.chats) { placed in
+                    if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
+                        Button { actions.openMatch(placed, first) } label: {
+                            HStack {
+                                ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
+                                Text(String(hit.count)).monospacedDigit()
+                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                             }
-                            .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
-                            .accessibilityValue("\(hit.count) matching rows")
                         }
+                        .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
+                        .accessibilityValue("\(hit.count) matching rows")
                     }
                 }
             }
@@ -328,6 +373,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         let chat = placed.chat
         if let mirror = placed.mirror {
             Button("Continue Here") { actions.continueHere(mirror) }
+                .disabled(!model.projects.contains { $0.id == placed.chat.projectId })
         } else {
             let busy = [.running, .needsYou, .moving].contains(chat.state)
             Button("Rename") { renaming = placed.id }
@@ -386,6 +432,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
 private struct ProjectMenu: View {
     let project: ProjectRow
     let session: AppSession
+    let delete: () -> Void
 
     var body: some View {
         Group {
@@ -421,6 +468,10 @@ private struct ProjectMenu: View {
                 if storage == .git { worktreesMenu }
             }
             mirrorsMenu
+            if !project.isGeneral {
+                Divider()
+                Button("Delete Project…", role: .destructive, action: delete)
+            }
         }
     }
 

@@ -410,6 +410,17 @@ pub fn get(conn: &Connection, id: ChatId) -> Result<Option<ChatRecord>, StoreErr
     }
 }
 
+/// A project still referenced by a local chat (including an incoming
+/// Move) or a held copy should keep its project definition.
+pub fn project_has_chats(conn: &Connection, project: ProjectId) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chats WHERE project = ?1)
+             OR EXISTS(SELECT 1 FROM mirrors WHERE project = ?1)",
+        [project.as_bytes().as_slice()],
+        |row| row.get(0),
+    )?)
+}
+
 /// Only chats that may need a pause or usage-limit indicator in project activity.
 pub fn suspended(
     conn: &Connection,

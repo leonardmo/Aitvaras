@@ -92,6 +92,13 @@ public final class MemoryModel {
 
     // MARK: Actions
 
+    func prepareEditor(_ row: MemoryRow) {
+        var visible = Self.defaultFilter
+        if case .archived = row.state { visible.state = .archived }
+        filter = visible
+        editing = row
+    }
+
     func add(_ input: NewMemoryInput) async throws {
         _ = try await core.addMemory(input: input)
     }

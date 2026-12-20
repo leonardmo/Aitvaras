@@ -264,6 +264,13 @@ typedef void (*UniffiCallbackInterfaceNotificationSinkMethod0)(uint64_t, RustBuf
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceProjectDeletionListenerMethod0)(uint64_t, RustBuffer, RustBuffer, uint32_t, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ACTIVITY_CLEAR_LISTENER
 typedef struct UniffiVTableCallbackInterfaceActivityClearListener {
@@ -289,6 +296,15 @@ typedef struct UniffiVTableCallbackInterfaceNotificationSink {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceNotificationSinkMethod0 _Nonnull post;
 } UniffiVTableCallbackInterfaceNotificationSink;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER
+typedef struct UniffiVTableCallbackInterfaceProjectDeletionListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceProjectDeletionListenerMethod0 _Nonnull confirm;
+} UniffiVTableCallbackInterfaceProjectDeletionListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_ACTIVITYCLEARLISTENER
@@ -444,6 +460,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(uint64_t ptr, Ru
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_MCP_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_MCP_SERVER
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_mcp_server(uint64_t ptr, RustBuffer server_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_PROJECT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DELETE_PROJECT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_project(uint64_t ptr, RustBuffer project_id, uint64_t listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_DENY
@@ -900,6 +921,26 @@ void uniffi_aitvaras_ffi_fn_init_callback_vtable_notificationsink(const UniffiVT
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_POST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_POST
 void uniffi_aitvaras_ffi_fn_method_notificationsink_post(uint64_t ptr, RustBuffer notification, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_PROJECTDELETIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_PROJECTDELETIONLISTENER
+uint64_t uniffi_aitvaras_ffi_fn_clone_projectdeletionlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_PROJECTDELETIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_PROJECTDELETIONLISTENER
+void uniffi_aitvaras_ffi_fn_free_projectdeletionlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_PROJECTDELETIONLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_INIT_CALLBACK_VTABLE_PROJECTDELETIONLISTENER
+void uniffi_aitvaras_ffi_fn_init_callback_vtable_projectdeletionlistener(const UniffiVTableCallbackInterfaceProjectDeletionListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_PROJECTDELETIONLISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_PROJECTDELETIONLISTENER_CONFIRM
+void uniffi_aitvaras_ffi_fn_method_projectdeletionlistener_confirm(uint64_t ptr, RustBuffer card_id, RustBuffer project_name, uint32_t memory_count, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_REMOTECORE
@@ -1589,6 +1630,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_PROJECT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DELETE_PROJECT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_project(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DENY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_DENY
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny(void
@@ -2066,6 +2113,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_memoryscreensubscription_set_filter
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 uint16_t uniffi_aitvaras_ffi_checksum_method_notificationsink_post(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_PROJECTDELETIONLISTENER_CONFIRM
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_PROJECTDELETIONLISTENER_CONFIRM
+uint16_t uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm(void
     
 );
 #endif

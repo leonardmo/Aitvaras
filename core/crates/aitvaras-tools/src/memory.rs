@@ -7,7 +7,7 @@
 //! memories don't exist for any of them.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use aitvaras_model::{ProjectId, Risk, Tool, ToolDefinition, ToolError, ToolOutput};
 use aitvaras_store::memory::{
@@ -97,6 +97,7 @@ impl AitvarasTool for MemoryTool {
             },
             chat,
             trash_up_to,
+            effects: Mutex::default(),
         }))
     }
 }
@@ -274,6 +275,7 @@ struct Bound {
     by: By,
     chat: String,
     trash_up_to: usize,
+    effects: Mutex<Vec<aitvaras_model::MemoryEffect>>,
 }
 
 impl fmt::Debug for Bound {
@@ -293,17 +295,40 @@ impl Tool for Bound {
         self.definition.title.clone()
     }
 
+    fn take_memory_effects(&self) -> Vec<aitvaras_model::MemoryEffect> {
+        std::mem::take(
+            &mut *self
+                .effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
-        let answer = match self.kind {
+        let (answer, effects) = match self.kind {
             Kind::Save => self.save(parse(input)?).await?,
-            Kind::Find => self.find(parse(input)?).await?,
+            Kind::Find => (self.find(parse(input)?).await?, Vec::new()),
             Kind::Update => self.update(parse(input)?).await?,
             Kind::Trash => {
                 let TrashInput { id } = parse(input)?;
-                let change = self.trash(id).await?;
-                json!({ "trashed": id, "change": change })
+                let trash = self.trasher(false);
+                let mut effects = self.write(move |ctx| trash(ctx, &[id])).await?;
+                if effects.is_empty() {
+                    effects.push(aitvaras_model::MemoryEffect {
+                        memory: id,
+                        change: None,
+                    });
+                }
+                (
+                    json!({ "trashed": id, "change": effects[0].change }),
+                    effects,
+                )
             }
         };
+        *self
+            .effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = effects;
         Ok(ToolOutput {
             summary: answer.to_string(),
             detail: None,
@@ -353,12 +378,13 @@ impl Bound {
     fn trasher(
         &self,
         ending: bool,
-    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<Option<Uuid>, StoreError> + use<> {
+    ) -> impl Fn(&mut WriteCtx<'_>, &[Uuid]) -> Result<Vec<aitvaras_model::MemoryEffect>, StoreError>
+    + use<> {
         let (by, chat, up_to) = (self.by.clone(), self.chat.clone(), self.trash_up_to);
         move |ctx, ids| {
             let count = ids.len() + usize::from(ending);
             if count == 0 {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             // Counted again here: calls can run at the same time.
             if memory::trashed_in_chat(ctx.conn(), &chat)? + count > up_to {
@@ -368,20 +394,23 @@ impl Bound {
                     aitvaras_model::MEMORY_TOOLS
                 )));
             }
-            let mut change = None;
+            let mut effects = Vec::new();
             for id in ids {
-                change = memory::trash_with_change(ctx, *id, &by)?;
+                if let Some(change) = memory::trash_with_change(ctx, *id, &by)? {
+                    effects.push(aitvaras_model::MemoryEffect {
+                        memory: *id,
+                        change: Some(change),
+                    });
+                }
             }
-            Ok(change)
+            Ok(effects)
         }
     }
 
-    async fn trash(&self, id: Uuid) -> Result<Option<Uuid>, ToolError> {
-        let trash = self.trasher(false);
-        self.write(move |ctx| trash(ctx, &[id])).await
-    }
-
-    async fn save(&self, input: SaveInput) -> Result<Value, ToolError> {
+    async fn save(
+        &self,
+        input: SaveInput,
+    ) -> Result<(Value, Vec<aitvaras_model::MemoryEffect>), ToolError> {
         let new = NewMemory {
             title: input.title,
             text: input.text,
@@ -394,22 +423,35 @@ impl Bound {
             },
         };
         let (by, trash) = (self.by.clone(), self.trasher(false));
-        let id = self
+        let access = self.access;
+        let (id, effects, similar) = self
             .write(move |ctx| {
-                trash(ctx, &input.replaces)?;
-                memory::save(ctx, &new, &by)
+                let mut effects = trash(ctx, &input.replaces)?;
+                let id = memory::save(ctx, &new, &by)?;
+                effects.insert(
+                    0,
+                    aitvaras_model::MemoryEffect {
+                        memory: id,
+                        change: None,
+                    },
+                );
+                let similar = if new.sensitive {
+                    Vec::new()
+                } else {
+                    memory::similar(ctx.conn(), access, id)?
+                };
+                Ok((id, effects, similar))
             })
             .await?;
         if input.sensitive {
-            return Ok(json!({
-                "saved": true,
-                "note": "Saved as sensitive: only the user can see or change it now."
-            }));
+            return Ok((
+                json!({
+                    "saved": true,
+                    "note": "Saved as sensitive: only the user can see or change it now."
+                }),
+                effects,
+            ));
         }
-        let access = self.access;
-        let similar = self
-            .read(move |conn| memory::similar(conn, access, id))
-            .await?;
         let mut answer = json!({ "saved": id });
         if !similar.is_empty() {
             answer["similar"] = self.quoted(&similar);
@@ -417,7 +459,7 @@ impl Bound {
                 "If one of these says the same, merge them: update one and trash the other. {QUOTED}"
             ));
         }
-        Ok(answer)
+        Ok((answer, effects))
     }
 
     async fn find(&self, input: FindInput) -> Result<Value, ToolError> {
@@ -431,7 +473,10 @@ impl Bound {
         Ok(json!({ "note": QUOTED, "memories": self.quoted(&found) }))
     }
 
-    async fn update(&self, input: UpdateInput) -> Result<Value, ToolError> {
+    async fn update(
+        &self,
+        input: UpdateInput,
+    ) -> Result<(Value, Vec<aitvaras_model::MemoryEffect>), ToolError> {
         let id = input.id;
         if input.replaces.contains(&id) {
             return Err(ToolError::InvalidInput(
@@ -452,13 +497,18 @@ impl Bound {
         };
         let ending = edit.end_ms.is_some();
         let (by, trash) = (self.by.clone(), self.trasher(ending));
-        let change = self
+        let effects = self
             .write(move |ctx| {
-                trash(ctx, &input.replaces)?;
-                memory::edit_with_change(ctx, id, &edit, &by)
+                let mut effects = trash(ctx, &input.replaces)?;
+                let change = memory::edit_with_change(ctx, id, &edit, &by)?;
+                effects.insert(0, aitvaras_model::MemoryEffect { memory: id, change });
+                Ok(effects)
             })
             .await?;
-        Ok(json!({ "changed": id, "change": change }))
+        Ok((
+            json!({ "changed": id, "change": effects[0].change }),
+            effects,
+        ))
     }
 
     fn quoted(&self, memories: &[Memory]) -> Value {

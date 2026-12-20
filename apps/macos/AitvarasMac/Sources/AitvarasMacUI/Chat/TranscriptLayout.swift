@@ -273,6 +273,8 @@ struct TranscriptActions {
     var answerQuestions: (_ request: String, _ answers: [QuestionAnswer]) -> Void = { _, _ in }
     /// Undo on a memory line (D20).
     var undoMemory: (_ undo: MemoryUndoView) -> Void = { _ in }
+    var forgetMemory: (_ memory: MemoryRow) -> Void = { _ in }
+    var editMemory: (_ memory: MemoryRow) -> Void = { _ in }
     /// Opens the Memory page.
     var openMemory: () -> Void = {}
 }
@@ -442,17 +444,51 @@ enum TranscriptLayouts {
     static func memoryLine(_ memory: MemoryLineView, actions: TranscriptActions) -> RowLayout {
         let secondary = AitvarasTokens.Color.Text.secondary
         let (symbol, text) = memoryWords(memory)
-        var button: RowButton?
-        if let undo = memory.undo {
-            button = RowButton(title: "Undo", kind: .plain) { actions.undoMemory(undo) }
-        } else if memory.kind == .found, !memory.memories.isEmpty {
-            button = RowButton(title: "Show", kind: .plain) { actions.openMemory() }
+        let undoButton = memory.undo.map { undo in
+            RowButton(title: "Undo", kind: .plain) { actions.undoMemory(undo) }
         }
-        return line(QuietLine(
-            mark: .symbol(symbol, secondary),
-            text: RowStyle.caption(text, color: secondary),
-            trailing: memory.undone ? RowStyle.caption("Undone", color: secondary) : nil,
-            button: button))
+        let status = memory.undone ? RowStyle.caption("Undone", color: secondary) : nil
+        var layout: RowLayout
+        if let details = memory.details {
+            var buttons: [RowButton] = []
+            switch details.state {
+            case .active, .archived:
+                buttons.append(RowButton(title: "Forget", kind: .plain) { actions.forgetMemory(details) })
+                buttons.append(RowButton(title: "Edit", kind: .normal) { actions.editMemory(details) })
+            case .trashed:
+                break
+            }
+            if let undoButton { buttons.append(undoButton) }
+            let source = MemoryWords.source(details.source)
+            let caption = details.alwaysKnown ? source + " · Always known" : source
+            var parts: [RowLayout.Part] = [
+                .line(QuietLine(mark: .symbol(symbol, secondary),
+                    text: RowStyle.caption(text, color: secondary), trailing: status)),
+                .text(RowStyle.body(details.text, color: AitvarasTokens.Color.Text.primary)),
+                .text(RowStyle.caption(caption, color: secondary))
+            ]
+            if !buttons.isEmpty { parts.append(.buttons(buttons)) }
+            layout = RowLayout(style: .block(background: AitvarasTokens.Color.Surface.card), parts: parts)
+        } else {
+            var button = undoButton
+            if button == nil, memory.kind == .found, !memory.memories.isEmpty {
+                button = RowButton(title: "Show", kind: .plain) { actions.openMemory() }
+            }
+            let factStatus = memory.alwaysKnown ? RowStyle.caption("Always known", color: secondary) : nil
+            layout = line(QuietLine(mark: .symbol(symbol, secondary),
+                text: RowStyle.caption(text, color: secondary), trailing: status ?? factStatus, button: button))
+        }
+        for replacement in memory.replacements {
+            let undo = replacement.undo.map { change in
+                RowButton(title: "Undo", kind: .plain) { actions.undoMemory(change) }
+            }
+            let title = replacement.memory.title ?? "Erased"
+            layout.parts.append(.line(QuietLine(mark: .symbol("trash", secondary),
+                text: RowStyle.caption("Moved to trash: " + title, color: secondary),
+                trailing: replacement.undone ? RowStyle.caption("Undone", color: secondary) : nil,
+                button: undo)))
+        }
+        return layout
     }
 
     /// The glyph and words of a memory line.

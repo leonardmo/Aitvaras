@@ -35,6 +35,10 @@ public final class AppSession {
     var staged: [StagedAttachment] = []
     /// The folder being picked on a paired device.
     var pickingFolder: FolderRequest?
+    var projectDeletion: ProjectDeletionCard?
+    var requestingProjectDeletion = false
+    var answeringProjectDeletion = false
+    var closingProjectDeletion = false
     /// The last action that failed, in words for the user.
     public var lastError: String?
     /// The models each agent's CLI offers on this Mac, for the Model chip
@@ -171,6 +175,7 @@ public final class AppSession {
 
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        await closeProjectDeletion()
         find.close()
         search.close()
         await settings.flush()
@@ -866,6 +871,11 @@ public final class AppSession {
         }
     }
 
+    private func openMemoryEditor(_ row: MemoryRow) {
+        memory.prepareEditor(row)
+        select(.memory)
+    }
+
     private func mirrorTranscriptActions(owner: String?) -> TranscriptActions {
         var actions = TranscriptActions()
         actions.attachmentsOwner = owner ?? "another device"
@@ -873,6 +883,8 @@ public final class AppSession {
         actions.undoMemory = { [weak self] undo in
             self?.memory.undo(memoryId: undo.memoryId, changeId: undo.changeId)
         }
+        actions.forgetMemory = { [weak self] row in self?.memory.trash(row) }
+        actions.editMemory = { [weak self] row in self?.openMemoryEditor(row) }
         actions.openMemory = { [weak self] in self?.select(.memory) }
         return actions
     }
@@ -903,6 +915,8 @@ public final class AppSession {
                 // wherever the chat runs.
                 self?.memory.undo(memoryId: undo.memoryId, changeId: undo.changeId)
             },
+            forgetMemory: { [weak self] row in self?.memory.trash(row) },
+            editMemory: { [weak self] row in self?.openMemoryEditor(row) },
             openMemory: { [weak self] in self?.select(.memory) })
     }
 
