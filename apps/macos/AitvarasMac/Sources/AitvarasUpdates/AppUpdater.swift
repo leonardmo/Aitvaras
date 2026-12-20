@@ -34,7 +34,12 @@ public final class AppUpdater: NSObject {
     /// `bundle` is the app to update (the running app's main bundle).
     /// `feedOverride` exists for the update tests, which serve a feed on
     /// loopback; the app never passes one.
-    public init(bundle: Bundle, pinned: Bool, feedOverride: String? = nil) {
+    /// Whether the app opens again after an update. Off for a test feed:
+    /// the new copy would start without the test's isolated profile.
+    private let relaunch: Bool
+
+    public init(bundle: Bundle, pinned: Bool, feedOverride: String? = nil, relaunch: Bool = true) {
+        self.relaunch = relaunch
         let info = bundle.infoDictionary ?? [:]
         running = info["CFBundleShortVersionString"] as? String ?? "?"
         problem = UpdateConfig.problem(in: info)
@@ -189,6 +194,10 @@ extension AppUpdater: SPUUserDriver {
 extension AppUpdater: SPUUpdaterDelegate {
     public nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
         MainActor.assumeIsolated { feedOverride }
+    }
+
+    public nonisolated func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        MainActor.assumeIsolated { relaunch }
     }
 
     public nonisolated func updater(

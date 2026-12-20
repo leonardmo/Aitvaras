@@ -1,0 +1,222 @@
+name: Mac release
+
+# Builds the new Mac app ("Aitvaras Next", apps/macos) for one-button
+# updates (D32, #148): signed with the one stable self-signed certificate,
+# zipped, and published with a signed Sparkle feed on the tag's release.
+#
+# - A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
+#   uploads the archive and `aitvaras-mac-appcast.xml` to the release.
+# - A manual run builds and signs the same way and keeps the files as a
+#   workflow artifact. Nothing is published.
+# Never runs on pull requests.
+#
+# Needs, added by the maintainer (CONTRIBUTING.md, "Mac updates"):
+#   secret UPDATE_SIGNING_KEY            the Ed25519 update key (PEM), shared
+#                                        with server-release.yml
+#   variable AITVARASD_UPDATE_PUBLIC_KEY its public key (base64), built into
+#                                        the app as SUPublicEDKey
+#   secret MAC_SIGNING_P12               the self-signed code-signing
+#                                        certificate and key (.p12, base64)
+#   secret MAC_SIGNING_P12_PASSWORD      its password
+# Until all four exist this workflow builds nothing and says so: an app
+# without them couldn't update itself or keep its permissions.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and sign
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      READY: ${{ secrets.UPDATE_SIGNING_KEY != '' && secrets.MAC_SIGNING_P12 != '' && secrets.MAC_SIGNING_P12_PASSWORD != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != '' }}
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - name: Signing secrets
+        id: gate
+        run: echo "ready=$READY" >> "$GITHUB_OUTPUT"
+
+      - name: Waiting for the signing secrets
+        if: env.READY != 'true'
+        run: echo "::notice::Mac release skipped: the update key, its public key or the signing certificate isn't set up yet (CONTRIBUTING.md, \"Mac updates\")."
+
+      - uses: actions/checkout@v7
+        if: env.READY == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        if: env.READY == 'true'
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # One version per release for every platform: the tag's. Manual
+          # runs use the project's.
+          if [ "$REF_TYPE" = tag ]; then
+            version=${REF_NAME#v}
+          else
+            version=$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' apps/macos/project.yml | head -1)
+          fi
+          # Release versions only: Sparkle compares them, and a pre-release
+          # suffix would sort unpredictably.
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'; then
+            echo "::error::not a release version: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.READY == 'true'
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Tools
+        if: env.READY == 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen openssl@3
+
+      # The key file is the only copy on disk and lives in the runner's
+      # temporary folder; the keychain and the file go at the end.
+      - name: Signing certificate
+        id: certificate
+        if: env.READY == 'true'
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_P12_PASSWORD: ${{ secrets.MAC_SIGNING_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          printf '%s' "$MAC_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -P "$MAC_SIGNING_P12_PASSWORD" \
+            -A -t agg -f pkcs12 -k "$keychain"
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # A self-signed certificate isn't "valid" for find-identity -v, so
+          # take the one code-signing identity there is.
+          identity=$(security find-identity -p codesigning "$keychain" | awk '/^ *1\)/ {print $2}')
+          [ -n "$identity" ] || { echo "::error::no code-signing identity in MAC_SIGNING_P12"; exit 1; }
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+
+      - name: Build (Release)
+        if: env.READY == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ steps.certificate.outputs.identity }}
+          KEYCHAIN: ${{ steps.certificate.outputs.keychain }}
+          AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          scripts/core-bindings.sh
+          git diff --exit-code -- apps/macos/AitvarasMac/Sources \
+            || { echo "::error::the Swift bindings don't match the core"; exit 1; }
+          cd apps/macos
+          xcodegen generate --quiet
+          # The self-signed certificate has no team, so the app may load its
+          # own Sparkle framework only with library validation off
+          # (SelfSigned.entitlements); the rest of the hardened runtime stays.
+          xcodebuild -project AitvarasNext.xcodeproj -scheme AitvarasNext \
+            -destination 'platform=macOS,arch=arm64' -configuration Release \
+            -derivedDataPath .build-release -skipMacroValidation -skipPackagePluginValidation \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION" \
+            AITVARAS_UPDATE_PUBLIC_KEY="$AITVARAS_UPDATE_PUBLIC_KEY" \
+            AITVARAS_SIGN_IDENTITY="$IDENTITY" AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements \
+            AITVARAS_SIGN_FLAGS="--keychain $KEYCHAIN" \
+            build > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E 'error:' "$RUNNER_TEMP/build.log" | sort -u | head -40; exit 1; }
+
+      - name: Check the app
+        if: env.READY == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          app="apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app"
+          codesign --verify --deep --strict "$app"
+          # One identity everywhere it's ours, so permissions and Keychain
+          # items stay with the app across updates.
+          codesign -d -r- "$app" 2>&1 | grep -q 'certificate leaf = H"' \
+            || { echo "::error::the app isn't signed with the certificate"; exit 1; }
+          plist="$app/Contents/Info.plist"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")" = "$AITVARAS_UPDATE_PUBLIC_KEY" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :SURequireSignedFeed' "$plist")" = true ]
+
+      - name: Archive and signed feed
+        if: env.READY == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          archive="Aitvaras-Next-$VERSION-macos-arm64.zip"
+          ditto -c -k --keepParent "apps/macos/.build-release/Build/Products/Release/Aitvaras Next.app" "dist/$archive"
+          # The seed goes from the secret through pipes only.
+          SPARKLE_ED_KEY=$(printf '%s\n' "$UPDATE_SIGNING_KEY" | scripts/update-key.sh seed) \
+            scripts/mac-appcast.sh "$VERSION" "dist/$archive" \
+            "https://github.com/$REPOSITORY/releases/download/v$VERSION/$archive" \
+            app.aitvaras.next dist/aitvaras-mac-appcast.xml
+
+      - name: Remove the keychain
+        if: always() && steps.certificate.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.certificate.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN" || true
+
+      - uses: actions/upload-artifact@v7
+        if: env.READY == 'true'
+        with:
+          name: aitvaras-mac
+          path: dist/
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref_type == 'tag' && needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aitvaras-mac
+          path: dist
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # release.yml creates the release with its notes; wait for it
+          # rather than race it, and create it only if it never appears.
+          for _ in $(seq 200); do
+            gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 && break
+            sleep 30
+          done
+          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*.zip dist/aitvaras-mac-appcast.xml

@@ -231,6 +231,21 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
+  makes throwaway update keys and certificates in a temporary keychain,
+  builds a small probe app that keeps a Keychain item, and updates it with
+  the app's real updater (`AitvarasUpdates`, through the
+  `aitvaras-update-harness` product) from a loopback feed. It checks that a
+  good update keeps the Keychain item and the designated requirement, and
+  that each attack installs nothing: a tampered archive, an archive or
+  feed signed by another key, a feed edited after signing, an unsigned or
+  plain feed, garbage, a feed for another app, a downgrade, the same
+  version replayed and a build without a key. A valid update signed with
+  another certificate still installs; the test pins that known limit.
+  `UpdateTests` covers the gate (only the approved version, nothing while
+  pinned), the required Info.plist guards and the core's approval card.
+  The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
+  turns updates on in an isolated profile and doesn't relaunch.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

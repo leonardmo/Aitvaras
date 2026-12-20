@@ -28,7 +28,9 @@ targets:
       - name: Embed MCP helper
         script: |
           install -m 755 "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-          codesign --force --sign - "$SCRIPT_OUTPUT_FILE_0"
+          # The app's own identity: ad-hoc locally, the release certificate
+          # in mac-release.yml (one signer for everything in the bundle).
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" $OTHER_CODE_SIGN_FLAGS "$SCRIPT_OUTPUT_FILE_0"
         inputFiles:
           - $(SRCROOT)/.build-rust/aitvaras-mcp
         outputFiles:
@@ -41,6 +43,23 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: "27.0"
         NSHumanReadableCopyright: ""
+        # Both are the release version: Sparkle compares CFBundleVersion.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Signed updates from GitHub Releases (D32, #148). The release
+        # workflow sets the key; a build without one can't update itself.
+        SUFeedURL: https://github.com/leonardmo/Aitvaras/releases/latest/download/aitvaras-mac-appcast.xml
+        SUPublicEDKey: $(AITVARAS_UPDATE_PUBLIC_KEY)
+        # Each closes a way around the signature; UpdateConfig refuses to
+        # update when one is missing.
+        SURequireSignedFeed: true
+        SURequireFeedBundleIdentifier: true
+        SUVerifyUpdateBeforeExtraction: true
+        SUAllowsKeyRotationBeforeExtraction: false
+        SUAllowsPackageUpdates: false
+        # Never installs on its own (D32); checks follow the setting.
+        SUAllowsAutomaticUpdates: false
+        SUEnableAutomaticChecks: false
     settings:
       base:
         # Runs next to the frozen app with its own identity and data.
@@ -50,9 +69,20 @@ targets:
         SWIFT_VERSION: "6.0"
         ARCHS: arm64
         ONLY_ACTIVE_ARCH: YES
-        CODE_SIGN_IDENTITY: "-"
+        # The app's signer. Settings of their own, because these on the
+        # command line would reach the package targets too: ad-hoc, or the
+        # self-signed certificate (mac-release.yml, make app-mac MAC_SIGN=…)
+        # with App/SelfSigned.entitlements.
+        AITVARAS_SIGN_IDENTITY: "-"
+        AITVARAS_SIGN_FLAGS: ""
+        AITVARAS_ENTITLEMENTS: ""
+        CODE_SIGN_IDENTITY: $(AITVARAS_SIGN_IDENTITY)
+        OTHER_CODE_SIGN_FLAGS: $(AITVARAS_SIGN_FLAGS)
+        CODE_SIGN_ENTITLEMENTS: $(AITVARAS_ENTITLEMENTS)
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
+        # The release workflow sets both to the tag's version.
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        CURRENT_PROJECT_VERSION: "0.1.0"
+        AITVARAS_UPDATE_PUBLIC_KEY: ""

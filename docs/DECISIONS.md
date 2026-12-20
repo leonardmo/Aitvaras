@@ -1043,7 +1043,12 @@ background process, or a job that runs on a schedule or a trigger.
     permissions and Keychain access survive updates: self-signed until the
     first public release, then Developer ID with notarization. The
     certificate is a release-workflow secret with an offline backup; local
-    builds use the same one.
+    builds use the same one. The feed is a Sparkle appcast signed with the
+    same Ed25519 key, and the app refuses to update unless the feed, the
+    archive and the bundle id all check out. A certificate without an Apple
+    team can't pass library validation for the app's own framework, so
+    self-signed builds turn only that off (#148). In M1 updates install
+    from the button only; installing on its own comes later.
   - **Android:** outside a store, the app downloads the APK and hands it
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.

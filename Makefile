@@ -7,7 +7,7 @@ SHELL := /bin/bash
 XCODE_FLAGS := -project Aitvaras.xcodeproj -scheme Aitvaras \
 	-skipMacroValidation -skipPackagePluginValidation ARCHS=arm64
 
-.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac mac-snapshots-accept app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
+.PHONY: sweep disk disk-clean help setup test core bindings bindings-check test-mac test-mac-update mac-snapshots-accept app-mac design tokens catalog project app e2e e2e-mesh e2e-mac-server ui live live-gateway record-agents release privacy rules commits check smoke install clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -119,14 +119,23 @@ mac-snapshots-accept: ## Make a CI run's Mac screenshots the references (RUN=<ru
 	@test -n "$(RUN)" || { echo "Which CI run? make mac-snapshots-accept RUN=<run id>"; exit 1; }
 	scripts/mac-snapshots-accept.sh "$(RUN)"
 
-app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode
+# MAC_SIGN=<certificate name> signs with the release's self-signed
+# certificate, as D32 asks of local builds, so permissions and Keychain
+# items carry over to and from released builds. Without it: ad-hoc.
+MAC_SIGN ?=
+MAC_SIGNING := $(if $(MAC_SIGN),AITVARAS_SIGN_IDENTITY="$(MAC_SIGN)" AITVARAS_ENTITLEMENTS=App/SelfSigned.entitlements)
+
+app-mac: bindings ## Debug build of the new Mac app into apps/macos/.build-xcode (MAC_SIGN=<cert> to sign)
 	cd $(MAC_DIR) && xcodegen generate --quiet
 	@mkdir -p $(MAC_DIR)/.build-xcode; xcodebuild $(MAC_FLAGS) -configuration Debug \
-		-derivedDataPath $(MAC_DIR)/.build-xcode build > $(MAC_DIR)/.build-xcode/build.log 2>&1 \
+		-derivedDataPath $(MAC_DIR)/.build-xcode $(MAC_SIGNING) build > $(MAC_DIR)/.build-xcode/build.log 2>&1 \
 		&& grep -m1 'BUILD SUCCEEDED' $(MAC_DIR)/.build-xcode/build.log \
 		|| { grep -E ' error: |error: |BUILD FAILED' $(MAC_DIR)/.build-xcode/build.log | sort -u | head -40; \
 		     echo "Full log: $(MAC_DIR)/.build-xcode/build.log"; exit 1; }
 	@echo 'Run it isolated: AITVARAS_STATE_DIR=$$(mktemp -d) open "$(MAC_DIR)/.build-xcode/Build/Products/Debug/Aitvaras Next.app"'
+
+test-mac-update: ## Mac updates end to end with throwaway keys: good update, tampered, downgrade, garbage feed
+	scripts/test-mac-update.sh
 
 # The design system (design/README.md): tokens, generated code, contrast,
 # motion choreography and the composer sizing tests. npm ci runs only when

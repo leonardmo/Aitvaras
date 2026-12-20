@@ -52,6 +52,58 @@ The `Release` workflow builds the app and attaches a zip to a GitHub
 Release. It signs and notarizes when the signing secrets are configured;
 otherwise the build is ad-hoc signed.
 
+### Mac updates
+
+The new Mac app ("Aitvaras Next") updates itself from GitHub Releases
+through Sparkle (D32). The `Mac release` workflow builds it on the same tag,
+signs it with a stable self-signed certificate, and uploads
+`Aitvaras-Next-<version>-macos-arm64.zip` and `aitvaras-mac-appcast.xml`,
+the feed signed with the update key. It does nothing until these exist:
+
+| Name | Kind | What |
+|---|---|---|
+| `UPDATE_SIGNING_KEY` | secret | The Ed25519 update key (PEM), shared with the server's release. |
+| `AITVARASD_UPDATE_PUBLIC_KEY` | variable | Its public key (base64), built into the apps. |
+| `MAC_SIGNING_P12` | secret | The code-signing certificate and its key, a `.p12` in base64. |
+| `MAC_SIGNING_P12_PASSWORD` | secret | The `.p12`'s password. |
+
+Once, on a trusted Mac, in an empty folder that isn't synced anywhere
+(`brew install openssl@3` first: macOS's own LibreSSL has no Ed25519):
+
+```sh
+OPENSSL=$(scripts/update-key.sh openssl)
+umask 077
+# The update key. Skip both lines if UPDATE_SIGNING_KEY already exists.
+"$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
+gh secret set UPDATE_SIGNING_KEY < update-key.pem
+gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
+# The code-signing certificate: ten years, code signing only.
+"$OPENSSL" req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
+  -keyout signing.key -out signing.crt -subj "/CN=Aitvaras Release" \
+  -addext "basicConstraints=critical,CA:false" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=critical,codeSigning"
+read -rs "P12_PASSWORD?.p12 password: "; echo   # zsh; in bash: read -rsp
+"$OPENSSL" pkcs12 -export -legacy -inkey signing.key -in signing.crt \
+  -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
+base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
+printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
+```
+
+Then keep `update-key.pem`, `signing.p12` and its password on offline
+backup media, and delete the folder. Losing the update key means no
+installed copy can update anymore; losing the certificate means every Mac
+asks for its permissions and Keychain items again after the next update.
+To sign local builds with the same certificate (D32), import it into the
+login keychain (`security import signing.p12 -k login.keychain-db`) and
+build with `make app-mac MAC_SIGN="Aitvaras Release"`.
+
+Two limits of the self-signed phase, until Developer ID signing:
+the first download needs right-click → Open (Gatekeeper doesn't know the
+certificate), and the app runs with library validation off
+(`apps/macos/App/SelfSigned.entitlements`), since a certificate without an
+Apple team can't pass it for the app's own Sparkle framework.
+
 ## Repository settings
 
 Branch rules, merge options, security features and labels are kept as code

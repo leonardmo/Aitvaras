@@ -41,6 +41,8 @@ harness="$package/.build/debug/aitvaras-update-harness"
 [ -x "$harness" ] || fail "no harness"
 
 say "Throwaway update keys"
+openssl=$("$root/scripts/update-key.sh" openssl)
+openssl() { "$openssl" "$@"; }
 umask 077
 openssl genpkey -algorithm ed25519 -out "$work/good.pem"
 openssl genpkey -algorithm ed25519 -out "$work/evil.pem"

@@ -181,6 +181,44 @@ Decisions: D1, D5, D7, D8, D9, D11.
   its background window. Some capabilities, like file access, may need the app
   open, and the result says so.
 
+## Updates
+
+Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
+
+- **This Mac → Version** shows the running version and what the last
+  check found: up to date, "Version X is available", or why it can't
+  update (a build without the update key, an isolated test profile).
+  **Check for Updates** asks the feed; **Update to X…** shows a card that
+  names both versions, and only **Update** on that card installs. The app
+  then quits and opens again.
+- **Check for updates automatically** (on by default, This Mac → Updates)
+  checks once a day and only shows what it found. Nothing installs without
+  the card. Installing on its own, per device, comes later.
+- **Keep this version** pins the Mac: it neither checks nor installs, and
+  an update already approved is dropped.
+- The update goes through the core's policy as `device.update`
+  (`confirmable`, always asks) and is in the activity log.
+- **What it accepts.** The feed (`aitvaras-mac-appcast.xml` on the latest
+  GitHub release) and the archive must both carry a valid signature of the
+  update key, the feed must name this app, and the version must be newer
+  than the running one. Anything else installs nothing and says why: a
+  tampered or re-signed archive or feed, a feed without a signature, an
+  older or the same version, garbage. Sparkle does these checks
+  (`SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`, key rotation
+  and package installs off); the app refuses to update when any of these
+  settings is missing.
+- **Signing.** Every release is signed with one stable self-signed
+  certificate, so an update keeps the app's Keychain items and the
+  permissions macOS gave it (both follow the signature's designated
+  requirement, which names the certificate). A build signed with another
+  certificate but a valid update signature would still install; that
+  limit stays until Developer ID signing, when Sparkle can require the
+  same team.
+- **Another version on another device.** A device on the same major
+  version syncs and shows "update available". One on another major
+  version syncs nothing; the Devices page says which side needs the
+  update, and when it's this Mac, offers **Update This Mac…**.
+
 ## Sync
 
 - **Replicated data** (memory, projects, settings, pairings, grants, service
