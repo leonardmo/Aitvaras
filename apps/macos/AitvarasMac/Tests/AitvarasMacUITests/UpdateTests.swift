@@ -42,6 +42,22 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdater.choice(allowed: false, staged: true), .skip)
     }
 
+    /// A cancelled staged update must not hide that version from later
+    /// checks (Sparkle records `.skip` as "skipped").
+    func testASkippedVersionIsForgottenBeforeTheNextCheck() throws {
+        let suite = "app.aitvaras.update-tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("1.1.0", forKey: "SUSkippedVersion")
+        defaults.set("2.0.0", forKey: "SUSkippedMajorVersion")
+        defaults.set("2.0.1", forKey: "SUSkippedMajorSubreleaseVersion")
+        defaults.set("https://example.invalid/feed.xml", forKey: "SUFeedURL")
+        AppUpdater.forgetSkipped(in: defaults)
+        for key in ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"] {
+            XCTAssertNil(defaults.object(forKey: key), key)
+        }
+    }
+
     private var complete: [String: Any] {
         var info: [String: Any] = [
             "SUPublicEDKey": Data(repeating: 7, count: 32).base64EncodedString(),

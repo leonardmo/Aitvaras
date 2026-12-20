@@ -245,7 +245,8 @@ cargo-deny`) to run exactly what CI runs.
   check runs still installs. A valid update signed with
   another certificate still installs; the test pins that known limit.
   `UpdateTests` covers the gate (only the approved version, nothing while
-  pinned, a staged update cancelled), the required Info.plist guards and
+  pinned, the answer that cancels a staged update, skipped versions
+  forgotten before each check), the required Info.plist guards and
   the core's approval card; `aitvaras-viewmodels/tests/app_update.rs` the
   card, the activity log and an installer that refuses.
   The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build

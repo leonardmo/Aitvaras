@@ -264,7 +264,9 @@ run_case same-version-replayed same 1 1.0.0
 # The card showed one version, the feed offers another by the time it
 # installs: only the approved version may install.
 run_case approved-another-version good 1 1.0.0 install 1.0.5
-grep -q 'state: available("1.1.0")' "$work/case-approved-another-version/log" \
+# After the approval the newer offer is shown again, for its own OK.
+sed -n '/^state: installing/,$p' "$work/case-approved-another-version/log" \
+    | grep -q 'state: available("1.1.0")' \
     || fail "approved-another-version: the newer offer isn't shown"
 
 say "Update pressed while a scheduled check runs"

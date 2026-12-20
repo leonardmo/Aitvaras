@@ -37,9 +37,13 @@ public final class AppUpdater: NSObject {
     /// Whether the app opens again after an update. Off for a test feed:
     /// the new copy would start without the test's isolated profile.
     private let relaunch: Bool
+    /// Where Sparkle keeps this app's settings (the host bundle's defaults).
+    private let hostDefaults: UserDefaults
 
     public init(bundle: Bundle, pinned: Bool, feedOverride: String? = nil, relaunch: Bool = true) {
         self.relaunch = relaunch
+        hostDefaults = bundle == .main
+            ? .standard : UserDefaults(suiteName: bundle.bundleIdentifier) ?? .standard
         let info = bundle.infoDictionary ?? [:]
         running = info["CFBundleShortVersionString"] as? String ?? "?"
         problem = UpdateConfig.problem(in: info)
@@ -206,6 +210,15 @@ extension AppUpdater: SPUUserDriver {
         allowed ? .install : (staged ? .skip : .dismiss)
     }
 
+    /// Sparkle's `.skip` also marks a version as skipped, and background
+    /// checks (all of ours) then never offer it again. Every version stays
+    /// offered: forget any skip before each check.
+    public nonisolated static func forgetSkipped(in defaults: UserDefaults) {
+        for key in ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"] {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     nonisolated static func describe(_ error: any Error) -> String {
         let error = error as NSError
         let detail = (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.localizedDescription
@@ -225,7 +238,10 @@ extension AppUpdater: SPUUpdaterDelegate {
     public nonisolated func updater(
         _ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck
     ) throws {
-        let pinned = MainActor.assumeIsolated { gate.pinned }
+        let pinned = MainActor.assumeIsolated {
+            Self.forgetSkipped(in: hostDefaults)
+            return gate.pinned
+        }
         if pinned {
             throw NSError(domain: "Aitvaras", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "This Mac is kept at its version.",
@@ -278,7 +294,7 @@ extension AppUpdater {
         }
         // The approved install waited for this cycle to end: a check, or a
         // scheduled one in the background that didn't install it.
-        if startAfterCycle, !repliedInstall, let updater {
+        if startAfterCycle, !repliedInstall, isInstalling, !gate.pinned, let updater {
             startAfterCycle = false
             updater.checkForUpdates()
             return

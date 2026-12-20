@@ -6,8 +6,9 @@ name: Mac release
 #
 # A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
 # uploads the archive and `aitvaras-mac-appcast.xml` to the release. Only
-# tags: the signing certificate and the update key never sign a branch's
-# code, and there is no manual run (CI builds the app on every change).
+# tags, and no manual run (CI builds the app on every change), so this
+# workflow signs nothing but a release. The secrets themselves are still
+# repository-wide until they move to an environment limited to tags (#357).
 # Never runs on pull requests.
 #
 # Needs, added by the maintainer (CONTRIBUTING.md, "Mac updates"):
@@ -97,7 +98,7 @@ jobs:
           password=$(uuidgen)
           printf '%s' "$MAC_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
           security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           # Not extractable (-x) and usable by codesign only (-T): build
           # scripts that run later in this job can't copy the key out.
