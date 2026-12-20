@@ -131,6 +131,8 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **Account profiles that scale** (#9): any number of named profiles per
   agent, each with its own CLI home. Recent ones inline, the rest under
   "More". Switching profiles is a handover. Usage and sign-in per profile.
+  Open on purpose: now #344. The handover it reuses is built (#282: a
+  backend is an agent plus its profile, one default profile each so far).
 - [ ] **First-time CLI setup** (#82): install instructions linked, Check
   again without restart, detected version, sign-in, distinct messages for
   missing / signed out / incompatible. Local chat stays usable meanwhile.
