@@ -569,10 +569,18 @@ async fn edits_recovered_after_a_restart_belong_to_the_agent_that_ran() {
         status: aitvaras_agents::ToolStatus::Succeeded,
         output: serde_json::json!("saved"),
     });
-    s.wait_until("the edit row", |s| {
+    s.wait_until("the finished edit row", |s| {
         s.rows(chat)
             .iter()
-            .any(|row| matches!(row, aitvaras_agents::transcript::Row::Tool { .. }))
+            .any(|row| {
+                matches!(
+                    row,
+                    aitvaras_agents::transcript::Row::Tool {
+                        state: aitvaras_agents::transcript::ToolState::Succeeded,
+                        ..
+                    }
+                )
+            })
             .then_some(())
     })
     .await;
