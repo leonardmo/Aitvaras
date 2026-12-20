@@ -133,6 +133,9 @@ impl Mirror {
             // A mirror is read-only here; its model stays with its owner.
             model: String::new(),
             effort: String::new(),
+            ran: head.agent.clone(),
+            ran_model: String::new(),
+            ran_effort: String::new(),
         }
     }
 }

@@ -65,7 +65,12 @@ pub struct StartOptions {
 }
 mod flow;
 mod models;
+mod switch;
 pub use models::{ModelState, model_state, pin_choice, pin_default};
+pub use switch::{
+    BackendSession, HandoverAnswer, HandoverCard, HandoverState, Returned, backend_sessions,
+    handover_state,
+};
 
 use flow::{Attaching, Opening, TurnStart};
 pub use flow::{CONTINUE_TEXT, Sent};
@@ -250,6 +255,12 @@ struct Session {
     /// itself. Cleared when another process starts: that one never fires
     /// them, so the core does.
     own_wakeups: Mutex<HashSet<uuid::Uuid>>,
+    /// The "Caught up" line of a switch's handover, stored with the next
+    /// turn that carries it (#282).
+    caught_up: Mutex<Option<Marker>>,
+    /// The catch-up that went out with this input, until the provider
+    /// acknowledges it.
+    catch_up_sent: Mutex<Option<(InputId, String)>>,
 }
 
 /// One launch's access to the MCP gateway. Dropping it ends the launch's
@@ -920,8 +931,8 @@ impl ChatService {
         queue_if_busy: bool,
     ) -> Result<Sent, ChatError> {
         let record = self.record(chat).await?;
-        let kind = parse_agent(&record.agent)?;
-        let session = self.session(&record, kind);
+        let kind = parse_agent(record.running_agent())?;
+        let mut session = self.session(&record, kind);
         let guarded = Arc::clone(&session);
         let _sending = guarded.sending.lock().await;
         let record = self.record(chat).await?;
@@ -1002,6 +1013,24 @@ impl ChatService {
         }
         let (attachments, committed_here) = self.commit_attachments(chat, &mut start).await?;
         start.attachments = Attaching::Committed(attachments.clone());
+        let mut record = record;
+        match self
+            .switch_gate(&record, &text, opening, &start, &attachments, &session)
+            .await
+        {
+            Ok(switch::Gate::Stay) => {}
+            Ok(switch::Gate::Switched(next)) => {
+                session = next;
+                record = self.record(chat).await?;
+            }
+            Ok(switch::Gate::Held(id)) => return Ok(Sent::Queued(id)),
+            Err(error) => {
+                if committed_here {
+                    self.restore_attachments(chat, attachments).await;
+                }
+                return Err(error);
+            }
+        }
         let result = self
             .start_idle_turn(session, record, text, opening, start, false)
             .await;
@@ -1106,6 +1135,15 @@ impl ChatService {
                 live.compacting = compacting;
                 session.turn.fetch_add(1, Ordering::SeqCst) + 1
             };
+            // A command alone goes out without the catch-up (chat.md).
+            let caught_up = if opening != Opening::Note && !text.starts_with('/') {
+                lock(&session.caught_up).take()
+            } else {
+                None
+            };
+            if let Some(caught_up) = &caught_up {
+                state.transcript.add_marker(caught_up.clone());
+            }
             let marker = match opening {
                 Opening::User => {
                     state
@@ -1143,6 +1181,13 @@ impl ChatService {
                 };
                 if withdrawn {
                     state.unsaved.remove(&index);
+                }
+                if let Some(caught_up) = caught_up {
+                    let index = state.transcript.rows().len().saturating_sub(1);
+                    if state.transcript.withdraw_marker(&caught_up) {
+                        state.unsaved.remove(&index);
+                    }
+                    *lock(&session.caught_up) = Some(caught_up);
                 }
                 return Err(error);
             }
@@ -1675,7 +1720,7 @@ impl ChatService {
             // The grant belongs to one input and one launch, even though
             // the gateway's ordinary tools can carry over to another turn.
             let new_title_grant = turn_input.facts.is_some() && lock(&session.tools).is_some();
-            let model = Some((record.model.clone(), record.effort.clone()));
+            let model = Some(record.running_model());
             if session.agent().is_some()
                 && (*lock(&session.launched) != Some(wanted)
                     || *lock(&session.launched_model) != model
@@ -1736,19 +1781,19 @@ impl ChatService {
         if !session.is_current(turn) {
             return;
         }
-        let has_note = turn_input.catch_up.is_some();
+        let note = turn_input
+            .catch_up
+            .clone()
+            .map(|note| (turn_input.id, note));
         let sent = agent.send(turn_input).await;
         if sent.is_ok() && session.is_current(turn) {
             lock(&session.overlaps)
                 .pending
                 .retain(|n| !pending.contains(n));
         }
-        if has_note && matches!(sent, Ok(aitvaras_agents::CatchUp::Sent)) {
-            let chat = session.chat;
-            let _ = self
-                .store
-                .write(move |ctx| moves::clear_catch_up(ctx, chat))
-                .await;
+        // Delivered once the provider acknowledges the input (chat.md).
+        if let (Some(note), Ok(aitvaras_agents::CatchUp::Sent)) = (note, &sent) {
+            *lock(&session.catch_up_sent) = Some(note);
         }
         if let Err(error) = sent
             && session.is_current(turn)
@@ -1938,8 +1983,8 @@ impl ChatService {
             state,
             title_input,
             reviewer: self.gateway_reviewer(session, &cwd),
-            model: record.model.clone(),
-            effort: record.effort.clone(),
+            model: record.running_model().0,
+            effort: record.running_model().1,
         };
         let launch_cwd = tokio::fs::canonicalize(&cwd)
             .await
@@ -1981,7 +2026,7 @@ impl ChatService {
         lock(&session.wakeup_calls).clear();
         lock(&session.own_wakeups).clear();
         *lock(&session.launched) = Some(mode);
-        *lock(&session.launched_model) = Some((record.model.clone(), record.effort.clone()));
+        *lock(&session.launched_model) = Some(record.running_model());
         *lock(&session.cwd) = Some(cwd.clone());
         *lock(&session.launch_root) = Some(launch_cwd);
         *lock(&session.shell) = Shell::default();
@@ -2179,6 +2224,7 @@ impl ChatService {
         } = &event
         {
             self.acknowledge(session, *input).await;
+            self.catch_up_acknowledged(session, *input).await;
         }
         // Keep the panel's bounded summary with the action that replaces it.
         let summary = if matches!(
@@ -2465,11 +2511,13 @@ impl ChatService {
                     session.stop_tool_calls();
                 }
                 let hooks = self.hooks_notices(session).await;
+                let reported;
                 let (queued, last_seq) = {
                     let mut state = session.state.lock().await;
                     let queued = {
                         let mut live = lock(&session.live);
                         live.context = state.pending_context.take();
+                        reported = live.context.map(|(_, window)| window);
                         live.compacting = false;
                         live.compact_queued &= status == ChatStatus::Idle;
                         live.compact_queued
@@ -2482,6 +2530,9 @@ impl ChatService {
                     let _ = self.flush(session, &mut state).await;
                     (queued, state.base + state.transcript.rows().len() as u64)
                 };
+                if let Some(window) = reported {
+                    self.remember_window(session, window).await;
+                }
                 if queued {
                     let result = match self.record(chat).await {
                         Ok(record) => {
@@ -2507,6 +2558,7 @@ impl ChatService {
                 self.store.announce(Change::Chat(chat));
                 // Kicks the queue, which waits while the compaction runs.
                 self.turn_ended(session, outcome, last_seq).await;
+                self.switch_turn_ended(session, outcome).await;
                 return true;
             }
             AgentEvent::ToolStarted { call, name, input } => {
@@ -3192,6 +3244,8 @@ impl ChatService {
     }
 
     fn session(&self, record: &ChatRecord, kind: AgentKind) -> Arc<Session> {
+        // Until a pending switch applies, the chat runs on its old agent.
+        let kind = parse_agent(record.running_agent()).unwrap_or(kind);
         let mut sessions = lock(&self.sessions);
         sessions
             .entry(record.id)
@@ -3237,6 +3291,8 @@ impl ChatService {
                     wakeup_calls: Mutex::new(HashMap::new()),
                     flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
                     own_wakeups: Mutex::new(HashSet::new()),
+                    caught_up: Mutex::new(None),
+                    catch_up_sent: Mutex::new(None),
                 })
             })
             .clone()

@@ -1,0 +1,712 @@
+//! Switching the agent in a running chat (#282, chat.md "Switching the
+//! agent"). The user picks another agent at any time; the chat's next turn
+//! switches. That turn carries a catch-up handover of what the new backend
+//! hasn't seen. Over its budget, the message waits at the head of the
+//! queue and a card asks how to send it.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_agents::{AgentKind, AttachmentRef, TurnOutcome};
+use aitvaras_model::ChatId;
+use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
+use aitvaras_store::{StoreError, backends, turns};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::flow::{Opening, TurnStart};
+use super::{ChatError, ChatService, Session, StartOptions, blocking, lock, parse_agent};
+use crate::bridge::{agent_name, agent_title};
+use crate::handover::{self, Choice, How, Missed, TRANSCRIPT_FILE};
+
+/// The held message's card, as stored with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Wait {
+    /// The queued message that waits.
+    pub queued: Option<Uuid>,
+    pub choice: Option<Choice>,
+    /// The old agent writes the summary; it started at this row count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summarizing_from: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Why the last summary didn't arrive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
+impl Wait {
+    fn read(conn: &Connection, chat: ChatId) -> Result<Option<Self>, StoreError> {
+        Ok(backends::wait(conn, chat)?.map(|json| serde_json::from_str(&json).unwrap_or_default()))
+    }
+
+    fn json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// The user's answer to the over-budget card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoverAnswer {
+    Send(Choice),
+    /// The message goes back into the editor.
+    Cancel,
+}
+
+/// A message the user took back from the card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Returned {
+    pub text: String,
+    /// Staged again, so the composer can send them with the next message.
+    pub attachments: Vec<AttachmentRef>,
+}
+
+/// What a pending switch will carry, for the composer's line and the card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoverState {
+    pub from: AgentKind,
+    pub to: AgentKind,
+    /// Messages the new backend hasn't seen.
+    pub messages: u64,
+    /// Estimated tokens of the full handover.
+    pub tokens: u64,
+    pub budget: u64,
+    pub over_budget: bool,
+    /// "Send everything" fits a known window.
+    pub everything: bool,
+    /// The card, while a message waits for the user's answer.
+    pub card: Option<HandoverCard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoverCard {
+    /// Why the old agent can't summarize, when it can't.
+    pub summarize_blocked: Option<String>,
+    /// The old agent writes the summary now.
+    pub summarizing: bool,
+    /// Why the last summary didn't arrive.
+    pub failed: Option<String>,
+}
+
+/// A backend other than the current one with a session in the chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackendSession {
+    pub agent: AgentKind,
+    /// Messages since it last ran.
+    pub new_messages: u64,
+}
+
+/// What a turn start does about a pending switch.
+pub(super) enum Gate {
+    /// No switch is pending, or the turn runs on the current backend.
+    Stay,
+    /// The switch applied: the turn runs on this session.
+    Switched(Arc<Session>),
+    /// Over budget: the message waits in the queue for the card.
+    Held(Uuid),
+}
+
+/// What a backend missed and how big it is.
+struct Prepared {
+    seen: u64,
+    missed: Missed,
+    /// Files edited anywhere in the chat, for a shortened handover.
+    files: BTreeSet<String>,
+    window: Option<u64>,
+    wait: Option<Wait>,
+}
+
+/// Reads rows `first..=last`, skipping ones this version can't read.
+fn rows(conn: &Connection, chat: ChatId, first: u64, last: u64) -> Result<Vec<Row>, StoreError> {
+    if first > last {
+        return Ok(Vec::new());
+    }
+    Ok(chats::range(conn, chat, first, last)?
+        .into_iter()
+        .filter_map(|row| serde_json::from_str::<Row>(&row.json).ok())
+        .collect())
+}
+
+fn prepare(conn: &Connection, record: &ChatRecord) -> Result<Prepared, StoreError> {
+    let seen = backends::parked_one(conn, record.id, &record.agent)?
+        .map_or(0, |parked| parked.seen)
+        .min(record.rows);
+    let all = rows(conn, record.id, 1, record.rows)?;
+    let missed = Missed::read(all.iter().skip(seen as usize));
+    let files = Missed::read(&all).files;
+    Ok(Prepared {
+        seen,
+        missed,
+        files,
+        window: backends::window(conn, &record.agent, &record.model)?,
+        wait: Wait::read(conn, record.id)?,
+    })
+}
+
+/// Why the agent the chat runs on can't write a summary: its last turn
+/// stopped at its usage limit.
+fn summarize_blocked(conn: &Connection, record: &ChatRecord) -> Result<Option<String>, StoreError> {
+    let from = parse_agent(&record.ran)
+        .map(agent_title)
+        .unwrap_or("The old agent");
+    let first = record.rows.saturating_sub(50).max(1);
+    for row in rows(conn, record.id, first, record.rows)?.iter().rev() {
+        match row {
+            Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { .. })) => {
+                return Ok(Some(format!("{from} is at its usage limit")));
+            }
+            Row::User { .. } | Row::Assistant { .. } => break,
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The pending switch's handover state, for the transcript screen. `None`
+/// without a pending switch, or for an agent this version doesn't know.
+pub fn handover_state(
+    conn: &Connection,
+    record: &ChatRecord,
+) -> Result<Option<HandoverState>, StoreError> {
+    if !record.switch_pending() {
+        return Ok(None);
+    }
+    let (Ok(from), Ok(to)) = (parse_agent(&record.ran), parse_agent(&record.agent)) else {
+        return Ok(None);
+    };
+    let prepared = prepare(conn, record)?;
+    let header = handover::header(
+        agent_title(from),
+        agent_title(to),
+        prepared.missed.messages(),
+        TRANSCRIPT_FILE,
+    );
+    let tokens = if prepared.missed.is_empty() {
+        0
+    } else {
+        handover::tokens(&handover::full(&header, &prepared.missed))
+    };
+    let budget = handover::budget(prepared.window);
+    let card = match &prepared.wait {
+        Some(wait) => Some(HandoverCard {
+            summarize_blocked: summarize_blocked(conn, record)?,
+            summarizing: wait.summarizing_from.is_some() && wait.summary.is_none(),
+            failed: wait.failed.clone(),
+        }),
+        None => None,
+    };
+    Ok(Some(HandoverState {
+        from,
+        to,
+        messages: prepared.missed.messages() as u64,
+        tokens,
+        budget,
+        over_budget: tokens > budget,
+        everything: handover::fits_everything(tokens, prepared.window),
+        card,
+    }))
+}
+
+/// The chat's other backends that kept a session, and how many messages
+/// each would catch up on.
+pub fn backend_sessions(
+    conn: &Connection,
+    record: &ChatRecord,
+) -> Result<Vec<BackendSession>, StoreError> {
+    let parked = backends::parked(conn, record.id)?;
+    if parked.iter().all(|p| p.session.is_none()) {
+        return Ok(Vec::new());
+    }
+    let all = rows(conn, record.id, 1, record.rows)?;
+    Ok(parked
+        .into_iter()
+        .filter(|p| p.session.is_some() && p.backend != record.running_agent())
+        .filter_map(|p| {
+            let agent = parse_agent(&p.backend).ok()?;
+            let new_messages = Missed::read(all.iter().skip(p.seen as usize)).messages() as u64;
+            Some(BackendSession {
+                agent,
+                new_messages,
+            })
+        })
+        .collect())
+}
+
+/// The question the old agent answers for "Summarize".
+fn summary_prompt(from: AgentKind, to: AgentKind) -> String {
+    format!(
+        "[Aitvaras] The user is switching this chat from {} to {}, which starts without \
+         your context. Answer with a structured handover for it: the task, what's done, \
+         what's open, decisions made and why, and every file touched. Don't start new work.",
+        agent_title(from),
+        agent_title(to)
+    )
+}
+
+impl ChatService {
+    /// Switches the chat to `kind` with `model` and `effort` from its next
+    /// turn (#282). The same agent only changes the model. While the chat
+    /// is idle, the old agent stops at once, so wake-ups it set are the
+    /// core's to fire on the new one.
+    pub async fn set_agent(
+        &self,
+        chat: ChatId,
+        kind: AgentKind,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        if record.status == ChatStatus::Moving {
+            return Err(ChatError::Moving);
+        }
+        if parse_agent(&record.agent)? == kind {
+            return self.set_model(chat, model, effort).await;
+        }
+        let models = self.agent_models(kind).await?;
+        let (model, effort) = super::pin_choice(kind, &models, model, effort)?;
+        let name = agent_name(kind);
+        self.store
+            .write(move |ctx| backends::pick(ctx, chat, name, &model, &effort))
+            .await?;
+        if !record.status.is_active() {
+            self.park_idle(chat).await;
+        }
+        Ok(())
+    }
+
+    /// Ends the old agent's process of an idle chat whose switch waits.
+    pub(super) async fn park_idle(&self, chat: ChatId) {
+        let Some(session) = lock(&self.sessions).get(&chat).cloned() else {
+            return;
+        };
+        let Ok(record) = self.record(chat).await else {
+            return;
+        };
+        if !record.switch_pending() || record.status.is_active() {
+            return;
+        }
+        let _launching = session.launching.lock().await;
+        self.detach(&session).await;
+    }
+
+    /// Before a turn starts: applies a pending switch, or holds the
+    /// message when its handover is over budget and nobody chose yet.
+    /// Notes (a summary for the new agent, a Move's preparation) and
+    /// compactions run on the current backend.
+    pub(super) async fn switch_gate(
+        self: &Arc<Self>,
+        record: &ChatRecord,
+        text: &str,
+        opening: Opening,
+        start: &TurnStart,
+        attachments: &[AttachmentRef],
+        old: &Arc<Session>,
+    ) -> Result<Gate, ChatError> {
+        if !record.switch_pending() || opening == Opening::Note || text == super::COMPACT_COMMAND {
+            return Ok(Gate::Stay);
+        }
+        let chat = record.id;
+        let from = parse_agent(&record.ran)?;
+        let to = parse_agent(&record.agent)?;
+        let rec = record.clone();
+        let prepared = self
+            .read(move |store| store.read(|conn| prepare(conn, &rec)))
+            .await?;
+        let file =
+            crate::attachments::chat_dir(self.attachments().root(), chat).join(TRANSCRIPT_FILE);
+        let file_text = file.display().to_string();
+        let missed = &prepared.missed;
+        let choice = prepared.wait.as_ref().and_then(|wait| wait.choice);
+        let budget = handover::budget(prepared.window);
+        let made = if missed.is_empty() {
+            None
+        } else {
+            let header = handover::header(
+                agent_title(from),
+                agent_title(to),
+                missed.messages(),
+                &file_text,
+            );
+            let full = handover::full(&header, missed);
+            let tokens = handover::tokens(&full);
+            let summary = prepared.wait.as_ref().and_then(|wait| wait.summary.clone());
+            if tokens <= budget
+                || (choice == Some(Choice::Everything)
+                    && handover::fits_everything(tokens, prepared.window))
+            {
+                Some((full, How::Full))
+            } else if choice == Some(Choice::Summarize) && summary.is_some() {
+                let summary = summary.unwrap_or_default();
+                Some((
+                    handover::summarized(&header, agent_title(from), &summary),
+                    How::Summarized(agent_title(from).into()),
+                ))
+            } else if choice == Some(Choice::Shorten) || matches!(opening, Opening::Autonomous(_)) {
+                Some((
+                    handover::shortened(&header, missed, &prepared.files, &file_text, budget),
+                    How::Shortened,
+                ))
+            } else {
+                return self
+                    .hold(chat, text, start, attachments, prepared.wait)
+                    .await;
+            }
+        };
+        if made.is_some() {
+            self.write_transcript(record, &file).await?;
+        }
+        // The old agent's session ends here; it's parked for switching back.
+        {
+            let _launching = old.launching.lock().await;
+            self.detach(old).await;
+        }
+        {
+            let mut sessions = lock(&self.sessions);
+            if sessions.get(&chat).is_some_and(|s| Arc::ptr_eq(s, old)) {
+                sessions.remove(&chat);
+            }
+        }
+        let seen = prepared.seen;
+        let catch_up = made.as_ref().map(|(text, _)| text.clone());
+        self.store
+            .write(move |ctx| {
+                backends::apply(ctx, chat, seen, catch_up.as_deref())?;
+                backends::discard_wait(ctx, chat)
+            })
+            .await?;
+        let record = self.record(chat).await?;
+        let session = self.session(&record, to);
+        if let Some((text, how)) = made {
+            *lock(&session.caught_up) =
+                Some(handover::marker(missed.messages(), &how, &text, &file_text));
+        }
+        Ok(Gate::Switched(session))
+    }
+
+    /// Holds the message at the head of the queue until the user answers
+    /// the card; the chat waits for them.
+    async fn hold(
+        &self,
+        chat: ChatId,
+        text: &str,
+        start: &TurnStart,
+        attachments: &[AttachmentRef],
+        wait: Option<Wait>,
+    ) -> Result<Gate, ChatError> {
+        let text = text.to_owned();
+        let attachments = attachments.to_vec();
+        let dequeue = start.dequeue;
+        let delivery = start.delivery;
+        let mut wait = wait.unwrap_or_default();
+        wait.choice = None;
+        wait.summarizing_from = None;
+        let id = self
+            .store
+            .write(move |ctx| {
+                let id = match dequeue {
+                    Some(id) => id,
+                    None => {
+                        if let Some(delivery) = delivery
+                            && !turns::mark_delivered(ctx, chat, delivery)?
+                        {
+                            return Err(StoreError::Refused(super::flow::ALREADY_DELIVERED));
+                        }
+                        turns::enqueue_with(ctx, chat, &text, &attachments)?
+                    }
+                };
+                wait.queued = Some(id);
+                backends::discard_wait(ctx, chat)?;
+                backends::hold(ctx, chat, &wait.json())?;
+                Ok(id)
+            })
+            .await?;
+        Ok(Gate::Held(id))
+    }
+
+    /// Writes the whole transcript into the chat's folder, where the new
+    /// agent can read it.
+    async fn write_transcript(
+        &self,
+        record: &ChatRecord,
+        file: &std::path::Path,
+    ) -> Result<(), ChatError> {
+        let chat = record.id;
+        let last = record.rows;
+        let title = record.title.clone();
+        let all = self
+            .read(move |store| store.read(|conn| rows(conn, chat, 1, last)))
+            .await?;
+        let store = self.attachments().clone();
+        let file = file.to_owned();
+        blocking(move || {
+            let text = handover::transcript_markdown(&title, &all, |attachment| {
+                store.original(chat, attachment).map_or_else(
+                    || attachment.name.clone(),
+                    |path| path.display().to_string(),
+                )
+            });
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| crate::attachments::AttachmentError::Storage(e.to_string()))?;
+            }
+            let temporary = file.with_extension("md.part");
+            std::fs::write(&temporary, text)
+                .map_err(|e| crate::attachments::AttachmentError::Storage(e.to_string()))?;
+            std::fs::rename(&temporary, &file)
+                .map_err(|e| crate::attachments::AttachmentError::Storage(e.to_string()))?;
+            Ok(())
+        })
+        .await
+        .map_err(|error| {
+            ChatError::Invalid(format!(
+                "Couldn't write the chat's transcript for the new agent: {error}"
+            ))
+        })
+    }
+
+    /// The user's answer to the over-budget card. Cancel returns the
+    /// message for the editor.
+    pub async fn answer_handover(
+        self: &Arc<Self>,
+        chat: ChatId,
+        answer: HandoverAnswer,
+    ) -> Result<Option<Returned>, ChatError> {
+        let record = self.record(chat).await?;
+        let wait = self
+            .read(move |store| store.read(|conn| Wait::read(conn, chat)))
+            .await?
+            .ok_or(ChatError::NotFound("message waiting for a handover choice"))?;
+        if wait.summarizing_from.is_some() && wait.summary.is_none() && record.status.is_active() {
+            return Err(ChatError::Busy);
+        }
+        match answer {
+            HandoverAnswer::Cancel => {
+                let queued = wait.queued;
+                let taken = self
+                    .store
+                    .write(move |ctx| {
+                        let item = match queued {
+                            Some(id) => turns::queue(ctx.conn(), chat)?
+                                .into_iter()
+                                .find(|item| item.id == id),
+                            None => None,
+                        };
+                        if let Some(item) = &item {
+                            turns::dequeue(ctx, chat, item.id)?;
+                        }
+                        backends::release(ctx, chat)?;
+                        Ok(item)
+                    })
+                    .await?;
+                self.kick_queue(chat);
+                let Some(item) = taken else {
+                    return Ok(None);
+                };
+                let store = self.attachments().clone();
+                let attachments = item.attachments.clone();
+                let _ = blocking(move || {
+                    store.restore(chat, &attachments);
+                    Ok(())
+                })
+                .await;
+                Ok(Some(Returned {
+                    text: item.text,
+                    attachments: item.attachments,
+                }))
+            }
+            HandoverAnswer::Send(Choice::Summarize) => {
+                let rec = record.clone();
+                if let Some(reason) = self
+                    .read(move |store| store.read(|conn| summarize_blocked(conn, &rec)))
+                    .await?
+                {
+                    return Err(ChatError::Invalid(format!("{reason}: it can't summarize.")));
+                }
+                let from = parse_agent(&record.ran)?;
+                let to = parse_agent(&record.agent)?;
+                let mut next = wait.clone();
+                next.choice = Some(Choice::Summarize);
+                next.summarizing_from = Some(record.rows);
+                next.summary = None;
+                next.failed = None;
+                self.store
+                    .write(move |ctx| {
+                        backends::set_wait(ctx, chat, &next.json())?;
+                        // The message waits for the summary, not the user.
+                        turns::set_queue_paused(ctx, chat, true)?;
+                        chats::set_status(ctx, chat, ChatStatus::Idle, None)
+                    })
+                    .await?;
+                if let Err(error) = self.send_note(chat, &summary_prompt(from, to)).await {
+                    let mut back = wait;
+                    back.failed = Some(error.to_string());
+                    self.store
+                        .write(move |ctx| {
+                            backends::set_wait(ctx, chat, &back.json())?;
+                            chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)
+                        })
+                        .await?;
+                    return Err(error);
+                }
+                Ok(None)
+            }
+            HandoverAnswer::Send(choice) => {
+                if choice == Choice::Everything {
+                    let state = self
+                        .read(move |store| store.read(|conn| handover_state(conn, &record)))
+                        .await?;
+                    if !state.is_some_and(|state| state.everything) {
+                        return Err(ChatError::Invalid(
+                            "Everything doesn't fit the new model's context window.".into(),
+                        ));
+                    }
+                }
+                let mut next = wait;
+                next.choice = Some(choice);
+                self.store
+                    .write(move |ctx| {
+                        backends::set_wait(ctx, chat, &next.json())?;
+                        turns::set_queue_paused(ctx, chat, false)?;
+                        chats::set_status(ctx, chat, ChatStatus::Idle, None)
+                    })
+                    .await?;
+                self.kick_queue(chat);
+                Ok(None)
+            }
+        }
+    }
+
+    /// A turn ended. With a summary for the new agent: keeps the old
+    /// agent's answer and sends the waiting message, or brings the card
+    /// back. With a switch waiting and nothing to send: the old agent
+    /// stops, so its wake-ups fire on the new one.
+    pub(super) async fn switch_turn_ended(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        outcome: &TurnOutcome,
+    ) {
+        let chat = session.chat;
+        let Ok(Some(wait)) = self
+            .read(move |store| store.read(|conn| Wait::read(conn, chat)))
+            .await
+        else {
+            if let Ok(record) = self.record(chat).await
+                && record.switch_pending()
+            {
+                let queued = self
+                    .read(move |store| store.read(|conn| turns::queue(conn, chat)))
+                    .await
+                    .unwrap_or_default();
+                if queued.is_empty() {
+                    self.park_idle(chat).await;
+                }
+            }
+            return;
+        };
+        let Some(from) = wait.summarizing_from.filter(|_| wait.summary.is_none()) else {
+            return;
+        };
+        let Ok(record) = self.record(chat).await else {
+            return;
+        };
+        let summary = if *outcome == TurnOutcome::Completed {
+            self.read(move |store| store.read(|conn| rows(conn, chat, from + 1, record.rows)))
+                .await
+                .ok()
+                .and_then(|rows| {
+                    rows.into_iter().rev().find_map(|row| match row {
+                        Row::Assistant {
+                            text,
+                            commentary: false,
+                            ..
+                        } if !text.trim().is_empty() => Some(text),
+                        _ => None,
+                    })
+                })
+        } else {
+            None
+        };
+        let mut next = wait;
+        let resume = summary.is_some();
+        match summary {
+            Some(summary) => next.summary = Some(summary),
+            None => {
+                next.summarizing_from = None;
+                next.failed = Some(match outcome {
+                    TurnOutcome::Completed => "The summary came back empty.".into(),
+                    TurnOutcome::UsageLimit { .. } => "The usage limit stopped the summary.".into(),
+                    TurnOutcome::Interrupted => "The summary was stopped.".into(),
+                    TurnOutcome::Failed(_) => "The summary failed.".into(),
+                });
+            }
+        }
+        let _ = self
+            .store
+            .write(move |ctx| {
+                backends::set_wait(ctx, chat, &next.json())?;
+                if resume {
+                    turns::set_queue_paused(ctx, chat, false)
+                } else {
+                    chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)
+                }
+            })
+            .await;
+        if resume {
+            self.kick_queue(chat);
+        }
+    }
+
+    /// "Continue with…" at the usage limit: the same switch, on the new
+    /// agent's model for this project, then Continue. Auto-continue is
+    /// off: the chat doesn't go back.
+    pub(super) async fn switch_for_continue(
+        &self,
+        chat: ChatId,
+        kind: AgentKind,
+    ) -> Result<(), ChatError> {
+        let record = self.record(chat).await?;
+        let (model, effort) = self
+            .new_chat_model(record.project, kind, &StartOptions::default())
+            .await?;
+        let name = agent_name(kind);
+        self.store
+            .write(move |ctx| {
+                backends::pick(ctx, chat, name, &model, &effort)?;
+                turns::cancel_auto_continue(ctx, chat).map(|_| ())
+            })
+            .await?;
+        self.park_idle(chat).await;
+        Ok(())
+    }
+
+    /// The provider acknowledged `input`: a catch-up sent with it is
+    /// delivered (chat.md: the watermark advances only now).
+    pub(super) async fn catch_up_acknowledged(
+        &self,
+        session: &Session,
+        input: aitvaras_agents::InputId,
+    ) {
+        let Some((_, text)) = lock(&session.catch_up_sent).take_if(|(id, _)| *id == input) else {
+            return;
+        };
+        let chat = session.chat;
+        let _ = self
+            .store
+            .write(move |ctx| backends::acknowledged(ctx, chat, &text))
+            .await;
+    }
+
+    /// Remembers the context window the running CLI reported for its model.
+    pub(super) async fn remember_window(&self, session: &Session, window: u64) {
+        let Some((model, _)) = lock(&session.launched_model).clone() else {
+            return;
+        };
+        let agent = agent_name(session.kind);
+        let _ = self
+            .store
+            .write(move |ctx| backends::save_window(ctx, agent, &model, window))
+            .await;
+    }
+}

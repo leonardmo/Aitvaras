@@ -46,6 +46,25 @@ pub enum Marker {
     Notice(String),
     /// A concurrent native edit in a shared folder.
     Overlap(String),
+    /// A catch-up handover went out with the next message after the agent
+    /// was switched (#282): how many messages it covers, how it was made,
+    /// the exact text and the transcript file it names.
+    CaughtUp {
+        count: u64,
+        how: Handover,
+        text: String,
+        file: String,
+    },
+}
+
+/// How a catch-up handover was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handover {
+    Full,
+    Shortened,
+    /// Summarized by the agent named.
+    Summarized(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -92,6 +92,39 @@ pub struct ChatRecord {
     pub model: String,
     /// The effort; empty: the model's default.
     pub effort: String,
+    /// The backend `session` belongs to: the agent that ran the last turn
+    /// (empty: `agent`, for a chat that arrived by a Move). It differs from
+    /// `agent` while a switch waits for the next turn (#282).
+    pub ran: String,
+    /// `ran`'s model and effort while a switch waits.
+    pub ran_model: String,
+    pub ran_effort: String,
+}
+
+impl ChatRecord {
+    /// The user picked another agent, and the chat's next turn switches.
+    pub fn switch_pending(&self) -> bool {
+        !self.ran.is_empty() && self.ran != self.agent
+    }
+
+    /// The agent whose session the chat has: the one a turn runs on until
+    /// a pending switch applies.
+    pub fn running_agent(&self) -> &str {
+        if self.switch_pending() {
+            &self.ran
+        } else {
+            &self.agent
+        }
+    }
+
+    /// The running agent's model and effort.
+    pub fn running_model(&self) -> (String, String) {
+        if self.switch_pending() {
+            (self.ran_model.clone(), self.ran_effort.clone())
+        } else {
+            (self.model.clone(), self.effort.clone())
+        }
+    }
 }
 
 impl ChatRecord {
@@ -148,7 +181,7 @@ pub struct StoredRow {
 
 pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, unseen, created_ms, updated_ms, rows, rev, \
      mode, user_started, glyph, archived, title_pending, title_rev, automation_paused, stop_revision, \
-     model, effort";
+     model, effort, ran, ran_model, ran_effort";
 
 pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -180,6 +213,9 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
         stop_revision: row.get(18)?,
         model: row.get(19)?,
         effort: row.get(20)?,
+        ran: row.get(21)?,
+        ran_model: row.get(22)?,
+        ran_effort: row.get(23)?,
     })
 }
 
@@ -190,8 +226,8 @@ pub fn create(ctx: &mut WriteCtx<'_>, chat: &NewChat) -> Result<ChatRecord, Stor
         None => project_mode(ctx.conn(), chat.project)?,
     };
     ctx.conn().execute(
-        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started, model, effort) \
-         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO chats (id, project, agent, title, status, created_ms, updated_ms, mode, user_started, model, effort, ran) \
+         VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?5, ?6, ?7, ?8, ?9, ?3)",
         params![
             chat.id.as_bytes().as_slice(),
             chat.project.as_bytes().as_slice(),
@@ -665,13 +701,14 @@ pub fn set_edit_audit(
 }
 
 /// At startup: no turn survives a restart, so running and waiting chats
-/// become stopped. Returns them.
+/// become stopped. Returns them. A chat whose message waits for the
+/// over-budget handover card keeps waiting: no turn runs there.
 pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError> {
     let mut ids = Vec::new();
     {
         let mut statement = ctx
             .conn()
-            .prepare("SELECT id FROM chats WHERE status IN ('running', 'needs_you')")?;
+            .prepare("SELECT id FROM chats WHERE status IN ('running', 'needs_you') AND id NOT IN (SELECT chat FROM chat_handover_waits)")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let bytes: Vec<u8> = row.get(0)?;
@@ -682,7 +719,8 @@ pub fn stop_all_active(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreError
     }
     if !ids.is_empty() {
         ctx.conn().execute(
-            "UPDATE chats SET status = 'stopped' WHERE status IN ('running', 'needs_you')",
+            "UPDATE chats SET status = 'stopped' WHERE status IN ('running', 'needs_you') \
+             AND id NOT IN (SELECT chat FROM chat_handover_waits)",
             [],
         )?;
         ctx.changed(Change::Chats);

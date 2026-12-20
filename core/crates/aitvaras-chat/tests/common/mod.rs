@@ -360,6 +360,12 @@ pub struct FakeLauncher {
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
     pub chat_models: Mutex<Vec<(String, String)>>,
+    /// The agent each launch started.
+    pub kinds: Mutex<Vec<AgentKind>>,
+    /// Launching these agents fails as if their CLI weren't installed.
+    pub missing: Mutex<Vec<AgentKind>>,
+    /// Agents launched from now on never acknowledge a message.
+    pub no_ack: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLauncher {
@@ -418,15 +424,23 @@ impl Launcher for FakeLauncher {
 
     async fn launch(
         &self,
-        _kind: AgentKind,
+        kind: AgentKind,
         cwd: &Path,
         start: SessionStart,
         mode: aitvaras_chat::LaunchMode,
     ) -> Result<Arc<dyn Agent>, LaunchError> {
+        if self.missing.lock().unwrap().contains(&kind) {
+            return Err(LaunchError::NotInstalled(kind));
+        }
+        self.kinds.lock().unwrap().push(kind);
         self.cwds.lock().unwrap().push(cwd.to_path_buf());
         self.starts.lock().unwrap().push(start);
         self.modes.lock().unwrap().push(mode);
         let agent = FakeAgent::new();
+        agent.no_ack.store(
+            self.no_ack.load(std::sync::atomic::Ordering::SeqCst),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         self.agents.lock().unwrap().push(agent.clone());
         Ok(agent)
     }
