@@ -142,7 +142,13 @@ async fn live_screenshot(kind: AgentKind, cheapest: &str) {
         "{kind:?} saw a {}×{} copy and answered: {answer}",
         sent.width, sent.height
     );
-    assert!(answer.to_lowercase().contains("red"), "{answer}");
+    // The one word, not a word that merely contains it ("shared").
+    let word: String = answer
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_lowercase();
+    assert_eq!(word, "red", "{answer}");
     service.shutdown().await;
 }
 
