@@ -1314,6 +1314,17 @@ async fn a_copy_doesnt_continue_in_a_deleted_project() {
     );
     assert_eq!(chats_here(), before);
     assert!(server.mirror(chat).is_some());
+    // Refused before the policy: no continue call ran or was logged.
+    let logged = server
+        .store()
+        .read(|conn| aitvaras_store::activity::range(conn, 1, i64::MAX as u64))
+        .unwrap();
+    assert!(
+        !logged
+            .iter()
+            .any(|entry| entry.tool == aitvaras_viewmodels::mirrors::CONTINUE_TOOL),
+        "{logged:?}"
+    );
 }
 
 /// A tombstone relayed for a chat this device owns never marks it deleted

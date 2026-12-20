@@ -101,6 +101,30 @@ struct SidebarModel {
     var search: ChatFinder?
 }
 
+extension SidebarModel {
+    struct MatchGroup: Identifiable {
+        let id: String
+        let title: String
+        let isProject: Bool
+        let chats: [PlacedChat]
+    }
+
+    /// Search hits as the sidebar lists them: per project, then the chats
+    /// without a project (a copy of a chat whose project was deleted).
+    func matchGroups(_ isHit: (PlacedChat) -> Bool) -> [MatchGroup] {
+        var groups = projects.compactMap { project -> MatchGroup? in
+            let matches = project.chats.filter(isHit)
+            return matches.isEmpty
+                ? nil : MatchGroup(id: project.id, title: project.row.name, isProject: true, chats: matches)
+        }
+        let unfiled = unfiledChats.filter(isHit)
+        if !unfiled.isEmpty {
+            groups.append(MatchGroup(id: "", title: "Chats without a project", isProject: false, chats: unfiled))
+        }
+        return groups
+    }
+}
+
 struct SidebarActions {
     var select: (SidebarSelection) -> Void = { _ in }
     var openMatch: (PlacedChat, UInt64) -> Void = { _, _ in }
@@ -195,25 +219,22 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .padding(.top, AitvarasTokens.Space.md)
         } else {
-            ForEach(model.projects) { project in
-                let matches = project.chats.filter { search.hits[$0.chat.id] != nil }
-                if !matches.isEmpty {
-                    Label(project.row.name, systemImage: "folder")
-                        .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AitvarasTokens.Space.sm)
-                    ForEach(matches) { placed in
-                        if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
-                            Button { actions.openMatch(placed, first) } label: {
-                                HStack {
-                                    ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
-                                    Text(String(hit.count)).monospacedDigit()
-                                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                }
+            ForEach(model.matchGroups { search.hits[$0.chat.id] != nil }) { group in
+                Label(group.title, systemImage: group.isProject ? "folder" : "tray")
+                    .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AitvarasTokens.Space.sm)
+                ForEach(group.chats) { placed in
+                    if let hit = search.hits[placed.chat.id], let first = hit.rows.first {
+                        Button { actions.openMatch(placed, first) } label: {
+                            HStack {
+                                ChatRowLabel(placed: placed, marks: model.marks(placed), now: model.now)
+                                Text(String(hit.count)).monospacedDigit()
+                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                             }
-                            .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
-                            .accessibilityValue("\(hit.count) matching rows")
                         }
+                        .buttonStyle(SidebarRowStyle(selected: placed.selection == model.selection, leading: 22))
+                        .accessibilityValue("\(hit.count) matching rows")
                     }
                 }
             }
