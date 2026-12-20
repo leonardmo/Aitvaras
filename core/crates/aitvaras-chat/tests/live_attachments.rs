@@ -1,4 +1,4 @@
-//! Live check of attachments (#203): a Retina-sized screenshot pasted into
+//! Live check of attachments (#203): a large high-density screenshot pasted into
 //! a Claude Code chat and a Codex chat on the cheapest models is scaled to
 //! the provider's limits, sent, and the model can see what it shows.
 //!
@@ -25,11 +25,11 @@ use aitvaras_testkit::ManualClock;
 use aitvaras_testkit::record::{CLAUDE_MODEL, CODEX_MODEL, profile_home};
 use image::{ImageFormat, Rgba, RgbaImage};
 
-/// A 16-inch Retina screenshot: the left half red, the right half blue,
-/// far over every provider's pixel limit.
+/// A large high-density screenshot: the left half red, the right half
+/// blue, far over every provider's pixel limit.
 fn screenshot() -> Vec<u8> {
-    let image = RgbaImage::from_fn(3456, 2234, |x, _| {
-        if x < 1728 {
+    let image = RgbaImage::from_fn(3000, 2000, |x, _| {
+        if x < 1500 {
             Rgba([220, 20, 20, 255])
         } else {
             Rgba([20, 40, 220, 255])
@@ -85,7 +85,7 @@ async fn live_screenshot(kind: AgentKind, cheapest: &str) {
 
     // Pasted from the clipboard: data without a file.
     let staged = service
-        .stage_attachment_data("Screenshot 2026-12-20.png".into(), screenshot())
+        .stage_attachment_data("screenshot.png".into(), screenshot())
         .await
         .unwrap();
     let id = service
@@ -121,7 +121,7 @@ async fn live_screenshot(kind: AgentKind, cheapest: &str) {
     assert_eq!(attached.len(), 1, "{attached:?}");
     let sent = attached[0].sent.as_ref().expect("scaled before sending");
     assert!(
-        sent.width < 3456 && sent.height < 2234,
+        sent.width < 3000 && sent.height < 2000,
         "{}×{}",
         sent.width,
         sent.height
@@ -148,12 +148,12 @@ async fn live_screenshot(kind: AgentKind, cheapest: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "live: uses a signed-in Claude Code profile"]
-async fn claude_sees_a_pasted_retina_screenshot() {
+async fn claude_sees_a_pasted_large_screenshot() {
     live_screenshot(AgentKind::Claude, CLAUDE_MODEL).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "live: uses a signed-in Codex profile"]
-async fn codex_sees_a_pasted_retina_screenshot() {
+async fn codex_sees_a_pasted_large_screenshot() {
     live_screenshot(AgentKind::Codex, CODEX_MODEL).await;
 }

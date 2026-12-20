@@ -369,9 +369,9 @@ fn more_broken_markdown_keeps_its_text() {
     );
 
     // A fence never closed inside a quote still shows its code.
-    let blocks = parse("> quote\n```\ncode in a quote never closed");
+    let blocks = parse("> quote\n> ```\n> code in a quote never closed");
     assert_eq!(blocks.len(), 2, "{blocks:#?}");
-    assert_eq!(blocks[0].quote, 1);
+    assert_eq!((blocks[0].quote, blocks[1].quote), (1, 1));
     assert!(
         matches!(&blocks[1].kind, MdBlockKind::Code { code, .. } if code == "code in a quote never closed")
     );

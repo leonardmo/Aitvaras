@@ -207,7 +207,7 @@ cargo-deny`) to run exactly what CI runs.
   `aitvaras-viewmodels/tests/mirrors.rs` (a server chat, a mirror opening
   one). `aitvaras-chat/tests/live_attachments.rs` (ignored; run it with
   `cargo test -p aitvaras-chat --test live_attachments -- --ignored`)
-  pastes a Retina screenshot into real Claude Code and Codex chats on the
+  pastes a large screenshot into real Claude Code and Codex chats on the
   cheapest models and checks they see it.
 - **Moving chats** (#162) runs in three places:
   - `aitvaras-viewmodels/tests/moves.rs` (in-memory mesh): every storage
