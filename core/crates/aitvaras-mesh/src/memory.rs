@@ -74,6 +74,7 @@ impl MemoryNetwork {
         identity: crate::DeviceIdentity,
     ) -> (MemoryMesh, mpsc::Receiver<Incoming>) {
         let (mesh, rx) = self.add(identity.id(), false);
+        self.drop_links(&identity.id());
         mesh.set_key(identity);
         (mesh, rx)
     }

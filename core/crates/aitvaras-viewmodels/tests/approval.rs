@@ -564,6 +564,28 @@ async fn waiting_survives_a_restart() {
     assert!(phone.accepts(&mac));
 }
 
+/// Check the first handshake boundary itself, before the background
+/// task has a chance to repair an incomplete trust store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_restores_waits_and_removals_before_listening() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    server.core.unpair(&laptop.id()).await.unwrap();
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    let gate = Arc::new(PinGate {
+        check_at_listen: Some((phone.mesh.local_id(), laptop.mesh.local_id())),
+        ..Default::default()
+    });
+    let (keys, dir) = (server.keys.clone(), server.dir.clone());
+    server.core.shutdown().await;
+    drop(server);
+    let _server = start_with(&net, "Server", keys, dir, Some(gate.clone())).await;
+    assert!(gate.events().contains(&"listen"));
+}
+
 /// Devices that trusted each other before approvals stay, say once what
 /// they are, and can then approve others.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1650,6 +1672,8 @@ struct Held {
 /// order, and it can hold the next pin of it until the test lets it go.
 #[derive(Default)]
 struct PinGate {
+    /// Waiting and removed keys expected at the first handshake.
+    check_at_listen: Option<(DeviceId, DeviceId)>,
     key: std::sync::Mutex<Option<DeviceId>>,
     events: std::sync::Mutex<Vec<&'static str>>,
     held: std::sync::Mutex<Option<Held>>,
@@ -1741,6 +1765,18 @@ impl Mesh for Gated {
 
 #[async_trait::async_trait]
 impl Network for Gated {
+    fn listens_on_demand(&self) -> bool {
+        self.gate.check_at_listen.is_some()
+    }
+    fn set_listening(&self, listen: bool) -> Result<(), aitvaras_mesh::MeshError> {
+        let (waiting, removed) = self.gate.check_at_listen.unwrap();
+        assert!(listen);
+        assert!(self.inner.trust().is_waiting(&waiting));
+        assert!(self.inner.trust().is_removed(&removed));
+        self.gate.events.lock().unwrap().push("listen");
+        Ok(())
+    }
+
     async fn pair(
         &self,
         link: &aitvaras_mesh::PairingLink,
