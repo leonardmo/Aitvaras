@@ -76,6 +76,14 @@ final class FilePreviewTests: XCTestCase {
         XCTAssertEqual(links(QuietLine.tool("Bash", "cat src/a.rs")), [])
     }
 
+    /// The turn panel's touched files: one Quick Look target per file a
+    /// Read or Edit names; a Codex edit names several.
+    func testTouchedFilesAreEachTheirOwnTarget() {
+        XCTAssertEqual(FileTargets.paths("src/a b.rs", codex: false), ["src/a b.rs"])
+        XCTAssertEqual(FileTargets.paths("src/a.rs, docs/b.md", codex: true), ["src/a.rs", "docs/b.md"])
+        XCTAssertEqual(FileTargets.paths("src/a.rs", codex: true), ["src/a.rs"])
+    }
+
     func testAClickOnAFileLinkPreviewsAndNeverOpensIt() throws {
         let field = FileLinkField(wrappingLabelWithString: "")
         let handled = field.textView(NSTextView(), clickedOnLink: FilePreview.link("/p/a.rs")!, at: 0)

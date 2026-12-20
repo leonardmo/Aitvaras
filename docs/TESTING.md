@@ -197,6 +197,18 @@ cargo-deny`) to run exactly what CI runs.
   `aitvaras-store/tests/backup.rs`; what the Mac app does with that, and
   that a second copy of it is refused, in `aitvaras-viewmodels`
   (`app_database.rs`) and the Mac app's `LaunchTests`.
+- **Readable answers and attachments** (#203): Markdown blocks in
+  `aitvaras-viewmodels/tests/markdown.rs` (every block kind, nested lists,
+  broken Markdown, unknown math, a huge code block) and the Mac app's
+  `MarkdownLayoutTests` (each block kind drawn at its measured height,
+  scrolling with long mixed answers); attachments in
+  `aitvaras-chat/tests/attachments.rs` (scaling per provider, limits),
+  the Mac app's `AttachmentConversionTests` (HEIC) and
+  `aitvaras-viewmodels/tests/mirrors.rs` (a server chat, a mirror opening
+  one). `aitvaras-chat/tests/live_attachments.rs` (ignored; run it with
+  `cargo test -p aitvaras-chat --test live_attachments -- --ignored`)
+  pastes a Retina screenshot into real Claude Code and Codex chats on the
+  cheapest models and checks they see it.
 - **Moving chats** (#162) runs in three places:
   - `aitvaras-viewmodels/tests/moves.rs` (in-memory mesh): every storage
     mode, a dropped connection or lost reply at each handover step
