@@ -243,6 +243,36 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Mac updates** (D32): `make test-mac-update` (`scripts/test-mac-update.sh`)
+  makes throwaway update keys and certificates in a temporary keychain,
+  builds a small probe app that keeps a Keychain item, and updates it with
+  the app's real updater (`AitvarasUpdates`, through the
+  `aitvaras-update-harness` product) from a loopback feed. It checks that a
+  good update keeps the Keychain item and the designated requirement, and
+  that each attack installs nothing: a tampered archive, an archive or
+  feed signed by another key, a feed edited after signing, an unsigned or
+  plain feed, garbage, a feed for another app, a downgrade, the same
+  version replayed, a feed that offers another version than the one
+  approved, and a build without a key. Update pressed while a scheduled
+  check runs still installs. A valid update signed with
+  another certificate still installs; the test pins that known limit.
+  Self-signed certificates stand in for the Developer ID there.
+  `make test-mac-signing` (`scripts/test-mac-sign-check.sh`) tests the
+  release signing: `mac-sign.sh` signs every nested piece with the
+  hardened runtime and drops nested entitlements, and `mac-sign-check.sh`
+  passes a Developer ID release of one team and refuses ad-hoc or unsigned
+  nested code, another team, a code-injection entitlement, a missing
+  timestamp or hardened runtime, a development certificate and a
+  requirement without the team (a stand-in `codesign` for the Developer ID
+  cases). Notarization needs the Apple account and is checked only when a
+  release runs.
+  `UpdateTests` covers the gate (only the approved version, nothing while
+  pinned, the answer that cancels a staged update, skipped versions
+  forgotten before each check), the required Info.plist guards and
+  the core's approval card; `aitvaras-viewmodels/tests/app_update.rs` the
+  card, the activity log and an installer that refuses.
+  The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
+  turns updates on in an isolated profile and doesn't relaunch.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

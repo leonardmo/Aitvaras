@@ -151,7 +151,7 @@ impl Page {
             Page::Chats => &["new chat", "defaults"],
             Page::McpServers => &["tools", "integrations", "connectors", "servers"],
             Page::Permissions => &["always allow", "grants", "allowed", "remove", "approvals"],
-            Page::Device => &["mac", "this mac", "device", "activity", "log"],
+            Page::Device => &["mac", "this mac", "device", "activity", "log", "updates"],
             Page::Appearance => &["theme", "dark", "light", "colors", "backdrop", "motion"],
             Page::AddDevice => &["pair", "pairing", "phone", "server", "devices"],
             Page::Project => &["project", "folders"],
@@ -202,6 +202,8 @@ pub mod id {
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
     pub const PROJECT_MODE: &str = "project.chats.mode";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
+    pub const UPDATES_CHECK: &str = "device.updates.check";
+    pub const UPDATES_KEEP_VERSION: &str = "device.updates.keepVersion";
     pub const APPEARANCE_MODE: &str = "appearance.mode";
     pub const APPEARANCE_BACKDROP: &str = "appearance.backdrop";
     pub const APPEARANCE_COLORS: &str = "appearance.backdropColors";
@@ -246,6 +248,10 @@ const NEW_CHATS: Place = Place {
 const PROJECT_NEW_CHATS: Place = Place {
     page: Page::Project,
     group: "New chats",
+};
+const UPDATES: Place = Place {
+    page: Page::Device,
+    group: "Updates",
 };
 const ACTIVITY: Place = Place {
     page: Page::Device,
@@ -330,6 +336,32 @@ pub const REGISTRY: &[SettingDef] = &[
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
     project(MODE, id::PROJECT_MODE, id::CHATS_MODE),
+    // Updates (D32): checks only read the signed feed; installing always
+    // takes the user's OK.
+    SettingDef {
+        id: id::UPDATES_CHECK,
+        name: "Check for updates automatically",
+        hint: "Once a day. Updates install only when you choose to.",
+        search: &["update", "version", "new version", "release"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(true),
+        place: UPDATES,
+        kind: SettingKind::ThisDevice,
+        ..BASE
+    },
+    SettingDef {
+        id: id::UPDATES_KEEP_VERSION,
+        name: "Keep this version",
+        hint: "No checks and no updates on this device until you turn it off.",
+        search: &["pin", "update", "version", "freeze"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(false),
+        place: UPDATES,
+        kind: SettingKind::ThisDevice,
+        // An agent must not be able to hold a device back from fixes.
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
     SettingDef {
         id: id::ACTIVITY_CLEAR,
         name: "Clear entries older than",

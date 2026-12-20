@@ -108,7 +108,7 @@ jobs:
               # The Mac app links the core and its tests run against it, so
               # any core change can break them (store, policy, bindings).
               core/*) core=true; mac=true ;;
-              apps/macos/* | scripts/core-bindings.sh) mac=true ;;
+              apps/macos/* | scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/test-mac-sign-check.sh) mac=true ;;
               design/generated/swift/*) design=true; mac=true ;;
               design/*) design=true ;;
               Makefile) code=true; mac=true ;;
@@ -318,7 +318,7 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install xcodegen
+        run: brew install xcodegen openssl@3
       # Builds the core library once; the steps below reuse it (`-o bindings`)
       # instead of rebuilding it each time. Regenerating the bindings in
       # place and asking git is the same check as `make bindings-check`.
@@ -351,6 +351,16 @@ jobs:
           path: apps/macos/.snapshots
           include-hidden-files: true
           if-no-files-found: ignore
+      # The update path with throwaway keys: a good update and every
+      # attack (D32). About half a minute after the package tests.
+      - name: Mac updates
+        if: env.MAC == 'true'
+        run: make test-mac-update
+      # The release signing scripts: every piece signed by the team, no
+      # code-injection entitlement (D32). A few seconds.
+      - name: Mac release signing
+        if: env.MAC == 'true'
+        run: make test-mac-signing
       - name: App build
         if: env.MAC == 'true'
         run: make app-mac -o bindings

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use aitvaras_mesh::{DeviceId, Mesh, MeshError};
-use aitvaras_peer::{Compatibility, PeerClient, Peers, ProtocolError};
+use aitvaras_peer::{Compatibility, PROTOCOL, PeerClient, Peers, ProtocolError};
 use aitvaras_store::{Change, Store};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -336,6 +336,19 @@ impl RemoteClient {
         &self.peers_file
     }
 
+    /// Whether the device runs a newer version than this one.
+    fn set_newer(&self, device: &DeviceId, newer: bool) {
+        let hex = device.to_hex();
+        self.devices
+            .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                Some(row) if row.newer != newer => {
+                    row.newer = newer;
+                    true
+                }
+                _ => false,
+            });
+    }
+
     fn set_link(&self, device: &DeviceId, link: DeviceLink) {
         let hex = device.to_hex();
         let changed =
@@ -384,9 +397,15 @@ impl RemoteClient {
     fn unreachable(&self, device: &DeviceId, error: &ProtocolError) -> CoreError {
         let name = self.name_of(device);
         let message = match error {
-            ProtocolError::UpdateNeeded(_) => {
+            ProtocolError::UpdateNeeded(theirs) => {
+                let newer = *theirs > PROTOCOL;
+                self.set_newer(device, newer);
                 self.set_link(device, DeviceLink::UpdateNeeded);
-                format!("{name} needs an update first.")
+                if newer {
+                    format!("{name} runs a newer version. Update this device first.")
+                } else {
+                    format!("{name} needs an update first.")
+                }
             }
             ProtocolError::NotAccepted => {
                 self.set_link(device, DeviceLink::Offline);
@@ -567,13 +586,14 @@ impl RemoteClient {
     /// Versions, status (for the name) and a sync round with `device`.
     async fn check(&self, device: DeviceId) {
         let client = PeerClient::new(self.mesh.clone(), device, SYNC_DEADLINE);
-        let compat = match client.hello(&self.app_version).await {
-            Ok((version, compat)) => {
+        let compat = match client.hello_with_protocol(&self.app_version).await {
+            Ok((version, compat, theirs)) => {
                 let hex = device.to_hex();
                 self.devices.send_modify(|rows| {
                     if let Some(row) = rows.iter_mut().find(|r| r.id == hex) {
                         row.app_version = Some(version.clone());
-                        row.newer = compat == Compatibility::UpdateAvailable;
+                        row.newer = compat == Compatibility::UpdateAvailable
+                            || (compat == Compatibility::UpdateNeeded && theirs > PROTOCOL);
                     }
                 });
                 compat

@@ -2768,6 +2768,29 @@ impl Core {
         Ok(self.engine.deny(card_id(card)?, reason).await?)
     }
 
+    /// Asks for the user's OK to update this device's app from `running`
+    /// to `offered` (D32), then has `installer` install exactly that
+    /// version. `Ok(false)` when the user says no.
+    pub async fn update_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn crate::AppInstaller>,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<bool, CoreError> {
+        crate::app_update::update_app(
+            &self.engine,
+            self.store.ids().as_ref(),
+            app,
+            running,
+            offered,
+            installer,
+            move |card, summary| on_approval(card.to_string(), summary),
+        )
+        .await
+    }
+
     /// Requests a one-time local approval and waits for the outcome.
     pub async fn clear_activity(
         &self,

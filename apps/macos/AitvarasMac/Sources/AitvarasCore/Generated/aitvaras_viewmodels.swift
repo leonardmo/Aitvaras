@@ -845,6 +845,217 @@ public func FfiConverterTypeActivityListener_lift(_ handle: UInt64) throws -> Ac
 
 
 
+/**
+ * The app's half: starts installing `version`, which the user approved.
+ * Returns why it can't, or `None` once installing has started (it then
+ * reports progress and failures in its own update section).
+ */
+public protocol AppInstaller: AnyObject, Sendable {
+    
+    func install(version: String)  -> String?
+    
+}
+/**
+ * The app's half: starts installing `version`, which the user approved.
+ * Returns why it can't, or `None` once installing has started (it then
+ * reports progress and failures in its own update section).
+ */
+open class AppInstallerImpl: AppInstaller, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_appinstaller(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_appinstaller(handle, $0) }
+    }
+
+    
+
+    
+open func install(version: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_appinstaller_install(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(version),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceAppInstaller {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceAppInstaller = UniffiVTableCallbackInterfaceAppInstaller(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeAppInstaller.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface AppInstaller: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeAppInstaller.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface AppInstaller: handle missing in uniffiClone")
+            }
+        },
+        install: { (
+            uniffiHandle: UInt64,
+            version: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let version = version
+
+            let makeCall: @Sendable () throws -> String? = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeAppInstaller.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.install(
+                     version: try FfiConverterString.lift(version)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceAppInstaller> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceAppInstaller>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitAppInstaller() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_appinstaller(UniffiCallbackInterfaceAppInstaller.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAppInstaller: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<AppInstaller>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = AppInstaller
+
+    public static func lift(_ handle: UInt64) throws -> AppInstaller {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AppInstallerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: AppInstaller) -> UInt64 {
+         if let rustImpl = value as? AppInstallerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AppInstaller {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AppInstaller, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAppInstaller_lift(_ handle: UInt64) throws -> AppInstaller {
+    return try FfiConverterTypeAppInstaller.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAppInstaller_lower(_ value: AppInstaller) -> UInt64 {
+    return FfiConverterTypeAppInstaller.lower(value)
+}
+
+
+
+
+
+
 public protocol ApprovalsListener: AnyObject, Sendable {
     
     func onPatches(patches: [ApprovalsPatch]) 
@@ -5479,7 +5690,9 @@ public struct DeviceRow: Equatable, Hashable {
     public var link: DeviceLink
     public var appVersion: String?
     /**
-     * It runs a newer compatible version ("update available" here).
+     * It runs a newer version: a compatible one ("update available"
+     * here) or, with [`DeviceLink::UpdateNeeded`], a newer major one, so
+     * this device is the one to update (D9).
      */
     public var newer: Bool
     /**
@@ -5502,7 +5715,9 @@ public struct DeviceRow: Equatable, Hashable {
          * device from before approvals said it.
          */hasScreen: Bool?, link: DeviceLink, appVersion: String?, 
         /**
-         * It runs a newer compatible version ("update available" here).
+         * It runs a newer version: a compatible one ("update available"
+         * here) or, with [`DeviceLink::UpdateNeeded`], a newer major one, so
+         * this device is the one to update (D9).
          */newer: Bool, 
         /**
          * This device can't reach it, but both sync with the server of this
@@ -19541,6 +19756,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_activitylistener_on_patches() != 37325) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_appinstaller_install() != 11043) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_approvalslistener_on_patches() != 31724) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -19588,6 +19806,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitActivityListener()
+    uniffiCallbackInitAppInstaller()
     uniffiCallbackInitApprovalsListener()
     uniffiCallbackInitChatsListener()
     uniffiCallbackInitDeviceKeyStore()

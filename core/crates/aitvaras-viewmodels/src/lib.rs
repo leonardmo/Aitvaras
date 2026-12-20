@@ -20,6 +20,7 @@
 
 pub mod activity;
 mod app_database;
+pub mod app_update;
 pub mod approvals;
 pub mod changes;
 pub mod chats;
@@ -64,6 +65,7 @@ pub use activity::{
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
+pub use app_update::AppInstaller;
 pub use approvals::{ApprovalCardView, ApprovalsListener, ApprovalsPatch};
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,

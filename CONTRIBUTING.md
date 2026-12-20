@@ -52,6 +52,100 @@ The `Release` workflow builds the app and attaches a zip to a GitHub
 Release. It signs and notarizes when the signing secrets are configured;
 otherwise the build is ad-hoc signed.
 
+### Mac updates
+
+The new Mac app ("Aitvaras Next") updates itself from GitHub Releases
+through Sparkle (D32). The `Mac release` workflow builds it on the same tag,
+signs it and everything in it with the project's Developer ID (hardened
+runtime, library validation on, secure timestamp), checks every nested
+piece (`scripts/mac-sign-check.sh`), notarizes and staples it, and uploads
+`Aitvaras-Next-<version>-macos-arm64.zip` and `aitvaras-mac-appcast.xml`,
+the feed signed with the update key. It does nothing until all of these
+exist:
+
+| Name | Kind | What |
+|---|---|---|
+| `UPDATE_SIGNING_KEY` | secret | The Ed25519 update key (PEM), shared with the server's release. |
+| `AITVARASD_UPDATE_PUBLIC_KEY` | variable | Its public key (base64), built into the apps. |
+| `MAC_DEVELOPER_ID_P12` | secret | The Developer ID Application certificate, its key and Apple's intermediate, a `.p12` in base64. |
+| `MAC_DEVELOPER_ID_P12_PASSWORD` | secret | The `.p12`'s password. |
+| `MAC_TEAM_ID` | variable | The Apple team id (10 characters). Every piece of the app must be signed by this team. |
+| `NOTARY_API_KEY` | secret | The App Store Connect API key (`AuthKey_<id>.p8`) that `notarytool` uses. |
+| `NOTARY_API_KEY_ID` | secret | Its key id. |
+| `NOTARY_API_ISSUER_ID` | secret | Its issuer id. |
+
+Once, by the maintainer:
+
+1. **Enroll** in the Apple Developer Program as an individual
+   (developer.apple.com/programs/enroll, an Apple Account with two-factor
+   authentication, yearly fee). The team id is under Membership details.
+2. **Create the keys and the certificate** on a trusted Mac, in an empty
+   folder that isn't synced anywhere (`brew install openssl@3` first:
+   macOS's own LibreSSL has no Ed25519). The certificate's key is made
+   here, not in Xcode, so it exists as a file for the `.p12` and the
+   backup:
+
+   ```sh
+   OPENSSL=$(scripts/update-key.sh openssl)
+   umask 077
+   # The update key. Skip these three lines if UPDATE_SIGNING_KEY already exists.
+   "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
+   gh secret set UPDATE_SIGNING_KEY < update-key.pem
+   gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
+   # The certificate request for the Developer ID.
+   "$OPENSSL" req -new -newkey rsa:2048 -nodes -keyout developer-id.key \
+     -out developer-id.csr -subj "/CN=Aitvaras Release"
+   ```
+
+3. **Developer ID Application certificate:** on developer.apple.com,
+   Certificates, IDs & Profiles → Certificates → + → "Developer ID
+   Application", profile type "G2 Sub-CA", upload `developer-id.csr`, and
+   download `developerID_application.cer` into the folder. Only the
+   Account Holder can create it. Then:
+
+   ```sh
+   curl -fsSLO https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+   "$OPENSSL" x509 -inform der -in developerID_application.cer -out developer-id.crt
+   "$OPENSSL" x509 -inform der -in DeveloperIDG2CA.cer -out developer-id-ca.crt
+   "$OPENSSL" x509 -noout -subject -in developer-id.crt   # OU = the team id
+   read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
+   "$OPENSSL" pkcs12 -export -legacy -inkey developer-id.key -in developer-id.crt \
+     -certfile developer-id-ca.crt -name "Aitvaras Developer ID" \
+     -out developer-id.p12 -passout env:P12_PASSWORD
+   base64 -i developer-id.p12 | gh secret set MAC_DEVELOPER_ID_P12
+   printf '%s' "$P12_PASSWORD" | gh secret set MAC_DEVELOPER_ID_P12_PASSWORD
+   gh variable set MAC_TEAM_ID --body "<team id>"
+   ```
+
+4. **Notarization key:** in App Store Connect, Users and Access →
+   Integrations → App Store Connect API → Team Keys (the Account Holder
+   requests access once), generate a key with the **Developer** role, the
+   least that notarization accepts. Download `AuthKey_<key id>.p8` (Apple
+   offers it only once) and note the issuer id shown above the keys:
+
+   ```sh
+   gh secret set NOTARY_API_KEY < AuthKey_<key id>.p8
+   printf '%s' "<key id>" | gh secret set NOTARY_API_KEY_ID
+   printf '%s' "<issuer id>" | gh secret set NOTARY_API_ISSUER_ID
+   ```
+
+5. **Offline backup:** keep `update-key.pem`, `developer-id.p12` and its
+   password on offline backup media, then delete the folder. The `.p8`
+   needs no backup: if it's lost, revoke it and make a new one. Losing the
+   update key means no installed copy can update anymore. Losing the
+   certificate means making a new one in the same team; installed copies
+   keep their permissions, since they follow the team. Revoke a Developer
+   ID certificate only if its key leaked: Apple may then refuse to open
+   copies signed with it.
+
+Local builds are ad-hoc. To sign them with the Developer ID (D32), open
+`developer-id.p12` in Keychain Access to import it into the login keychain,
+without giving any app access to the key: macOS then asks before every
+signing. Answer **Allow**, never **Always Allow**, so nothing else running
+as you (a build script, a dependency, an agent's command) can sign as the
+team without you seeing it. `make app-mac` then signs with it on its own,
+without `get-task-allow` even in Debug (`MAC_SIGN=-` forces ad-hoc).
+
 ## Repository settings
 
 Branch rules, merge options, security features and labels are kept as code

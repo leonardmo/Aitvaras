@@ -1039,11 +1039,18 @@ background process, or a job that runs on a schedule or a trigger.
     user's own folder, so it replaces its binary and restarts through
     systemd. The `.deb` (package manager in charge) and the Docker image
     (pull) show "update available" with the command instead.
-  - **Mac:** Sparkle. Builds are signed with one stable certificate, so
-    permissions and Keychain access survive updates: self-signed until the
-    first public release, then Developer ID with notarization. The
-    certificate is a release-workflow secret with an offline backup; local
-    builds use the same one.
+  - **Mac:** Sparkle. Releases are signed with the project's Developer ID
+    and notarized, so permissions and Keychain access survive updates
+    (they follow the team) and the first download opens without a
+    warning. The hardened runtime keeps library validation on, and no
+    entitlement turns a protection against code injection off; the release
+    workflow checks every nested piece for the team's signature. The
+    certificate and the notarization key are release-workflow secrets with
+    an offline backup; local builds are ad-hoc unless the Developer ID is
+    in the Keychain. The feed is a Sparkle appcast signed with the same
+    Ed25519 key, and the app refuses to update unless the feed, the archive
+    and the bundle id all check out. In M1 updates install from the button
+    only; installing on its own comes later (#359).
   - **Android:** outside a store, the app downloads the APK and hands it
     to the system installer; store builds update through the store.
   - **iOS:** App Store or TestFlight only.

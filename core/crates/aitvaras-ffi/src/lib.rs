@@ -16,14 +16,14 @@ use std::time::Duration;
 use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
-    ActivityListener, ActivitySearch, AgentSource, AppDatabase, ApprovalsListener, AttachmentView,
-    ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, Core,
-    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DevicesListener,
-    FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput,
-    McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
-    MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors, ProjectRow,
-    ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
+    ActivityListener, ActivitySearch, AgentSource, AppDatabase, AppInstaller, ApprovalsListener,
+    AttachmentView, ChangesView, ChatAgent, ChatMatches, ChatMode, ChatModel, ChatSearch,
+    ChatsListener, Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener,
+    DevicesListener, FolderListing, GatewayHelper, GroupListener, HandoverChoice, LoginRequest,
+    McpServerInput, McpServersListener, MemoryChangeRow, MemoryEditInput, MemoryFilter,
+    MemoryListener, MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview,
+    MoveStarted, NewChatsRunOn, NewMemoryInput, OpenError, PairingOffer, ProjectMirrors,
+    ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice,
     ReturnedMessage, SignInCli, Subscription, TranscriptListener, TurnAction, UsageListener,
     WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
@@ -60,6 +60,12 @@ uniffi::setup_scaffolding!();
 /// Presents the local approval card for a retention request.
 #[uniffi::export(with_foreign)]
 pub trait ActivityClearListener: Send + Sync {
+    fn confirm(&self, card_id: String, summary: String);
+}
+
+/// Presents the local approval card for updating this device's app.
+#[uniffi::export(with_foreign)]
+pub trait AppUpdateListener: Send + Sync {
     fn confirm(&self, card_id: String, summary: String);
 }
 
@@ -1065,6 +1071,26 @@ impl AitvarasCore {
         self.run(async move {
             core.clear_activity(days, move |card, summary| listener.confirm(card, summary))
                 .await
+        })
+        .await
+    }
+
+    /// The Update button (D32): a card for `running` → `offered`, then
+    /// `installer` installs that version. `false` when the user says no.
+    pub async fn update_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        installer: Arc<dyn AppInstaller>,
+        listener: Arc<dyn AppUpdateListener>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.update_app(app, running, offered, installer, move |card, summary| {
+                listener.confirm(card, summary);
+            })
+            .await
         })
         .await
     }

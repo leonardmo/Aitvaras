@@ -12,6 +12,10 @@
 # - migrations that already exist on the base are unchanged and keep their
 #   order (new migrations are appended), in the Swift app's Database.swift
 #   and in the Rust store's migration files;
+# - the new Mac app turns off no protection against code injection (D32):
+#   no entitlement for library validation, DYLD_ variables or unprotected
+#   executable memory in apps/ (mac-release.yml checks the signed build too,
+#   scripts/mac-sign-check.sh);
 # - GitHub Actions workflows: no privileged trigger outside the vetted list,
 #   no PR code in a privileged workflow, no script injection
 #   (scripts/check-workflows.sh).
@@ -56,6 +60,10 @@ scan "cloud LLM endpoint (frozen Swift app: local only)" \
 scan "email sending capability (D18: no mail sending)" \
     'MFMailComposeViewController|\.composeEmail([^a-z0-9_]|$)|outgoing message|smtplib|nodemailer|SwiftSMTP|smtps?://|(^|[^a-z0-9_])lettre([^a-z0-9_]|$)|async-smtp|mail-send' \
     "${ALL_CODE_PATHS[@]}"
+
+scan "entitlement that allows code injection (D32: library validation stays on)" \
+    'com\.apple\.security\.cs\.(disable-library-validation|allow-dyld-environment-variables|allow-unsigned-executable-memory|disable-executable-page-protection)' \
+    apps
 
 # Migrations: every block registered on the base must be byte-identical
 # (ignoring trailing whitespace) and in the same order on this side.

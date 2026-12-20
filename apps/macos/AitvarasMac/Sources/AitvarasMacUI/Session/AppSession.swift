@@ -21,6 +21,8 @@ public final class AppSession {
     public let settings: SettingsModel
     /// The Memory page (#224).
     public let memory: MemoryModel
+    /// This Mac's updates (#148).
+    public let updates: UpdatesModel
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
@@ -102,6 +104,10 @@ public final class AppSession {
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
         memory = MemoryModel(core: core)
+        updates = UpdatesModel(core: core, enabled: Self.agentsAllowed)
+        settings.applyUpdates = { [updates] check, keep in
+            updates.apply(checkAutomatically: check, keepVersion: keep)
+        }
 
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
@@ -1239,6 +1245,13 @@ public final class AppSession {
 
     public func seedDemo(entries: UInt32) {
         perform { try await $0.seedDemo(entries: entries) }
+    }
+
+    /// This Mac's update section, checking the feed again.
+    func showOwnUpdate() {
+        settings.location = .thisMac
+        select(.settings)
+        updates.check()
     }
 
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws -> UInt64? {
