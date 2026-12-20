@@ -67,6 +67,9 @@ in `components/`.
   during a run); new content slides in by transform instead of reflowing.
 - **Things that need you come to you:** approvals and questions are cards with
   the quiet needs-you tint and also appear in Waiting for you.
+- **Tooltips are short.** One line of a few words, fragments are fine
+  ("Has a session · 12 new"), in the system tooltip's text size. A tooltip
+  never carries the only way to learn something essential.
 
 ## Motion
 

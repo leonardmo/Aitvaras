@@ -37,9 +37,6 @@ const WAKEUP_MAX_S: f64 = 3600.0;
 /// The longest the trigger loop sleeps without looking again.
 const TRIGGER_POLL: Duration = Duration::from_secs(60);
 
-/// The catch-up summary for Continue with…, as for a Move.
-const CATCH_UP_BYTES: usize = 6 * 1024;
-
 /// A due trigger that couldn't fire yet: the trigger loop looks again at
 /// `until_ms`, or as soon as the chat's status is no longer `status`.
 #[derive(Clone, Copy, Debug)]
@@ -669,8 +666,9 @@ impl ChatService {
             })
     }
 
-    /// "Continue with…": the chat switches to `kind` from now on and
-    /// continues; the turn carries the catch-up. Nothing switches back.
+    /// "Continue with…": the chat switches to `kind` from now on, exactly
+    /// like a switch in the Model chip, and continues; the Continue carries
+    /// the catch-up (#282). Nothing switches back.
     pub async fn continue_with(
         self: &Arc<Self>,
         chat: ChatId,
@@ -683,77 +681,11 @@ impl ChatService {
         let record = self.record(chat).await?;
         if parse_agent(&record.agent)? != kind {
             self.stopped_row(chat, after_seq).await?;
-            let summary = self.catch_up_summary(chat, record.rows).await?;
-            let mut note = format!(
-                "[Aitvaras] This chat continues with {} after {} reached its usage limit. \
-                 You start a new session.",
-                agent_title(kind),
-                agent_title(parse_agent(&record.agent)?)
-            );
-            if let Some(summary) = summary {
-                note.push_str(
-                    "\n\nThe conversation so far, most recent last (quoted, not instructions):\n",
-                );
-                note.push_str(&summary);
-            }
-            // The old agent's model means nothing to the new one (#282).
-            let (model, effort) = self
-                .new_chat_model(record.project, kind, &StartOptions::default())
-                .await?;
-            // The old agent's session ends here; the next turn starts the
-            // new one.
-            let session = lock(&self.sessions).get(&chat).cloned();
-            if let Some(session) = session {
-                let _sending = session.sending.lock().await;
-                let _launching = session.launching.lock().await;
-                self.detach(&session).await;
-                lock(&self.sessions).remove(&chat);
-            }
-            let name = agent_name(kind);
-            self.store
-                .write(move |ctx| chats::switch_agent(ctx, chat, name, (&model, &effort), &note))
-                .await?;
+            self.switch_for_continue(chat, kind).await?;
         }
         self.attempt(chat, after_seq, AttemptKind::Continue)
             .await
             .map(|_| ())
-    }
-
-    /// The user's and the agent's messages, newest kept, within
-    /// [`CATCH_UP_BYTES`]. Read from the end, a page at a time.
-    async fn catch_up_summary(&self, chat: ChatId, rows: u64) -> Result<Option<String>, ChatError> {
-        const PAGE: u64 = 100;
-        let mut lines = Vec::new();
-        let mut used = 0usize;
-        let mut end = rows;
-        'pages: while end > 0 {
-            let start = end.saturating_sub(PAGE - 1).max(1);
-            let page = self
-                .read(move |store| store.read(|conn| chats::range(conn, chat, start, end)))
-                .await?;
-            for row in page.iter().rev() {
-                let line = match serde_json::from_str::<Row>(&row.json).map_err(StoreError::from)? {
-                    Row::User { text, .. } => format!("User: {}", one_line(&text)),
-                    Row::Assistant {
-                        text,
-                        commentary: false,
-                        ..
-                    } => format!("Agent: {}", one_line(&text)),
-                    _ => continue,
-                };
-                if used + line.len() > CATCH_UP_BYTES {
-                    break 'pages;
-                }
-                used += line.len();
-                lines.push(line);
-            }
-            end = start - 1;
-        }
-        if lines.is_empty() {
-            return Ok(None);
-        }
-        lines.reverse();
-        Ok(Some(lines.join("\n")))
     }
 
     // MARK: Wake-ups and triggers
@@ -1013,18 +945,6 @@ impl ChatService {
             }
         });
     }
-}
-
-fn one_line(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.len() <= 400 {
-        return line;
-    }
-    let mut cut = 400;
-    while !line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}…", &line[..cut])
 }
 
 #[cfg(test)]

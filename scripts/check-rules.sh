@@ -105,7 +105,10 @@ fi
 # are new files appended to the list.
 RUST_MIGRATIONS=core/crates/aitvaras-store/migrations
 RUST_MIGRATION_LIST=core/crates/aitvaras-store/src/migrate.rs
-migration_names() { grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true; }
+# Only the MIGRATIONS list: code after it may name a migration too.
+migration_names() {
+    sed -n '/MIGRATIONS: &\[/,/^\];/p' | grep -oE '"[0-9]{4}_[A-Za-z0-9_]+"' || true
+}
 if git rev-parse --verify -q "$BASE^{commit}" > /dev/null && FORK=$(git merge-base "$BASE" HEAD) \
     && git cat-file -e "$FORK:$RUST_MIGRATION_LIST" 2> /dev/null; then
     OLD_LIST=$(git show "$FORK:$RUST_MIGRATION_LIST" | migration_names)

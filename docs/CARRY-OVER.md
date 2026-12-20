@@ -98,12 +98,12 @@ marked `→ #n` moved into a new issue for the rewrite.
   (text size unchanged), about 70–80 characters for prose, full width for
   tables, code and visuals. Images, diagrams and charts render. Agent
   instructions say what the chat can display. Rendering, math, pictures and
-  the instructions are in #218; the prose width comes with the design in
-  #176.
+  the instructions are in #218; the prose width came with the design in
+  #176. Closing tests and the live screenshot check: #203.
 - ✅ #280 **File previews with the platform previewer** (#62): Quick Look panel
   on Space for file references, attachments and touched files. Diffs stay in
-  Changes. Attachments open in Quick Look (click or Space); file references
-  and touched files are still open.
+  Changes. Attachments, pictures, file references in answers and tool rows,
+  and the turn panel's touched files open in Quick Look (click or Space).
 - ✅ #106 (spec `design/components/composer.md`) **Composer controls friendlier** (#35): fewer, clearer controls in the
   control row. Follows the design system.
 - [ ] **Looping chats** (#26; after M1): a goal with a verifiable check judged by a
@@ -131,6 +131,8 @@ marked `→ #n` moved into a new issue for the rewrite.
 - [ ] **Account profiles that scale** (#9): any number of named profiles per
   agent, each with its own CLI home. Recent ones inline, the rest under
   "More". Switching profiles is a handover. Usage and sign-in per profile.
+  Open on purpose: now #344. The handover it reuses is built (#282: a
+  backend is an agent plus its profile, one default profile each so far).
 - [ ] **First-time CLI setup** (#82): install instructions linked, Check
   again without restart, detected version, sign-in, distinct messages for
   missing / signed out / incompatible. Local chat stays usable meanwhile.

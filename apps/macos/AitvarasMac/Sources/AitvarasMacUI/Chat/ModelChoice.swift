@@ -76,6 +76,38 @@ struct ModelChoice: Equatable {
     }
 }
 
+/// What switching a running chat to another agent does (#282).
+struct AgentSwitch: Equatable {
+    /// It kept a session in this chat, which switching back resumes.
+    var hasSession: Bool
+    /// Messages it would catch up on, where known: reading the whole chat
+    /// for an agent that never ran here waits until it's picked.
+    var messages: UInt64?
+
+    /// "Has a session · 12 new" or "Starts fresh · 212 messages"
+    /// (design/PRINCIPLES.md: tooltips are short).
+    var tooltip: String {
+        if hasSession { return "Has a session · \(messages ?? 0) new" }
+        return messages.map { "Starts fresh · \($0) messages" } ?? "Starts fresh"
+    }
+
+    /// Every other agent in `agents`, from the chat's live state.
+    static func of(
+        _ agents: [ChatAgent], running: ChatAgent, sessions: [BackendSessionView], handover: HandoverView?
+    ) -> [ChatAgent: AgentSwitch] {
+        var out: [ChatAgent: AgentSwitch] = [:]
+        for agent in agents where agent != running {
+            if let session = sessions.first(where: { $0.agent == agent }) {
+                out[agent] = AgentSwitch(hasSession: true, messages: session.newMessages)
+            } else {
+                out[agent] = AgentSwitch(
+                    hasSession: false, messages: handover?.to == agent ? handover?.messages : nil)
+            }
+        }
+        return out
+    }
+}
+
 extension ChatAgent {
     /// The agent mark's word on the chip.
     var shortTitle: String {
@@ -89,12 +121,15 @@ extension ChatAgent {
 }
 
 /// The chip and its glass menu: models grouped by agent, then Effort.
-/// `agents` lists the agents it may switch to; a running chat keeps its
-/// own until switching mid-chat exists.
+/// `agents` lists the agents it may switch to: in a running chat, another
+/// one catches up on what it missed (#282).
 struct ModelChip: View {
     let choice: ModelChoice
     let models: [ChatAgent: [ChatModel]]
     let agents: [ChatAgent]
+    /// In a running chat: what switching to each other agent does, for
+    /// the dot after its name and its tooltip.
+    var switching: [ChatAgent: AgentSwitch] = [:]
     /// A change waits for the next turn.
     var pending = false
     /// The chat's device can take a change now.
@@ -137,7 +172,8 @@ struct ModelChip: View {
     @ViewBuilder
     private func section(for agent: ChatAgent) -> some View {
         let list = models[agent] ?? []
-        Section(agent == .codex ? "Codex" : "Claude Code") {
+        let move = switching[agent]
+        Section(move?.hasSession == true ? "\(agent.title) •" : agent.title) {
             if leavesToDevice {
                 unnamedRow(agent: agent, ModelChoice.deviceChoice, "Its project's model, or the last one picked there")
             } else if list.isEmpty {
@@ -163,6 +199,7 @@ struct ModelChip: View {
             Text(title)
             Text(note)
         }
+        .help(switching[agent]?.tooltip ?? "")
     }
 
     private func row(agent: ChatAgent, model: ChatModel) -> some View {
@@ -177,6 +214,7 @@ struct ModelChip: View {
             Text(model.name)
             if !model.description.isEmpty { Text(model.description) }
         }
+        .help(switching[agent]?.tooltip ?? "")
     }
 
     private var help: String {

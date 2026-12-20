@@ -383,6 +383,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_agent_models(uint64_t ptr, R
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_allow_proposal_again(uint64_t ptr, RustBuffer id, uint32_t revision
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_HANDOVER
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_handover(uint64_t ptr, RustBuffer chat_id, RustBuffer choice
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_ANSWER_PLAN
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_answer_plan(uint64_t ptr, RustBuffer chat_id, RustBuffer request, int8_t approve, RustBuffer feedback
@@ -666,6 +671,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(uint64_t ptr, R
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEND_MESSAGE_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SEND_MESSAGE_WITH
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message_with(uint64_t ptr, RustBuffer chat_id, RustBuffer text, RustBuffer attachments
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SET_CHAT_ARCHIVED
@@ -1119,6 +1129,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message(uint64_t ptr, Rus
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_send_message_with(uint64_t ptr, RustBuffer chat_id, RustBuffer text, RustBuffer attachments
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_AGENT
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_agent(uint64_t ptr, RustBuffer chat_id, RustBuffer agent, RustBuffer model, RustBuffer effort
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_ARCHIVED
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SET_CHAT_ARCHIVED
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_set_chat_archived(uint64_t ptr, RustBuffer chat_id, int8_t archived
@@ -1557,6 +1572,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_allow_proposal_again(v
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_HANDOVER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_HANDOVER
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_handover(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_ANSWER_PLAN
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_plan(void
@@ -1896,6 +1917,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEND_MESSAGE_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SEND_MESSAGE_WITH
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message_with(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SET_CHAT_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_chat_agent(void
     
 );
 #endif
@@ -2322,6 +2349,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SEND_MESSAGE_WITH
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_send_message_with(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_AGENT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SET_CHAT_AGENT
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_set_chat_agent(void
     
 );
 #endif

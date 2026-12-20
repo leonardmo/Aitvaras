@@ -149,6 +149,17 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "turn",
+      "chat": "c",
+      "action": {
+        "type": "handover",
+        "choice": "summarize"
+      }
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "deliverQueued",
       "chat": "c",
       "id": "q",
@@ -174,6 +185,16 @@ expression: messages
       "chat": "c",
       "model": "big-1",
       "effort": "low"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "setChatAgent",
+      "chat": "c",
+      "agent": "codex",
+      "model": "gpt-big",
+      "effort": "medium"
     }
   }
 ]

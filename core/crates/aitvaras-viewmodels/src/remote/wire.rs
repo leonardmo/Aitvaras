@@ -457,6 +457,15 @@ pub enum Action {
         model: String,
         effort: String,
     },
+    /// Switches a chat to another agent from its next turn, with a model
+    /// from the owner's list for it (#282). A tag of its own, so an older
+    /// owner refuses it.
+    SetChatAgent {
+        chat: String,
+        agent: ChatAgent,
+        model: String,
+        effort: String,
+    },
     RenameChat {
         chat: String,
         title: String,

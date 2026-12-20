@@ -318,7 +318,7 @@ fn rules_and_raw_html_show() {
 
 #[test]
 fn broken_markdown_keeps_its_text() {
-    // Unclosed fence while streaming, unclosed emphasis, a stray table pipe.
+    // Unclosed fence while streaming, unclosed emphasis.
     let blocks = parse("**unclosed bold and `tick\n\n```python\nprint(1)");
     let MdBlockKind::Paragraph { spans } = &blocks[0].kind else {
         panic!("{blocks:#?}")
@@ -327,6 +327,74 @@ fn broken_markdown_keeps_its_text() {
     assert!(matches!(&blocks[1].kind, MdBlockKind::Code { code, .. } if code.contains("print(1)")));
     assert!(parse("").is_empty());
     assert!(parse("   \n\n  ").is_empty());
+}
+
+#[test]
+fn more_broken_markdown_keeps_its_text() {
+    let paragraph = |input: &str| match only(&parse(input)) {
+        MdBlockKind::Paragraph { spans } => text(spans),
+        other => panic!("{other:#?}"),
+    };
+    // A stray pipe without a delimiter row is no table.
+    assert_eq!(
+        paragraph("| stray | pipe\nno table follows"),
+        "| stray | pipe no table follows"
+    );
+    // Display math never closed shows its source, never a gap.
+    assert_eq!(
+        paragraph("$$\n\\frac{1}{2}\nnever closed"),
+        "$$ \\frac{1}{2} never closed"
+    );
+    // A link never closed stays text and opens nothing.
+    let blocks = parse("[unclosed link](https://example.org and more");
+    let MdBlockKind::Paragraph { spans } = only(&blocks) else {
+        panic!("{blocks:#?}")
+    };
+    assert_eq!(text(spans), "[unclosed link](https://example.org and more");
+    assert!(spans.iter().all(|span| span.link.is_none()));
+
+    // Ragged rows: short ones are filled, so every row has the header's
+    // cells (GFM drops cells past the header).
+    let blocks = parse("| a | b |\n|---|---|\n| one |\n| x | y | z |");
+    let MdBlockKind::Table { header, rows, .. } = only(&blocks) else {
+        panic!("{blocks:#?}")
+    };
+    assert_eq!(header.len(), 2);
+    assert!(rows.iter().all(|row| row.len() == 2), "{rows:#?}");
+    assert_eq!(text(&rows[0][0]), "one");
+    assert_eq!(text(&rows[0][1]), "");
+    assert_eq!(
+        (text(&rows[1][0]), text(&rows[1][1])),
+        ("x".into(), "y".into())
+    );
+
+    // A fence never closed inside a quote still shows its code.
+    let blocks = parse("> quote\n> ```\n> code in a quote never closed");
+    assert_eq!(blocks.len(), 2, "{blocks:#?}");
+    assert_eq!((blocks[0].quote, blocks[1].quote), (1, 1));
+    assert!(
+        matches!(&blocks[1].kind, MdBlockKind::Code { code, .. } if code == "code in a quote never closed")
+    );
+
+    // Mixed list markers and uneven indents keep every item and its depth.
+    let blocks = parse("1. one\n   - two\n      * three\n  4) four");
+    let items: Vec<(u32, String)> = blocks
+        .iter()
+        .map(|block| match &block.kind {
+            MdBlockKind::Paragraph { spans } => (block.depth, text(spans)),
+            other => panic!("{other:#?}"),
+        })
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (1, "one".into()),
+            (2, "two".into()),
+            (3, "three".into()),
+            (1, "four".into())
+        ]
+    );
+    assert!(blocks.iter().all(|block| block.marker.is_some()));
 }
 
 #[test]

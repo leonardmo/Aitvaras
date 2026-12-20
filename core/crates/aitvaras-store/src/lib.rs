@@ -30,6 +30,7 @@ pub mod accepted;
 pub mod activity;
 pub mod agent_models;
 pub mod approvals;
+pub mod backends;
 pub mod backup;
 pub mod chats;
 pub mod conversation;

@@ -1,0 +1,597 @@
+//! Switching the agent in a running chat (#282; chat.md "Switching the
+//! agent"): the catch-up handover, kept sessions, the over-budget card and
+//! the failure paths, with scripted agents and the real store.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use aitvaras_agents::transcript::{Handover, Marker, Row};
+use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, Role, SessionStart, TurnOutcome};
+use aitvaras_chat::handover::Choice;
+use aitvaras_chat::{ChatError, HandoverAnswer, Sent};
+use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::backends;
+use aitvaras_store::chats::ChatStatus;
+use aitvaras_testkit::agent::turn_ended;
+use common::{FakeAgent, FakeLauncher, Setup, setup, wait_sent};
+
+const CLAUDE: AgentKind = AgentKind::Claude;
+const CODEX: AgentKind = AgentKind::Codex;
+
+fn model(id: &str) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }
+}
+
+async fn with_models() -> (Setup, Arc<FakeLauncher>) {
+    let fake = Arc::new(FakeLauncher::default());
+    *fake.models.lock().unwrap() = vec![model("m-1")];
+    *fake.version.lock().unwrap() = Some("1.0.0".into());
+    let s = setup(fake.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    s.service.refresh_models(CODEX, false).await.unwrap();
+    (s, fake)
+}
+
+async fn idle(s: &Setup, chat: ChatId, status: ChatStatus) {
+    s.wait_until("the chat's status", |s| {
+        (s.chat(chat).status == status).then_some(())
+    })
+    .await;
+}
+
+fn answer(agent: &FakeAgent, item: &str, text: &str) {
+    agent.emit(AgentEvent::Message {
+        item: item.into(),
+        role: Role::Assistant,
+        text: text.into(),
+        input: None,
+        commentary: false,
+    });
+}
+
+/// A chat on Claude Code that answered once and is idle, with native
+/// session `native-1`.
+async fn chat_with_history(
+    s: &Setup,
+    fake: &FakeLauncher,
+    first: &str,
+) -> (ChatId, Arc<FakeAgent>) {
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, first)
+        .await
+        .unwrap();
+    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+        .await;
+    let agent = fake.latest();
+    wait_sent(&agent, 1).await;
+    agent.emit(AgentEvent::SessionStarted {
+        session: "native-1".into(),
+    });
+    answer(&agent, "a1", "Start with the beds by the fence.");
+    agent.end_turn();
+    idle(s, chat, ChatStatus::Idle).await;
+    (chat, agent)
+}
+
+/// Waits for the `n`th launch. Polls: a launch alone changes nothing in
+/// the store.
+async fn next_agent(_s: &Setup, fake: &FakeLauncher, n: usize) -> Arc<FakeAgent> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while fake.launched() < n {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for launch {n}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(fake.launched(), n, "more launches than expected");
+    fake.latest()
+}
+
+fn caught_up(s: &Setup, chat: ChatId) -> Vec<(usize, u64, Handover, String)> {
+    // Rows this version can't read (a garbage test) count as nothing.
+    s.store
+        .read(|c| aitvaras_store::chats::range(c, chat, 1, u64::MAX >> 2))
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            serde_json::from_str::<Row>(&row.json)
+                .unwrap_or(Row::Marker(Marker::Notice(String::new())))
+        })
+        .enumerate()
+        .filter_map(|(index, row)| match row {
+            Row::Marker(Marker::CaughtUp {
+                count, how, text, ..
+            }) => Some((index, count, how, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_catches_up_the_new_agent_and_back_resumes_the_old_one() {
+    let (s, fake) = with_models().await;
+    let (chat, claude) = chat_with_history(&s, &fake, "plan the garden").await;
+
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    let record = s.chat(chat);
+    assert_eq!(
+        (record.agent.as_str(), record.ran.as_str()),
+        ("codex", "claude")
+    );
+    assert!(record.switch_pending());
+    assert!(
+        claude.shut_down.load(Ordering::SeqCst),
+        "an idle chat's old agent stops at once"
+    );
+    let state = s
+        .store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()
+        .unwrap();
+    assert_eq!((state.from, state.to, state.messages), (CLAUDE, CODEX, 2));
+    assert!(!state.over_budget && state.card.is_none());
+
+    let rows_before = s.chat(chat).rows;
+    s.service.send(chat, "next step").await.unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(fake.kinds.lock().unwrap().last(), Some(&CODEX));
+    assert_eq!(fake.starts.lock().unwrap()[1], SessionStart::New);
+    assert_eq!(wait_sent(&codex, 1).await, ["next step"]);
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(
+        catch_up.contains("switched from Claude Code to Codex"),
+        "{catch_up}"
+    );
+    assert!(catch_up.contains("User:\nplan the garden"), "{catch_up}");
+    assert!(
+        catch_up.contains("Agent:\nStart with the beds by the fence."),
+        "{catch_up}"
+    );
+    // The whole transcript is in the chat's folder, named in the handover.
+    let named = catch_up
+        .split_whitespace()
+        .find(|word| word.ends_with("transcript.md:"))
+        .unwrap()
+        .trim_end_matches(':')
+        .to_owned();
+    let written = std::fs::read_to_string(&named).unwrap();
+    assert!(written.contains("plan the garden") && written.contains("Start with the beds"));
+
+    // The "Caught up" line sits right above the message it went with.
+    let rows = s.rows(chat);
+    let lines = caught_up(&s, chat);
+    assert_eq!(lines.len(), 1);
+    let (index, count, how, text) = lines[0].clone();
+    assert_eq!((count, how), (2, Handover::Full));
+    assert!(catch_up.ends_with(&text), "the exact text that went out");
+    assert!(matches!(&rows[index + 1], Row::User { text, .. } if text == "next step"));
+
+    let record = s.chat(chat);
+    assert_eq!(record.ran, "codex");
+    let parked = s
+        .store
+        .read(|c| backends::parked_one(c, chat, "claude"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(parked.session.as_deref(), Some("native-1"));
+    assert_eq!(parked.seen, rows_before);
+
+    codex.emit(AgentEvent::SessionStarted {
+        session: "native-2".into(),
+    });
+    answer(&codex, "c1", "Beds are dug.");
+    codex.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    let sessions = s
+        .store
+        .read(|c| aitvaras_chat::backend_sessions(c, &s.chat(chat)))
+        .unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!((sessions[0].agent, sessions[0].new_messages), (CLAUDE, 2));
+
+    // Back to Claude Code: its own session, and only what it missed.
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    s.service.send(chat, "and now?").await.unwrap();
+    let back = next_agent(&s, &fake, 3).await;
+    assert_eq!(
+        fake.starts.lock().unwrap()[2],
+        SessionStart::Resume {
+            session: "native-1".into()
+        }
+    );
+    wait_sent(&back, 1).await;
+    let catch_up = back.catch_ups()[0].clone().unwrap();
+    assert!(
+        catch_up.contains("next step") && catch_up.contains("Beds are dug."),
+        "{catch_up}"
+    );
+    assert!(
+        !catch_up.contains("plan the garden"),
+        "it saw that: {catch_up}"
+    );
+    assert_eq!(caught_up(&s, chat).last().unwrap().1, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_during_a_turn_applies_at_the_next_message() {
+    let (s, fake) = with_models().await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "plan the garden")
+        .await
+        .unwrap();
+    let claude = next_agent(&s, &fake, 1).await;
+    wait_sent(&claude, 1).await;
+
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    assert!(
+        !claude.shut_down.load(Ordering::SeqCst),
+        "the turn finishes"
+    );
+    let queued = s.service.send(chat, "then the shed").await.unwrap();
+    assert!(matches!(queued, Sent::Queued(_)));
+    answer(&claude, "a1", "Beds first.");
+    claude.end_turn();
+
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["then the shed"]);
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(catch_up.contains("Beds first."), "{catch_up}");
+    assert_eq!(fake.kinds.lock().unwrap().as_slice(), [CLAUDE, CODEX]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_sends_at_once_switch_once() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+
+    let (a, b) = tokio::join!(s.service.send(chat, "one"), s.service.send(chat, "two"));
+    a.unwrap();
+    b.unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    wait_sent(&codex, 1).await;
+    assert!(codex.catch_ups()[0].is_some());
+    codex.end_turn();
+    wait_sent(&codex, 2).await;
+    assert_eq!(codex.catch_ups()[1], None, "the catch-up went once");
+    assert_eq!(fake.launched(), 2, "one switch");
+    assert_eq!(caught_up(&s, chat).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_catch_up_the_provider_never_acknowledged_goes_again() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    fake.no_ack.store(true, Ordering::SeqCst);
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+
+    s.service.send(chat, "one").await.unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    wait_sent(&codex, 1).await;
+    let first = codex.catch_ups()[0].clone().unwrap();
+    codex.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    assert!(
+        s.store
+            .read(|c| aitvaras_store::moves::catch_up(c, chat))
+            .unwrap()
+            .is_some(),
+        "no acknowledgment: not delivered"
+    );
+
+    codex.no_ack.store(false, Ordering::SeqCst);
+    s.service.send(chat, "two").await.unwrap();
+    wait_sent(&codex, 2).await;
+    assert_eq!(codex.catch_ups()[1].as_deref(), Some(first.as_str()));
+    codex.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "three").await.unwrap();
+    wait_sent(&codex, 3).await;
+    assert_eq!(codex.catch_ups()[2], None, "acknowledged once");
+}
+
+/// A chat whose history is far over a 2,000-token window's budget.
+async fn long_chat(s: &Setup, fake: &FakeLauncher) -> ChatId {
+    let (chat, claude) = chat_with_history(s, fake, "The task: a long garden plan.").await;
+    for i in 0..6 {
+        s.service
+            .send(chat, &format!("question {i}: {}", "x".repeat(1_500)))
+            .await
+            .unwrap();
+        wait_sent(&claude, i + 2).await;
+        answer(
+            &claude,
+            &format!("q{i}"),
+            &format!("answer {i}: {}", "y".repeat(1_500)),
+        );
+        claude.end_turn();
+        idle(s, chat, ChatStatus::Idle).await;
+    }
+    s.store
+        .write(|ctx| backends::save_window(ctx, "codex", "m-1", 2_000))
+        .await
+        .unwrap();
+    chat
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn over_budget_waits_for_the_card_then_shortens() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+
+    let sent = s.service.send(chat, "go on").await.unwrap();
+    assert!(matches!(sent, Sent::Queued(_)), "it waits");
+    assert_eq!(s.chat(chat).status, ChatStatus::NeedsYou);
+    assert_eq!(fake.launched(), 1, "nothing went to Codex");
+    let state = s
+        .store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()
+        .unwrap();
+    assert!(state.over_budget && !state.everything);
+    assert_eq!(state.budget, 500);
+    let card = state.card.unwrap();
+    assert_eq!((card.summarize_blocked, card.summarizing), (None, false));
+
+    // Send everything doesn't fit the window.
+    assert!(matches!(
+        s.service
+            .answer_handover(chat, HandoverAnswer::Send(Choice::Everything))
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+    // A second message waits behind the first.
+    assert!(matches!(
+        s.service.send(chat, "and this").await.unwrap(),
+        Sent::Queued(_)
+    ));
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(
+        catch_up.contains("The task: a long garden plan."),
+        "{catch_up}"
+    );
+    assert!(catch_up.contains("left out, full text in"), "{catch_up}");
+    assert!(aitvaras_chat::handover::tokens(&catch_up) <= 500 + 100);
+    assert_eq!(caught_up(&s, chat)[0].2, Handover::Shortened);
+    codex.end_turn();
+    assert_eq!(wait_sent(&codex, 2).await[1], "and this");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_gives_the_message_back() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    let back = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.text, "go on");
+    assert!(s.queue(chat).is_empty());
+    let record = s.chat(chat);
+    assert_eq!(record.status, ChatStatus::Idle);
+    assert!(record.switch_pending(), "the switch still waits");
+    // A second answer finds nothing.
+    assert!(matches!(
+        s.service
+            .answer_handover(chat, HandoverAnswer::Cancel)
+            .await,
+        Err(ChatError::NotFound(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn summarize_runs_on_the_old_agent_then_the_message_goes() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    let claude = next_agent(&s, &fake, 2).await;
+    assert_eq!(fake.kinds.lock().unwrap().last(), Some(&CLAUDE));
+    assert_eq!(
+        fake.starts.lock().unwrap()[1],
+        SessionStart::Resume {
+            session: "native-1".into()
+        }
+    );
+    let prompt = wait_sent(&claude, 1).await[0].clone();
+    assert!(prompt.contains("structured handover"), "{prompt}");
+    answer(&claude, "s1", "SUMMARY: beds dug, shed open.");
+    claude.end_turn();
+
+    let codex = next_agent(&s, &fake, 3).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(
+        catch_up.contains("Claude Code summarized the chat"),
+        "{catch_up}"
+    );
+    assert!(
+        catch_up.contains("SUMMARY: beds dug, shed open."),
+        "{catch_up}"
+    );
+    assert_eq!(
+        caught_up(&s, chat)[0].2,
+        Handover::Summarized("Claude Code".into())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_summary_brings_the_card_back() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    let claude = next_agent(&s, &fake, 2).await;
+    wait_sent(&claude, 1).await;
+    claude.emit(turn_ended(TurnOutcome::Interrupted));
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    let card = s
+        .store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()
+        .unwrap()
+        .card
+        .unwrap();
+    assert!(!card.summarizing);
+    assert_eq!(card.failed.as_deref(), Some("The summary was stopped."));
+    assert_eq!(fake.launched(), 2, "nothing went to Codex");
+    // Shorten still sends it.
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 3).await;
+    assert_eq!(wait_sent(&codex, 1).await, ["go on"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_the_usage_limit_continue_with_is_the_same_switch_without_a_summary() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    let claude = fake.latest();
+    s.service.send(chat, "more").await.unwrap();
+    wait_sent(&claude, 8).await;
+    claude.emit(turn_ended(TurnOutcome::UsageLimit { resets_at: None }));
+    idle(&s, chat, ChatStatus::Stopped).await;
+    let seq = s.chat(chat).rows;
+
+    s.service.continue_with(chat, seq, CODEX).await.unwrap();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    let card = s
+        .store
+        .read(|c| aitvaras_chat::handover_state(c, &s.chat(chat)))
+        .unwrap()
+        .unwrap()
+        .card
+        .unwrap();
+    assert_eq!(
+        card.summarize_blocked.as_deref(),
+        Some("Claude Code is at its usage limit")
+    );
+    assert!(matches!(
+        s.service
+            .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+            .await,
+        Err(ChatError::Invalid(_))
+    ));
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Shorten))
+        .await
+        .unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    assert_eq!(wait_sent(&codex, 1).await, [aitvaras_chat::CONTINUE_TEXT]);
+    assert_eq!(s.chat(chat).agent, "codex");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_cli_fails_the_turn_and_keeps_the_switch() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    fake.missing.lock().unwrap().push(CODEX);
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "one").await.unwrap();
+    idle(&s, chat, ChatStatus::Failed).await;
+    let record = s.chat(chat);
+    assert_eq!(
+        (record.agent.as_str(), record.ran.as_str()),
+        ("codex", "codex")
+    );
+    assert!(
+        s.store
+            .read(|c| aitvaras_store::moves::catch_up(c, chat))
+            .unwrap()
+            .is_some(),
+        "the catch-up waits for a turn that gets through"
+    );
+
+    fake.missing.lock().unwrap().clear();
+    s.service.send(chat, "two").await.unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    wait_sent(&codex, 1).await;
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(catch_up.contains("plan the garden"), "{catch_up}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn garbage_rows_are_skipped_and_nothing_missed_sends_nothing() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    s.store
+        .write(move |ctx| {
+            ctx.conn()
+                .execute(
+                    "UPDATE transcript SET row = '{not json' WHERE chat = ?1 AND seq = 1",
+                    [chat.as_bytes().as_slice()],
+                )
+                .map_err(Into::into)
+                .map(|_| ())
+        })
+        .await
+        .unwrap();
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "one").await.unwrap();
+    let codex = next_agent(&s, &fake, 2).await;
+    wait_sent(&codex, 1).await;
+    let catch_up = codex.catch_ups()[0].clone().unwrap();
+    assert!(!catch_up.contains("plan the garden"));
+    assert!(catch_up.contains("Start with the beds"), "{catch_up}");
+    codex.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+
+    // Claude then Codex again before a Send leaves no switch: Codex
+    // resumes its own session and missed nothing.
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    assert!(!s.chat(chat).switch_pending());
+    s.service.send(chat, "two").await.unwrap();
+    let again = next_agent(&s, &fake, 3).await;
+    wait_sent(&again, 1).await;
+    assert_eq!(again.catch_ups()[0], None);
+    assert_eq!(caught_up(&s, chat).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_new_cli_doesnt_list_is_refused() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    assert!(s.service.set_agent(chat, CODEX, "-x", "").await.is_err());
+    assert!(s.service.set_agent(chat, CODEX, "gone", "").await.is_err());
+    assert!(!s.chat(chat).switch_pending());
+}

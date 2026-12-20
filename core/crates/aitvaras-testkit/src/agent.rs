@@ -28,6 +28,9 @@ pub struct FakeAgent {
     pub interrupted: AtomicBool,
     /// `shutdown` was called (the process would have ended).
     pub shut_down: AtomicBool,
+    /// The provider never acknowledges a message (#282: a catch-up then
+    /// counts as not delivered).
+    pub no_ack: AtomicBool,
     /// An interrupt arrives too late: the turn completes anyway, so
     /// `interrupt` ends nothing (the test ends the turn).
     pub late_interrupt: AtomicBool,
@@ -47,6 +50,7 @@ impl FakeAgent {
             ended: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             shut_down: AtomicBool::new(false),
+            no_ack: AtomicBool::new(false),
             late_interrupt: AtomicBool::new(false),
         })
     }
@@ -142,7 +146,9 @@ impl Agent for FakeAgent {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(before);
-        let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
+        if !self.no_ack.load(Ordering::SeqCst) {
+            let _ = self.tx.send(AgentEvent::InputAccepted { input: input.id });
+        }
         Ok(if sent { CatchUp::Sent } else { CatchUp::None })
     }
 

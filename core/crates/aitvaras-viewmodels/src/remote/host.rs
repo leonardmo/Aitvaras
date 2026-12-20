@@ -368,6 +368,15 @@ impl ScreenHost {
                 core.set_chat_model(&chat, &model, &effort).await?;
                 Reply::Done
             }
+            Action::SetChatAgent {
+                chat,
+                agent,
+                model,
+                effort,
+            } => {
+                core.set_chat_agent(&chat, agent, &model, &effort).await?;
+                Reply::Done
+            }
             Action::SetChatMode { chat, mode } => {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done

@@ -110,6 +110,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0027_memory_keywords",
         include_str!("../migrations/0027_memory_keywords.sql"),
     ),
+    (
+        "0028_chat_backends",
+        include_str!("../migrations/0028_chat_backends.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

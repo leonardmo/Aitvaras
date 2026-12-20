@@ -791,15 +791,18 @@ private struct History: View {
 
 /// A Read or Edit call's files: each opens in Quick Look on click, or on
 /// Space once focused (chat.md, "File previews").
-private struct FileTargets: View {
+struct FileTargets: View {
     let name: String
     let text: String
     /// A Codex edit names its files joined by ", ".
     let codex: Bool
 
-    private var paths: [String] {
+    /// The files a Read or Edit entry names, each its own Quick Look target.
+    static func paths(_ text: String, codex: Bool) -> [String] {
         codex ? text.components(separatedBy: ", ") : [text]
     }
+
+    private var paths: [String] { Self.paths(text, codex: codex) }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {

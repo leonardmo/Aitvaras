@@ -5,7 +5,7 @@
 
 use aitvaras_agents::TurnOutcome;
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_chat::parse_agent;
+use aitvaras_chat::{HandoverAnswer, parse_agent};
 use aitvaras_store::StoreError;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
 use aitvaras_store::turns::{self, TriggerKind};
@@ -63,6 +63,27 @@ pub struct UsageLimitOptions {
     pub continue_with: Vec<ChatAgent>,
 }
 
+/// How to send a handover that is over the new agent's budget (#282).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum HandoverChoice {
+    Shorten,
+    Everything,
+    Summarize,
+    Cancel,
+}
+
+/// A message Cancel on the handover card gave back, for the editor: its
+/// text and its attachments, staged again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ReturnedMessage {
+    pub text: String,
+    pub attachments: Vec<crate::AttachmentView>,
+}
+
 /// One action on a chat's turn flow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -105,6 +126,12 @@ pub enum TurnAction {
     SaveQueued {
         id: String,
         text: String,
+    },
+    /// The user's answer to the over-budget handover card (#282). Cancel
+    /// takes the waiting message out of the queue; the app puts its text
+    /// back into the editor.
+    Handover {
+        choice: HandoverChoice,
     },
     DeleteQueued {
         id: String,
@@ -215,6 +242,34 @@ pub(crate) fn queued_id(id: &str) -> Result<uuid::Uuid, CoreError> {
 }
 
 impl Core {
+    /// Answers the over-budget handover card (#282). Cancel returns the
+    /// waiting message, with its attachments staged again.
+    pub async fn answer_handover(
+        &self,
+        chat: &str,
+        choice: HandoverChoice,
+    ) -> Result<Option<ReturnedMessage>, CoreError> {
+        use aitvaras_chat::handover::Choice;
+        let answer = match choice {
+            HandoverChoice::Shorten => HandoverAnswer::Send(Choice::Shorten),
+            HandoverChoice::Everything => HandoverAnswer::Send(Choice::Everything),
+            HandoverChoice::Summarize => HandoverAnswer::Send(Choice::Summarize),
+            HandoverChoice::Cancel => HandoverAnswer::Cancel,
+        };
+        let returned = self
+            .chats()
+            .answer_handover(crate::core::chat_id(chat)?, answer)
+            .await?;
+        Ok(returned.map(|returned| ReturnedMessage {
+            attachments: returned
+                .attachments
+                .iter()
+                .map(|staged| self.staged_view(staged))
+                .collect(),
+            text: returned.text,
+        }))
+    }
+
     /// Does one action on the chat's turn flow (chat.md, #202).
     pub async fn turn_action(&self, chat: &str, action: TurnAction) -> Result<(), CoreError> {
         let chat = crate::core::chat_id(chat)?;
@@ -237,6 +292,11 @@ impl Core {
             }
             TurnAction::DeleteQueued { id } => {
                 service.delete_queued(chat, queued_id(&id)?).await?;
+            }
+            TurnAction::Handover { choice } => {
+                // From another device: its editor gets the text from the
+                // queue it shows; attachments stay staged here.
+                self.answer_handover(&chat.to_string(), choice).await?;
             }
             TurnAction::SendQueuedNow { id } => {
                 service.send_queued_now(chat, queued_id(&id)?).await?;
