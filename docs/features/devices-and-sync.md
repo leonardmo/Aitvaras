@@ -193,7 +193,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   then quits and opens again.
 - **Check for updates automatically** (on by default, This Mac → Updates)
   checks once a day and only shows what it found. Nothing installs without
-  the card. Installing on its own, per device, comes later.
+  the card. Installing on its own, per device, is left out of M1 (#359):
+  it needs an answer to how a per-device setting counts as standing
+  approval under D14.
 - **Keep this version** pins the Mac: it neither checks nor installs, and
   an update already approved is dropped, also one already downloaded.
 - The update goes through the core's policy as `device.update`
