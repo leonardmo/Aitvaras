@@ -938,7 +938,7 @@ impl ChatService {
     ) -> Result<Sent, ChatError> {
         // A switch can replace the session while this waits: then again,
         // on the one that replaced it.
-        let (mut session, _sending) = loop {
+        let (mut session, sending) = loop {
             let record = self.record(chat).await?;
             let kind = parse_agent(record.running_agent())?;
             let session = self.session(&record, kind);
@@ -1050,6 +1050,10 @@ impl ChatService {
                 record = self.record(chat).await?;
             }
             Ok(switch::Gate::Held(id)) => return Ok(Sent::Queued(id)),
+            Ok(switch::Gate::Retry) => {
+                drop(sending);
+                return Box::pin(self.start_turn(chat, text, opening, start, queue_if_busy)).await;
+            }
             Err(error) => {
                 if committed_here {
                     self.restore_attachments(chat, attachments).await;

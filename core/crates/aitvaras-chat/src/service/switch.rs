@@ -42,7 +42,10 @@ impl Wait {
     /// a turn-end event (its CLI didn't start, Stop before it attached, a
     /// restart): the chat is then Failed or Stopped, and nothing is.
     fn summarizing(&self, status: ChatStatus) -> bool {
-        self.summarizing_from.is_some() && self.summary.is_none() && !self.summary_lost(status)
+        self.summarizing_from.is_some()
+            && self.summary.is_none()
+            && self.failed.is_none()
+            && !self.summary_lost(status)
     }
 
     /// A summary turn ended without its summary or its reason.
@@ -151,6 +154,9 @@ pub(super) enum Gate {
     /// The switch applied: the turn runs on this session, whose Send lock
     /// this holds.
     Switched(Arc<Session>, tokio::sync::OwnedMutexGuard<()>),
+    /// The user picked the old agent again while this applied: nothing
+    /// switched, so the Send starts over on what the chat runs on now.
+    Retry,
     /// Over budget: the message waits in the queue for the card.
     Held(Uuid),
 }
@@ -464,12 +470,16 @@ impl ChatService {
         let applied = self
             .store
             .write(move |ctx| {
-                backends::apply(ctx, chat, seen, catch_up.as_deref())?;
-                backends::discard_wait(ctx, chat)
+                let applied = backends::apply(ctx, chat, seen, catch_up.as_deref())?.is_some();
+                if applied {
+                    backends::discard_wait(ctx, chat)?;
+                }
+                Ok(applied)
             })
             .await;
-        if let Err(error) = applied {
-            // Not switched: the next Send makes the old agent's session.
+        if !matches!(applied, Ok(true)) {
+            // Not switched: the next Send makes the session of the agent
+            // the chat runs on.
             let mut sessions = lock(&self.sessions);
             if sessions
                 .get(&chat)
@@ -477,7 +487,12 @@ impl ChatService {
             {
                 sessions.remove(&chat);
             }
-            return Err(error.into());
+            drop(sessions);
+            drop(sending);
+            return match applied {
+                Err(error) => Err(error.into()),
+                Ok(_) => Ok(Gate::Retry),
+            };
         }
         if let Some((text, how)) = made {
             *lock(&session.caught_up) =
@@ -670,6 +685,7 @@ impl ChatService {
                     .await?;
                 if let Err(error) = self.send_note(chat, &summary_prompt(from, to)).await {
                     let mut back = wait;
+                    back.summarizing_from = None;
                     back.failed = Some(error.to_string());
                     self.store
                         .write(move |ctx| {
@@ -694,6 +710,8 @@ impl ChatService {
                 }
                 let mut next = wait;
                 next.choice = Some(choice);
+                // No summary goes with this choice, also after a lost one.
+                next.summarizing_from = None;
                 self.store
                     .write(move |ctx| {
                         backends::set_wait(ctx, chat, &next.json())?;
@@ -860,7 +878,27 @@ fn is_command(text: &str) -> bool {
 
 #[cfg(test)]
 mod command_tests {
-    use super::is_command;
+    use super::{ChatStatus, Wait, is_command};
+
+    #[test]
+    fn a_failed_summary_is_not_being_written() {
+        let failed = Wait {
+            summarizing_from: Some(4),
+            failed: Some("it couldn't start".into()),
+            ..Wait::default()
+        };
+        assert!(!failed.summarizing(ChatStatus::Idle));
+        let running = Wait {
+            summarizing_from: Some(4),
+            ..Wait::default()
+        };
+        assert!(running.summarizing(ChatStatus::Running));
+        assert!(!running.summarizing(ChatStatus::Stopped), "lost");
+        assert_eq!(
+            running.settled(ChatStatus::Stopped).failed.as_deref(),
+            Some(super::SUMMARY_LOST)
+        );
+    }
 
     #[test]
     fn commands_and_paths() {

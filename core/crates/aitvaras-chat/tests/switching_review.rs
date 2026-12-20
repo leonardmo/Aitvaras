@@ -594,3 +594,31 @@ async fn edits_recovered_after_a_restart_belong_to_the_agent_that_ran() {
     assert_eq!(edit.provenance.agent.as_deref(), Some("claude"));
     s.service.shutdown().await;
 }
+
+/// The user picks the old agent again while a Send applies the switch:
+/// each message goes to the agent the chat says it runs on, and later
+/// ones to the one picked last.
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_back_while_the_switch_applies_keeps_the_old_agent() {
+    let (s, fake) = with_models().await;
+    let (chat, _) = chat_with_history(&s, &fake, "plan the garden").await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    let service = s.service.clone();
+    let send = tokio::spawn(async move { service.send(chat, "next").await });
+    tokio::task::yield_now().await;
+    s.service.set_agent(chat, CLAUDE, "m-1", "").await.unwrap();
+    send.await.unwrap().unwrap();
+    let (agent, kind) = got(&fake, |text| text == "next").await;
+    let ran = s.chat(chat).ran;
+    assert_eq!(
+        aitvaras_chat::agent_name(kind),
+        ran,
+        "it ran where the chat says it runs"
+    );
+    agent.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "again").await.unwrap();
+    let (_, kind) = got(&fake, |text| text == "again").await;
+    assert_eq!(kind, CLAUDE, "the agent picked last");
+    assert_eq!(s.chat(chat).ran, "claude");
+}
