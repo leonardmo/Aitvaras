@@ -213,11 +213,19 @@ jobs:
           [ "$status" = Accepted ] || { echo "::error::notarization: $status"; exit 1; }
           xcrun stapler staple "$app"
           xcrun stapler validate "$app"
-          # What a downloaded copy meets: Gatekeeper accepts it as notarized
-          # Developer ID software of the team, and the signature still holds.
-          spctl --assess --type execute --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
-          grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/spctl.txt" \
-            || { echo "::error::Gatekeeper doesn't see a notarized Developer ID app"; exit 1; }
+          # What a downloaded copy meets: the app satisfies Apple's
+          # "notarized" requirement, Gatekeeper accepts it as notarized
+          # Developer ID software (where the runner has Gatekeeper on), and
+          # the team's signature still holds.
+          codesign --verify --check-notarization --test-requirement="=notarized" "$app" \
+            || { echo "::error::the app doesn't satisfy the notarized requirement"; exit 1; }
+          if spctl --status | grep -q 'assessments enabled'; then
+            spctl --assess --type execute --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+            grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/spctl.txt" \
+              || { echo "::error::Gatekeeper doesn't see a notarized Developer ID app"; exit 1; }
+          else
+            echo "::notice::Gatekeeper is off on this runner; the notarized requirement was checked instead."
+          fi
           scripts/mac-sign-check.sh "$app" "$TEAM"
 
       - name: Archive and signed feed

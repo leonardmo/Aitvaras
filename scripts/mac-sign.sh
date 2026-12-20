@@ -18,6 +18,7 @@ app=${1%/}
 identity=$2
 shift 2
 [ -d "$app/Contents" ] || { echo "not an app bundle: $app" >&2; exit 2; }
+command -v file >/dev/null || { echo "needs file(1) to find the Mach-O files" >&2; exit 2; }
 
 timestamp=--timestamp
 [ "$identity" = - ] && timestamp=--timestamp=none

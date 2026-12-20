@@ -138,11 +138,13 @@ Once, by the maintainer:
    ID certificate only if its key leaked: Apple may then refuse to open
    copies signed with it.
 
-To sign local builds with the Developer ID (D32), import the `.p12` into
-the login keychain (`security import developer-id.p12 -k
-~/Library/Keychains/login.keychain-db -T /usr/bin/codesign`); `make app-mac`
-then signs with it on its own (`MAC_SIGN=-` forces ad-hoc). Without it,
-local builds are ad-hoc.
+Local builds are ad-hoc. To sign them with the Developer ID (D32), open
+`developer-id.p12` in Keychain Access to import it into the login keychain,
+without giving any app access to the key: macOS then asks before every
+signing. Answer **Allow**, never **Always Allow**, so nothing else running
+as you (a build script, a dependency, an agent's command) can sign as the
+team without you seeing it. `make app-mac` then signs with it on its own,
+without `get-task-allow` even in Debug (`MAC_SIGN=-` forces ad-hoc).
 
 ## Repository settings
 

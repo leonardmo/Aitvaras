@@ -163,10 +163,26 @@ run_stub expect_fail "unsigned nested code is refused" "fixture-tool: not signed
 release; sed "s/ and certificate leaf\[subject.OU\] = $team//" "$stub/requirement" > "$stub/r" && mv "$stub/r" "$stub/requirement"
 run_stub expect_fail "a requirement without the team is refused" \
     "doesn't name team $team" "$app" "$team"
+release; sed 's/ and anchor apple generic//' "$stub/requirement" > "$stub/r" && mv "$stub/r" "$stub/requirement"
+run_stub expect_fail "a requirement without Apple's anchor is refused" \
+    "doesn't name Apple's anchor" "$app" "$team"
 release; echo 1 > "$stub/verify"
 run_stub expect_fail "a bundle that doesn't verify is refused" "doesn't verify" "$app" "$team"
 release
 run_stub expect_fail "the wrong expected team is refused" "expected ZYXWV98765" "$app" ZYXWV98765
+
+echo "== make app-mac"
+# A local build with a real identity shares the release's designated
+# requirement, so it must not be debuggable (no get-task-allow).
+signed=$(make -s -n -C "$root" app-mac MAC_SIGN="Developer ID Application: Example Person ($team)" 2>/dev/null)
+grep -q "AITVARAS_SIGN_IDENTITY=\"Developer ID Application: Example Person ($team)\"" <<< "$signed" \
+    || fail "make app-mac doesn't sign with MAC_SIGN"
+grep -q 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO' <<< "$signed" \
+    || fail "a Developer ID build of make app-mac gets get-task-allow"
+ok "a Developer ID build of make app-mac isn't debuggable"
+adhoc=$(make -s -n -C "$root" app-mac MAC_SIGN=- 2>/dev/null)
+grep -q AITVARAS_SIGN_IDENTITY <<< "$adhoc" && fail "MAC_SIGN=- still signs with an identity"
+ok "MAC_SIGN=- builds ad-hoc"
 
 echo
 echo "all $passed signing checks passed"

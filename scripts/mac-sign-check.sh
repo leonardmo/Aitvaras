@@ -19,6 +19,7 @@ set -euo pipefail
 app=${1%/}
 team=$2
 [ -d "$app/Contents" ] || { echo "not an app bundle: $app" >&2; exit 2; }
+command -v file >/dev/null || { echo "needs file(1) to find the Mach-O files" >&2; exit 2; }
 printf '%s' "$team" | grep -Eq '^[A-Z0-9]{10}$' \
     || { echo "not a team id: $team" >&2; exit 2; }
 
